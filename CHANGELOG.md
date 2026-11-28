@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.0](https://github.com/itemizedapp/itemized/compare/v0.15.1...v1.0.0) (2026-11-28)
+
+
+### Features
+
+* add dedicated detect-media endpoint for IPP printers ([c57fafd](https://github.com/itemizedapp/itemized/commit/c57fafd9f27a773e6804f90eea4f1e6709fc01f6))
+* implement universal label printing with multi-vendor printer drivers and visual label designer ([291d848](https://github.com/itemizedapp/itemized/commit/291d848bd2bd1f68144dd38eea0a3d7114fb3d75))
+* support batch PDF generation and URLs for browser label printing workflows ([e2e8b63](https://github.com/itemizedapp/itemized/commit/e2e8b6316ef0855614673fef35a064c0c9aa512b))
+
+
+### Miscellaneous Chores
+
+* release 1.0.0 ([08e1333](https://github.com/itemizedapp/itemized/commit/08e13330e0a876107d25f821798190e7b9a52c3f))
+
 ## [0.15.1](https://github.com/itemizedapp/itemized/compare/v0.15.0...v0.15.1) (2026-11-28)
 
 
