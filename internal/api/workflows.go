@@ -422,11 +422,13 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		mode = defaultPrintMode
 	}
 	warnings := s.printBatchForPurchase(r.Context(), r, p, created, mode)
+	pdfURLs := s.purchasePDFURLs(r.Context(), p, created, mode)
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"product":        p,
 		"items":          created,
 		"print_warnings": warnings,
+		"pdf_urls":       pdfURLs,
 	})
 }
 
@@ -935,20 +937,47 @@ func (s *Server) printToActivePrinters(ctx context.Context, entityType string, p
 }
 
 func (s *Server) browserPDFURLs(ctx context.Context, entityType string, entityID int64) []string {
-	if s.DemoMode {
+	return s.browserBatchPDFURLs(ctx, entityType, []int64{entityID})
+}
+
+func (s *Server) browserBatchPDFURLs(ctx context.Context, entityType string, entityIDs []int64) []string {
+	if s.DemoMode || len(entityIDs) == 0 {
 		return nil
 	}
 	printers, err := s.listPrinters(ctx, true)
 	if err != nil {
 		return nil
 	}
+	var idParts []string
+	for _, id := range entityIDs {
+		idParts = append(idParts, strconv.FormatInt(id, 10))
+	}
+	csvIDs := strings.Join(idParts, ",")
 	var urls []string
 	for _, pr := range printers {
 		if pr.Driver == printer.DriverBrowserPDF {
-			urls = append(urls, fmt.Sprintf("/api/labels/%s/%d/pdf?printer_id=%d", entityType, entityID, pr.ID))
+			if len(entityIDs) == 1 {
+				urls = append(urls, fmt.Sprintf("/api/labels/%s/%d/pdf?printer_id=%d", entityType, entityIDs[0], pr.ID))
+			} else {
+				urls = append(urls, fmt.Sprintf("/api/labels/batch/pdf?entity_type=%s&ids=%s&printer_id=%d", entityType, csvIDs, pr.ID))
+			}
 		}
 	}
 	return urls
+}
+
+func (s *Server) purchasePDFURLs(ctx context.Context, p *Product, items []Item, mode string) []string {
+	if p == nil || len(items) == 0 || mode == "none" {
+		return nil
+	}
+	if mode == "single" {
+		return s.browserPDFURLs(ctx, printer.EntityProduct, p.ID)
+	}
+	ids := make([]int64, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	return s.browserBatchPDFURLs(ctx, printer.EntityItem, ids)
 }
 
 func (s *Server) printBatchForPurchase(ctx context.Context, r *http.Request, p *Product, items []Item, mode string) []string {
@@ -1454,6 +1483,95 @@ func (s *Server) handlePreviewLabelTemplate(w http.ResponseWriter, r *http.Reque
 	_, _ = w.Write(pngBytes)
 }
 
+func (s *Server) buildLabelPayload(ctx context.Context, r *http.Request, et string, id int64) (printer.LabelPayload, error) {
+	switch et {
+	case printer.EntityItem:
+		it, err := s.getItemByID(ctx, id)
+		if err != nil {
+			return printer.LabelPayload{}, err
+		}
+		dueStr := ""
+		if it.DueOnDate != nil {
+			dueStr = *it.DueOnDate
+		}
+		purchStr := ""
+		if it.PurchasedOnDate != nil {
+			purchStr = *it.PurchasedOnDate
+		}
+		return printer.LabelPayload{
+			EntityType:      printer.EntityItem,
+			ItemID:          it.ID,
+			ProductID:       it.ProductID,
+			ProductName:     it.ProductName,
+			LocationName:    it.LocationName,
+			Barcode:         fmt.Sprintf("%s/go/i/%d", s.baseURL(ctx, r), it.ID),
+			PurchasedOnDate: purchStr,
+			DueOnDate:       dueStr,
+		}, nil
+	case printer.EntityProduct:
+		p, err := s.getProductByID(ctx, id)
+		if err != nil {
+			return printer.LabelPayload{}, err
+		}
+		return printer.LabelPayload{
+			EntityType:   printer.EntityProduct,
+			ProductID:    p.ID,
+			ProductName:  p.Name,
+			CategoryName: p.CategoryName,
+			LocationName: p.DefaultLocationName,
+			Barcode:      fmt.Sprintf("%s/go/p/%d", s.baseURL(ctx, r), p.ID),
+		}, nil
+	case printer.EntityLocation:
+		_, byID, err := s.listAllLocations(ctx)
+		if err != nil {
+			return printer.LabelPayload{}, err
+		}
+		loc, ok := byID[id]
+		if !ok {
+			return printer.LabelPayload{}, sql.ErrNoRows
+		}
+		parentName := ""
+		if loc.ParentID != nil {
+			if par, ok := byID[*loc.ParentID]; ok {
+				parentName = par.HierarchyName
+			}
+		}
+		return printer.LabelPayload{
+			EntityType:         printer.EntityLocation,
+			LocationID:         loc.ID,
+			LocationName:       loc.Name,
+			ParentLocationName: parentName,
+			IsFreezer:          loc.IsFreezer,
+			Barcode:            fmt.Sprintf("%s/go/l/%d", s.baseURL(ctx, r), loc.ID),
+		}, nil
+	default:
+		return printer.LabelPayload{}, fmt.Errorf("invalid entity_type")
+	}
+}
+
+func (s *Server) resolvePDFMedia(ctx context.Context, r *http.Request) printer.MediaSpec {
+	media, _ := (printer.MediaSpec{}).Normalize(printer.DriverBrowserPDF)
+	if pidStr := strings.TrimSpace(r.URL.Query().Get("printer_id")); pidStr != "" {
+		if pid, err := strconv.ParseInt(pidStr, 10, 64); err == nil {
+			if p, err := s.getPrinterByID(ctx, pid); err == nil {
+				if m, err := p.toConfig().MediaSpec(); err == nil {
+					return m
+				}
+			}
+		}
+	} else if printers, err := s.listPrinters(ctx, true); err == nil {
+		for _, p := range printers {
+			if p.Driver == printer.DriverBrowserPDF {
+				if m, err := p.toConfig().MediaSpec(); err == nil {
+					return m
+				}
+				break
+			}
+		}
+	}
+	return media
+}
+
 func (s *Server) handleRenderLabelPDF(w http.ResponseWriter, r *http.Request) {
 	et := r.PathValue("entityType")
 	if et != printer.EntityItem && et != printer.EntityProduct && et != printer.EntityLocation {
@@ -1465,102 +1583,17 @@ func (s *Server) handleRenderLabelPDF(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-
-	var payload printer.LabelPayload
-	switch et {
-	case printer.EntityItem:
-		it, err := s.getItemByID(r.Context(), id)
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "item not found")
-			return
-		}
-		if err != nil {
-			writeInternalError(w, "render item pdf load", err)
-			return
-		}
-		dueStr := ""
-		if it.DueOnDate != nil {
-			dueStr = *it.DueOnDate
-		}
-		purchStr := ""
-		if it.PurchasedOnDate != nil {
-			purchStr = *it.PurchasedOnDate
-		}
-		payload = printer.LabelPayload{
-			EntityType:      printer.EntityItem,
-			ItemID:          it.ID,
-			ProductID:       it.ProductID,
-			ProductName:     it.ProductName,
-			LocationName:    it.LocationName,
-			Barcode:         fmt.Sprintf("%s/go/i/%d", s.baseURL(r.Context(), r), it.ID),
-			PurchasedOnDate: purchStr,
-			DueOnDate:       dueStr,
-		}
-	case printer.EntityProduct:
-		p, err := s.getProductByID(r.Context(), id)
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "product not found")
-			return
-		}
-		if err != nil {
-			writeInternalError(w, "render product pdf load", err)
-			return
-		}
-		payload = printer.LabelPayload{
-			EntityType:   printer.EntityProduct,
-			ProductID:    p.ID,
-			ProductName:  p.Name,
-			CategoryName: p.CategoryName,
-			LocationName: p.DefaultLocationName,
-			Barcode:      fmt.Sprintf("%s/go/p/%d", s.baseURL(r.Context(), r), p.ID),
-		}
-	case printer.EntityLocation:
-		_, byID, err := s.listAllLocations(r.Context())
-		if err != nil {
-			writeInternalError(w, "render location pdf load", err)
-			return
-		}
-		loc, ok := byID[id]
-		if !ok {
-			writeError(w, http.StatusNotFound, "location not found")
-			return
-		}
-		parentName := ""
-		if loc.ParentID != nil {
-			if par, ok := byID[*loc.ParentID]; ok {
-				parentName = par.HierarchyName
-			}
-		}
-		payload = printer.LabelPayload{
-			EntityType:         printer.EntityLocation,
-			LocationID:         loc.ID,
-			LocationName:       loc.Name,
-			ParentLocationName: parentName,
-			IsFreezer:          loc.IsFreezer,
-			Barcode:            fmt.Sprintf("%s/go/l/%d", s.baseURL(r.Context(), r), loc.ID),
-		}
+	payload, err := s.buildLabelPayload(r.Context(), r, et, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, et+" not found")
+		return
+	}
+	if err != nil {
+		writeInternalError(w, "render label pdf load", err)
+		return
 	}
 
-	media, _ := (printer.MediaSpec{}).Normalize(printer.DriverBrowserPDF)
-	if pidStr := strings.TrimSpace(r.URL.Query().Get("printer_id")); pidStr != "" {
-		if pid, err := strconv.ParseInt(pidStr, 10, 64); err == nil {
-			if p, err := s.getPrinterByID(r.Context(), pid); err == nil {
-				if m, err := p.toConfig().MediaSpec(); err == nil {
-					media = m
-				}
-			}
-		}
-	} else if printers, err := s.listPrinters(r.Context(), true); err == nil {
-		for _, p := range printers {
-			if p.Driver == printer.DriverBrowserPDF {
-				if m, err := p.toConfig().MediaSpec(); err == nil {
-					media = m
-				}
-				break
-			}
-		}
-	}
-
+	media := s.resolvePDFMedia(r.Context(), r)
 	override := s.getTemplateOverride(r.Context(), et)
 	rendered, err := s.Printer.Render(et, override, payload, media)
 	if err != nil {
@@ -1574,6 +1607,78 @@ func (s *Server) handleRenderLabelPDF(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="label-%s-%d.pdf"`, et, id))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(pdfBytes)
+}
+
+func (s *Server) handleRenderBatchLabelPDF(w http.ResponseWriter, r *http.Request) {
+	et := strings.TrimSpace(r.URL.Query().Get("entity_type"))
+	if et == "" {
+		et = printer.EntityItem
+	}
+	if et != printer.EntityItem && et != printer.EntityProduct && et != printer.EntityLocation {
+		writeError(w, http.StatusBadRequest, "invalid entity_type")
+		return
+	}
+	rawIDs := strings.TrimSpace(r.URL.Query().Get("ids"))
+	if rawIDs == "" {
+		writeError(w, http.StatusBadRequest, "ids is required")
+		return
+	}
+	parts := strings.Split(rawIDs, ",")
+	if len(parts) > 200 {
+		writeError(w, http.StatusUnprocessableEntity, "maximum 200 labels per batch")
+		return
+	}
+	ids := make([]int64, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || id <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid id in ids")
+			return
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		writeError(w, http.StatusBadRequest, "ids is required")
+		return
+	}
+
+	media := s.resolvePDFMedia(r.Context(), r)
+	override := s.getTemplateOverride(r.Context(), et)
+	var renderedLabels []*printer.RenderedLabel
+	for _, id := range ids {
+		payload, err := s.buildLabelPayload(r.Context(), r, et, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			writeInternalError(w, "render batch pdf load", err)
+			return
+		}
+		rendered, err := s.Printer.Render(et, override, payload, media)
+		if err != nil {
+			writeInternalError(w, "render batch pdf", err)
+			return
+		}
+		renderedLabels = append(renderedLabels, rendered)
+	}
+	if len(renderedLabels) == 0 {
+		writeError(w, http.StatusNotFound, "no matching labels found")
+		return
+	}
+	pdfBytes, err := printer.EncodeMultiPagePDF(renderedLabels)
+	if err != nil {
+		writeInternalError(w, "encode batch pdf", err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="labels-%s-batch.pdf"`, et))
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(pdfBytes)

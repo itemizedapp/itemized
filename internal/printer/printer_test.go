@@ -226,6 +226,25 @@ func TestPDFEncoding(t *testing.T) {
 	if !strings.Contains(pdfStr, "/Filter /FlateDecode") || !strings.HasSuffix(pdfStr, "%%EOF\n") {
 		t.Fatalf("PDF missing FlateDecode or EOF trailer")
 	}
+
+	// Multi-page PDF (3 labels -> 1 label per page).
+	multiBytes, err := EncodeMultiPagePDF([]*RenderedLabel{rendered, rendered, rendered})
+	if err != nil {
+		t.Fatalf("EncodeMultiPagePDF failed: %v", err)
+	}
+	multiStr := string(multiBytes)
+	if !strings.Contains(multiStr, "/Kids [3 0 R 6 0 R 9 0 R] /Count 3") {
+		t.Fatalf("expected 3-page PDF /Kids and /Count 3, got:\n%s", multiStr[:min(len(multiStr), 400)])
+	}
+	if strings.Count(multiStr, "/MediaBox [0 0 162.0000 90.0000]") != 3 {
+		t.Fatalf("expected 3 exact MediaBox entries")
+	}
+	if !strings.Contains(multiStr, "xref\n0 12\n") {
+		t.Fatalf("expected xref table with 12 entries")
+	}
+	if _, err := EncodeMultiPagePDF(nil); err == nil {
+		t.Fatalf("expected error for empty labels slice")
+	}
 }
 
 func TestDriversZPLIPPPDFBrotherQLTSPLAndBrowser(t *testing.T) {

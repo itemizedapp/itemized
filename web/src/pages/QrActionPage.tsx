@@ -21,7 +21,7 @@ import {
   Snowflake,
   Undo2,
 } from "lucide-react";
-import { apiFetch, invalidateInventoryQueries, Item, Location, Product, ScanResolution } from "../api";
+import { apiFetch, invalidateInventoryQueries, Item, Location, openPDFForPrint, Product, ScanResolution } from "../api";
 import { HierarchySelect } from "../components/HierarchySelect";
 
 interface UndoAction {
@@ -134,10 +134,13 @@ export const QrActionPage: React.FC = () => {
     setErrorMsg(null);
     setNotice(null);
     try {
-      const res = await apiFetch<{ item: Item; previous: Item; print_warnings?: string[] }>(
+      const res = await apiFetch<{ item: Item; previous: Item; print_warnings?: string[]; pdf_urls?: string[] }>(
         `/api/items/${item.id}/open`,
         { method: "POST" }
       );
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
       setUndo({
         message: `Opened ${item.product_name}`,
         itemId: item.id,
@@ -234,10 +237,13 @@ export const QrActionPage: React.FC = () => {
     setErrorMsg(null);
     setNotice(null);
     try {
-      const res = await apiFetch<{ item: Item; print_warnings?: string[] }>(`/api/items/${item.id}/transfer`, {
+      const res = await apiFetch<{ item: Item; print_warnings?: string[]; pdf_urls?: string[] }>(`/api/items/${item.id}/transfer`, {
         method: "POST",
         body: JSON.stringify({ location_id: transferDestId }),
       });
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
       const destName = res.item?.location_name || "new location";
       const warnSuffix = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
       setNotice(`Moved ${item.product_name} to ${destName}.${warnSuffix}`);
@@ -279,10 +285,13 @@ export const QrActionPage: React.FC = () => {
       if (dueDays != null && dueDays > 0) {
         payload.due_on_date = addDaysISO(dueDays);
       }
-      const res = await apiFetch<{ items: Item[]; print_warnings?: string[] }>("/api/items", {
+      const res = await apiFetch<{ items: Item[]; print_warnings?: string[]; pdf_urls?: string[] }>("/api/items", {
         method: "POST",
         body: JSON.stringify(payload),
       });
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
       const warnSuffix = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
       setNotice(`Added 1 unit of ${product.name}.${warnSuffix}`);
       await invalidateAll();

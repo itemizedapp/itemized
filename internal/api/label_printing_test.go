@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image/png"
 	"net/http"
 	"strings"
@@ -231,5 +232,257 @@ func TestUniversalLabelPrintingAPI(t *testing.T) {
 	rec = doReq(t, h, http.MethodGet, printResp.PDFURLs[0], nil, memberTok)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/pdf" || !strings.HasPrefix(rec.Body.String(), "%PDF-1.4") {
 		t.Fatalf("GET label pdf expected 200 PDF for member, got %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+
+	// 7. Purchase 2 items with per_item mode returns consolidated batch PDF URL (2-page PDF).
+	rec = doReq(t, h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"new_product": map[string]any{
+			"name":                "Rice",
+			"category_id":         catResp.Category.ID,
+			"default_location_id": locResp.Location.ID,
+			"label_print_mode":    "per_item",
+		},
+		"variant_name": "2 lb",
+		"quantity":     2,
+	}, adminTok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("purchase 2 items failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var purch2 struct {
+		Product Product  `json:"product"`
+		Items   []Item   `json:"items"`
+		PDFURLs []string `json:"pdf_urls"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &purch2)
+	if len(purch2.PDFURLs) != 1 || !strings.HasPrefix(purch2.PDFURLs[0], "/api/labels/batch/pdf?entity_type=item&ids=") {
+		t.Fatalf("expected batch pdf_urls for 2 purchased items, got %+v", purch2.PDFURLs)
+	}
+	rec = doReq(t, h, http.MethodGet, purch2.PDFURLs[0], nil, memberTok)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/pdf" || !strings.Contains(rec.Body.String(), "/Count 2") {
+		t.Fatalf("GET batch pdf expected 2-page PDF, got %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+
+	// 8. Purchase with label_print_mode=single returns product PDF URL; mode=none returns no pdf_urls.
+	rec = doReq(t, h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"product_id":       purch2.Product.ID,
+		"quantity":         2,
+		"label_print_mode": "single",
+	}, adminTok)
+	var purchSingle struct {
+		PDFURLs []string `json:"pdf_urls"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &purchSingle)
+	if len(purchSingle.PDFURLs) != 1 || !strings.HasPrefix(purchSingle.PDFURLs[0], "/api/labels/product/") {
+		t.Fatalf("expected single product pdf_url, got %+v", purchSingle.PDFURLs)
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"product_id":       purch2.Product.ID,
+		"quantity":         1,
+		"label_print_mode": "none",
+	}, adminTok)
+	var purchNone struct {
+		PDFURLs []string `json:"pdf_urls"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &purchNone)
+	if len(purchNone.PDFURLs) != 0 {
+		t.Fatalf("expected no pdf_urls for mode=none, got %+v", purchNone.PDFURLs)
+	}
+
+	// 9. Bulk print_label returns consolidated multi-page batch PDF URL.
+	rec = doReq(t, h, http.MethodPost, "/api/items/bulk", map[string]any{
+		"action":   "print_label",
+		"item_ids": []int64{purch2.Items[0].ID, purch2.Items[1].ID},
+	}, memberTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bulk print_label failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var bulkResp struct {
+		Processed int      `json:"processed"`
+		PDFURLs   []string `json:"pdf_urls"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &bulkResp)
+	if bulkResp.Processed != 2 || len(bulkResp.PDFURLs) != 1 || !strings.HasPrefix(bulkResp.PDFURLs[0], "/api/labels/batch/pdf?entity_type=item&ids=") {
+		t.Fatalf("unexpected bulk print_label response: %+v", bulkResp)
+	}
+
+	// Batch PDF validation errors.
+	if rec := doReq(t, h, http.MethodGet, "/api/labels/batch/pdf?entity_type=item&ids=", nil, memberTok); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty ids, got %d", rec.Code)
+	}
+	if rec := doReq(t, h, http.MethodGet, "/api/labels/batch/pdf?entity_type=item&ids=abc", nil, memberTok); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid ids, got %d", rec.Code)
+	}
+}
+
+func TestBrowserPDFOpenAndFreezeThawReprints(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	srv := NewServer(conn, fstest.MapFS{
+		"index.html": {Data: []byte("<!doctype html><html><body>spa</body></html>")},
+	})
+	h := srv.Handler()
+
+	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
+	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
+	var adminLogin struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &adminLogin)
+	adminTok := adminLogin.Token
+
+	// Configure a browser_pdf printer.
+	rec = doReq(t, h, http.MethodPost, "/api/printers", map[string]any{
+		"name":            "Local PDF",
+		"driver":          "browser_pdf",
+		"label_width_mm":  57.15,
+		"label_height_mm": 31.75,
+		"dpi":             300,
+		"media_type":      "die_cut",
+		"enabled":         true,
+	}, adminTok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create browser_pdf printer failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Create category + fridge, pantry, and freezer locations.
+	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Food"}, adminTok)
+	var catResp struct{ Category Category }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+
+	createLoc := func(name string, isFreezer bool) int64 {
+		rec := doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": name, "is_freezer": isFreezer}, adminTok)
+		var resp struct{ Location Location }
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		return resp.Location.ID
+	}
+	fridgeID := createLoc("Fridge", false)
+	pantryID := createLoc("Pantry", false)
+	freezerID := createLoc("Freezer", true)
+
+	// Create a per_item product with due days for purchase, open, freeze, and thaw.
+	rec = doReq(t, h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"new_product": map[string]any{
+			"name":                       "Chicken Broth",
+			"category_id":                catResp.Category.ID,
+			"default_location_id":        fridgeID,
+			"default_due_days":           30,
+			"default_due_days_on_open":   5,
+			"default_due_days_on_freeze": 180,
+			"default_due_days_on_thaw":   3,
+			"label_print_mode":           "per_item",
+		},
+		"quantity": 3,
+	}, adminTok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("purchase failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var purch struct {
+		Product Product `json:"product"`
+		Items   []Item  `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &purch)
+	if len(purch.Items) != 3 {
+		t.Fatalf("expected 3 items, got %d", len(purch.Items))
+	}
+
+	// 1. Single-item Open shortens due date -> returns pdf_urls.
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/items/%d/open", purch.Items[0].ID), nil, adminTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("open item failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var singleResp struct {
+		PDFURLs []string `json:"pdf_urls"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &singleResp)
+	if len(singleResp.PDFURLs) != 1 || !strings.HasPrefix(singleResp.PDFURLs[0], fmt.Sprintf("/api/labels/item/%d/pdf", purch.Items[0].ID)) {
+		t.Fatalf("expected single item pdf_url on open due-date change, got %+v", singleResp.PDFURLs)
+	}
+
+	// 2. Single-item Transfer between non-freezer locations (Fridge -> Pantry) leaves due date unchanged -> no pdf_urls.
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/items/%d/transfer", purch.Items[0].ID), map[string]any{
+		"location_id": pantryID,
+	}, adminTok)
+	singleResp.PDFURLs = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &singleResp)
+	if len(singleResp.PDFURLs) != 0 {
+		t.Fatalf("expected no pdf_urls when non-freezer transfer does not change due date, got %+v", singleResp.PDFURLs)
+	}
+
+	// 3. Single-item Freeze transfer (Pantry -> Freezer) changes due date -> returns pdf_urls.
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/items/%d/transfer", purch.Items[0].ID), map[string]any{
+		"location_id": freezerID,
+	}, adminTok)
+	singleResp.PDFURLs = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &singleResp)
+	if len(singleResp.PDFURLs) != 1 || !strings.HasPrefix(singleResp.PDFURLs[0], fmt.Sprintf("/api/labels/item/%d/pdf", purch.Items[0].ID)) {
+		t.Fatalf("expected pdf_url on freeze transfer, got %+v", singleResp.PDFURLs)
+	}
+
+	// 4. Single-item Thaw transfer (Freezer -> Fridge) changes due date -> returns pdf_urls.
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/items/%d/transfer", purch.Items[0].ID), map[string]any{
+		"location_id": fridgeID,
+	}, adminTok)
+	singleResp.PDFURLs = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &singleResp)
+	if len(singleResp.PDFURLs) != 1 || !strings.HasPrefix(singleResp.PDFURLs[0], fmt.Sprintf("/api/labels/item/%d/pdf", purch.Items[0].ID)) {
+		t.Fatalf("expected pdf_url on thaw transfer, got %+v", singleResp.PDFURLs)
+	}
+
+	// 5. Bulk Open on remaining 2 items -> returns consolidated 2-page batch pdf_url.
+	rec = doReq(t, h, http.MethodPost, "/api/items/bulk", map[string]any{
+		"action":   "open",
+		"item_ids": []int64{purch.Items[1].ID, purch.Items[2].ID},
+	}, adminTok)
+	var bulkResp struct {
+		PDFURLs []string `json:"pdf_urls"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &bulkResp)
+	if len(bulkResp.PDFURLs) != 1 || !strings.HasPrefix(bulkResp.PDFURLs[0], "/api/labels/batch/pdf?entity_type=item&ids=") {
+		t.Fatalf("expected batch pdf_url on bulk open, got %+v", bulkResp.PDFURLs)
+	}
+
+	// 6. Bulk Freeze and Bulk Thaw transfers on 2 items -> each returns consolidated 2-page batch pdf_url.
+	for _, targetLoc := range []int64{freezerID, fridgeID} {
+		rec = doReq(t, h, http.MethodPost, "/api/items/bulk", map[string]any{
+			"action":      "transfer",
+			"item_ids":    []int64{purch.Items[1].ID, purch.Items[2].ID},
+			"location_id": targetLoc,
+		}, adminTok)
+		bulkResp.PDFURLs = nil
+		_ = json.Unmarshal(rec.Body.Bytes(), &bulkResp)
+		if len(bulkResp.PDFURLs) != 1 || !strings.HasPrefix(bulkResp.PDFURLs[0], "/api/labels/batch/pdf?entity_type=item&ids=") {
+			t.Fatalf("expected batch pdf_url on bulk transfer to %d, got %+v", targetLoc, bulkResp.PDFURLs)
+		}
+		pdfRec := doReq(t, h, http.MethodGet, bulkResp.PDFURLs[0], nil, adminTok)
+		if pdfRec.Code != http.StatusOK || !strings.Contains(pdfRec.Body.String(), "/Count 2") {
+			t.Fatalf("expected 2-page batch PDF on bulk transfer, got %d", pdfRec.Code)
+		}
+	}
+
+	// 7. Single-mode product does NOT return pdf_urls on open even when due date changes.
+	rec = doReq(t, h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"new_product": map[string]any{
+			"name":                     "Olive Oil",
+			"category_id":              catResp.Category.ID,
+			"default_location_id":      pantryID,
+			"default_due_days":         90,
+			"default_due_days_on_open": 10,
+			"label_print_mode":         "single",
+		},
+		"quantity": 1,
+	}, adminTok)
+	var oilPurch struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &oilPurch)
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/items/%d/open", oilPurch.Items[0].ID), nil, adminTok)
+	singleResp.PDFURLs = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &singleResp)
+	if len(singleResp.PDFURLs) != 0 {
+		t.Fatalf("expected no pdf_urls on open for single-mode product, got %+v", singleResp.PDFURLs)
 	}
 }

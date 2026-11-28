@@ -7,7 +7,7 @@
 <h1 align="center">itemized</h1>
 
 <p align="center">
-  <strong>Self-hosted household inventory management, expiration tracking, barcode scanning, and direct Zebra, Brother QL, TSPL, CUPS/IPP label printing.</strong>
+  <strong>Self-hosted household inventory management, expiration tracking, barcode scanning, and direct Zebra ZPL label printing.</strong>
 </p>
 
 <p align="center">

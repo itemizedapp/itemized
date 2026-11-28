@@ -845,4 +845,85 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     await runCheck(true);
     await runCheck(false);
   });
+
+  it("opens returned browser PDF batch URLs on bulk Reprint Labels and Quick Add Item", async () => {
+    const batchBulkUrl = "/api/labels/batch/pdf?entity_type=item&ids=5,6&printer_id=1";
+    const quickAddPdfUrl = "/api/labels/batch/pdf?entity_type=item&ids=7&printer_id=1";
+    const twoItemProduct = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: { ...MOCK_PRODUCT_RESPONSE.product, in_stock_count: 2 },
+      items: [
+        MOCK_PRODUCT_RESPONSE.items[0],
+        { ...MOCK_PRODUCT_RESPONSE.items[0], id: 6 },
+      ],
+    };
+
+    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test-pdf");
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/status") {
+        return new Response(
+          JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "admin" } }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/products/1" && !init?.method) {
+        return new Response(JSON.stringify(twoItemProduct), { status: 200 });
+      }
+      if (url === "/api/locations") {
+        return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+      }
+      if (url === "/api/items/bulk" && init?.method === "POST") {
+        return new Response(JSON.stringify({ processed: 2, pdf_urls: [batchBulkUrl] }), { status: 200 });
+      }
+      if (url === "/api/items" && init?.method === "POST") {
+        return new Response(JSON.stringify({ item: { id: 7 }, pdf_urls: [quickAddPdfUrl] }), { status: 201 });
+      }
+      if (url === "/api/items/5/open" && init?.method === "POST") {
+        return new Response(JSON.stringify({ item: { id: 5 }, pdf_urls: ["/api/labels/item/5/pdf?printer_id=1"] }), { status: 200 });
+      }
+      if (url === batchBulkUrl || url === quickAddPdfUrl || url === "/api/labels/item/5/pdf?printer_id=1") {
+        return new Response("%PDF-1.4\n%%EOF\n", { status: 200, headers: { "Content-Type": "application/pdf" } });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={["/products/1"]}>
+            <Routes>
+              <Route path="/products/:id" element={<ProductDetailPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      await waitFor(() => expect(screen.getByLabelText("Select item #5")).toBeInTheDocument());
+      fireEvent.click(screen.getByLabelText("Select item #5"));
+      fireEvent.click(screen.getByLabelText("Select item #6"));
+      fireEvent.click(screen.getByRole("button", { name: "Reprint Labels" }));
+
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(batchBulkUrl, expect.objectContaining({ credentials: "include" }))
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /Quick Add Item/i }));
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(quickAddPdfUrl, expect.objectContaining({ credentials: "include" }))
+      );
+
+      const desktopRows = screen.getAllByRole("row").slice(1);
+      fireEvent.click(within(desktopRows[0]).getByRole("button", { name: "Open" }));
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          "/api/labels/item/5/pdf?printer_id=1",
+          expect.objectContaining({ credentials: "include" })
+        )
+      );
+    } finally {
+      createObjectURLSpy.mockRestore();
+    }
+  });
 });

@@ -93,7 +93,7 @@ export const ProductDetailPage: React.FC = () => {
   const runBulk = async (action: string) => {
     if (selectedIds.length === 0) return;
     setErrorMsg(null);
-    await apiFetch("/api/items/bulk", {
+    const res = await apiFetch<PrintLabelResponse>("/api/items/bulk", {
       method: "POST",
       body: JSON.stringify({
         action,
@@ -108,6 +108,9 @@ export const ProductDetailPage: React.FC = () => {
             : undefined,
       }),
     });
+    for (const pdfUrl of res.pdf_urls || []) {
+      await openPDFForPrint(pdfUrl);
+    }
     setSelectedIds([]);
     if (action === "update_variant") setBulkVariantId("");
     setNotice(`Applied ${action} to ${selectedIds.length} item(s).`);
@@ -116,10 +119,13 @@ export const ProductDetailPage: React.FC = () => {
 
   const quickAddOne = async () => {
     setErrorMsg(null);
-    await apiFetch("/api/items", {
+    const res = await apiFetch<PrintLabelResponse>("/api/items", {
       method: "POST",
       body: JSON.stringify({ product_id: product.id, quantity: 1 }),
     });
+    for (const pdfUrl of res.pdf_urls || []) {
+      await openPDFForPrint(pdfUrl);
+    }
     setNotice("Added 1 item.");
     refresh();
   };
@@ -566,7 +572,13 @@ export const ProductDetailPage: React.FC = () => {
                           {canOpen && (
                             <button
                               type="button"
-                              onClick={async () => { await apiFetch(`/api/items/${it.id}/open`, { method: "POST" }); refresh(); }}
+                              onClick={async () => {
+                                const res = await apiFetch<{ pdf_urls?: string[] }>(`/api/items/${it.id}/open`, { method: "POST" });
+                                for (const pdfUrl of res.pdf_urls || []) {
+                                  await openPDFForPrint(pdfUrl);
+                                }
+                                refresh();
+                              }}
                               className="rounded-lg bg-slate-100 dark:bg-slate-800 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
                             >
                               Open
@@ -698,7 +710,13 @@ export const ProductDetailPage: React.FC = () => {
                         </td>
                         <td className="whitespace-nowrap py-2.5 text-right space-x-1.5">
                           {!it.opened_on_date && (
-                            <button type="button" onClick={async () => { await apiFetch(`/api/items/${it.id}/open`, { method: "POST" }); refresh(); }} className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-1 text-xs hover:bg-slate-200 dark:hover:bg-slate-700">Open</button>
+                            <button type="button" onClick={async () => {
+                              const res = await apiFetch<{ pdf_urls?: string[] }>(`/api/items/${it.id}/open`, { method: "POST" });
+                              for (const pdfUrl of res.pdf_urls || []) {
+                                await openPDFForPrint(pdfUrl);
+                              }
+                              refresh();
+                            }} className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-1 text-xs hover:bg-slate-200 dark:hover:bg-slate-700">Open</button>
                           )}
                           <button type="button" onClick={async () => { await apiFetch(`/api/items/${it.id}/consume`, { method: "POST" }); refresh(); }} className="rounded bg-rose-100 dark:bg-rose-500/20 px-2 py-1 text-xs text-rose-800 dark:text-rose-200 hover:bg-rose-200 dark:hover:bg-rose-500/30">Consume</button>
                           {printersEnabled && (

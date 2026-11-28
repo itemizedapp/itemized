@@ -24,7 +24,7 @@ Itemized renders printer-agnostic QR labels directly on the server and supports 
    - **Zebra / ZPL Compatible (Raw TCP :9100)**: Direct ZPL printing over TCP `:9100` (`192.168.1.50:9100`).
    - **Zebra ZSB Series (IPP ZPL)**: Direct IPP printing (`http://192.168.1.50:631/ipp/print`).
    - **Rollo / Munbyn / TSC / iDPRT (TSPL :9100)**: Direct TSPL2 printing to networked thermal printers (`192.168.1.50:9100`).
-   - **Browser Print / PDF (Local Printer)**: No network endpoint needed; opens an exact-size single-label PDF in your browser for manual prints (skipped during background auto-prints).
+   - **Browser Print / PDF (Local Printer)**: No network endpoint needed; opens an exact-size single- or multi-page PDF (one label per page) in your browser for manual prints, bulk reprints, Purchase / Quick Add workflows, and automatic Open or freeze/thaw Transfer due-date reprints.
 3. Choose a **Label size** (`Auto-detect...` for IPP printers—which queries the loaded roll size automatically when you save—a preset such as `2.25" × 1.25"` or Brother `DK-1209 62 × 29 mm`, or custom dimensions in `mm` or `in`), along with **DPI** and **Die-Cut / Continuous** media type.
 4. Select **Add Printer**, then click **Test Print** to verify output.
 

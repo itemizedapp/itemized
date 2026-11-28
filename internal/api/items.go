@@ -270,10 +270,12 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 		mode = p.LabelPrintMode
 	}
 	warnings := s.printBatchForPurchase(r.Context(), r, p, created, mode)
+	pdfURLs := s.purchasePDFURLs(r.Context(), p, created, mode)
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"items":          created,
 		"print_warnings": warnings,
+		"pdf_urls":       pdfURLs,
 	})
 }
 
@@ -515,11 +517,13 @@ func (s *Server) handleOpenItem(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, _ := s.getItemByID(r.Context(), id)
 	warnings := s.reprintIfDueDateChanged(r.Context(), r, p, prev.DueOnDate, updated)
+	pdfURLs := s.reprintPDFURLsIfDueDateChanged(r.Context(), p, prev.DueOnDate, updated)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"item":           updated,
 		"previous":       prev,
 		"already_opened": false,
 		"print_warnings": warnings,
+		"pdf_urls":       pdfURLs,
 	})
 }
 
@@ -549,7 +553,13 @@ func (s *Server) handleTransferItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	warnings := s.reprintIfDueDateChanged(r.Context(), r, p, prev.DueOnDate, updated)
-	writeJSON(w, http.StatusOK, map[string]any{"item": updated, "previous": prev, "print_warnings": warnings})
+	pdfURLs := s.reprintPDFURLsIfDueDateChanged(r.Context(), p, prev.DueOnDate, updated)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"item":           updated,
+		"previous":       prev,
+		"print_warnings": warnings,
+		"pdf_urls":       pdfURLs,
+	})
 }
 
 func (s *Server) transferSingleItem(ctx context.Context, itemID, targetLocID int64) (*Item, *Item, *Product, error) {
@@ -608,6 +618,16 @@ func (s *Server) reprintIfDueDateChanged(ctx context.Context, r *http.Request, p
 		return nil
 	}
 	return s.printItemLabel(ctx, r, *updated)
+}
+
+func (s *Server) reprintPDFURLsIfDueDateChanged(ctx context.Context, p *Product, prevDue *string, updated *Item) []string {
+	if p == nil || updated == nil || p.LabelPrintMode != "per_item" {
+		return nil
+	}
+	if !dueDateChanged(prevDue, updated.DueOnDate) {
+		return nil
+	}
+	return s.browserPDFURLs(ctx, printer.EntityItem, updated.ID)
 }
 
 func (s *Server) handlePrintItemLabel(w http.ResponseWriter, r *http.Request) {
@@ -670,6 +690,7 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var warnings []string
+	var printedIDs []int64
 	var processed int
 	today := todayUTC()
 	todayStr := today.Format(domain.DateLayout)
@@ -696,6 +717,9 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 						processed++
 						if updated, err := s.getItemByID(r.Context(), id); err == nil {
 							warnings = append(warnings, s.reprintIfDueDateChanged(r.Context(), r, p, prev.DueOnDate, updated)...)
+							if p.LabelPrintMode == "per_item" && !strPtrEqual(prev.DueOnDate, updated.DueOnDate) {
+								printedIDs = append(printedIDs, updated.ID)
+							}
 						}
 					}
 				}
@@ -708,6 +732,9 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 			if prev, updated, prod, err := s.transferSingleItem(r.Context(), id, *req.LocationID); err == nil {
 				processed++
 				warnings = append(warnings, s.reprintIfDueDateChanged(r.Context(), r, prod, prev.DueOnDate, updated)...)
+				if prod != nil && prod.LabelPrintMode == "per_item" && !strPtrEqual(prev.DueOnDate, updated.DueOnDate) {
+					printedIDs = append(printedIDs, updated.ID)
+				}
 			}
 		case "update_due_date":
 			if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET due_on_date = ?, updated_at = ? WHERE id = ?`, req.DueOnDate, now, id); err == nil {
@@ -720,6 +747,7 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 		case "print_label":
 			if it, err := s.getItemByID(r.Context(), id); err == nil {
 				warnings = append(warnings, s.printItemLabel(r.Context(), r, *it)...)
+				printedIDs = append(printedIDs, it.ID)
 				processed++
 			}
 		default:
@@ -728,8 +756,20 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	pdfURLs := s.browserBatchPDFURLs(r.Context(), printer.EntityItem, printedIDs)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"processed":      processed,
 		"print_warnings": warnings,
+		"pdf_urls":       pdfURLs,
 	})
+}
+
+func strPtrEqual(a, b *string) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
 }

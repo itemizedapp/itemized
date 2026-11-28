@@ -2836,4 +2836,138 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     expect(screen.queryByText(/Opened Carton/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Apply open \(1\)/i })).toBeInTheDocument();
   });
+
+  it("opens returned browser PDF batch URLs after Purchase when label printing is enabled", async () => {
+    const batchPdfUrl = "/api/labels/batch/pdf?entity_type=item&ids=10,11&printer_id=1";
+    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:purchase-pdf");
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/status") {
+        return new Response(
+          JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "admin" } }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/scan/resolve") {
+        return new Response(
+          JSON.stringify({
+            kind: "product",
+            product: {
+              id: 7,
+              name: "Milk, Whole",
+              category_id: 1,
+              category_name: "Drinks",
+              default_location_id: 1,
+              default_location_name: "Refrigerator",
+              default_due_days: 7,
+              label_print_mode: "per_item",
+              use_average_for_due_date: false,
+            },
+            items: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/workflows/purchase" && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            items: [{ id: 10 }, { id: 11 }],
+            print_warnings: [],
+            pdf_urls: [batchPdfUrl],
+          }),
+          { status: 201 }
+        );
+      }
+      if (url === batchPdfUrl) {
+        return new Response("%PDF-1.4\n%%EOF\n", { status: 200, headers: { "Content-Type": "application/pdf" } });
+      }
+      return new Response(JSON.stringify({ products: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer
+            open={true}
+            initialMode="purchase"
+            onClose={() => {}}
+            categories={[{ id: 1, name: "Drinks", parent_id: null, hierarchy_name: "Drinks" }]}
+            locations={[{ id: 1, name: "Refrigerator", parent_id: null, is_freezer: false, hierarchy_name: "Refrigerator" }]}
+          />
+        </QueryClientProvider>
+      );
+
+      const mainInput = screen.getByLabelText("Barcode or search input");
+      fireEvent.change(mainInput, { target: { value: "https://itemized.local/go/p/7" } });
+      fireEvent.submit(mainInput.closest("form")!);
+
+      await screen.findByLabelText("Due Date");
+      fireEvent.click(screen.getByRole("button", { name: /Confirm & Add/i }));
+
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(batchPdfUrl, expect.objectContaining({ credentials: "include" }))
+      );
+    } finally {
+      createObjectURLSpy.mockRestore();
+    }
+  });
+
+  it("opens returned browser PDF URL after single-item Open scan when due date changes", async () => {
+    const openPdfUrl = "/api/labels/item/42/pdf?printer_id=1";
+    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:open-pdf");
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/scan/resolve") {
+        return new Response(
+          JSON.stringify({
+            kind: "item",
+            item: { id: 42, product_id: 1, product_name: "Chicken Broth", opened_on_date: null, consumed_on_date: null },
+            product: { id: 1, name: "Chicken Broth" },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/items/42/open" && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            item: { id: 42, product_id: 1, product_name: "Chicken Broth", opened_on_date: "2026-11-28", due_on_date: "2026-12-03" },
+            previous: { id: 42, product_id: 1, product_name: "Chicken Broth", opened_on_date: null, due_on_date: "2026-12-28" },
+            already_opened: false,
+            pdf_urls: [openPdfUrl],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === openPdfUrl) {
+        return new Response("%PDF-1.4\n%%EOF\n", { status: 200, headers: { "Content-Type": "application/pdf" } });
+      }
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer
+            open={true}
+            initialMode="open"
+            onClose={() => {}}
+            categories={[{ id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry" }]}
+            locations={[{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }]}
+          />
+        </QueryClientProvider>
+      );
+
+      const input = screen.getByLabelText("Barcode or search input");
+      fireEvent.change(input, { target: { value: "https://my.itemizedapp.com/go/i/42" } });
+      fireEvent.submit(input.closest("form")!);
+
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(openPdfUrl, expect.objectContaining({ credentials: "include" }))
+      );
+    } finally {
+      createObjectURLSpy.mockRestore();
+    }
+  });
 });

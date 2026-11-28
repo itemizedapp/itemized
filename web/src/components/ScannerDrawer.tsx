@@ -7,6 +7,8 @@ import {
   invalidateInventoryQueries,
   Item,
   Location,
+  openPDFForPrint,
+  PrintLabelResponse,
   Product,
   ScanResolution,
   usePrintersEnabled,
@@ -701,10 +703,13 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           ...measurementToPayload(newProdMeasurement),
         };
       }
-      const res = await apiFetch<{ product: Product; items: Item[]; print_warnings?: string[] }>("/api/workflows/purchase", {
+      const res = await apiFetch<{ product: Product; items: Item[]; print_warnings?: string[]; pdf_urls?: string[] }>("/api/workflows/purchase", {
         method: "POST",
         body: JSON.stringify(payload),
       });
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
       const warn = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
       resetSubState();
       setStatusMsg(`Added ${res.items.length} × ${res.product.name}${warn}`);
@@ -787,7 +792,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setErrorMsg(`${itemName} was already opened (${res.item.opened_on_date}).`);
         return;
       }
-      const resp = await apiFetch<{ item: Item; previous: Item; already_opened?: boolean; already_consumed?: boolean }>(`/api/items/${res.item.id}/${action}`, {
+      const resp = await apiFetch<{ item: Item; previous: Item; already_opened?: boolean; already_consumed?: boolean; pdf_urls?: string[] }>(`/api/items/${res.item.id}/${action}`, {
         method: "POST",
       });
       if (action === "consume" && resp.already_consumed) {
@@ -801,6 +806,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setToast(null);
         setErrorMsg(`${itemName} was already opened (${resp.item.opened_on_date}).`);
         return;
+      }
+      for (const pdfUrl of resp.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
       }
       setToast({
         message: `${action === "consume" ? "Consumed" : "Opened"} ${resp.item.product_name}`,
@@ -854,7 +862,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     if (selectedItemIds.length === 0) return;
     try {
       const action = mode === "transfer" ? "transfer" : mode;
-      await apiFetch("/api/items/bulk", {
+      const res = await apiFetch<PrintLabelResponse>("/api/items/bulk", {
         method: "POST",
         body: JSON.stringify({
           action,
@@ -862,6 +870,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           location_id: mode === "transfer" ? transferDest?.id : undefined,
         }),
       });
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
       setStatusMsg(`Updated ${selectedItemIds.length} item(s).`);
       setActionSearchHits([]);
       setCandidateItems([]);
@@ -916,7 +927,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       return;
     }
     try {
-      const res = await apiFetch<{ processed?: number; print_warnings?: string[] }>("/api/items/bulk", {
+      const res = await apiFetch<{ processed?: number; print_warnings?: string[]; pdf_urls?: string[] }>("/api/items/bulk", {
         method: "POST",
         body: JSON.stringify({
           action: "transfer",
@@ -924,6 +935,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           location_id: dest.id,
         }),
       });
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
       const count = transferItems.length;
       const warn = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
       setTransferItems([]);

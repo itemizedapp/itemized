@@ -382,4 +382,52 @@ describe("QrActionPage", () => {
     );
     expect(await screen.findByRole("button", { name: /Add note/i })).toBeInTheDocument();
   });
+
+  it("opens returned browser PDF URLs on Item QR Open and freeze/thaw Transfer", async () => {
+    const openPdfUrl = "/api/labels/item/42/pdf?printer_id=1&step=open";
+    const transferPdfUrl = "/api/labels/item/42/pdf?printer_id=1&step=transfer";
+    let currentItem = makeItem();
+    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:qr-pdf");
+
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === "/api/locations") return Promise.resolve(jsonResp({ locations: sampleLocations }));
+      if (url === "/api/scan/resolve") {
+        return Promise.resolve(jsonResp({ kind: "item", item: currentItem, product: sampleProduct }));
+      }
+      if (url === "/api/items/42/open" && init?.method === "POST") {
+        const prev = currentItem;
+        currentItem = { ...currentItem, opened_on_date: "2026-11-28", due_on_date: "2026-12-03" };
+        return Promise.resolve(jsonResp({ item: currentItem, previous: prev, pdf_urls: [openPdfUrl] }));
+      }
+      if (url === "/api/items/42/transfer" && init?.method === "POST") {
+        currentItem = { ...currentItem, location_id: 3, location_name: "Freezer", due_on_date: "2027-05-27" };
+        return Promise.resolve(jsonResp({ item: currentItem, pdf_urls: [transferPdfUrl] }));
+      }
+      if (url === openPdfUrl || url === transferPdfUrl) {
+        return Promise.resolve(new Response("%PDF-1.4\n%%EOF\n", { status: 200, headers: { "Content-Type": "application/pdf" } }));
+      }
+      return Promise.reject(new Error(`unexpected fetch ${url}`));
+    });
+
+    try {
+      renderQrRoute("/go/i/42");
+      expect(await screen.findByRole("heading", { name: "Milk, Whole" })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /^Open$/i }));
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(openPdfUrl, expect.objectContaining({ credentials: "include" }))
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /Transfer/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Destination location for Milk, Whole/i }));
+      fireEvent.click(screen.getByRole("button", { name: /^Freezer$/i }));
+      fireEvent.click(screen.getByText(/Select “Freezer”/));
+      fireEvent.click(screen.getByRole("button", { name: /Confirm Transfer/i }));
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(transferPdfUrl, expect.objectContaining({ credentials: "include" }))
+      );
+    } finally {
+      createObjectURLSpy.mockRestore();
+    }
+  });
 });

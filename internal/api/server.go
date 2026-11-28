@@ -184,6 +184,7 @@ func (s *Server) Handler() http.Handler {
 	authed.Handle("POST /api/label-templates/preview", adminOnly(s.handlePreviewLabelTemplate))
 	authed.Handle("PUT /api/label-templates/{entityType}", adminOnly(s.handleUpsertLabelTemplate))
 	authed.Handle("DELETE /api/label-templates/{entityType}", adminOnly(s.handleResetLabelTemplate))
+	authed.HandleFunc("GET /api/labels/batch/pdf", s.handleRenderBatchLabelPDF)
 	authed.HandleFunc("GET /api/labels/{entityType}/{id}/pdf", s.handleRenderLabelPDF)
 
 	mux.Handle("/api/", s.requireAuthMiddleware(authed))
