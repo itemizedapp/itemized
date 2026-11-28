@@ -224,24 +224,24 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({ demoMode =
 
   return (
     <section className={CARD_CLASS}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">Push Notifications</h2>
+          <div className="flex items-center gap-3">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Push Notifications</h2>
+            <button
+              type="button"
+              data-help-screen="settings/notifications"
+              onClick={() => openHelpForScreen("settings/notifications")}
+              className={LEARN_MORE_CLASS}
+            >
+              <HelpCircle className="h-3.5 w-3.5" /> Learn more
+            </button>
+          </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Receive daily PWA push digests for expiring items and your shopping list on iOS, Android, and desktop.
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
-          <button
-            type="button"
-            data-help-screen="settings/notifications"
-            onClick={() => openHelpForScreen("settings/notifications")}
-            className={LEARN_MORE_CLASS}
-          >
-            <HelpCircle className="h-3.5 w-3.5" /> Learn more
-          </button>
-        </div>
+        {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
       </div>
 
       {!demoMode && !env.isSecureContext && (

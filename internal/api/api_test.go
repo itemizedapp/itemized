@@ -25,11 +25,11 @@ type fakeDriver struct {
 	fail bool
 }
 
-func (f *fakeDriver) Print(_ context.Context, _ string, zpl []byte) error {
+func (f *fakeDriver) Print(_ context.Context, _ printer.PrinterConfig, label *printer.RenderedLabel) error {
 	if f.fail {
 		return errors.New("printer offline")
 	}
-	f.jobs = append(f.jobs, string(zpl))
+	f.jobs = append(f.jobs, string(printer.EncodeZPL(label)))
 	return nil
 }
 
@@ -147,7 +147,7 @@ func TestFullAPILifecycle(t *testing.T) {
 		t.Fatalf("create printer failed: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = doReq(t, h, http.MethodPut, "/api/label-templates/item", map[string]any{
-		"content": "^XA^FDITEM:{{.Payload.ProductName}}|{{.Payload.Barcode}}^FS^XZ",
+		"content": `{"version":1,"padding_mm":2,"qr":{"enabled":true,"position":"middle_left","size":"md"},"fields":[{"field":"product_name","enabled":true,"position":"top_right","align":"left","size":"lg","bold":true,"max_lines":2}]}`,
 	}, adminTok)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("upsert template failed: %d %s", rec.Code, rec.Body.String())
@@ -183,8 +183,8 @@ func TestFullAPILifecycle(t *testing.T) {
 	if len(purchResp.Items) != 2 {
 		t.Fatalf("expected 2 items, got %d", len(purchResp.Items))
 	}
-	if len(drv.jobs) != 2 || !strings.Contains(drv.jobs[0], "ITEM:Milk, Whole|") || !strings.Contains(drv.jobs[0], "/go/i/1") {
-		t.Fatalf("expected 2 custom item print jobs with compact /go/i/1, got %v", drv.jobs)
+	if len(drv.jobs) != 2 || !strings.Contains(drv.jobs[0], "^GFA,") || !strings.Contains(drv.jobs[1], "^GFA,") {
+		t.Fatalf("expected 2 rendered item print jobs, got %d jobs", len(drv.jobs))
 	}
 
 	// Duplicate barcode on another variant returns 409 Conflict
@@ -315,7 +315,7 @@ func TestFullAPILifecycle(t *testing.T) {
 
 	// 13. Reset label template restores default
 	rec = doReq(t, h, http.MethodDelete, "/api/label-templates/item", nil, adminTok)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "^BQN,2,5") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "product_name") {
 		t.Fatalf("reset template failed: %d %s", rec.Code, rec.Body.String())
 	}
 

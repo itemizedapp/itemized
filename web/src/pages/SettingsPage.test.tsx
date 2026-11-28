@@ -152,7 +152,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(screen.getByTestId("location-probe")).toHaveTextContent("/settings?tab=printing");
     expect(within(nav).getByRole("button", { name: "Label Printing" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("heading", { name: "Label Printers" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "ZPL Label Templates" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Label Designer" })).toBeInTheDocument();
 
     // Switch to General
     fireEvent.click(within(nav).getByRole("button", { name: "General" }));
@@ -414,6 +414,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
 
     // Add printer -> invalidates auth-status
     fireEvent.change(screen.getByPlaceholderText("Printer name"), { target: { value: "Garage Zebra" } });
+    fireEvent.change(screen.getByLabelText("Printer driver"), { target: { value: "ipp_zpl" } });
     fireEvent.change(screen.getByPlaceholderText("http://192.168.1.50:631/ipp/print"), {
       target: { value: "http://192.168.1.51:631/ipp/print" },
     });
@@ -597,5 +598,103 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     renderSettings(MEMBER_USER, { initialEntry: "/settings?tab=api-tokens", demoMode: true, withTheme: true });
     expect(screen.getByLabelText("Token name")).toBeDisabled();
     expect(screen.getByRole("button", { name: /Create Token/i })).toBeDisabled();
+  });
+
+  it("supports new printer drivers, hides endpoint for browser_pdf, and saves structured visual templates", async () => {
+    let savedTemplateContent = "";
+    const createdPrinters: Record<string, unknown>[] = [];
+    const defaultItemJSON = JSON.stringify({
+      version: 1,
+      padding_mm: 2,
+      qr: { enabled: true, position: "middle_left", size: "md" },
+      fields: [
+        { field: "product_name", enabled: true, position: "top_right", align: "left", size: "lg", bold: true, max_lines: 3 },
+        { field: "due_date", enabled: true, position: "bottom_right", align: "right", size: "md", bold: false, max_lines: 1, icon: "hourglass", date_format: "2006-01-02" },
+      ],
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/printers" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ printers: [] }), { status: 200 });
+        }
+        if (url === "/api/printers" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          createdPrinters.push(body);
+          return new Response(JSON.stringify({ printer: { id: 1, ...body } }), { status: 201 });
+        }
+        if (url === "/api/label-templates") {
+          return new Response(
+            JSON.stringify({
+              templates: [{ entity_type: "item", content: defaultItemJSON, is_custom: false, default_content: defaultItemJSON }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/label-templates/preview") {
+          return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "Content-Type": "image/png" } });
+        }
+        if (url === "/api/label-templates/item" && init?.method === "PUT") {
+          const body = JSON.parse(String(init.body));
+          savedTemplateContent = body.content;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=printing" });
+
+    // Switching to an IPP driver defaults Label Size to Auto-detect... and hides manual width/height
+    const driverSelect = (await screen.findByLabelText("Printer driver")) as HTMLSelectElement;
+    expect(driverSelect.options[driverSelect.options.length - 1].value).toBe("browser_pdf");
+    fireEvent.change(driverSelect, { target: { value: "ipp_zpl" } });
+    expect((screen.getByLabelText("Label size preset") as HTMLSelectElement).value).toBe("auto");
+    expect(screen.queryByLabelText("Label width")).not.toBeInTheDocument();
+
+    fireEvent.change(driverSelect, { target: { value: "brother_ql_tcp" } });
+    expect(screen.getByPlaceholderText("192.168.1.50:9100")).toBeInTheDocument();
+
+    // Unit-aware dimension bounds allow 4 x 2 inches
+    fireEvent.change(screen.getByLabelText("Dimension unit"), { target: { value: "in" } });
+    const widthInput = screen.getByLabelText("Label width") as HTMLInputElement;
+    expect(Number(widthInput.min)).toBeLessThan(1);
+    fireEvent.change(widthInput, { target: { value: "4" } });
+    fireEvent.change(screen.getByLabelText("Label height"), { target: { value: "2" } });
+
+    // Switching to browser_pdf omits endpoint input cleanly and submits empty endpoint
+    fireEvent.change(driverSelect, { target: { value: "browser_pdf" } });
+    expect(screen.queryByPlaceholderText("192.168.1.50:9100")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Opens exact-size PDF/i)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Printer name"), { target: { value: "Desktop PDF" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Printer" }));
+
+    await waitFor(() => {
+      expect(createdPrinters).toHaveLength(1);
+    });
+    expect(createdPrinters[0]).toMatchObject({
+      name: "Desktop PDF",
+      driver: "browser_pdf",
+      endpoint: "",
+    });
+
+    // Cell-focused 3x3 Label Grid: select Middle Left -> delete QR -> select Top Center -> add QR -> select Top Right -> center-align Product Name
+    fireEvent.click(screen.getByRole("button", { name: "Select Middle Left cell" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete QR Code" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select Top Center cell" }));
+    fireEvent.change(screen.getByLabelText("Element to add to Top Center"), { target: { value: "qr" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select Top Right cell" }));
+    fireEvent.click(screen.getByRole("button", { name: "Product Name alignment: center" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Template" }));
+
+    await waitFor(() => {
+      expect(savedTemplateContent).not.toBe("");
+    });
+    const parsed = JSON.parse(savedTemplateContent);
+    expect(parsed.qr.position).toBe("top_center");
+    expect(parsed.fields[0].align).toBe("center");
+    expect(Array.isArray(parsed.fields)).toBe(true);
   });
 });

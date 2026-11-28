@@ -626,7 +626,8 @@ func (s *Server) handlePrintItemLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	warnings := s.printItemLabel(r.Context(), r, *it)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "print_warnings": warnings})
+	pdfURLs := s.browserPDFURLs(r.Context(), printer.EntityItem, it.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "print_warnings": warnings, "pdf_urls": pdfURLs})
 }
 
 func (s *Server) printItemLabel(ctx context.Context, r *http.Request, it Item) []string {

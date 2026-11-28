@@ -1,6 +1,6 @@
 ---
-title: Label printing and ZPL templates
-summary: Print scannable QR labels directly to Zebra ZSB (IPP) and Raw TCP (:9100) ZPL printers on your LAN.
+title: Label printing and visual label designer
+summary: Print scannable QR labels to Zebra, Brother QL, TSPL, CUPS/IPP, or local browser printers at any label size with the visual label designer.
 audience: user
 entry_point: configure
 order: 1
@@ -11,23 +11,28 @@ screens:
   - settings/label-templates
 ---
 
-![Label Printing panel in Settings showing Label Printers and ZPL Label Templates](../assets/settings-printers.png)
+![Label Printing panel in Settings showing Label Printers and the Label Designer](../assets/settings-printers.png)
 
-Itemized prints ZPL QR labels directly from the Go server to printers on your local network—no companion print server or browser plugin required.
+Itemized renders printer-agnostic QR labels directly on the server and supports network thermal printers, CUPS/AirPrint printers, and local browser PDF printing—no companion print server required.
 
 ## Adding a label printer
 
 1. Open **Settings → Label Printing** (Admin only).
-2. Under **Label Printers**, enter a **Printer name** and choose a driver:
-   - **IPP ZPL (Zebra ZSB)**: Endpoint such as `http://192.168.1.50:631/ipp/print`.
-   - **Raw TCP :9100 ZPL**: Endpoint such as `192.168.1.50:9100`.
-3. Select **Add Printer**, then click **Test Print** to verify connectivity.
+2. Under **Label Printers**, enter a **Printer name** and choose a printer type:
+   - **Brother QL — QL-720NW / 810W / 820NWB (TCP :9100)**: Direct raster printing over your LAN (`192.168.1.50:9100`).
+   - **CUPS / AirPrint / IPP Everywhere (IPP PDF)**: Works with AirPrint printers and USB thermal printers (DYMO, Rollo, Munbyn, Brother QL-800) shared via CUPS (`http://192.168.1.50:631/printers/my-label-printer`).
+   - **Zebra / ZPL Compatible (Raw TCP :9100)**: Direct ZPL printing over TCP `:9100` (`192.168.1.50:9100`).
+   - **Zebra ZSB Series (IPP ZPL)**: Direct IPP printing (`http://192.168.1.50:631/ipp/print`).
+   - **Rollo / Munbyn / TSC / iDPRT (TSPL :9100)**: Direct TSPL2 printing to networked thermal printers (`192.168.1.50:9100`).
+   - **Browser Print / PDF (Local Printer)**: No network endpoint needed; opens an exact-size single-label PDF in your browser for manual prints (skipped during background auto-prints).
+3. Choose a **Label size** (`Auto-detect...` for IPP printers—which queries the loaded roll size automatically when you save—a preset such as `2.25" × 1.25"` or Brother `DK-1209 62 × 29 mm`, or custom dimensions in `mm` or `in`), along with **DPI** and **Die-Cut / Continuous** media type.
+4. Select **Add Printer**, then click **Test Print** to verify output.
 
 Make sure your **Base URL** in **Settings → General** is set to your HTTPS address so printed QR codes encode the right URL.
 
 ## Choosing a product label mode
 
-Each product has a **Label Mode** controlling what prints during **Purchase**:
+Each product has a **Label Mode** controlling what prints automatically during **Purchase** (and when opening/freezing/thawing changes an item's due date):
 
 - **No automatic label** (`none`)
 - **One label per item** (`per_item`) — unique `/go/i/:id` QR per physical unit
@@ -35,6 +40,11 @@ Each product has a **Label Mode** controlling what prints during **Purchase**:
 
 You can also reprint item, product, or location labels anytime from their detail pages.
 
-## Customizing ZPL templates
+## Designing labels with the Visual Label Designer
 
-Under **Settings → Label Printing → ZPL Label Templates**, switch between **item**, **product**, and **location** templates. Templates use Go `text/template` syntax with variables including `.Payload.Barcode`, `.Payload.ProductName`, `.Payload.LocationName`, `.Payload.DueDate`, and `.MediaReady`. Select **Reset to Default** anytime to restore the built-in template.
+Under **Settings → Label Printing → Label Designer**, switch between **item**, **product**, and **location** templates:
+
+- Place the optional **QR Code** and each field onto any position of the **3×3 anchor grid** (`Top Left` through `Bottom Right`).
+- Set independent **text alignment** (`Left`, `Center`, or `Right`), **font size**, **bold**, and **icons** per field, and toggle or reorder fields as needed.
+- Use the **Live Preview** size switcher to see the exact rendered output for any configured printer or label size preset.
+- Select **Save Template** to apply changes across all printers, or **Reset to Default** anytime to restore the built-in layout.

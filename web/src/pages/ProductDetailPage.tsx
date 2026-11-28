@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Pencil, Plus, Printer, ScanBarcode, ShoppingCart, Trash2, X } from "lucide-react";
-import { apiFetch, invalidateInventoryQueries, Item, Location, Product, usePrintersEnabled, Variant } from "../api";
+import { apiFetch, invalidateInventoryQueries, Item, Location, openPDFForPrint, PrintLabelResponse, Product, usePrintersEnabled, Variant } from "../api";
 import { BarcodeScanModal } from "../components/BarcodeScanModal";
 import { HierarchySelect } from "../components/HierarchySelect";
 import { NumberInput, OptionalNumberInput } from "../components/NumberInput";
@@ -299,7 +299,10 @@ export const ProductDetailPage: React.FC = () => {
               aria-label="Print Product Label"
               title="Print Product Label"
               onClick={async () => {
-                const res = await apiFetch<{ print_warnings?: string[] }>(`/api/products/${product.id}/print-label`, { method: "POST" });
+                const res = await apiFetch<PrintLabelResponse>(`/api/products/${product.id}/print-label`, { method: "POST" });
+                for (const pdfUrl of res.pdf_urls || []) {
+                  await openPDFForPrint(pdfUrl);
+                }
                 setNotice(res.print_warnings?.length ? `Print warning: ${res.print_warnings.join("; ")}` : "Product label sent to printer.");
               }}
               className="flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 sm:px-3 sm:py-2"
@@ -579,7 +582,13 @@ export const ProductDetailPage: React.FC = () => {
                           {printersEnabled && (
                             <button
                               type="button"
-                              onClick={async () => { await apiFetch(`/api/items/${it.id}/print-label`, { method: "POST" }); setNotice(`Printed label for item #${it.id}`); }}
+                              onClick={async () => {
+                                const res = await apiFetch<PrintLabelResponse>(`/api/items/${it.id}/print-label`, { method: "POST" });
+                                for (const pdfUrl of res.pdf_urls || []) {
+                                  await openPDFForPrint(pdfUrl);
+                                }
+                                setNotice(`Printed label for item #${it.id}`);
+                              }}
                               className="rounded-lg bg-slate-100 dark:bg-slate-800 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
                             >
                               Print
@@ -693,7 +702,13 @@ export const ProductDetailPage: React.FC = () => {
                           )}
                           <button type="button" onClick={async () => { await apiFetch(`/api/items/${it.id}/consume`, { method: "POST" }); refresh(); }} className="rounded bg-rose-100 dark:bg-rose-500/20 px-2 py-1 text-xs text-rose-800 dark:text-rose-200 hover:bg-rose-200 dark:hover:bg-rose-500/30">Consume</button>
                           {printersEnabled && (
-                            <button type="button" onClick={async () => { await apiFetch(`/api/items/${it.id}/print-label`, { method: "POST" }); setNotice(`Printed label for item #${it.id}`); }} className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-1 text-xs hover:bg-slate-200 dark:hover:bg-slate-700">Print</button>
+                            <button type="button" onClick={async () => {
+                              const res = await apiFetch<PrintLabelResponse>(`/api/items/${it.id}/print-label`, { method: "POST" });
+                              for (const pdfUrl of res.pdf_urls || []) {
+                                await openPDFForPrint(pdfUrl);
+                              }
+                              setNotice(`Printed label for item #${it.id}`);
+                            }} className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-1 text-xs hover:bg-slate-200 dark:hover:bg-slate-700">Print</button>
                           )}
                         </td>
                       </tr>

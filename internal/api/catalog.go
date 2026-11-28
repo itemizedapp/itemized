@@ -527,7 +527,8 @@ func (s *Server) handlePrintLocationLabel(w http.ResponseWriter, r *http.Request
 		Barcode:            fmt.Sprintf("%s/go/l/%d", s.baseURL(r.Context(), r), loc.ID),
 	}
 	warnings := s.printToActivePrinters(r.Context(), printer.EntityLocation, payload)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "print_warnings": warnings})
+	pdfURLs := s.browserPDFURLs(r.Context(), printer.EntityLocation, loc.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "print_warnings": warnings, "pdf_urls": pdfURLs})
 }
 
 // --- Products, Variants, Barcodes ---
@@ -2043,7 +2044,8 @@ func (s *Server) handlePrintProductLabel(w http.ResponseWriter, r *http.Request)
 		Barcode:      fmt.Sprintf("%s/go/p/%d", s.baseURL(r.Context(), r), p.ID),
 	}
 	warnings := s.printToActivePrinters(r.Context(), printer.EntityProduct, payload)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "print_warnings": warnings})
+	pdfURLs := s.browserPDFURLs(r.Context(), printer.EntityProduct, p.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "print_warnings": warnings, "pdf_urls": pdfURLs})
 }
 
 func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {

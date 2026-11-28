@@ -53,24 +53,24 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
 
   return (
     <form onSubmit={handleSave} className={CARD_CLASS}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">LLM Product Classification (Optional)</h2>
+          <div className="flex items-center gap-3">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">LLM Product Classification (Optional)</h2>
+            <button
+              type="button"
+              data-help-screen="settings/llm"
+              onClick={() => openHelpForScreen("settings/llm")}
+              className={LEARN_MORE_CLASS}
+            >
+              <HelpCircle className="h-3.5 w-3.5" /> Learn more
+            </button>
+          </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Normalize scanned UPC product names and enable bulk reclassification with an LLM provider.
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
-          <button
-            type="button"
-            data-help-screen="settings/llm"
-            onClick={() => openHelpForScreen("settings/llm")}
-            className={LEARN_MORE_CLASS}
-          >
-            <HelpCircle className="h-3.5 w-3.5" /> Learn more
-          </button>
-        </div>
+        {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

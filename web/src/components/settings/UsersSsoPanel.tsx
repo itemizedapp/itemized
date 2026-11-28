@@ -86,7 +86,7 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
   return (
     <div className="space-y-6">
       <section className={CARD_CLASS}>
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">Household Users</h2>
           <button
             type="button"
@@ -190,24 +190,24 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
       </section>
 
       <form onSubmit={handleSaveOidc} className={CARD_CLASS}>
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">OIDC Single Sign-On (Optional)</h2>
+            <div className="flex items-center gap-3">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">OIDC Single Sign-On (Optional)</h2>
+              <button
+                type="button"
+                data-help-screen="settings/oidc"
+                onClick={() => openHelpForScreen("settings/oidc")}
+                className={LEARN_MORE_CLASS}
+              >
+                <HelpCircle className="h-3.5 w-3.5" /> Learn more
+              </button>
+            </div>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               Connect an OpenID Connect provider such as Authentik, Authelia, Pocket ID, or Keycloak.
             </p>
           </div>
-          <div className="flex items-center gap-3">
-            {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
-            <button
-              type="button"
-              data-help-screen="settings/oidc"
-              onClick={() => openHelpForScreen("settings/oidc")}
-              className={LEARN_MORE_CLASS}
-            >
-              <HelpCircle className="h-3.5 w-3.5" /> Learn more
-            </button>
-          </div>
+          {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

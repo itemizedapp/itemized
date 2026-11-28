@@ -7,76 +7,148 @@ Embeds direct LAN label printing into the server with pluggable printer protocol
 ## Requirements
 
 ### Requirement: Direct LAN printer management and pluggable drivers
-The system SHALL allow authenticated administrators to configure, list, test, and delete shared `Printer` records specifying a name, enabled status, driver protocol (`ipp_zpl` or `raw_tcp_zpl`), and network endpoint (IPP URL such as `http://<ip>:631/ipp/print` or host/port such as `<ip>:9100`), and SHALL send rendered ZPL directly from the server without a companion desktop app. Non-admin `member` users SHALL still trigger normal label prints during inventory workflows, while printer administration endpoints (`/api/printers*`) SHALL reject non-admin users with HTTP 403.
+The system SHALL allow authenticated administrators to configure, list, test, update, and delete shared `Printer` records specifying name, enabled status, driver (`ipp_zpl`, `raw_tcp_zpl`, `ipp_pdf`, `brother_ql_tcp`, `tspl_tcp`, or `browser_pdf`), endpoint (required for network drivers, empty for `browser_pdf`), and media configuration, sending rendered labels directly from the server for all network drivers. Non-admin `member` users SHALL still trigger normal label prints, while `/api/printers*` SHALL reject non-admin users with HTTP 403.
 
 #### Scenario: Printing via IPP ZPL (Zebra ZSB)
 - **WHEN** a print is triggered for an enabled `ipp_zpl` printer
-- **THEN** the server queries `media-ready` via IPP (falling back gracefully if unavailable), renders the ZPL template, and submits an IPP `Print-Job` request with `application/vnd.zebra-zpl`
+- **THEN** the server resolves the target label dimensions (querying IPP `media-ready` when `auto_detect_media` is enabled, falling back to configured dimensions), renders the structured label template to a 1-bit monochrome bitmap at the printer's DPI, encodes it as ZPL II RLE-compressed `^GFA` (without conflicting `^PW`/`^LL` overrides), submits an IPP `Print-Job` request with `application/vnd.zebra-zpl`, and surfaces any non-OK IPP response status as a print error
 
 #### Scenario: Printing via Raw TCP 9100
 - **WHEN** a print is triggered for an enabled `raw_tcp_zpl` printer
-- **THEN** the server renders the ZPL template and writes the ZPL bytes directly to the configured TCP socket
+- **THEN** the server renders the structured label template to a 1-bit monochrome bitmap at the printer's DPI, encodes it as ZPL `^GFA`, and writes the ZPL bytes directly to the configured TCP socket
+
+#### Scenario: Printing via Generic IPP / CUPS PDF
+- **WHEN** a print is triggered for an enabled `ipp_pdf` printer
+- **THEN** the server renders the structured label template to an exact-size single-page PDF and submits an IPP `Print-Job` request with `application/pdf`
+
+#### Scenario: Printing via Brother QL Network Raster
+- **WHEN** a print is triggered for an enabled `brother_ql_tcp` printer
+- **THEN** the server renders the structured label template to a 1-bit monochrome bitmap at 300 DPI, encodes it using the Brother QL raster protocol with the configured media width, media type (`die_cut` or `continuous`), and auto-cut settings, and writes it directly to the configured TCP socket
+
+#### Scenario: Printing via TSPL Network
+- **WHEN** a print is triggered for an enabled `tspl_tcp` printer
+- **THEN** the server renders the structured label template to a 1-bit monochrome bitmap at the printer's DPI, encodes it using TSPL `SIZE`, `GAP`, `CLS`, `BITMAP`, and `PRINT` commands, and writes it directly to the configured TCP socket
 
 #### Scenario: Printer connectivity test
-- **WHEN** an administrator triggers a test print or connection check on a printer in Settings
-- **THEN** the system reports success or a sanitized printer error message
+- **WHEN** an administrator triggers a test print or connection check on a network printer in Settings
+- **THEN** the system sends a rendered sample label and reports success or a sanitized printer error message
 
 #### Scenario: Non-admin attempts to manage printers
 - **WHEN** an authenticated `member` requests `GET/POST /api/printers`, `PATCH/DELETE /api/printers/{id}`, or `POST /api/printers/{id}/test`
 - **THEN** the system rejects the request with HTTP 403 Forbidden
 
-### Requirement: Built-in ZPL templates with UI overrides
-The system SHALL ship embedded default ZPL templates for `item`, `product`, and `location` labels, and SHALL allow authenticated administrators to view, edit, preview template variables, and reset custom overrides per entity type in the Web UI (persisted in `LabelTemplate`). Non-admin requests to `/api/label-templates*` SHALL be rejected with HTTP 403.
+### Requirement: Structured printer-agnostic label templates and WYSIWYG builder
+The system SHALL ship embedded default structured JSON templates for `item`, `product`, and `location` labels, allowing authenticated administrators to place the optional QR code and each field on a 9-position (3×3) anchor grid (`top_left` through `bottom_right`) with independent per-field text alignment (`left`, `center`, `right`), QR sizing, padding, font sizing, icons, live preview, and reset controls. Non-admin requests to `/api/label-templates*` SHALL be rejected with HTTP 403.
 
-#### Scenario: Custom template overrides embedded default
-- **WHEN** an administrator saves a custom ZPL template for `item` labels in Settings
-- **THEN** subsequent item label prints render the custom template instead of the embedded default
+#### Scenario: 9-position anchor grid placement and default layouts
+- **WHEN** the default `item`, `product`, or `location` template is rendered
+- **THEN** `item` and `product` anchor a `sm` QR code at `middle_left` with `product_name` (`md`, bold, left-aligned, no icon/prefix) and `due_date` (`sm`, left-aligned, `hourglass`, no prefix) stacked in `middle_right`, and `location` anchors a `sm` QR code at `middle_left` with `location_name` (`md`, bold, left-aligned, no icon/prefix) and `parent_location_name` (`sm`, left-aligned, `pin`, no prefix) stacked in `middle_right`
 
-#### Scenario: Resetting a template restores default
-- **WHEN** an administrator resets a customized template
-- **THEN** the system removes or clears the override and reverts to the embedded default template
+#### Scenario: Non-overlapping grid balancing across rows and columns
+- **WHEN** multiple elements occupy different rows or columns (such as `product_name` at `top_right` above `due_date` at `bottom_right`, or `product_name` at `top_left` above `due_date` at `middle_right`)
+- **THEN** the renderer partitions available space into strictly disjoint row and column regions separated by gaps and scales text down if needed so no two elements overlap
 
-#### Scenario: Non-admin attempts to manage label templates
-- **WHEN** an authenticated `member` requests `GET /api/label-templates` or `PUT/DELETE /api/label-templates/{entityType}`
+#### Scenario: Interactive 3×3 Label Grid Board in Settings
+- **WHEN** an administrator opens the Label Designer in Settings and clicks any cell of the 3×3 grid
+- **THEN** the grid displays the elements placed in each cell, selecting a cell opens a table of the elements in that cell with inline controls (alignment, size, bold, icon, prefix, QR size, reorder, and delete), and provides an add control to place new elements directly into the selected cell
+
+#### Scenario: Independent per-field text alignment and anchor stacking
+- **WHEN** an administrator places multiple fields into the same 3×3 anchor position or assigns `left`, `center`, or `right` text alignment independently of the anchor position
+- **THEN** fields sharing an anchor stack vertically within that anchor's region and each field's lines align according to its own `align` setting
+
+#### Scenario: Live server-rendered preview with size switcher
+- **WHEN** an administrator edits a template in Settings and selects a configured printer or label size preset in the preview switcher
+- **THEN** the system renders a preview image using the same layout engine used for printing at that label's physical dimensions and DPI
+
+#### Scenario: Saving and resetting a structured template
+- **WHEN** an administrator saves a valid structured JSON template for `item` labels (including QR/field anchor positions, text alignment, field toggles, ordering, font scale, bold styling, line limits, icons, and date formatting)
+- **THEN** subsequent item label prints and previews use the saved override
+- **AND** when the administrator resets the template, the override is deleted and the embedded default structured template is restored
+
+#### Scenario: Rejecting invalid template JSON
+- **WHEN** an administrator submits a `PUT /api/label-templates/{entityType}` request with malformed JSON, an unsupported anchor position, an unsupported alignment, or invalid field definitions
+- **THEN** the server rejects the request with HTTP 422 Unprocessable Entity and does not persist the invalid template
+
+#### Scenario: Non-admin attempts to manage or preview label templates
+- **WHEN** an authenticated `member` requests `GET/POST /api/label-templates*` or `PUT/DELETE /api/label-templates/{entityType}`
 - **THEN** the system rejects the request with HTTP 403 Forbidden
 
+### Requirement: Printer-owned label sizes and media configuration
+Each `Printer` record SHALL store its physical media configuration: `label_width_mm`, `label_height_mm`, `dpi`, `media_type` (`die_cut` or `continuous`), and `auto_detect_media` (for IPP drivers). The Settings printer form SHALL provide common label size presets as well as clearly readable custom width/height inputs in `mm` or `in` across desktop and mobile viewports, and the server SHALL reject non-positive dimensions, unsupported DPI values, or invalid media types with HTTP 422.
+
+#### Scenario: Configuring a printer with a label size preset
+- **WHEN** an administrator creates or updates a printer selecting a preset (e.g., `2.25"×1.25"`, `2"×1"`, Brother `62×29mm` die-cut, Brother `62mm` continuous, `40×30mm`, `40×40mm`, or `4"×2"`)
+- **THEN** the printer stores those exact physical dimensions, DPI, and media type, and renders all shared templates to fit that media
+
+#### Scenario: Configuring a printer with custom dimensions
+- **WHEN** an administrator enters custom dimensions in `mm` (`5`–`300`) or `in` (`0.2`–`12`, e.g., `4 × 2 in`) on a printer
+- **THEN** the form enforces unit-appropriate bounds, the server persists `label_width_mm` and `label_height_mm`, and rendered labels scale accordingly
+
+#### Scenario: Auto-detect label size on save for IPP printers
+- **WHEN** an administrator selects `Auto-detect...` (the default label size option for IPP drivers `ipp_zpl` and `ipp_pdf`) and saves a printer
+- **THEN** the server immediately queries the printer via IPP to detect its physical label dimensions and persists them on the printer record
+- **AND** if the printer cannot be queried or does not report a parseable label size, the server rejects the save with an error message displayed in the UI so the user can fix the endpoint or pick a preset/custom size
+
+#### Scenario: Rejecting invalid media dimensions
+- **WHEN** an administrator submits `POST /api/printers` or `PATCH /api/printers/{id}` with `label_width_mm <= 0`, `label_height_mm <= 0`, or an invalid `media_type`
+- **THEN** the server rejects the request with HTTP 422 Unprocessable Entity
+
+### Requirement: Client-side single-label PDF printing
+The system SHALL support a `browser_pdf` printer driver that requires no network endpoint and renders exact-size single-label PDFs on demand for authenticated users (`admin` and `member`). Manual Print Label actions in the web application SHALL open or trigger browser printing of the rendered single-label PDF when a `browser_pdf` printer is enabled, and Settings Test Print for a `browser_pdf` printer SHALL open a rendered test label PDF.
+
+#### Scenario: Manual print with a browser_pdf printer enabled
+- **WHEN** a `browser_pdf` printer is enabled and an authenticated user clicks "Print Label" on an item, product, or location
+- **THEN** the server renders a single-page PDF sized to that printer's configured `label_width_mm` and `label_height_mm` and the web application opens it for browser printing
+
+#### Scenario: Test print for a browser_pdf printer in Settings
+- **WHEN** an administrator clicks "Test Print" on a `browser_pdf` printer in Settings
+- **THEN** the system renders a single-page sample test label PDF sized to that printer's media configuration and opens it in the browser
+
+#### Scenario: Server-side print alongside browser_pdf
+- **WHEN** both a LAN printer (e.g., `ipp_zpl`) and a `browser_pdf` printer are enabled and a user triggers a manual Print Label action
+- **THEN** the LAN printer receives the server-side print job and the browser opens the single-label PDF for the `browser_pdf` printer
+
 ### Requirement: Label print mode enforcement
-When items are created in Purchase mode, the system SHALL respect `label_print_mode` (`none`, `single`, or `per_item`), encoding `<base_url>/go/{i,p,l}/<id>` in QR payloads. For products configured with `label_print_mode = "per_item"`, whenever opening or transferring an item (single, bulk, or Inventory Audit) changes its `due_on_date`, the system SHALL automatically print a new `item` label reflecting the updated due date.
+When items are created in Purchase mode, the system SHALL respect `label_print_mode` (`none`, `single`, or `per_item`), encoding `<base_url>/go/{i,p,l}/<id>` in QR payloads. For `per_item` products, whenever opening or transferring an item changes its `due_on_date`, the system SHALL automatically print an updated `item` label to enabled network printers while silently skipping `browser_pdf` printers during background auto-prints.
 
 #### Scenario: Per-item batch print
-- **WHEN** 3 items are purchased with `label_print_mode=per_item` and an active printer is configured
+- **WHEN** 3 items are purchased with `label_print_mode=per_item` and an active network printer is configured
 - **THEN** the server sends 3 `item` label jobs, each encoding its own integer item ID in `/go/i/<id>`
 
 #### Scenario: Auto-reprint on Open when due date changes
 - **WHEN** an item belonging to a `per_item` product is opened and `default_due_days_on_open` shortens its `due_on_date`
-- **THEN** the server automatically prints a new `item` label with the updated due date
+- **THEN** the server automatically prints a new `item` label with the updated due date to enabled network printers
 
 #### Scenario: Auto-reprint on Freeze or Thaw transfer when due date changes
 - **WHEN** an item belonging to a `per_item` product is transferred into or out of a freezer location and its `due_on_date` changes
-- **THEN** the server automatically prints a new `item` label with the updated due date
+- **THEN** the server automatically prints a new `item` label with the updated due date to enabled network printers
+
+#### Scenario: Background auto-print skips browser_pdf printers
+- **WHEN** an item is purchased, opened, or transferred and only a `browser_pdf` printer is enabled
+- **THEN** the server completes the inventory workflow without attempting a network print or returning printer warnings
 
 #### Scenario: No reprint when due date is unchanged or mode is not per_item
 - **WHEN** an item is opened or transferred without changing its `due_on_date`, or its product uses `label_print_mode` `single` or `none`
 - **THEN** no item label print job is triggered
 
 ### Requirement: Raw TCP printer endpoint normalization and guidance
-For `raw_tcp_zpl` printers, the system SHALL normalize endpoints into canonical `host:port` form (defaulting port to `9100`, stripping URL schemes and paths) on create/update and before dialing, and SHALL reject invalid endpoints with HTTP 422 on create/update. The Settings printer form SHALL show a driver-appropriate endpoint placeholder and display creation errors.
+For all raw TCP `:9100` drivers (`raw_tcp_zpl`, `brother_ql_tcp`, and `tspl_tcp`), the system SHALL normalize endpoints into canonical `host:port` form (defaulting port to `9100`, stripping URL schemes and paths) on create/update and before dialing, and SHALL reject invalid endpoints with HTTP 422 on create/update. The Settings printer form SHALL show driver-appropriate endpoint placeholders (omitting the endpoint field for `browser_pdf`) and display creation/update errors.
 
 #### Scenario: Raw TCP printer with URL-formatted endpoint
-- **WHEN** a `raw_tcp_zpl` printer is saved or printed with an endpoint containing a URL scheme such as `http://192.168.1.102:9100`, `tcp://192.168.1.102:9100`, or `http://192.168.1.102`
+- **WHEN** a `raw_tcp_zpl`, `brother_ql_tcp`, or `tspl_tcp` printer is saved or printed with an endpoint containing a URL scheme such as `http://192.168.1.102:9100`, `tcp://192.168.1.102:9100`, or `http://192.168.1.102`
 - **THEN** the system strips the scheme and any path, defaults the port to `9100` when omitted, stores the normalized `host:port` on create/update, and dials `192.168.1.102:9100` without a `too many colons in address` error
 
 #### Scenario: Raw TCP printer with bare host or IPv6 address
-- **WHEN** a `raw_tcp_zpl` printer is saved or printed with a bare hostname, IPv4 address, or IPv6 literal (e.g., `192.168.1.102`, `::1`, `[::1]`, or `[::1]:9100`)
+- **WHEN** a `raw_tcp_zpl`, `brother_ql_tcp`, or `tspl_tcp` printer is saved or printed with a bare hostname, IPv4 address, or IPv6 literal (e.g., `192.168.1.102`, `::1`, `[::1]`, or `[::1]:9100`)
 - **THEN** the system resolves it to canonical `host:port` form (e.g., `192.168.1.102:9100`, `[::1]:9100`)
 
 #### Scenario: Rejecting invalid Raw TCP printer endpoint
-- **WHEN** an administrator submits `POST /api/printers` or `PATCH /api/printers/{id}` for `raw_tcp_zpl` with an unparseable endpoint, missing host, or out-of-range port (e.g., `http://`, `192.168.1.102:99999`, or `192.168.1.102:abc`)
+- **WHEN** an administrator submits `POST /api/printers` or `PATCH /api/printers/{id}` for a raw TCP driver with an unparseable endpoint, missing host, or out-of-range port (e.g., `http://`, `192.168.1.102:99999`, or `192.168.1.102:abc`)
 - **THEN** the server rejects the request with HTTP 422 Unprocessable Entity and does not persist the invalid endpoint
 
 #### Scenario: Driver-aware endpoint placeholder in Settings
-- **WHEN** an administrator selects `Raw TCP :9100 ZPL` in the Settings printer form
-- **THEN** the endpoint input placeholder updates to a `host:port` example (e.g., `192.168.1.50:9100`) instead of an IPP URL, and any validation error returned when adding a printer is displayed in the UI
+- **WHEN** an administrator switches drivers in the Settings printer form
+- **THEN** drivers are presented in an untruncated model-first dropdown ordered by self-hosted network popularity with `Browser Print / PDF` at the bottom (`Brother QL`, `CUPS / AirPrint / IPP Everywhere`, `Zebra / ZPL Compatible`, `Zebra ZSB Series`, `Rollo / Munbyn / TSC / iDPRT`, `Browser Print / PDF`), raw TCP drivers display a `host:port` placeholder (e.g., `192.168.1.50:9100`), IPP drivers display an IPP URL placeholder (e.g., `http://192.168.1.50:631/ipp/print`), `browser_pdf` omits the endpoint field cleanly without a placeholder box, and any validation error is displayed in the UI
 
 ### Requirement: Printer availability indicator
 `GET /api/auth/status` SHALL include a boolean `printers_enabled` field indicating whether label printing is available (`true` when at least one enabled printer exists in standard mode, or when at least one printer record exists in demo mode; `false` otherwise) so both `admin` and `member` users can determine printer availability without accessing admin-only `/api/printers` endpoints.

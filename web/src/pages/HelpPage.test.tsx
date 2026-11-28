@@ -36,17 +36,17 @@ describe("In-app Help and Contextual Help", () => {
 
     fireEvent.change(searchInput, { target: { value: "ZPL" } });
     expect(screen.getByRole("status").textContent).toMatch(/guide/);
-    expect(screen.getAllByText(/Label printing and ZPL templates/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Label printing and visual label designer/i).length).toBeGreaterThanOrEqual(1);
 
     // Navigate to article view
     fireEvent.click(screen.getByText("Print QR labels on a Zebra printer"));
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Label printing and ZPL templates" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Label printing and visual label designer" })).toBeInTheDocument();
     });
 
     // Desktop left sub-nav highlights active guide and navigates directly between guides and Overview
     const helpNav = screen.getByRole("navigation", { name: "Help navigation" });
-    expect(within(helpNav).getByRole("button", { name: "Label printing and ZPL templates" })).toHaveAttribute(
+    expect(within(helpNav).getByRole("button", { name: "Label printing and visual label designer" })).toHaveAttribute(
       "aria-current",
       "page"
     );
@@ -131,7 +131,7 @@ describe("In-app Help and Contextual Help", () => {
 
     const drawer = await screen.findByTestId("contextual-help-drawer");
     await waitFor(() => {
-      expect(drawer.textContent).toContain("Label printing and ZPL templates");
+      expect(drawer.textContent).toContain("Label printing and visual label designer");
     });
 
     // Close contextual help and confirm unsaved input is preserved

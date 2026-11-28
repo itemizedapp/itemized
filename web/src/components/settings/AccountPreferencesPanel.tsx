@@ -122,9 +122,8 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
     <div className="space-y-6">
       <form onSubmit={saveAccount} className={CARD_CLASS}>
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">Account</h2>
           <div className="flex items-center gap-3">
-            {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Account</h2>
             <button
               type="button"
               data-help-screen="settings/account"
@@ -134,6 +133,7 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
               <HelpCircle className="h-3.5 w-3.5" /> Learn more
             </button>
           </div>
+          {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="block text-xs text-slate-600 dark:text-slate-400">

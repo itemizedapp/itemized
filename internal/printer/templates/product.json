@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "padding_mm": 2,
+  "qr": {
+    "enabled": true,
+    "position": "middle_left",
+    "size": "sm"
+  },
+  "fields": [
+    {
+      "field": "product_name",
+      "enabled": true,
+      "position": "middle_right",
+      "align": "left",
+      "size": "md",
+      "bold": true,
+      "max_lines": 3,
+      "icon": "none"
+    },
+    {
+      "field": "due_date",
+      "enabled": true,
+      "position": "middle_right",
+      "align": "left",
+      "size": "sm",
+      "bold": false,
+      "max_lines": 1,
+      "icon": "hourglass",
+      "date_format": "2006-01-02"
+    }
+  ]
+}

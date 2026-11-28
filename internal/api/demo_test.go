@@ -175,7 +175,9 @@ func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
 	}
 
 	// Label templates remain editable in demo mode.
-	rec = doReq(t, h, http.MethodPut, "/api/label-templates/item", map[string]string{"content": "^XA^FO20,20^FD{{.Payload.ProductName}}^FS^XZ"}, "")
+	rec = doReq(t, h, http.MethodPut, "/api/label-templates/item", map[string]string{
+		"content": `{"version":1,"padding_mm":2,"qr":{"enabled":true,"position":"middle_left","size":"md"},"fields":[{"field":"product_name","enabled":true,"position":"top_right","align":"left","size":"lg","bold":true,"max_lines":2}]}`,
+	}, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT /api/label-templates/item expected 200 in demo mode, got %d: %s", rec.Code, rec.Body.String())
 	}

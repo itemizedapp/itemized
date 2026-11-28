@@ -120,14 +120,77 @@ export interface Item {
   notes: string | null;
 }
 
+export type PrinterDriver =
+  | "ipp_zpl"
+  | "raw_tcp_zpl"
+  | "ipp_pdf"
+  | "brother_ql_tcp"
+  | "tspl_tcp"
+  | "browser_pdf";
+
+export type PrinterMediaType = "die_cut" | "continuous";
+
 export interface PrinterRecord {
   id: number;
   name: string;
   description: string | null;
-  driver: "ipp_zpl" | "raw_tcp_zpl";
+  driver: PrinterDriver;
   endpoint: string;
   printer_model: string | null;
   enabled: boolean;
+  label_width_mm?: number;
+  label_height_mm?: number;
+  dpi?: number;
+  media_type?: PrinterMediaType;
+  auto_detect_media?: boolean;
+}
+
+export type AnchorPosition =
+  | "top_left"
+  | "top_center"
+  | "top_right"
+  | "middle_left"
+  | "middle_center"
+  | "middle_right"
+  | "bottom_left"
+  | "bottom_center"
+  | "bottom_right";
+
+export type TextAlign = "left" | "center" | "right";
+
+export interface LabelTemplateQR {
+  enabled: boolean;
+  position: AnchorPosition;
+  size: "sm" | "md" | "lg";
+}
+
+export interface LabelTemplateField {
+  field:
+    | "product_name"
+    | "due_date"
+    | "purchased_date"
+    | "location_name"
+    | "parent_location_name"
+    | "category_name"
+    | "freezer_badge"
+    | "barcode_text"
+    | "custom_text";
+  enabled: boolean;
+  position: AnchorPosition;
+  align: TextAlign;
+  size: "xs" | "sm" | "md" | "lg" | "xl" | "auto";
+  bold: boolean;
+  max_lines: number;
+  icon?: "" | "none" | "hourglass" | "snowflake" | "calendar" | "box" | "pin";
+  prefix?: string;
+  date_format?: string;
+}
+
+export interface LabelTemplateSpec {
+  version: number;
+  padding_mm: number;
+  qr: LabelTemplateQR;
+  fields: LabelTemplateField[];
 }
 
 export interface LabelTemplate {
@@ -135,6 +198,12 @@ export interface LabelTemplate {
   content: string;
   is_custom: boolean;
   default_content: string;
+}
+
+export interface PrintLabelResponse {
+  ok?: boolean;
+  print_warnings?: string[];
+  pdf_urls?: string[];
 }
 
 export interface AppSettings {
@@ -233,4 +302,35 @@ export function usePrintersEnabled(): boolean {
     queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
   });
   return Boolean(data?.printers_enabled);
+}
+
+export async function openPDFForPrint(url: string, init?: RequestInit): Promise<void> {
+  const res = await fetch(url, { credentials: "include", ...init });
+  if (!res.ok) {
+    const text = await res.text().catch(() => res.statusText);
+    throw new Error(text || "Failed to render label PDF");
+  }
+  const blob = await res.blob();
+  const blobUrl = URL.createObjectURL(blob);
+  const iframe = document.createElement("iframe");
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  iframe.src = blobUrl;
+  iframe.onload = () => {
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } catch {
+      window.open(blobUrl, "_blank", "noopener");
+    }
+    window.setTimeout(() => {
+      iframe.remove();
+      URL.revokeObjectURL(blobUrl);
+    }, 60_000);
+  };
+  document.body.appendChild(iframe);
 }

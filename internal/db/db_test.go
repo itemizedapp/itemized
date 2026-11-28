@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 )
@@ -130,5 +131,105 @@ func TestForeignKeysAndFTSTriggers(t *testing.T) {
 	}
 	if err := conn.QueryRow(`SELECT COUNT(1) FROM products_fts WHERE products_fts MATCH '"almo"'`).Scan(&countNew); err != nil || countNew != 0 {
 		t.Fatalf("expected deleted product removed from FTS, got count=%d err=%v", countNew, err)
+	}
+}
+
+func TestMigration007UniversalLabelPrinting(t *testing.T) {
+	// 1. Fresh DB supports all 6 drivers and media columns.
+	conn, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open fresh DB: %v", err)
+	}
+	defer conn.Close()
+
+	now := NowUTC()
+	for _, drv := range []string{"ipp_zpl", "raw_tcp_zpl", "ipp_pdf", "brother_ql_tcp", "tspl_tcp", "browser_pdf"} {
+		if _, err := conn.Exec(`
+			INSERT INTO printers (name, driver, endpoint, label_width_mm, label_height_mm, dpi, media_type, auto_detect_media, created_at, updated_at)
+			VALUES (?, ?, '', 62, 29, 300, 'die_cut', 0, ?, ?)
+		`, "Printer "+drv, drv, now, now); err != nil {
+			t.Fatalf("insert driver %q failed: %v", drv, err)
+		}
+	}
+	if _, err := conn.Exec(`INSERT INTO printers (name, driver, endpoint, created_at, updated_at) VALUES ('Bad', 'unknown_drv', '', ?, ?)`, now, now); err == nil {
+		t.Fatalf("expected CHECK violation for invalid driver")
+	}
+	if _, err := conn.Exec(`INSERT INTO printers (name, driver, endpoint, media_type, created_at, updated_at) VALUES ('BadMedia', 'ipp_pdf', '', 'rolled', ?, ?)`, now, now); err == nil {
+		t.Fatalf("expected CHECK violation for invalid media_type")
+	}
+
+	// 2. Upgraded DB migrates existing printers and clears legacy raw ZPL templates while preserving JSON templates.
+	dbPath := filepath.Join(t.TempDir(), "upgrade.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	for _, m := range []string{
+		"001_initial.sql",
+		"002_product_merges.sql",
+		"003_user_theme.sql",
+		"004_user_quick_actions.sql",
+		"005_api_tokens.sql",
+		"006_notifications.sql",
+	} {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+
+	// Seed pre-007 printers and templates.
+	if _, err := rawDB.Exec(`
+		INSERT INTO printers (name, driver, endpoint, enabled, created_at, updated_at)
+		VALUES ('ZSB', 'ipp_zpl', 'http://192.168.1.10:631/ipp/print', 1, ?, ?),
+		       ('ZD420', 'raw_tcp_zpl', '192.168.1.11:9100', 1, ?, ?)
+	`, now, now, now, now); err != nil {
+		t.Fatalf("seed pre-007 printers: %v", err)
+	}
+	if _, err := rawDB.Exec(`
+		INSERT INTO label_templates (entity_type, content, updated_at)
+		VALUES ('item', '^XA^FDLegacy^FS^XZ', ?),
+		       ('product', '{"version":1,"layout":"auto"}', ?)
+	`, now, now); err != nil {
+		t.Fatalf("seed pre-007 templates: %v", err)
+	}
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 007 failed: %v", err)
+	}
+
+	var zsbDPI, zsbAuto int
+	var zsbW, zsbH float64
+	if err := rawDB.QueryRow(`SELECT label_width_mm, label_height_mm, dpi, auto_detect_media FROM printers WHERE name = 'ZSB'`).Scan(&zsbW, &zsbH, &zsbDPI, &zsbAuto); err != nil {
+		t.Fatalf("query migrated ZSB: %v", err)
+	}
+	if zsbDPI != 300 || zsbAuto != 1 || zsbW != 57.15 || zsbH != 31.75 {
+		t.Fatalf("unexpected migrated ZSB defaults: w=%v h=%v dpi=%d auto=%d", zsbW, zsbH, zsbDPI, zsbAuto)
+	}
+
+	var zdDPI, zdAuto int
+	if err := rawDB.QueryRow(`SELECT dpi, auto_detect_media FROM printers WHERE name = 'ZD420'`).Scan(&zdDPI, &zdAuto); err != nil {
+		t.Fatalf("query migrated ZD420: %v", err)
+	}
+	if zdDPI != 203 || zdAuto != 0 {
+		t.Fatalf("unexpected migrated ZD420 defaults: dpi=%d auto=%d", zdDPI, zdAuto)
+	}
+
+	var itemCount, prodCount int
+	_ = rawDB.QueryRow(`SELECT COUNT(1) FROM label_templates WHERE entity_type = 'item'`).Scan(&itemCount)
+	_ = rawDB.QueryRow(`SELECT COUNT(1) FROM label_templates WHERE entity_type = 'product'`).Scan(&prodCount)
+	if itemCount != 0 || prodCount != 1 {
+		t.Fatalf("expected legacy ZPL cleared and JSON kept; item=%d product=%d", itemCount, prodCount)
 	}
 }

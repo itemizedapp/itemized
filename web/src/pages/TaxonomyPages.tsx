@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Pencil, Printer, Snowflake, Sparkles, Trash2 } from "lucide-react";
-import { apiFetch, Category, invalidateInventoryQueries, Item, Location, usePrintersEnabled } from "../api";
+import { apiFetch, Category, invalidateInventoryQueries, Item, Location, openPDFForPrint, PrintLabelResponse, usePrintersEnabled } from "../api";
 import {
   buildHierarchyTree,
   collectDescendantIds,
@@ -417,7 +417,12 @@ export const LocationsPage: React.FC = () => {
                 {printersEnabled && (
                   <button
                     type="button"
-                    onClick={() => apiFetch(`/api/locations/${l.id}/print-label`, { method: "POST" })}
+                    onClick={async () => {
+                      const res = await apiFetch<PrintLabelResponse>(`/api/locations/${l.id}/print-label`, { method: "POST" });
+                      for (const pdfUrl of res.pdf_urls || []) {
+                        await openPDFForPrint(pdfUrl);
+                      }
+                    }}
                     className="rounded p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
                     aria-label="Print location label"
                   >
@@ -527,7 +532,10 @@ export const LocationDetailPage: React.FC = () => {
             <button
               type="button"
               onClick={async () => {
-                const res = await apiFetch<{ print_warnings?: string[] }>(`/api/locations/${data.location.id}/print-label`, { method: "POST" });
+                const res = await apiFetch<PrintLabelResponse>(`/api/locations/${data.location.id}/print-label`, { method: "POST" });
+                for (const pdfUrl of res.pdf_urls || []) {
+                  await openPDFForPrint(pdfUrl);
+                }
                 setNotice(res.print_warnings?.length ? `Warning: ${res.print_warnings.join("; ")}` : "Location label sent to printer.");
               }}
               className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white"

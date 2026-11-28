@@ -810,19 +810,42 @@ func (s *Server) handleUPCClassify(w http.ResponseWriter, r *http.Request) {
 // --- Printers & Label Templates ---
 
 type PrinterRecord struct {
-	ID           int64   `json:"id"`
-	Name         string  `json:"name"`
-	Description  *string `json:"description"`
-	Driver       string  `json:"driver"`
-	Endpoint     string  `json:"endpoint"`
-	PrinterModel *string `json:"printer_model"`
-	Enabled      bool    `json:"enabled"`
-	CreatedAt    string  `json:"created_at"`
-	UpdatedAt    string  `json:"updated_at"`
+	ID              int64   `json:"id"`
+	Name            string  `json:"name"`
+	Description     *string `json:"description"`
+	Driver          string  `json:"driver"`
+	Endpoint        string  `json:"endpoint"`
+	PrinterModel    *string `json:"printer_model"`
+	Enabled         bool    `json:"enabled"`
+	LabelWidthMM    float64 `json:"label_width_mm"`
+	LabelHeightMM   float64 `json:"label_height_mm"`
+	DPI             int     `json:"dpi"`
+	MediaType       string  `json:"media_type"`
+	AutoDetectMedia bool    `json:"auto_detect_media"`
+	CreatedAt       string  `json:"created_at"`
+	UpdatedAt       string  `json:"updated_at"`
+}
+
+func (p PrinterRecord) toConfig() printer.PrinterConfig {
+	return printer.PrinterConfig{
+		ID:              p.ID,
+		Name:            p.Name,
+		Driver:          p.Driver,
+		Endpoint:        p.Endpoint,
+		Enabled:         p.Enabled,
+		LabelWidthMM:    p.LabelWidthMM,
+		LabelHeightMM:   p.LabelHeightMM,
+		DPI:             p.DPI,
+		MediaType:       p.MediaType,
+		AutoDetectMedia: p.AutoDetectMedia,
+	}
 }
 
 func (s *Server) listPrinters(ctx context.Context, enabledOnly bool) ([]PrinterRecord, error) {
-	q := `SELECT id, name, description, driver, endpoint, printer_model, enabled, created_at, updated_at FROM printers`
+	q := `SELECT id, name, description, driver, endpoint, printer_model, enabled,
+	             label_width_mm, label_height_mm, dpi, media_type, auto_detect_media,
+	             created_at, updated_at
+	      FROM printers`
 	if enabledOnly {
 		q += ` WHERE enabled = 1`
 	}
@@ -837,19 +860,48 @@ func (s *Server) listPrinters(ctx context.Context, enabledOnly bool) ([]PrinterR
 	for rows.Next() {
 		var p PrinterRecord
 		var desc, model sql.NullString
-		var en int
-		if err := rows.Scan(&p.ID, &p.Name, &desc, &p.Driver, &p.Endpoint, &model, &en, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		var en, autoDet int
+		if err := rows.Scan(
+			&p.ID, &p.Name, &desc, &p.Driver, &p.Endpoint, &model, &en,
+			&p.LabelWidthMM, &p.LabelHeightMM, &p.DPI, &p.MediaType, &autoDet,
+			&p.CreatedAt, &p.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		p.Description = nullStrPtr(desc)
 		p.PrinterModel = nullStrPtr(model)
 		p.Enabled = en != 0
+		p.AutoDetectMedia = autoDet != 0
 		list = append(list, p)
 	}
 	if list == nil {
 		list = []PrinterRecord{}
 	}
 	return list, rows.Err()
+}
+
+func (s *Server) getPrinterByID(ctx context.Context, id int64) (*PrinterRecord, error) {
+	var p PrinterRecord
+	var desc, model sql.NullString
+	var en, autoDet int
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, name, description, driver, endpoint, printer_model, enabled,
+		       label_width_mm, label_height_mm, dpi, media_type, auto_detect_media,
+		       created_at, updated_at
+		FROM printers WHERE id = ?
+	`, id).Scan(
+		&p.ID, &p.Name, &desc, &p.Driver, &p.Endpoint, &model, &en,
+		&p.LabelWidthMM, &p.LabelHeightMM, &p.DPI, &p.MediaType, &autoDet,
+		&p.CreatedAt, &p.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	p.Description = nullStrPtr(desc)
+	p.PrinterModel = nullStrPtr(model)
+	p.Enabled = en != 0
+	p.AutoDetectMedia = autoDet != 0
+	return &p, nil
 }
 
 func (s *Server) getTemplateOverride(ctx context.Context, entityType string) string {
@@ -871,18 +923,32 @@ func (s *Server) printToActivePrinters(ctx context.Context, entityType string, p
 	override := s.getTemplateOverride(ctx, entityType)
 	var warnings []string
 	for _, pr := range printers {
-		cfg := printer.PrinterConfig{
-			ID:       pr.ID,
-			Name:     pr.Name,
-			Driver:   pr.Driver,
-			Endpoint: pr.Endpoint,
-			Enabled:  pr.Enabled,
+		// Skip client-side browser_pdf printers during server-side printing / auto-prints.
+		if pr.Driver == printer.DriverBrowserPDF {
+			continue
 		}
-		if err := s.Printer.Print(ctx, cfg, entityType, override, payload); err != nil {
+		if err := s.Printer.Print(ctx, pr.toConfig(), entityType, override, payload); err != nil {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", pr.Name, err))
 		}
 	}
 	return warnings
+}
+
+func (s *Server) browserPDFURLs(ctx context.Context, entityType string, entityID int64) []string {
+	if s.DemoMode {
+		return nil
+	}
+	printers, err := s.listPrinters(ctx, true)
+	if err != nil {
+		return nil
+	}
+	var urls []string
+	for _, pr := range printers {
+		if pr.Driver == printer.DriverBrowserPDF {
+			urls = append(urls, fmt.Sprintf("/api/labels/%s/%d/pdf?printer_id=%d", entityType, entityID, pr.ID))
+		}
+	}
+	return urls
 }
 
 func (s *Server) printBatchForPurchase(ctx context.Context, r *http.Request, p *Product, items []Item, mode string) []string {
@@ -918,30 +984,41 @@ func (s *Server) handleListPrinters(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name         string  `json:"name"`
-		Description  *string `json:"description"`
-		Driver       string  `json:"driver"`
-		Endpoint     string  `json:"endpoint"`
-		PrinterModel *string `json:"printer_model"`
-		Enabled      *bool   `json:"enabled"`
+		Name            string   `json:"name"`
+		Description     *string  `json:"description"`
+		Driver          string   `json:"driver"`
+		Endpoint        string   `json:"endpoint"`
+		PrinterModel    *string  `json:"printer_model"`
+		Enabled         *bool    `json:"enabled"`
+		LabelWidthMM    *float64 `json:"label_width_mm"`
+		LabelHeightMM   *float64 `json:"label_height_mm"`
+		DPI             *int     `json:"dpi"`
+		MediaType       string   `json:"media_type"`
+		AutoDetectMedia *bool    `json:"auto_detect_media"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Endpoint = strings.TrimSpace(req.Endpoint)
-	if req.Name == "" || req.Endpoint == "" {
-		writeError(w, http.StatusUnprocessableEntity, "name and endpoint are required")
-		return
-	}
 	if req.Driver == "" {
 		req.Driver = printer.DriverIPPZPL
 	}
-	if req.Driver != printer.DriverIPPZPL && req.Driver != printer.DriverRawTCPZPL {
+	if !printer.IsValidDriver(req.Driver) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid driver")
 		return
 	}
-	if req.Driver == printer.DriverRawTCPZPL {
+	if req.Name == "" {
+		writeError(w, http.StatusUnprocessableEntity, "name is required")
+		return
+	}
+	if req.Driver == printer.DriverBrowserPDF {
+		req.Endpoint = ""
+	} else if req.Endpoint == "" {
+		writeError(w, http.StatusUnprocessableEntity, "endpoint is required")
+		return
+	}
+	if printer.IsRawTCPDriver(req.Driver) {
 		normalized, err := printer.NormalizeRawTCPEndpoint(req.Endpoint)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "invalid raw tcp endpoint")
@@ -949,15 +1026,61 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Endpoint = normalized
 	}
+
+	media := printer.MediaSpec{
+		WidthMM:   printer.DefaultLabelWidthMM,
+		HeightMM:  printer.DefaultLabelHeightMM,
+		DPI:       printer.DefaultDPI(req.Driver),
+		MediaType: printer.MediaTypeDieCut,
+	}
+	if req.LabelWidthMM != nil {
+		media.WidthMM = *req.LabelWidthMM
+	}
+	if req.LabelHeightMM != nil {
+		media.HeightMM = *req.LabelHeightMM
+	}
+	if req.DPI != nil {
+		media.DPI = *req.DPI
+	}
+	if strings.TrimSpace(req.MediaType) != "" {
+		media.MediaType = strings.TrimSpace(req.MediaType)
+	}
+	if err := printer.ValidateMediaSpec(media); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
 	enabled := true
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
+	autoDetect := false
+	if req.AutoDetectMedia != nil {
+		autoDetect = *req.AutoDetectMedia
+	}
+	if !printer.IsIPPDriver(req.Driver) {
+		autoDetect = false
+	}
+	if autoDetect && !s.DemoMode {
+		wMM, hMM, err := s.Printer.DetectMediaSize(r.Context(), req.Driver, req.Endpoint)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "could not auto-detect label size from printer — select a preset or custom size instead")
+			return
+		}
+		media.WidthMM = wMM
+		media.HeightMM = hMM
+	}
+
 	now := db.NowUTC()
 	res, err := s.DB.ExecContext(r.Context(), `
-		INSERT INTO printers (name, description, driver, endpoint, printer_model, enabled, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, req.Name, req.Description, req.Driver, req.Endpoint, req.PrinterModel, boolToInt(enabled), now, now)
+		INSERT INTO printers (
+			name, description, driver, endpoint, printer_model, enabled,
+			label_width_mm, label_height_mm, dpi, media_type, auto_detect_media,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, req.Name, req.Description, req.Driver, req.Endpoint, req.PrinterModel, boolToInt(enabled),
+		media.WidthMM, media.HeightMM, media.DPI, media.MediaType, boolToInt(autoDetect),
+		now, now)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to create printer")
 		return
@@ -967,6 +1090,8 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 		"printer": PrinterRecord{
 			ID: id, Name: req.Name, Description: req.Description, Driver: req.Driver,
 			Endpoint: req.Endpoint, PrinterModel: req.PrinterModel, Enabled: enabled,
+			LabelWidthMM: media.WidthMM, LabelHeightMM: media.HeightMM, DPI: media.DPI,
+			MediaType: media.MediaType, AutoDetectMedia: autoDetect,
 			CreatedAt: now, UpdatedAt: now,
 		},
 	})
@@ -978,24 +1103,49 @@ func (s *Server) handleUpdatePrinter(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid printer id")
 		return
 	}
+	existing, err := s.getPrinterByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "printer not found")
+		return
+	}
+	if err != nil {
+		writeInternalError(w, "load printer for update", err)
+		return
+	}
+
 	var req struct {
-		Name         string  `json:"name"`
-		Description  *string `json:"description"`
-		Driver       string  `json:"driver"`
-		Endpoint     string  `json:"endpoint"`
-		PrinterModel *string `json:"printer_model"`
-		Enabled      bool    `json:"enabled"`
+		Name            string   `json:"name"`
+		Description     *string  `json:"description"`
+		Driver          string   `json:"driver"`
+		Endpoint        string   `json:"endpoint"`
+		PrinterModel    *string  `json:"printer_model"`
+		Enabled         *bool    `json:"enabled"`
+		LabelWidthMM    *float64 `json:"label_width_mm"`
+		LabelHeightMM   *float64 `json:"label_height_mm"`
+		DPI             *int     `json:"dpi"`
+		MediaType       string   `json:"media_type"`
+		AutoDetectMedia *bool    `json:"auto_detect_media"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.Driver != printer.DriverIPPZPL && req.Driver != printer.DriverRawTCPZPL {
+	if !printer.IsValidDriver(req.Driver) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid driver")
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Endpoint = strings.TrimSpace(req.Endpoint)
-	if req.Driver == printer.DriverRawTCPZPL {
+	if req.Name == "" {
+		writeError(w, http.StatusUnprocessableEntity, "name is required")
+		return
+	}
+	if req.Driver == printer.DriverBrowserPDF {
+		req.Endpoint = ""
+	} else if req.Endpoint == "" {
+		writeError(w, http.StatusUnprocessableEntity, "endpoint is required")
+		return
+	}
+	if printer.IsRawTCPDriver(req.Driver) {
 		normalized, err := printer.NormalizeRawTCPEndpoint(req.Endpoint)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "invalid raw tcp endpoint")
@@ -1003,11 +1153,61 @@ func (s *Server) handleUpdatePrinter(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Endpoint = normalized
 	}
+
+	media := printer.MediaSpec{
+		WidthMM:   existing.LabelWidthMM,
+		HeightMM:  existing.LabelHeightMM,
+		DPI:       existing.DPI,
+		MediaType: existing.MediaType,
+	}
+	if req.LabelWidthMM != nil {
+		media.WidthMM = *req.LabelWidthMM
+	}
+	if req.LabelHeightMM != nil {
+		media.HeightMM = *req.LabelHeightMM
+	}
+	if req.DPI != nil {
+		media.DPI = *req.DPI
+	}
+	if strings.TrimSpace(req.MediaType) != "" {
+		media.MediaType = strings.TrimSpace(req.MediaType)
+	}
+	if err := printer.ValidateMediaSpec(media); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	enabled := existing.Enabled
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	autoDetect := existing.AutoDetectMedia
+	if req.AutoDetectMedia != nil {
+		autoDetect = *req.AutoDetectMedia
+	}
+	if !printer.IsIPPDriver(req.Driver) {
+		autoDetect = false
+	}
+	if autoDetect && !s.DemoMode {
+		wMM, hMM, err := s.Printer.DetectMediaSize(r.Context(), req.Driver, req.Endpoint)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "could not auto-detect label size from printer — select a preset or custom size instead")
+			return
+		}
+		media.WidthMM = wMM
+		media.HeightMM = hMM
+	}
+
 	now := db.NowUTC()
 	res, err := s.DB.ExecContext(r.Context(), `
-		UPDATE printers SET name = ?, description = ?, driver = ?, endpoint = ?, printer_model = ?, enabled = ?, updated_at = ?
+		UPDATE printers
+		SET name = ?, description = ?, driver = ?, endpoint = ?, printer_model = ?, enabled = ?,
+		    label_width_mm = ?, label_height_mm = ?, dpi = ?, media_type = ?, auto_detect_media = ?,
+		    updated_at = ?
 		WHERE id = ?
-	`, req.Name, req.Description, req.Driver, req.Endpoint, req.PrinterModel, boolToInt(req.Enabled), now, id)
+	`, req.Name, req.Description, req.Driver, req.Endpoint, req.PrinterModel, boolToInt(enabled),
+		media.WidthMM, media.HeightMM, media.DPI, media.MediaType, boolToInt(autoDetect),
+		now, id)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to update printer")
 		return
@@ -1047,8 +1247,7 @@ func (s *Server) handleTestPrinter(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid printer id")
 		return
 	}
-	var p PrinterRecord
-	err = s.DB.QueryRowContext(r.Context(), `SELECT id, name, driver, endpoint FROM printers WHERE id = ?`, id).Scan(&p.ID, &p.Name, &p.Driver, &p.Endpoint)
+	p, err := s.getPrinterByID(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "printer not found")
 		return
@@ -1062,13 +1261,37 @@ func (s *Server) handleTestPrinter(w http.ResponseWriter, r *http.Request) {
 		EntityType:  printer.EntityItem,
 		ItemID:      0,
 		ProductName: "Itemized Test Label",
+		LocationName: "Pantry",
 		Barcode:     s.baseURL(r.Context(), r),
 		DueOnDate:   todayUTC().Format(domain.DateLayout),
 	}
-	err = s.Printer.Print(r.Context(), printer.PrinterConfig{
-		ID: p.ID, Name: p.Name, Driver: p.Driver, Endpoint: p.Endpoint, Enabled: true,
-	}, printer.EntityItem, override, payload)
-	if err != nil {
+
+	if p.Driver == printer.DriverBrowserPDF || r.URL.Query().Get("format") == "pdf" {
+		media, err := p.toConfig().MediaSpec()
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		rendered, err := s.Printer.Render(printer.EntityItem, override, payload, media)
+		if err != nil {
+			writeInternalError(w, "render test pdf", err)
+			return
+		}
+		pdfBytes, err := rendered.PDF()
+		if err != nil {
+			writeInternalError(w, "encode test pdf", err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", `inline; filename="test-label.pdf"`)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(pdfBytes)
+		return
+	}
+
+	cfg := p.toConfig()
+	cfg.Enabled = true
+	if err := s.Printer.Print(r.Context(), cfg, printer.EntityItem, override, payload); err != nil {
 		log.Printf("test printer %d (%s) failed: %v", p.ID, p.Name, err)
 		writeError(w, http.StatusBadGateway, "printer test failed")
 		return
@@ -1119,8 +1342,7 @@ func (s *Server) handleUpsertLabelTemplate(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusUnprocessableEntity, "content is required")
 		return
 	}
-	// Validate template syntax before saving.
-	if _, err := s.Printer.Render(et, req.Content, printer.LabelPayload{ProductName: "Test", LocationName: "Test", Barcode: "https://example.com"}, ""); err != nil {
+	if _, err := printer.ParseAndValidateTemplate(req.Content); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -1148,4 +1370,211 @@ func (s *Server) handleResetLabelTemplate(w http.ResponseWriter, r *http.Request
 	}
 	def, _ := printer.DefaultTemplate(et)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "content": def})
+}
+
+func (s *Server) handlePreviewLabelTemplate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		EntityType string           `json:"entity_type"`
+		Template   *printer.Template `json:"template"`
+		WidthMM    float64          `json:"width_mm"`
+		HeightMM   float64          `json:"height_mm"`
+		DPI        int              `json:"dpi"`
+		MediaType  string           `json:"media_type"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.EntityType == "" {
+		req.EntityType = printer.EntityItem
+	}
+	if req.EntityType != printer.EntityItem && req.EntityType != printer.EntityProduct && req.EntityType != printer.EntityLocation {
+		writeError(w, http.StatusUnprocessableEntity, "invalid entity_type")
+		return
+	}
+
+	var tmpl printer.Template
+	if req.Template != nil {
+		tmpl = *req.Template
+		if err := tmpl.Validate(); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	} else {
+		var err error
+		tmpl, err = s.Printer.ResolveTemplate(req.EntityType, s.getTemplateOverride(r.Context(), req.EntityType))
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+
+	media, err := printer.MediaSpec{
+		WidthMM:   req.WidthMM,
+		HeightMM:  req.HeightMM,
+		DPI:       req.DPI,
+		MediaType: req.MediaType,
+	}.Normalize(printer.DriverIPPPDF)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	base := s.baseURL(r.Context(), r)
+	sample := printer.LabelPayload{
+		EntityType:         req.EntityType,
+		ProductName:        "Organic Whole Milk",
+		LocationName:       "Garage Freezer",
+		ParentLocationName: "Garage",
+		CategoryName:       "Dairy & Eggs",
+		IsFreezer:          true,
+		PurchasedOnDate:    todayUTC().Format(domain.DateLayout),
+		DueOnDate:          todayUTC().AddDate(0, 0, 14).Format(domain.DateLayout),
+		Barcode:            base + "/go/i/42",
+	}
+	switch req.EntityType {
+	case printer.EntityProduct:
+		sample.Barcode = base + "/go/p/12"
+	case printer.EntityLocation:
+		sample.Barcode = base + "/go/l/3"
+	}
+
+	rendered, err := printer.RenderLabel(tmpl, sample, media)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	pngBytes, err := rendered.PNG()
+	if err != nil {
+		writeInternalError(w, "encode preview png", err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(pngBytes)
+}
+
+func (s *Server) handleRenderLabelPDF(w http.ResponseWriter, r *http.Request) {
+	et := r.PathValue("entityType")
+	if et != printer.EntityItem && et != printer.EntityProduct && et != printer.EntityLocation {
+		writeError(w, http.StatusBadRequest, "invalid entity_type")
+		return
+	}
+	id, err := parseIDParam(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+
+	var payload printer.LabelPayload
+	switch et {
+	case printer.EntityItem:
+		it, err := s.getItemByID(r.Context(), id)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "item not found")
+			return
+		}
+		if err != nil {
+			writeInternalError(w, "render item pdf load", err)
+			return
+		}
+		dueStr := ""
+		if it.DueOnDate != nil {
+			dueStr = *it.DueOnDate
+		}
+		purchStr := ""
+		if it.PurchasedOnDate != nil {
+			purchStr = *it.PurchasedOnDate
+		}
+		payload = printer.LabelPayload{
+			EntityType:      printer.EntityItem,
+			ItemID:          it.ID,
+			ProductID:       it.ProductID,
+			ProductName:     it.ProductName,
+			LocationName:    it.LocationName,
+			Barcode:         fmt.Sprintf("%s/go/i/%d", s.baseURL(r.Context(), r), it.ID),
+			PurchasedOnDate: purchStr,
+			DueOnDate:       dueStr,
+		}
+	case printer.EntityProduct:
+		p, err := s.getProductByID(r.Context(), id)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "product not found")
+			return
+		}
+		if err != nil {
+			writeInternalError(w, "render product pdf load", err)
+			return
+		}
+		payload = printer.LabelPayload{
+			EntityType:   printer.EntityProduct,
+			ProductID:    p.ID,
+			ProductName:  p.Name,
+			CategoryName: p.CategoryName,
+			LocationName: p.DefaultLocationName,
+			Barcode:      fmt.Sprintf("%s/go/p/%d", s.baseURL(r.Context(), r), p.ID),
+		}
+	case printer.EntityLocation:
+		_, byID, err := s.listAllLocations(r.Context())
+		if err != nil {
+			writeInternalError(w, "render location pdf load", err)
+			return
+		}
+		loc, ok := byID[id]
+		if !ok {
+			writeError(w, http.StatusNotFound, "location not found")
+			return
+		}
+		parentName := ""
+		if loc.ParentID != nil {
+			if par, ok := byID[*loc.ParentID]; ok {
+				parentName = par.HierarchyName
+			}
+		}
+		payload = printer.LabelPayload{
+			EntityType:         printer.EntityLocation,
+			LocationID:         loc.ID,
+			LocationName:       loc.Name,
+			ParentLocationName: parentName,
+			IsFreezer:          loc.IsFreezer,
+			Barcode:            fmt.Sprintf("%s/go/l/%d", s.baseURL(r.Context(), r), loc.ID),
+		}
+	}
+
+	media, _ := (printer.MediaSpec{}).Normalize(printer.DriverBrowserPDF)
+	if pidStr := strings.TrimSpace(r.URL.Query().Get("printer_id")); pidStr != "" {
+		if pid, err := strconv.ParseInt(pidStr, 10, 64); err == nil {
+			if p, err := s.getPrinterByID(r.Context(), pid); err == nil {
+				if m, err := p.toConfig().MediaSpec(); err == nil {
+					media = m
+				}
+			}
+		}
+	} else if printers, err := s.listPrinters(r.Context(), true); err == nil {
+		for _, p := range printers {
+			if p.Driver == printer.DriverBrowserPDF {
+				if m, err := p.toConfig().MediaSpec(); err == nil {
+					media = m
+				}
+				break
+			}
+		}
+	}
+
+	override := s.getTemplateOverride(r.Context(), et)
+	rendered, err := s.Printer.Render(et, override, payload, media)
+	if err != nil {
+		writeInternalError(w, "render label pdf", err)
+		return
+	}
+	pdfBytes, err := rendered.PDF()
+	if err != nil {
+		writeInternalError(w, "encode label pdf", err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="label-%s-%d.pdf"`, et, id))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(pdfBytes)
 }

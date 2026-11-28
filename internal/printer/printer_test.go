@@ -1,21 +1,235 @@
 package printer
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/png"
 	"io"
 	"net"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/OpenPrinting/goipp"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestRenderAndDrivers(t *testing.T) {
-	svc := NewService()
+func TestDefaultTemplatesAndValidation(t *testing.T) {
+	for _, et := range []string{EntityItem, EntityProduct, EntityLocation} {
+		raw, err := DefaultTemplate(et)
+		if err != nil {
+			t.Fatalf("DefaultTemplate(%q) failed: %v", et, err)
+		}
+		tmpl, err := ParseAndValidateTemplate(raw)
+		if err != nil {
+			t.Fatalf("ParseAndValidateTemplate(%q) failed: %v", et, err)
+		}
+		if tmpl.Version != 1 || len(tmpl.Fields) == 0 {
+			t.Fatalf("unexpected default template for %q: %+v", et, tmpl)
+		}
+	}
 
+	if _, err := DefaultTemplate("unknown"); err == nil {
+		t.Fatalf("expected error for unknown entity type")
+	}
+
+	invalidCases := []string{
+		`not json`,
+		`{"version":2,"qr":{"enabled":true,"position":"middle_left","size":"md"},"fields":[{"field":"product_name","enabled":true}]}`,
+		`{"version":1,"qr":{"enabled":true,"position":"diagonal","size":"md"},"fields":[{"field":"product_name","enabled":true}]}`,
+		`{"version":1,"qr":{"enabled":true,"position":"middle_left","size":"md"},"fields":[]}`,
+		`{"version":1,"qr":{"enabled":true,"position":"middle_left","size":"md"},"fields":[{"field":"bogus","enabled":true}]}`,
+		`{"version":1,"qr":{"enabled":true,"position":"middle_left","size":"md"},"fields":[{"field":"product_name","enabled":true,"position":"sideways"}]}`,
+		`{"version":1,"qr":{"enabled":true,"position":"middle_left","size":"md"},"fields":[{"field":"product_name","enabled":true,"align":"justify"}]}`,
+		`{"version":1,"padding_mm":99,"qr":{"enabled":true,"position":"middle_left","size":"md"},"fields":[{"field":"product_name","enabled":true}]}`,
+		`{"version":1,"unknown_key":true,"fields":[{"field":"product_name","enabled":true}]}`,
+	}
+	for _, raw := range invalidCases {
+		if _, err := ParseAndValidateTemplate(raw); err == nil {
+			t.Errorf("expected validation error for %s", raw)
+		}
+	}
+
+	// Verify default item, product, and location templates match expected 3x3 anchor layouts.
+	itemTmpl, err := DefaultTemplateStruct(EntityItem)
+	if err != nil {
+		t.Fatalf("DefaultTemplateStruct(item): %v", err)
+	}
+	if !itemTmpl.QR.Enabled || itemTmpl.QR.Position != PosMiddleLeft || itemTmpl.QR.Size != QRSizeSmall {
+		t.Fatalf("expected item QR sm at middle_left, got %+v", itemTmpl.QR)
+	}
+	if itemTmpl.Fields[0].Position != PosMiddleRight || itemTmpl.Fields[0].Align != AlignLeft || itemTmpl.Fields[0].Size != FontSizeMD || !itemTmpl.Fields[0].Bold {
+		t.Fatalf("expected product_name at middle_right md bold left-aligned, got %+v", itemTmpl.Fields[0])
+	}
+	if itemTmpl.Fields[1].Position != PosMiddleRight || itemTmpl.Fields[1].Align != AlignLeft || itemTmpl.Fields[1].Size != FontSizeSM || itemTmpl.Fields[1].Icon != IconHourglass {
+		t.Fatalf("expected due_date at middle_right sm hourglass left-aligned, got %+v", itemTmpl.Fields[1])
+	}
+
+	locTmpl, err := DefaultTemplateStruct(EntityLocation)
+	if err != nil {
+		t.Fatalf("DefaultTemplateStruct(location): %v", err)
+	}
+	if locTmpl.Fields[0].Field != FieldLocationName || locTmpl.Fields[0].Position != PosMiddleRight ||
+		locTmpl.Fields[1].Field != FieldParentLocationName || locTmpl.Fields[1].Icon != IconPin {
+		t.Fatalf("unexpected default location template: %+v", locTmpl.Fields)
+	}
+}
+
+func TestParseMediaReady(t *testing.T) {
+	tests := []struct {
+		in   string
+		w, h float64
+		ok   bool
+	}{
+		{"na_label_2.25x1.25in", 57.15, 31.75, true},
+		{"om_label_62x29mm", 62, 29, true},
+		{"oe_address-label_1.125x3.5in", 28.575, 88.9, true},
+		{"unknown-media", 0, 0, false},
+	}
+	for _, tc := range tests {
+		w, h, ok := ParseMediaReady(tc.in)
+		if ok != tc.ok {
+			t.Errorf("ParseMediaReady(%q) ok=%v, want %v", tc.in, ok, tc.ok)
+			continue
+		}
+		if ok && (w < tc.w-0.05 || w > tc.w+0.05 || h < tc.h-0.05 || h > tc.h+0.05) {
+			t.Errorf("ParseMediaReady(%q) = (%v, %v), want (%v, %v)", tc.in, w, h, tc.w, tc.h)
+		}
+	}
+}
+
+func TestRenderBitmapResponsiveLayoutAndPNG(t *testing.T) {
+	svc := NewService()
+	payload := LabelPayload{
+		EntityType:  EntityItem,
+		ItemID:      42,
+		ProductName: "Organic Whole Milk 1 Gallon",
+		Barcode:     "https://itemized.local/go/i/42",
+		DueOnDate:   "2026-07-01",
+		IsFreezer:   true,
+	}
+
+	// Landscape 62x29mm @ 300 DPI with default item template (QR middle_left, title top_right, due bottom_right).
+	land, err := svc.Render(EntityItem, "", payload, MediaSpec{
+		WidthMM: 62, HeightMM: 29, DPI: 300, MediaType: MediaTypeDieCut,
+	})
+	if err != nil {
+		t.Fatalf("Render landscape failed: %v", err)
+	}
+	if land.QRRect.Empty() || land.QRRect.Min.X > land.WidthDots/4 {
+		t.Fatalf("expected QR anchored on left side, got QRRect=%v in %dx%d", land.QRRect, land.WidthDots, land.HeightDots)
+	}
+	if land.WidthDots < 720 || land.WidthDots > 740 || land.HeightDots < 335 || land.HeightDots > 350 {
+		t.Fatalf("unexpected landscape pixel dimensions: %dx%d", land.WidthDots, land.HeightDots)
+	}
+
+	// Verify strict 1-bit monochrome (only 0 or 255) and both black & white pixels exist.
+	var blacks, whites int
+	for _, px := range land.Bitmap.Pix {
+		if px == 0 {
+			blacks++
+		} else if px == 255 {
+			whites++
+		} else {
+			t.Fatalf("non-monochrome pixel value %d found", px)
+		}
+	}
+	if blacks == 0 || whites == 0 {
+		t.Fatalf("expected both black and white pixels, got blacks=%d whites=%d", blacks, whites)
+	}
+
+	// Verify PNG preview encodes and decodes cleanly.
+	pngBytes, err := land.PNG()
+	if err != nil {
+		t.Fatalf("PNG encode failed: %v", err)
+	}
+	img, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		t.Fatalf("PNG decode failed: %v", err)
+	}
+	if img.Bounds().Dx() != land.WidthDots || img.Bounds().Dy() != land.HeightDots {
+		t.Fatalf("PNG bounds %v != bitmap %dx%d", img.Bounds(), land.WidthDots, land.HeightDots)
+	}
+
+	// Verify QR at top_center and stacked fields at bottom_center with center alignment on a 40x40mm square label.
+	sqJSON := `{"version":1,"padding_mm":2,"qr":{"enabled":true,"position":"top_center","size":"md"},"fields":[` +
+		`{"field":"product_name","enabled":true,"position":"bottom_center","align":"center","size":"md","bold":true,"max_lines":2},` +
+		`{"field":"due_date","enabled":true,"position":"bottom_center","align":"center","size":"sm","max_lines":1}]}`
+	sq, err := svc.Render(EntityItem, sqJSON, payload, MediaSpec{
+		WidthMM: 40, HeightMM: 40, DPI: 203, MediaType: MediaTypeDieCut,
+	})
+	if err != nil {
+		t.Fatalf("Render square failed: %v", err)
+	}
+	if sq.QRRect.Empty() || sq.QRRect.Min.Y > sq.HeightDots/4 {
+		t.Fatalf("expected QR anchored at top_center, got QRRect=%v in %dx%d", sq.QRRect, sq.WidthDots, sq.HeightDots)
+	}
+	assertDisjointRects(t, "default item landscape", land.ElementRects)
+	assertDisjointRects(t, "square top_center qr", sq.ElementRects)
+
+	// Verify no-QR multi-row layout (top_left + middle_right) has strictly disjoint bounds.
+	noQRJSON := `{"version":1,"padding_mm":2,"qr":{"enabled":false,"position":"middle_left","size":"md"},"fields":[` +
+		`{"field":"product_name","enabled":true,"position":"top_left","align":"left","size":"lg","bold":true,"max_lines":3},` +
+		`{"field":"due_date","enabled":true,"position":"middle_right","align":"right","size":"sm","icon":"hourglass","max_lines":1}]}`
+	noQR, err := svc.Render(EntityItem, noQRJSON, payload, MediaSpec{
+		WidthMM: 57.15, HeightMM: 31.75, DPI: 300, MediaType: MediaTypeDieCut,
+	})
+	if err != nil {
+		t.Fatalf("Render noQR failed: %v", err)
+	}
+	assertDisjointRects(t, "no-qr top_left + middle_right", noQR.ElementRects)
+}
+
+func assertDisjointRects(t *testing.T, label string, rects map[string]image.Rectangle) {
+	t.Helper()
+	keys := make([]string, 0, len(rects))
+	for k := range rects {
+		keys = append(keys, k)
+	}
+	for i := 0; i < len(keys); i++ {
+		for j := i + 1; j < len(keys); j++ {
+			a, b := rects[keys[i]], rects[keys[j]]
+			if a.Overlaps(b) {
+				t.Fatalf("%s: elements %q (%v) and %q (%v) overlap", label, keys[i], a, keys[j], b)
+			}
+		}
+	}
+}
+
+func TestPDFEncoding(t *testing.T) {
+	svc := NewService()
+	rendered, err := svc.Render(EntityProduct, "", LabelPayload{
+		EntityType:   EntityProduct,
+		ProductName:  "Olive Oil",
+		CategoryName: "Pantry",
+		Barcode:      "https://itemized.local/go/p/7",
+	}, MediaSpec{WidthMM: 57.15, HeightMM: 31.75, DPI: 300, MediaType: MediaTypeDieCut})
+	if err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	pdfBytes, err := rendered.PDF()
+	if err != nil {
+		t.Fatalf("PDF encode failed: %v", err)
+	}
+	pdfStr := string(pdfBytes)
+	if !strings.HasPrefix(pdfStr, "%PDF-1.4\n") {
+		t.Fatalf("missing PDF 1.4 header")
+	}
+	if !strings.Contains(pdfStr, "/MediaBox [0 0 162.0000 90.0000]") {
+		t.Fatalf("expected exact 2.25x1.25in MediaBox [0 0 162 90], got:\n%s", pdfStr[:min(len(pdfStr), 500)])
+	}
+	if !strings.Contains(pdfStr, "/Filter /FlateDecode") || !strings.HasSuffix(pdfStr, "%%EOF\n") {
+		t.Fatalf("PDF missing FlateDecode or EOF trailer")
+	}
+}
+
+func TestDriversZPLIPPPDFBrotherQLTSPLAndBrowser(t *testing.T) {
+	svc := NewService()
 	payload := LabelPayload{
 		EntityType:  EntityItem,
 		ItemID:      42,
@@ -24,72 +238,182 @@ func TestRenderAndDrivers(t *testing.T) {
 		DueOnDate:   "2026-07-01",
 	}
 
-	zpl, err := svc.Render(EntityItem, "", payload, "na_label_2.25x1in")
-	if err != nil {
-		t.Fatalf("Render default item template: %v", err)
-	}
-	out := string(zpl)
-	if !strings.Contains(out, "https://itemized.local/go/i/42") || !strings.Contains(out, "Milk, Whole") || !strings.Contains(out, "2026-07-01") {
-		t.Fatalf("unexpected rendered ZPL:\n%s", out)
+	// 1. Raw TCP ZPL (^GFA).
+	gotZPL := runTCPDriverTest(t, svc, DriverRawTCPZPL, PrinterConfig{
+		Driver: DriverRawTCPZPL, Endpoint: "192.168.1.50", Enabled: true,
+		LabelWidthMM: 57.15, LabelHeightMM: 31.75, DPI: 203, MediaType: MediaTypeDieCut,
+	}, payload)
+	if !strings.Contains(string(gotZPL), "^XA") || !strings.Contains(string(gotZPL), "^GFA,") || !strings.Contains(string(gotZPL), "^XZ") {
+		t.Fatalf("unexpected ZPL ^GFA payload prefix: %q", string(gotZPL[:min(len(gotZPL), 120)]))
 	}
 
-	// Test RawTCPDriver using in-memory net.Pipe.
+	// 2. IPP ZPL with auto_detect_media via media-ready.
+	var ippZPLBody []byte
+	var ippCalls int
+	svc.RegisterDriver(DriverIPPZPL, &IPPDriver{
+		Format: "zpl",
+		HTTPClient: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				ippCalls++
+				b, _ := io.ReadAll(r.Body)
+				if ippCalls == 1 {
+					// Return IPP Get-Printer-Attributes response with media-ready = 50x25mm.
+					respMsg := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusOk, 1)
+					respMsg.Printer.Add(goipp.MakeAttribute("media-ready", goipp.TagKeyword, goipp.String("om_label_50x25mm")))
+					enc, _ := respMsg.EncodeBytes()
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(enc))}, nil
+				}
+				ippZPLBody = b
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}),
+		},
+	})
+	err := svc.Print(context.Background(), PrinterConfig{
+		Driver: DriverIPPZPL, Endpoint: "http://printer.local:631/ipp/print", Enabled: true,
+		LabelWidthMM: 57.15, LabelHeightMM: 31.75, DPI: 300, MediaType: MediaTypeDieCut, AutoDetectMedia: true,
+	}, EntityItem, "", payload)
+	if err != nil {
+		t.Fatalf("IPP ZPL Print failed: %v", err)
+	}
+	// 50x25mm @ 300 DPI = 591x295 dots -> rowBytes=74, totalBytes=21830.
+	if ippCalls != 2 || !bytes.Contains(ippZPLBody, []byte("application/vnd.zebra-zpl")) || !bytes.Contains(ippZPLBody, []byte("^GFA,21830,21830,74,")) {
+		t.Fatalf("expected IPP ZPL with auto-detected 50x25mm (^GFA,21830,21830,74,), calls=%d", ippCalls)
+	}
+	if bytes.Contains(ippZPLBody, []byte("^PW")) || bytes.Contains(ippZPLBody, []byte("^LL")) {
+		t.Fatalf("expected ^PW/^LL omitted for ZSB compatibility")
+	}
+
+	// Verify IPP Print-Job error status inside HTTP 200 response is surfaced as an error.
+	svc.RegisterDriver(DriverIPPZPL, &IPPDriver{
+		Format: "zpl",
+		HTTPClient: &http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				errMsg := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusErrorDocumentFormatNotSupported, 1)
+				errMsg.Operation.Add(goipp.MakeAttribute("status-message", goipp.TagText, goipp.String("unsupported format")))
+				enc, _ := errMsg.EncodeBytes()
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(enc))}, nil
+			}),
+		},
+	})
+	if err := svc.Print(context.Background(), PrinterConfig{
+		Driver: DriverIPPZPL, Endpoint: "http://printer.local:631/ipp/print", Enabled: true,
+		LabelWidthMM: 57.15, LabelHeightMM: 31.75, DPI: 300, MediaType: MediaTypeDieCut,
+	}, EntityItem, "", payload); err == nil || !strings.Contains(err.Error(), "unsupported format") {
+		t.Fatalf("expected IPP error status to be surfaced, got: %v", err)
+	}
+
+	// 3. IPP PDF (CUPS / AirPrint).
+	var ippPDFBody []byte
+	svc.RegisterDriver(DriverIPPPDF, &IPPDriver{
+		Format: "pdf",
+		HTTPClient: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				ippPDFBody, _ = io.ReadAll(r.Body)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}),
+		},
+	})
+	err = svc.Print(context.Background(), PrinterConfig{
+		Driver: DriverIPPPDF, Endpoint: "http://cups.local:631/printers/dymo", Enabled: true,
+		LabelWidthMM: 57.15, LabelHeightMM: 31.75, DPI: 300, MediaType: MediaTypeDieCut,
+	}, EntityItem, "", payload)
+	if err != nil {
+		t.Fatalf("IPP PDF Print failed: %v", err)
+	}
+	if !bytes.Contains(ippPDFBody, []byte("application/pdf")) || !bytes.Contains(ippPDFBody, []byte("%PDF-1.4")) {
+		t.Fatalf("expected IPP PDF print job payload")
+	}
+
+	// 4. Brother QL TCP raster (62x29mm DK-1209 die-cut @ 300 DPI).
+	gotQL := runTCPDriverTest(t, svc, DriverBrotherQLTCP, PrinterConfig{
+		Driver: DriverBrotherQLTCP, Endpoint: "http://192.168.1.60", Enabled: true,
+		LabelWidthMM: 62, LabelHeightMM: 29, DPI: 300, MediaType: MediaTypeDieCut,
+	}, payload)
+	if len(gotQL) < 250 {
+		t.Fatalf("Brother QL payload too short: %d bytes", len(gotQL))
+	}
+	// Check 200-byte invalidate + ESC @ + ESC i a 01 + ESC i z + raster line header + 0x1A.
+	if !bytes.Equal(gotQL[:200], make([]byte, 200)) {
+		t.Fatalf("Brother QL missing 200-byte invalidate header")
+	}
+	if !bytes.Contains(gotQL, []byte{0x1B, 0x40, 0x1B, 0x69, 0x61, 0x01}) {
+		t.Fatalf("Brother QL missing init/raster mode sequence")
+	}
+	if !bytes.Contains(gotQL, []byte{'g', 0x00, 90}) || gotQL[len(gotQL)-1] != 0x1A {
+		t.Fatalf("Brother QL missing 90-byte raster frames or 0x1A print terminator")
+	}
+
+	// 5. TSPL TCP BITMAP.
+	gotTSPL := runTCPDriverTest(t, svc, DriverTSPLTCP, PrinterConfig{
+		Driver: DriverTSPLTCP, Endpoint: "192.168.1.70:9100", Enabled: true,
+		LabelWidthMM: 50, LabelHeightMM: 25, DPI: 203, MediaType: MediaTypeDieCut,
+	}, payload)
+	if !bytes.Contains(gotTSPL, []byte("SIZE 50.00 mm, 25.00 mm\r\n")) ||
+		!bytes.Contains(gotTSPL, []byte("GAP 2 mm, 0 mm\r\n")) ||
+		!bytes.Contains(gotTSPL, []byte("BITMAP 0,0,")) ||
+		!bytes.HasSuffix(gotTSPL, []byte("\r\nPRINT 1,1\r\n")) {
+		t.Fatalf("unexpected TSPL payload header/footer")
+	}
+
+	// Verify TSPL bit polarity: all-white label should have 0xFF bitmap bytes.
+	blank, err := svc.Render(EntityItem, `{"version":1,"qr":{"enabled":false,"position":"middle_left","size":"md"},"fields":[{"field":"custom_text","enabled":false,"position":"top_left","align":"left"}]}`, LabelPayload{}, MediaSpec{
+		WidthMM: 10, HeightMM: 10, DPI: 203, MediaType: MediaTypeContinuous,
+	})
+	if err != nil {
+		t.Fatalf("render blank failed: %v", err)
+	}
+	blankTSPL := EncodeTSPL(blank)
+	if !bytes.Contains(blankTSPL, []byte("GAP 0 mm, 0 mm\r\n")) {
+		t.Fatalf("expected GAP 0 mm for continuous media")
+	}
+	idx := bytes.Index(blankTSPL, []byte("BITMAP 0,0,"))
+	if idx < 0 {
+		t.Fatalf("missing BITMAP command")
+	}
+	after := blankTSPL[idx:]
+	// Find 5th comma before raw bytes.
+	commas := 0
+	rawStart := -1
+	for i, b := range after {
+		if b == ',' {
+			commas++
+			if commas == 5 {
+				rawStart = i + 1
+				break
+			}
+		}
+	}
+	if rawStart < 0 || after[rawStart] != 0xFF {
+		t.Fatalf("expected white pixel byte 0xFF in TSPL BITMAP, got %x", after[rawStart])
+	}
+
+	// 6. Browser PDF driver is registered and no-ops on server Print.
+	if err := svc.Print(context.Background(), PrinterConfig{
+		Driver: DriverBrowserPDF, Enabled: true,
+		LabelWidthMM: 57.15, LabelHeightMM: 31.75, DPI: 300, MediaType: MediaTypeDieCut,
+	}, EntityItem, "", payload); err != nil {
+		t.Fatalf("BrowserPDF Print failed: %v", err)
+	}
+}
+
+func runTCPDriverTest(t *testing.T, svc *Service, driver string, cfg PrinterConfig, payload LabelPayload) []byte {
+	t.Helper()
 	clientConn, serverConn := net.Pipe()
-	received := make(chan string, 1)
+	received := make(chan []byte, 1)
 	go func() {
 		defer serverConn.Close()
 		b, _ := io.ReadAll(serverConn)
-		received <- string(b)
+		received <- b
 	}()
-
-	svc.RegisterDriver(DriverRawTCPZPL, &RawTCPDriver{
+	svc.RegisterDriver(driver, &RawTCPDriver{
 		DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
 			return clientConn, nil
 		},
 	})
-	err = svc.Print(context.Background(), PrinterConfig{
-		Driver:   DriverRawTCPZPL,
-		Endpoint: "192.168.1.50",
-		Enabled:  true,
-	}, EntityItem, "", payload)
-	if err != nil {
-		t.Fatalf("RawTCP Print failed: %v", err)
+	if err := svc.Print(context.Background(), cfg, EntityItem, "", payload); err != nil {
+		t.Fatalf("%s Print failed: %v", driver, err)
 	}
-	gotTCP := <-received
-	if !strings.Contains(gotTCP, "^XA") || !strings.Contains(gotTCP, "Milk, Whole") {
-		t.Fatalf("unexpected TCP ZPL payload: %s", gotTCP)
-	}
-
-	// Test IPPDriver using in-process RoundTripper.
-	var ippRequests int
-	var gotBody string
-	svc.RegisterDriver(DriverIPPZPL, &IPPDriver{
-		HTTPClient: &http.Client{
-			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				ippRequests++
-				b, _ := io.ReadAll(r.Body)
-				if strings.Contains(string(b), "^XA") {
-					gotBody = string(b)
-				}
-				return &http.Response{
-					StatusCode: http.StatusOK,
-					Body:       io.NopCloser(strings.NewReader("")),
-				}, nil
-			}),
-		},
-	})
-
-	err = svc.Print(context.Background(), PrinterConfig{
-		Driver:   DriverIPPZPL,
-		Endpoint: "http://printer.local:631/ipp/print",
-		Enabled:  true,
-	}, EntityItem, "^XA^FDCustom:{{.Payload.ProductName}}^FS^XZ", payload)
-	if err != nil {
-		t.Fatalf("IPP Print failed: %v", err)
-	}
-	if ippRequests < 1 || !strings.Contains(gotBody, "Custom:Milk, Whole") {
-		t.Fatalf("expected IPP print job with custom template, requests=%d body=%q", ippRequests, gotBody)
-	}
+	return <-received
 }
 
 func TestNormalizeRawTCPEndpoint(t *testing.T) {
@@ -124,19 +448,10 @@ func TestNormalizeRawTCPEndpoint(t *testing.T) {
 	}
 
 	invalid := []string{
-		"",
-		"   ",
-		"http://",
-		"http://:9100",
-		":9100",
-		"192.168.1.102:0",
-		"192.168.1.102:99999",
-		"192.168.1.102:abc",
-		"http://192.168.1.102:99999",
-		"http://192.168.1.102:abc",
-		"192.168.1.102:9100:extra",
-		"[::1",
-		"bad host:9100",
+		"", "   ", "http://", "http://:9100", ":9100",
+		"192.168.1.102:0", "192.168.1.102:99999", "192.168.1.102:abc",
+		"http://192.168.1.102:99999", "http://192.168.1.102:abc",
+		"192.168.1.102:9100:extra", "[::1", "bad host:9100",
 	}
 	for _, in := range invalid {
 		if got, err := NormalizeRawTCPEndpoint(in); err == nil {
@@ -153,20 +468,99 @@ func TestRawTCPDriverNormalizesEndpointOnDial(t *testing.T) {
 		_, _ = io.ReadAll(serverConn)
 	}()
 
+	svc := NewService()
+	rendered, err := svc.Render(EntityItem, "", LabelPayload{ProductName: "Test", Barcode: "https://example.com"}, MediaSpec{
+		WidthMM: 57.15, HeightMM: 31.75, DPI: 203, MediaType: MediaTypeDieCut,
+	})
+	if err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
 	drv := &RawTCPDriver{
 		DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
 			dialedAddr = addr
 			return clientConn, nil
 		},
 	}
-	if err := drv.Print(context.Background(), "http://192.168.1.102:9100", []byte("^XA^XZ")); err != nil {
+	if err := drv.Print(context.Background(), PrinterConfig{Driver: DriverRawTCPZPL, Endpoint: "http://192.168.1.102:9100"}, rendered); err != nil {
 		t.Fatalf("RawTCPDriver.Print with URL endpoint failed: %v", err)
 	}
 	if dialedAddr != "192.168.1.102:9100" {
 		t.Fatalf("dialed %q, want %q", dialedAddr, "192.168.1.102:9100")
 	}
 
-	if err := drv.Print(context.Background(), "http://", []byte("^XA^XZ")); err == nil {
+	if err := drv.Print(context.Background(), PrinterConfig{Driver: DriverRawTCPZPL, Endpoint: "http://"}, rendered); err == nil {
 		t.Fatalf("expected error for invalid raw tcp endpoint")
+	}
+}
+
+func TestCompressZPLHexRoundTrip(t *testing.T) {
+	// 4 rows x 4 bytes (8 hex nibbles/row): includes repeated row, trailing zeros, trailing FF, and runs.
+	raw := []byte{
+		0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00,
+		0xFF, 0xA5, 0xFF, 0xFF,
+		0x12, 0x34, 0x00, 0x00,
+	}
+	comp := compressZPLHex(raw, 4, 4)
+	if len(comp) >= len(raw)*2 {
+		t.Fatalf("expected compressed ZPL hex to be smaller than raw hex (%d >= %d): %q", len(comp), len(raw)*2, comp)
+	}
+	// Decode ZPL ASCII RLE back to full hex and compare.
+	var decoded []string
+	var cur strings.Builder
+	rowHexLen := 8
+	repeat := 0
+	for i := 0; i < len(comp); i++ {
+		ch := comp[i]
+		switch {
+		case ch == ':':
+			decoded = append(decoded, decoded[len(decoded)-1])
+		case ch == ',':
+			for cur.Len() < rowHexLen {
+				cur.WriteByte('0')
+			}
+			decoded = append(decoded, cur.String())
+			cur.Reset()
+		case ch == '!':
+			for cur.Len() < rowHexLen {
+				cur.WriteByte('F')
+			}
+			decoded = append(decoded, cur.String())
+			cur.Reset()
+		case ch >= 'g' && ch <= 'z':
+			repeat += int(ch-'g'+1) * 20
+		case ch >= 'G' && ch <= 'Y':
+			repeat += int(ch - 'G' + 1)
+		default:
+			n := repeat
+			if n == 0 {
+				n = 1
+			}
+			for k := 0; k < n; k++ {
+				cur.WriteByte(ch)
+			}
+			repeat = 0
+			if cur.Len() == rowHexLen {
+				decoded = append(decoded, cur.String())
+				cur.Reset()
+			}
+		}
+	}
+	gotHex := strings.Join(decoded, "")
+	wantHex := "0000000000000000FFA5FFFF12340000"
+	if gotHex != wantHex {
+		t.Fatalf("ZPL RLE round-trip mismatch:\ngot:  %s\nwant: %s\ncomp: %s", gotHex, wantHex, comp)
+	}
+	// Spot-check Zebra ZPL II Programming Guide examples: 2 Fs -> "HF", 23 zeros -> "gI0".
+	var sb strings.Builder
+	writeZPLRun(&sb, 'F', 2)
+	if sb.String() != "HF" {
+		t.Fatalf("writeZPLRun('F', 2) = %q, want %q", sb.String(), "HF")
+	}
+	sb.Reset()
+	writeZPLRun(&sb, '0', 23)
+	if sb.String() != "gI0" {
+		t.Fatalf("writeZPLRun('0', 23) = %q, want %q", sb.String(), "gI0")
 	}
 }
