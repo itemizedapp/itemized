@@ -156,6 +156,10 @@ func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("POST /api/printers/{id}/test expected 403 in demo mode, got %d", rec.Code)
 	}
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/printers/%d/detect-media", printersResp.Printers[0].ID), nil, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("POST /api/printers/{id}/detect-media expected 403 in demo mode, got %d", rec.Code)
+	}
 	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/print-label", firstProductID), nil, "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "disabled in demo mode") {
 		t.Fatalf("print-label expected 200 with demo notice, got %d: %s", rec.Code, rec.Body.String())

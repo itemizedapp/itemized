@@ -278,14 +278,71 @@ func (d *IPPDriver) client() *http.Client {
 	if d.HTTPClient != nil {
 		return d.HTTPClient
 	}
-	return &http.Client{Timeout: 8 * time.Second}
+	baseTransport, ok := http.DefaultTransport.(*http.Transport)
+	var transport *http.Transport
+	if ok {
+		transport = baseTransport.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	transport.DialContext = safePrinterDialContext
+	return &http.Client{
+		Timeout:   8 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// safePrinterDialContext resolves the target host, verifies every resolved IP with
+// ValidatePrinterIP (preventing DNS rebinding to cloud metadata or link-local addresses),
+// and dials the validated IP literal directly.
+func safePrinterDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid printer address %q: %w", addr, err)
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	if ip := net.ParseIP(host); ip != nil {
+		if err := ValidatePrinterIP(ip); err != nil {
+			return nil, err
+		}
+		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("no IP addresses resolved for %q", host)
+	}
+	for _, ipAddr := range ips {
+		if err := ValidatePrinterIP(ipAddr.IP); err != nil {
+			return nil, err
+		}
+	}
+	var lastErr error
+	for _, ipAddr := range ips {
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
 
 func (d *IPPDriver) Print(ctx context.Context, cfg PrinterConfig, label *RenderedLabel) error {
+	endpoint, err := NormalizeIPPEndpoint(cfg.Endpoint)
+	if err != nil {
+		return fmt.Errorf("invalid ipp printer endpoint %q: %w", cfg.Endpoint, err)
+	}
+
 	var (
 		docFormat string
 		payload   []byte
-		err       error
 	)
 	if d.Format == "pdf" || cfg.Driver == DriverIPPPDF {
 		docFormat = "application/pdf"
@@ -301,7 +358,7 @@ func (d *IPPDriver) Print(ctx context.Context, cfg PrinterConfig, label *Rendere
 	req := goipp.NewRequest(goipp.DefaultVersion, goipp.OpPrintJob, 1)
 	req.Operation.Add(goipp.MakeAttribute("attributes-charset", goipp.TagCharset, goipp.String("utf-8")))
 	req.Operation.Add(goipp.MakeAttribute("attributes-natural-language", goipp.TagLanguage, goipp.String("en-US")))
-	req.Operation.Add(goipp.MakeAttribute("printer-uri", goipp.TagURI, goipp.String(cfg.Endpoint)))
+	req.Operation.Add(goipp.MakeAttribute("printer-uri", goipp.TagURI, goipp.String(endpoint)))
 	req.Operation.Add(goipp.MakeAttribute("document-format", goipp.TagMimeType, goipp.String(docFormat)))
 	req.Job.Add(makeAttrCollection("media-col",
 		goipp.MakeAttribute("media-left-margin", goipp.TagInteger, goipp.Integer(0)),
@@ -316,7 +373,7 @@ func (d *IPPDriver) Print(ctx context.Context, cfg PrinterConfig, label *Rendere
 	}
 	buf.Write(payload)
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Endpoint, &buf)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &buf)
 	if err != nil {
 		return fmt.Errorf("create ipp http request: %w", err)
 	}
@@ -355,17 +412,22 @@ func (d *IPPDriver) Print(ctx context.Context, cfg PrinterConfig, label *Rendere
 }
 
 func (d *IPPDriver) MediaReady(ctx context.Context, endpoint string) (string, error) {
+	normalized, err := NormalizeIPPEndpoint(endpoint)
+	if err != nil {
+		return "", fmt.Errorf("invalid ipp printer endpoint %q: %w", endpoint, err)
+	}
+
 	m := goipp.NewRequest(goipp.DefaultVersion, goipp.OpGetPrinterAttributes, 1)
 	m.Operation.Add(goipp.MakeAttribute("attributes-charset", goipp.TagCharset, goipp.String("utf-8")))
 	m.Operation.Add(goipp.MakeAttribute("attributes-natural-language", goipp.TagLanguage, goipp.String("en-US")))
-	m.Operation.Add(goipp.MakeAttribute("printer-uri", goipp.TagURI, goipp.String(endpoint)))
+	m.Operation.Add(goipp.MakeAttribute("printer-uri", goipp.TagURI, goipp.String(normalized)))
 	m.Operation.Add(goipp.MakeAttribute("requested-attributes", goipp.TagKeyword, goipp.String("media-ready")))
 
 	encoded, err := m.EncodeBytes()
 	if err != nil {
 		return "", err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, normalized, bytes.NewReader(encoded))
 	if err != nil {
 		return "", err
 	}
@@ -377,8 +439,12 @@ func (d *IPPDriver) MediaReady(ctx context.Context, endpoint string) (string, er
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("printer returned status %s", resp.Status)
+	}
+
 	var respMsg goipp.Message
-	if err := respMsg.Decode(resp.Body); err != nil {
+	if err := respMsg.Decode(io.LimitReader(resp.Body, 64*1024)); err != nil {
 		return "", err
 	}
 	for _, group := range respMsg.Groups {
@@ -442,8 +508,11 @@ func (d *RawTCPDriver) Print(ctx context.Context, cfg PrinterConfig, label *Rend
 	}
 	dialFn := d.DialContext
 	if dialFn == nil {
-		dialer := &net.Dialer{Timeout: timeout}
-		dialFn = dialer.DialContext
+		dialFn = func(dialCtx context.Context, network, address string) (net.Conn, error) {
+			tCtx, cancel := context.WithTimeout(dialCtx, timeout)
+			defer cancel()
+			return safePrinterDialContext(tCtx, network, address)
+		}
 	}
 	conn, err := dialFn(ctx, "tcp", addr)
 	if err != nil {

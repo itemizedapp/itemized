@@ -180,6 +180,7 @@ func (s *Server) Handler() http.Handler {
 	authed.Handle("PATCH /api/printers/{id}", adminOnly(s.handleUpdatePrinter))
 	authed.Handle("DELETE /api/printers/{id}", adminOnly(s.handleDeletePrinter))
 	authed.Handle("POST /api/printers/{id}/test", adminOnly(s.handleTestPrinter))
+	authed.Handle("POST /api/printers/{id}/detect-media", adminOnly(s.handleDetectPrinterMedia))
 	authed.Handle("GET /api/label-templates", adminOnly(s.handleListLabelTemplates))
 	authed.Handle("POST /api/label-templates/preview", adminOnly(s.handlePreviewLabelTemplate))
 	authed.Handle("PUT /api/label-templates/{entityType}", adminOnly(s.handleUpsertLabelTemplate))

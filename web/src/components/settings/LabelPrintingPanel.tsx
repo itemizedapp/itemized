@@ -453,18 +453,35 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               auto_detect_media: kind === "ipp" ? pAutoDetect : false,
             };
             try {
-              if (editingId != null) {
+              let savedId: number | null = editingId;
+              const isUpdate = editingId != null;
+              if (isUpdate) {
                 await apiFetch(`/api/printers/${editingId}`, {
                   method: "PATCH",
                   body: JSON.stringify(body),
                 });
-                onFlash("Printer updated.");
               } else {
-                await apiFetch("/api/printers", {
+                const created = await apiFetch<{ printer: PrinterRecord }>("/api/printers", {
                   method: "POST",
                   body: JSON.stringify(body),
                 });
-                onFlash("Printer added.");
+                savedId = created.printer.id;
+              }
+              if (body.auto_detect_media && savedId != null) {
+                try {
+                  await apiFetch(`/api/printers/${savedId}/detect-media`, {
+                    method: "POST",
+                  });
+                  onFlash(isUpdate ? "Printer updated and label size detected." : "Printer added and label size detected.");
+                } catch (detectErr) {
+                  onError(
+                    detectErr instanceof Error
+                      ? `Printer saved, but ${detectErr.message}`
+                      : "Printer saved, but could not auto-detect label size."
+                  );
+                }
+              } else {
+                onFlash(isUpdate ? "Printer updated." : "Printer added.");
               }
               resetPrinterForm();
               void qc.invalidateQueries({ queryKey: ["printers"] });

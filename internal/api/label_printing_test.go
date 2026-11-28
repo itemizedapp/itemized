@@ -66,9 +66,9 @@ func TestUniversalLabelPrintingAPI(t *testing.T) {
 		wantEP   string
 	}{
 		{
-			name: "ipp_pdf with immediate auto-detect",
+			name: "ipp_pdf saved with auto_detect_media",
 			body: map[string]any{
-				"name": "CUPS DYMO", "driver": "ipp_pdf", "endpoint": "http://cups.local:631/printers/dymo",
+				"name": "CUPS DYMO", "driver": "ipp_pdf", "endpoint": "ipp://cups.local/printers/dymo",
 				"dpi": 300, "media_type": "die_cut", "auto_detect_media": true,
 			},
 			wantCode: http.StatusCreated,
@@ -115,9 +115,23 @@ func TestUniversalLabelPrintingAPI(t *testing.T) {
 			},
 			wantCode: http.StatusUnprocessableEntity,
 		},
+		{
+			name: "disallowed metadata ipp endpoint",
+			body: map[string]any{
+				"name": "Metadata", "driver": "ipp_pdf", "endpoint": "http://169.254.169.254/latest/meta-data/",
+			},
+			wantCode: http.StatusUnprocessableEntity,
+		},
+		{
+			name: "disallowed scheme ipp endpoint",
+			body: map[string]any{
+				"name": "File Scheme", "driver": "ipp_zpl", "endpoint": "file:///etc/passwd",
+			},
+			wantCode: http.StatusUnprocessableEntity,
+		},
 	}
 
-	var browserPrinterID int64
+	var ippPrinterID, browserPrinterID int64
 	for _, tc := range cases {
 		rec = doReq(t, h, http.MethodPost, "/api/printers", tc.body, adminTok)
 		if rec.Code != tc.wantCode {
@@ -129,8 +143,8 @@ func TestUniversalLabelPrintingAPI(t *testing.T) {
 			if resp.Printer.Endpoint != tc.wantEP {
 				t.Fatalf("%s: endpoint=%q, want %q", tc.name, resp.Printer.Endpoint, tc.wantEP)
 			}
-			if resp.Printer.Driver == "ipp_pdf" && (resp.Printer.LabelWidthMM != 62 || resp.Printer.LabelHeightMM != 29) {
-				t.Fatalf("expected auto-detected 62x29mm persisted immediately, got %vx%v", resp.Printer.LabelWidthMM, resp.Printer.LabelHeightMM)
+			if resp.Printer.Driver == "ipp_pdf" {
+				ippPrinterID = resp.Printer.ID
 			}
 			if resp.Printer.Driver == "browser_pdf" {
 				browserPrinterID = resp.Printer.ID
@@ -138,12 +152,28 @@ func TestUniversalLabelPrintingAPI(t *testing.T) {
 		}
 	}
 
+	// Detect media size on saved IPP printer persists 62x29mm.
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/printers/%d/detect-media", ippPrinterID), nil, adminTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detect-media expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var detectResp struct{ Printer PrinterRecord }
+	_ = json.Unmarshal(rec.Body.Bytes(), &detectResp)
+	if detectResp.Printer.LabelWidthMM != 62 || detectResp.Printer.LabelHeightMM != 29 {
+		t.Fatalf("expected auto-detected 62x29mm persisted, got %vx%v", detectResp.Printer.LabelWidthMM, detectResp.Printer.LabelHeightMM)
+	}
+
+	// Non-admin is forbidden from detect-media; non-IPP printer returns 422.
+	if rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/printers/%d/detect-media", ippPrinterID), nil, memberTok); rec.Code != http.StatusForbidden {
+		t.Fatalf("member detect-media expected 403, got %d", rec.Code)
+	}
+	if rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/printers/%d/detect-media", browserPrinterID), nil, adminTok); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("browser_pdf detect-media expected 422, got %d", rec.Code)
+	}
+
 	// Auto-detect failure returns 422 with clear error message.
 	fakeIPP.err = errors.New("connection refused")
-	rec = doReq(t, h, http.MethodPost, "/api/printers", map[string]any{
-		"name": "Offline CUPS", "driver": "ipp_pdf", "endpoint": "http://offline.local:631/ipp/print",
-		"auto_detect_media": true,
-	}, adminTok)
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/printers/%d/detect-media", ippPrinterID), nil, adminTok)
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "auto-detect") {
 		t.Fatalf("expected 422 auto-detect error, got %d: %s", rec.Code, rec.Body.String())
 	}

@@ -1054,6 +1054,13 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.Endpoint = normalized
+	} else if printer.IsIPPDriver(req.Driver) {
+		normalized, err := printer.NormalizeIPPEndpoint(req.Endpoint)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "invalid ipp endpoint")
+			return
+		}
+		req.Endpoint = normalized
 	}
 
 	media := printer.MediaSpec{
@@ -1089,15 +1096,6 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 	}
 	if !printer.IsIPPDriver(req.Driver) {
 		autoDetect = false
-	}
-	if autoDetect && !s.DemoMode {
-		wMM, hMM, err := s.Printer.DetectMediaSize(r.Context(), req.Driver, req.Endpoint)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "could not auto-detect label size from printer — select a preset or custom size instead")
-			return
-		}
-		media.WidthMM = wMM
-		media.HeightMM = hMM
 	}
 
 	now := db.NowUTC()
@@ -1181,6 +1179,13 @@ func (s *Server) handleUpdatePrinter(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.Endpoint = normalized
+	} else if printer.IsIPPDriver(req.Driver) {
+		normalized, err := printer.NormalizeIPPEndpoint(req.Endpoint)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "invalid ipp endpoint")
+			return
+		}
+		req.Endpoint = normalized
 	}
 
 	media := printer.MediaSpec{
@@ -1216,15 +1221,6 @@ func (s *Server) handleUpdatePrinter(w http.ResponseWriter, r *http.Request) {
 	}
 	if !printer.IsIPPDriver(req.Driver) {
 		autoDetect = false
-	}
-	if autoDetect && !s.DemoMode {
-		wMM, hMM, err := s.Printer.DetectMediaSize(r.Context(), req.Driver, req.Endpoint)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "could not auto-detect label size from printer — select a preset or custom size instead")
-			return
-		}
-		media.WidthMM = wMM
-		media.HeightMM = hMM
 	}
 
 	now := db.NowUTC()
@@ -1264,6 +1260,51 @@ func (s *Server) handleDeletePrinter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleDetectPrinterMedia(w http.ResponseWriter, r *http.Request) {
+	if s.DemoMode {
+		writeError(w, http.StatusForbidden, "printer media detection is disabled in demo mode")
+		return
+	}
+	id, err := parseIDParam(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid printer id")
+		return
+	}
+	p, err := s.getPrinterByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "printer not found")
+		return
+	}
+	if err != nil {
+		writeInternalError(w, "load printer for media detection", err)
+		return
+	}
+	if !printer.IsIPPDriver(p.Driver) {
+		writeError(w, http.StatusUnprocessableEntity, "auto-detect is only supported for IPP printers")
+		return
+	}
+
+	wMM, hMM, err := s.Printer.DetectMediaSize(r.Context(), p.Driver, p.Endpoint)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "could not auto-detect label size from printer — select a preset or custom size instead")
+		return
+	}
+
+	now := db.NowUTC()
+	if _, err := s.DB.ExecContext(r.Context(), `
+		UPDATE printers
+		SET label_width_mm = ?, label_height_mm = ?, updated_at = ?
+		WHERE id = ?
+	`, wMM, hMM, now, id); err != nil {
+		writeInternalError(w, "persist detected printer media size", err)
+		return
+	}
+	p.LabelWidthMM = wMM
+	p.LabelHeightMM = hMM
+	p.UpdatedAt = now
+	writeJSON(w, http.StatusOK, map[string]any{"printer": p})
 }
 
 func (s *Server) handleTestPrinter(w http.ResponseWriter, r *http.Request) {

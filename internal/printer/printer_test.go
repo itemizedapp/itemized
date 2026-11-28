@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -476,6 +477,76 @@ func TestNormalizeRawTCPEndpoint(t *testing.T) {
 		if got, err := NormalizeRawTCPEndpoint(in); err == nil {
 			t.Errorf("NormalizeRawTCPEndpoint(%q) = %q, want error", in, got)
 		}
+	}
+}
+
+func TestNormalizeIPPEndpointAndSSRFHardening(t *testing.T) {
+	valid := []struct {
+		in   string
+		want string
+	}{
+		{"http://cups.local:631/printers/dymo", "http://cups.local:631/printers/dymo"},
+		{"https://printer.local/ipp/print", "https://printer.local/ipp/print"},
+		{"ipp://192.168.1.50/ipp/print", "http://192.168.1.50:631/ipp/print"},
+		{"ipps://printer.local/ipp/print", "https://printer.local:631/ipp/print"},
+		{"  IPP://192.168.1.50:8631/ipp/print  ", "http://192.168.1.50:8631/ipp/print"},
+		{"http://[::1]:631/ipp/print", "http://[::1]:631/ipp/print"},
+		{"http://127.0.0.1:631/printers/test", "http://127.0.0.1:631/printers/test"},
+	}
+	for _, tc := range valid {
+		got, err := NormalizeIPPEndpoint(tc.in)
+		if err != nil {
+			t.Errorf("NormalizeIPPEndpoint(%q) unexpected error: %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("NormalizeIPPEndpoint(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"   ",
+		"192.168.1.50:631",
+		"file:///etc/passwd",
+		"ftp://192.168.1.50/ipp/print",
+		"gopher://127.0.0.1:631/",
+		"http://user:pass@192.168.1.50:631/ipp/print",
+		"http://192.168.1.50:631/ipp/print#frag",
+		"http://",
+		"http://192.168.1.50:99999/ipp/print",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://[fe80::1]:631/ipp/print",
+		"http://[::ffff:169.254.169.254]/latest/meta-data/",
+		"http://0.0.0.0:631/ipp/print",
+		"http://[::]:631/ipp/print",
+		"http://224.0.0.1:631/ipp/print",
+	}
+	for _, in := range invalid {
+		if got, err := NormalizeIPPEndpoint(in); err == nil {
+			t.Errorf("NormalizeIPPEndpoint(%q) = %q, want error", in, got)
+		}
+	}
+
+	// Verify default IPPDriver client does not follow HTTP redirects.
+	redirected := false
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		redirected = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	drv := &IPPDriver{Format: "zpl"}
+	if _, err := drv.MediaReady(context.Background(), redirector.URL); err == nil {
+		t.Fatalf("expected MediaReady to reject 302 redirect")
+	}
+	if redirected {
+		t.Fatalf("IPPDriver must not follow HTTP redirects")
 	}
 }
 

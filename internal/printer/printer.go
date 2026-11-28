@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -112,6 +113,92 @@ func NormalizeRawTCPEndpoint(endpoint string) (string, error) {
 		return "", fmt.Errorf("invalid raw tcp endpoint port %q", port)
 	}
 	return net.JoinHostPort(host, strconv.Itoa(pNum)), nil
+}
+
+// ValidatePrinterIP reports whether ip is a safe destination for a printer connection.
+// Private LAN addresses and loopback (e.g. local CUPS) are permitted, while unspecified,
+// link-local (including cloud metadata 169.254.169.254), and multicast addresses are rejected.
+func ValidatePrinterIP(ip net.IP) error {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return fmt.Errorf("invalid IP address")
+	}
+	addr = addr.Unmap()
+	if !addr.IsValid() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() {
+		return fmt.Errorf("printer endpoint IP %s is not allowed", addr)
+	}
+	return nil
+}
+
+// NormalizeIPPEndpoint validates and canonicalizes an IPP printer HTTP(S) endpoint URL.
+// It accepts http://, https://, ipp:// (normalized to http:// with default port 631),
+// and ipps:// (normalized to https:// with default port 631), while rejecting credentials,
+// fragments, invalid ports, and disallowed IP literals (e.g. link-local/metadata).
+func NormalizeIPPEndpoint(endpoint string) (string, error) {
+	raw := strings.TrimSpace(endpoint)
+	if raw == "" {
+		return "", fmt.Errorf("endpoint is required")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid ipp endpoint URL: %w", err)
+	}
+
+	scheme := strings.ToLower(u.Scheme)
+	defaultPort := ""
+	switch scheme {
+	case "http", "https":
+	case "ipp":
+		scheme = "http"
+		defaultPort = "631"
+	case "ipps":
+		scheme = "https"
+		defaultPort = "631"
+	default:
+		return "", fmt.Errorf("unsupported ipp endpoint scheme %q", u.Scheme)
+	}
+
+	if u.User != nil {
+		return "", fmt.Errorf("ipp endpoint must not contain credentials")
+	}
+	if u.Fragment != "" || u.RawFragment != "" {
+		return "", fmt.Errorf("ipp endpoint must not contain a fragment")
+	}
+
+	host := strings.TrimSpace(u.Hostname())
+	if host == "" || strings.ContainsAny(host, " \t\r\n/") {
+		return "", fmt.Errorf("invalid ipp endpoint host in %q", endpoint)
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if err := ValidatePrinterIP(ip); err != nil {
+			return "", err
+		}
+	}
+
+	port := u.Port()
+	if port == "" {
+		port = defaultPort
+	}
+	var canonicalHost string
+	if port != "" {
+		pNum, err := strconv.Atoi(port)
+		if err != nil || pNum < 1 || pNum > 65535 {
+			return "", fmt.Errorf("invalid ipp endpoint port %q", port)
+		}
+		canonicalHost = net.JoinHostPort(host, strconv.Itoa(pNum))
+	} else if strings.Contains(host, ":") {
+		canonicalHost = "[" + host + "]"
+	} else {
+		canonicalHost = host
+	}
+
+	clean := url.URL{
+		Scheme:   scheme,
+		Host:     canonicalHost,
+		Path:     u.Path,
+		RawQuery: u.RawQuery,
+	}
+	return clean.String(), nil
 }
 
 type Service struct {

@@ -396,6 +396,9 @@ describe("SettingsPage role-based visibility and navigation", () => {
         ];
         return new Response(JSON.stringify({ printer: printers[printers.length - 1] }), { status: 201 });
       }
+      if (url === "/api/printers/2/detect-media" && init?.method === "POST") {
+        return new Response(JSON.stringify({ printer: printers[printers.length - 1] }), { status: 200 });
+      }
       if (url === "/api/printers/1" && init?.method === "DELETE") {
         printers = printers.filter((p) => p.id !== 1);
         return new Response(JSON.stringify({ ok: true }), { status: 200 });

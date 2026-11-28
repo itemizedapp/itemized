@@ -799,6 +799,7 @@ func TestSecurityAdminOnlyEndpointsAndMemberPrinting(t *testing.T) {
 		{http.MethodPatch, "/api/printers/1", map[string]any{"name": "X", "driver": "ipp_zpl", "endpoint": "http://127.0.0.1:9999", "enabled": true}},
 		{http.MethodDelete, "/api/printers/1", nil},
 		{http.MethodPost, "/api/printers/1/test", nil},
+		{http.MethodPost, "/api/printers/1/detect-media", nil},
 		{http.MethodGet, "/api/label-templates", nil},
 		{http.MethodPut, "/api/label-templates/item", map[string]any{"content": "^XA^XZ"}},
 		{http.MethodDelete, "/api/label-templates/item", nil},
