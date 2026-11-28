@@ -29,7 +29,7 @@ describe("In-app Help and Contextual Help", () => {
     expect(screen.getByText("Organize locations and categories")).toBeInTheDocument();
     expect(screen.getByText("Track expiration dates and due rules")).toBeInTheDocument();
     expect(screen.getByText("Manage your shopping list")).toBeInTheDocument();
-    expect(screen.getByText("Print QR labels on a Zebra printer")).toBeInTheDocument();
+    expect(screen.getByText("Print QR labels on any label printer")).toBeInTheDocument();
     expect(screen.getAllByText("Install itemized on your phone").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Use keyboard shortcuts")).toBeInTheDocument();
     expect(screen.getByText("Self-host itemized")).toBeInTheDocument();
@@ -39,7 +39,7 @@ describe("In-app Help and Contextual Help", () => {
     expect(screen.getAllByText(/Label printing and visual label designer/i).length).toBeGreaterThanOrEqual(1);
 
     // Navigate to article view
-    fireEvent.click(screen.getByText("Print QR labels on a Zebra printer"));
+    fireEvent.click(screen.getByText("Print QR labels on any label printer"));
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Label printing and visual label designer" })).toBeInTheDocument();
     });

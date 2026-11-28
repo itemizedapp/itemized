@@ -35,7 +35,7 @@ export const ENTRY_POINTS: EntryPointMeta[] = [
   {
     id: "configure",
     title: "Configure & connect",
-    description: "Set up Zebra label printing, UPC/AI classification, household accounts and OIDC SSO, settings, and troubleshooting.",
+    description: "Set up universal label printing, UPC/AI classification, household accounts and OIDC SSO, push notifications, API tokens, settings, and troubleshooting.",
   },
   {
     id: "self-host",

@@ -1,6 +1,6 @@
 ---
 title: Inventory and expiration tracking
-summary: Track stock quantities, Due Soon and Overdue alerts, rolling-average due dates, and bulk item actions.
+summary: Track stock quantities, Due Soon and Overdue alerts, rolling-average due dates, one-tap quick-consume, and bulk item actions.
 audience: user
 entry_point: use
 order: 1

@@ -1,6 +1,6 @@
 ---
 title: Barcode scanning and workflows
-summary: Use your phone camera or a USB/Bluetooth scanner to Purchase, Consume, Open, Transfer, and Audit stock.
+summary: Use your phone camera, native QR quick actions, or a USB/Bluetooth scanner to Purchase, Consume, Open, Transfer, and Audit stock.
 audience: user
 entry_point: use
 order: 3

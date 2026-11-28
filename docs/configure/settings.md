@@ -25,6 +25,6 @@ Open **Settings** by clicking your email address in the bottom-left sidebar foot
 - **General** (`/settings?tab=general`): Set the **Base URL** encoded in printed QR labels and the **Due Date Rolling Average Count**. See [Inventory and expiration tracking](../use/inventory-and-expiration.md).
 - **Users & SSO** (`/settings?tab=users-sso`): Create, promote/demote, or remove household accounts, and configure optional OIDC single sign-on, auto-provisioning, and forced OIDC login. See [Household accounts and OIDC SSO](accounts-and-sso.md).
 - **AI & Classification** (`/settings?tab=ai`): Connect Anthropic, OpenAI, Gemini, or local Ollama for automatic UPC normalization and bulk reclassification. See [UPC lookup and AI classification](upc-and-ai.md).
-- **Label Printing** (`/settings?tab=printing`): Configure Zebra ZSB (IPP) or Raw TCP (`:9100`) printers and customize Go-template ZPL layouts. See [Label printing and ZPL templates](label-printing.md).
+- **Label Printing** (`/settings?tab=printing`): Configure Zebra, Brother QL, TSPL, CUPS/IPP, or local browser printers and customize layouts with the Visual Label Designer. See [Label printing and visual label designer](label-printing.md).
 
 Settings saved in the UI override environment variable defaults; see the [Configuration reference](../self-hosting/configuration.md) for container-only variables.

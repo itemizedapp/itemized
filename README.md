@@ -7,7 +7,7 @@
 <h1 align="center">itemized</h1>
 
 <p align="center">
-  <strong>Self-hosted household inventory management, expiration tracking, barcode scanning, and direct Zebra ZPL label printing.</strong>
+  <strong>Self-hosted household inventory management, expiration tracking, barcode scanning, push notifications, and universal QR label printing.</strong>
 </p>
 
 <p align="center">
@@ -36,9 +36,9 @@
 
 Itemized is designed to make tracking everything in your pantry, fridge, freezers, and storage shelves fast and effortless—from your phone at the grocery store or a desktop with a USB barcode scanner.
 
-- **[Inventory and expiration tracking](docs/use/inventory-and-expiration.md)**: Track stock quantities, Due Soon and Overdue alerts, rolling-average due dates, and bulk item actions.
+- **[Inventory and expiration tracking](docs/use/inventory-and-expiration.md)**: Track stock quantities, Due Soon and Overdue alerts, rolling-average due dates, one-tap quick-consume, and bulk item actions.
 - **[Locations and categories](docs/use/locations-and-categories.md)**: Organize storage areas and product categories in nested trees, mark freezers, and print location QR labels.
-- **[Barcode scanning and workflows](docs/use/barcode-scanning.md)**: Use your phone camera or a USB/Bluetooth scanner to Purchase, Consume, Open, Transfer, and Audit stock.
+- **[Barcode scanning and workflows](docs/use/barcode-scanning.md)**: Use your phone camera, native QR quick actions, or a USB/Bluetooth scanner to Purchase, Consume, Open, Transfer, and Audit stock.
 - **[Variants and barcodes](docs/use/variants-and-barcodes.md)**: Group brands and package sizes under one product, attach multiple barcodes, and merge duplicate products.
 - **[Shopping list and minimum stock](docs/use/shopping-list.md)**: Surface low-stock items automatically, pin products manually, and auto-clear them when restocked.
 - **[Search and keyboard shortcuts](docs/use/search-and-shortcuts.md)**: Find products instantly with typo-tolerant FTS5 search and navigate desktop views with Gmail-style shortcuts.
@@ -138,7 +138,7 @@ Open `http://localhost:8080` (or your reverse-proxy URL) to complete first-run a
 
 ## HTTPS & Reverse Proxy
 
-Modern mobile browsers (including iOS Safari and Chrome/Firefox on iOS) disable camera access (`navigator.mediaDevices`) on plain `http://` LAN URLs. Serve itemized over **HTTPS** behind a reverse proxy (Caddy, nginx, Traefik, or Tailscale Serve) with `TRUST_PROXY=true` and `BASE_URL=https://itemized.example.com`.
+Modern mobile browsers (including iOS Safari and Chrome/Firefox on iOS) disable camera access (`navigator.mediaDevices`) and PWA push notifications on plain `http://` LAN URLs. Serve itemized over **HTTPS** behind a reverse proxy (Caddy, nginx, Traefik, or Tailscale Serve) with `TRUST_PROXY=true` and `BASE_URL=https://itemized.example.com`.
 
 See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls) for ready-to-use Caddy, nginx, and Traefik configurations.
 
@@ -146,7 +146,7 @@ See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls)
 
 ## Configuration
 
-**No environment variable is mandatory.** Settings marked **Editable in UI** can be changed anytime under **Settings → Instance Configuration**; values saved in the database take precedence over environment variable defaults. See [Configuration reference](docs/self-hosting/configuration.md) for full details.
+**No environment variable is mandatory.** Settings marked **Editable in UI** can be changed anytime under the **Admin** panels in **Settings** (**General**, **Users & SSO**, and **AI & Classification**); values saved in the database take precedence over environment variable defaults. See [Configuration reference](docs/self-hosting/configuration.md) for full details.
 
 | Variable | Default | Example | Editable in UI | Explained in |
 | --- | --- | --- | --- | --- |

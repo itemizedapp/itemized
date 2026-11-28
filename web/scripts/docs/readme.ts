@@ -30,8 +30,8 @@ const DESKTOP_SHOWCASE: ShowcaseShot[] = [
   {
     src: "docs/assets/settings-printers.png",
     docRelPath: "configure/label-printing.md",
-    fallbackTitle: "Label printing and ZPL templates",
-    fallbackAlt: "Label Printers configuration in itemized Settings",
+    fallbackTitle: "Label printing and visual label designer",
+    fallbackAlt: "Label Printing panel in Settings showing Label Printers and the Label Designer",
   },
 ];
 
@@ -192,7 +192,7 @@ ${showcaseCells[3]}
 <h1 align="center">itemized</h1>
 
 <p align="center">
-  <strong>Self-hosted household inventory management, expiration tracking, barcode scanning, and direct Zebra ZPL label printing.</strong>
+  <strong>Self-hosted household inventory management, expiration tracking, barcode scanning, push notifications, and universal QR label printing.</strong>
 </p>
 
 <p align="center">
@@ -257,7 +257,7 @@ ${platformTable}
 
 ## HTTPS & Reverse Proxy
 
-Modern mobile browsers (including iOS Safari and Chrome/Firefox on iOS) disable camera access (\`navigator.mediaDevices\`) on plain \`http://\` LAN URLs. Serve itemized over **HTTPS** behind a reverse proxy (Caddy, nginx, Traefik, or Tailscale Serve) with \`TRUST_PROXY=true\` and \`BASE_URL=https://itemized.example.com\`.
+Modern mobile browsers (including iOS Safari and Chrome/Firefox on iOS) disable camera access (\`navigator.mediaDevices\`) and PWA push notifications on plain \`http://\` LAN URLs. Serve itemized over **HTTPS** behind a reverse proxy (Caddy, nginx, Traefik, or Tailscale Serve) with \`TRUST_PROXY=true\` and \`BASE_URL=https://itemized.example.com\`.
 
 See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls) for ready-to-use Caddy, nginx, and Traefik configurations.
 
@@ -265,7 +265,7 @@ See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls)
 
 ## Configuration
 
-**No environment variable is mandatory.** Settings marked **Editable in UI** can be changed anytime under **Settings → Instance Configuration**; values saved in the database take precedence over environment variable defaults. See [Configuration reference](docs/self-hosting/configuration.md) for full details.
+**No environment variable is mandatory.** Settings marked **Editable in UI** can be changed anytime under the **Admin** panels in **Settings** (**General**, **Users & SSO**, and **AI & Classification**); values saved in the database take precedence over environment variable defaults. See [Configuration reference](docs/self-hosting/configuration.md) for full details.
 
 ${configTable}
 
