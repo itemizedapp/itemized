@@ -221,3 +221,62 @@ GET /api/summary
 # expect-status: 200
 # expect-keys: counts, due_soon_products, overdue_products, shopping_list_products
 ```
+
+### Store layouts and Shopping Mode
+
+```http run
+POST /api/store-layouts
+Content-Type: application/json
+
+{"name": "Neighborhood Market", "categories": []}
+
+# expect-status: 201
+# expect-keys: store_layout
+# capture: store_layout_id=store_layout.id
+```
+
+```http run
+GET /api/store-layouts
+
+# expect-status: 200
+# expect-keys: store_layouts
+```
+
+```http run
+POST /api/shopping/sessions
+Content-Type: application/json
+
+{"store_layout_id": {{store_layout_id}}}
+
+# expect-status: 201
+# expect-keys: session, joined
+# capture: shopping_session_id=session.id
+```
+
+```http run
+GET /api/shopping/sessions/active
+
+# expect-status: 200
+# expect-keys: sessions
+```
+
+```http run
+GET /api/shopping/sessions/{{shopping_session_id}}
+
+# expect-status: 200
+# expect-keys: session
+```
+
+```http run
+POST /api/shopping/sessions/{{shopping_session_id}}/cancel
+
+# expect-status: 200
+# expect-keys: ok, phase
+```
+
+```http run
+DELETE /api/store-layouts/{{store_layout_id}}
+
+# expect-status: 200
+# expect-keys: ok
+```

@@ -48,6 +48,7 @@ const WASM_DECODE_INTERVAL_MS = 120;
 
 interface BarcodeScannerProps {
   onScan: (value: string) => void;
+  onInputChange?: (value: string) => void;
   placeholder?: string;
   active?: boolean;
   defaultCameraEnabled?: boolean;
@@ -95,6 +96,7 @@ function normalizeScanDebounceKey(code: string): string {
 
 export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
   onScan,
+  onInputChange,
   placeholder = "Scan barcode or type to search...",
   active = true,
   defaultCameraEnabled = false,
@@ -385,6 +387,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
     if (!manualInput.trim()) return;
     emitScan(manualInput);
     setManualInput("");
+    onInputChange?.("");
   };
 
   return (
@@ -402,7 +405,10 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
           <input
             type="text"
             value={manualInput}
-            onChange={(e) => setManualInput(e.target.value)}
+            onChange={(e) => {
+              setManualInput(e.target.value);
+              onInputChange?.(e.target.value);
+            }}
             placeholder={placeholder}
             aria-label="Barcode or search input"
             autoFocus={!defaultCameraEnabled}

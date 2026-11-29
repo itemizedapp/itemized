@@ -39,6 +39,7 @@ type Server struct {
 	LLM              *llm.Classifier
 	NotifyStore      *notify.Store
 	NotifyDispatcher *notify.Dispatcher
+	ShoppingBroker   *ShoppingBroker
 	StaticFS         fs.FS
 	LoginLimiter     *loginRateLimiter
 	DemoUPCLimiter   *loginRateLimiter
@@ -59,6 +60,7 @@ func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
 		LLM:              llm.NewClassifier(),
 		NotifyStore:      notifyStore,
 		NotifyDispatcher: notify.NewDispatcher(notifyStore, webPushCh),
+		ShoppingBroker:   newShoppingBroker(),
 		StaticFS:         staticFS,
 		LoginLimiter:     newLoginRateLimiter(defaultLoginRateLimit, defaultLoginRateWindow),
 		TrustProxy:       strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true"),
@@ -169,6 +171,26 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("POST /api/workflows/purchase", s.handlePurchaseWorkflow)
 	authed.HandleFunc("POST /api/workflows/inventory/summary", s.handleInventorySummary)
 	authed.HandleFunc("POST /api/workflows/inventory/apply", s.handleInventoryApply)
+
+	// Store Layouts & Shopping Mode
+	authed.HandleFunc("GET /api/store-layouts", s.handleListStoreLayouts)
+	authed.HandleFunc("POST /api/store-layouts", s.handleCreateStoreLayout)
+	authed.HandleFunc("GET /api/store-layouts/{id}", s.handleGetStoreLayout)
+	authed.HandleFunc("PATCH /api/store-layouts/{id}", s.handleUpdateStoreLayout)
+	authed.HandleFunc("DELETE /api/store-layouts/{id}", s.handleDeleteStoreLayout)
+	authed.HandleFunc("GET /api/shopping/sessions/active", s.handleListActiveShoppingSessions)
+	authed.HandleFunc("POST /api/shopping/sessions", s.handleStartOrJoinShoppingSession)
+	authed.HandleFunc("GET /api/shopping/sessions/{id}", s.handleGetShoppingSession)
+	authed.HandleFunc("GET /api/shopping/sessions/{id}/events", s.handleShoppingSessionEvents)
+	authed.HandleFunc("POST /api/shopping/sessions/{id}/dismiss", s.handleDismissShoppingProduct)
+	authed.HandleFunc("DELETE /api/shopping/sessions/{id}/dismiss/{productId}", s.handleUndismissShoppingProduct)
+	authed.HandleFunc("POST /api/shopping/sessions/{id}/cart", s.handleAddShoppingCartItem)
+	authed.HandleFunc("PATCH /api/shopping/sessions/{id}/cart/{cartItemId}", s.handleUpdateShoppingCartItem)
+	authed.HandleFunc("DELETE /api/shopping/sessions/{id}/cart/{cartItemId}", s.handleDeleteShoppingCartItem)
+	authed.HandleFunc("POST /api/shopping/sessions/{id}/commit", s.handleCommitShoppingSession)
+	authed.HandleFunc("POST /api/shopping/sessions/{id}/transfer", s.handleTransferShoppingSessionItems)
+	authed.HandleFunc("POST /api/shopping/sessions/{id}/complete", s.handleCompleteShoppingSession)
+	authed.HandleFunc("POST /api/shopping/sessions/{id}/cancel", s.handleCancelShoppingSession)
 
 	// UPC & LLM
 	authed.HandleFunc("POST /api/upc/lookup", s.handleUPCLookup)

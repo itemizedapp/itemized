@@ -13,6 +13,7 @@ import { SearchPage } from "./pages/SearchPage";
 import { CategoriesPage, LocationDetailPage, LocationsPage } from "./pages/TaxonomyPages";
 import { SettingsPage } from "./pages/SettingsPage";
 import { QrActionPage } from "./pages/QrActionPage";
+import { ShoppingPage } from "./pages/ShoppingPage";
 
 const LazyHelpPage = React.lazy(() => import("./pages/HelpPage"));
 
@@ -77,6 +78,8 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
     <Routes>
       <Route path="/" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Inventory" demoMode={demoMode} demoResetAt={demoResetAt}><ProductsPage /></Layout>} />
       <Route path="/search" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Search" demoMode={demoMode} demoResetAt={demoResetAt}><SearchPage /></Layout>} />
+      <Route path="/shopping" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Shopping Mode" demoMode={demoMode} demoResetAt={demoResetAt}><ShoppingPage /></Layout>} />
+      <Route path="/shopping/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Shopping Mode" demoMode={demoMode} demoResetAt={demoResetAt}><ShoppingPage /></Layout>} />
       <Route path="/products/new" element={<Layout user={authStatus.user} onLogout={handleLogout} title="New Product" demoMode={demoMode} demoResetAt={demoResetAt}><ProductFormPage /></Layout>} />
       <Route path="/products/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Product" demoMode={demoMode} demoResetAt={demoResetAt}><ProductDetailPage /></Layout>} />
       <Route path="/products/:id/edit" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Edit Product" demoMode={demoMode} demoResetAt={demoResetAt}><ProductFormPage /></Layout>} />

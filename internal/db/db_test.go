@@ -233,3 +233,60 @@ func TestMigration007UniversalLabelPrinting(t *testing.T) {
 		t.Fatalf("expected legacy ZPL cleared and JSON kept; item=%d product=%d", itemCount, prodCount)
 	}
 }
+
+func TestShoppingModeMigration(t *testing.T) {
+	conn, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer conn.Close()
+
+	tables := []string{
+		"store_layouts",
+		"store_layout_categories",
+		"shopping_sessions",
+		"shopping_session_dismissals",
+		"shopping_cart_items",
+		"shopping_session_committed_items",
+	}
+	for _, tbl := range tables {
+		var name string
+		if err := conn.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&name); err != nil {
+			t.Fatalf("expected shopping mode table %q: %v", tbl, err)
+		}
+	}
+
+	now := NowUTC()
+	res, err := conn.Exec(`INSERT INTO store_layouts (name, created_at, updated_at) VALUES ('Costco', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert store layout: %v", err)
+	}
+	layoutID, _ := res.LastInsertId()
+
+	// Insert first active session.
+	if _, err := conn.Exec(`
+		INSERT INTO shopping_sessions (store_layout_id, phase, created_at, updated_at)
+		VALUES (?, 'shopping', ?, ?)
+	`, layoutID, now, now); err != nil {
+		t.Fatalf("insert first active session: %v", err)
+	}
+
+	// Second active session for the same layout must fail unique partial index.
+	if _, err := conn.Exec(`
+		INSERT INTO shopping_sessions (store_layout_id, phase, created_at, updated_at)
+		VALUES (?, 'transferring', ?, ?)
+	`, layoutID, now, now); err == nil {
+		t.Fatalf("expected partial unique index violation for second active session on same layout")
+	}
+
+	// Completing the first session allows starting a new active session on the same layout.
+	if _, err := conn.Exec(`UPDATE shopping_sessions SET phase = 'completed', completed_at = ? WHERE store_layout_id = ?`, now, layoutID); err != nil {
+		t.Fatalf("complete first session: %v", err)
+	}
+	if _, err := conn.Exec(`
+		INSERT INTO shopping_sessions (store_layout_id, phase, created_at, updated_at)
+		VALUES (?, 'shopping', ?, ?)
+	`, layoutID, now, now); err != nil {
+		t.Fatalf("expected new active session after completing previous one: %v", err)
+	}
+}

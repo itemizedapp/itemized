@@ -535,5 +535,39 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		return fmt.Errorf("seed printer: %w", err)
 	}
 
+	// 7. Sample Store Layout for Shopping Mode
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO store_layouts (name, created_at, updated_at)
+		VALUES ('Neighborhood Market', ?, ?)
+	`, nowStr, nowStr)
+	if err != nil {
+		return fmt.Errorf("seed store layout: %w", err)
+	}
+	layoutID, err := res.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("seed store layout id: %w", err)
+	}
+	layoutRules := []struct {
+		catID    int64
+		order    int
+		excluded int
+	}{
+		{produceCatID, 1, 0},
+		{dairyCatID, 2, 0},
+		{pantryCatID, 3, 0},
+		{beveragesCatID, 4, 0},
+		{frozenCatID, 5, 0},
+		{paperCatID, 6, 0},
+		{cleaningCatID, 7, 1},
+	}
+	for _, r := range layoutRules {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO store_layout_categories (store_layout_id, category_id, sort_order, excluded)
+			VALUES (?, ?, ?, ?)
+		`, layoutID, r.catID, r.order, r.excluded); err != nil {
+			return fmt.Errorf("seed store layout category %d: %w", r.catID, err)
+		}
+	}
+
 	return nil
 }

@@ -139,6 +139,43 @@ func TestSeedPopulatesExpectedStatesAndFTS(t *testing.T) {
 			t.Fatalf("expected FTS5 hit for %s, got %d (err=%v)", query, ftsHits, err)
 		}
 	}
+
+	// Verify sample Store Layout is seeded and custom shopping sessions/layouts are wiped on Reset.
+	var seededLayouts int
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM store_layouts WHERE name = 'Neighborhood Market'`).Scan(&seededLayouts); err != nil || seededLayouts != 1 {
+		t.Fatalf("expected 1 seeded store layout, got %d (err=%v)", seededLayouts, err)
+	}
+
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	res, err := conn.Exec(`INSERT INTO store_layouts (name, created_at, updated_at) VALUES ('Custom Demo Store', ?, ?)`, nowStr, nowStr)
+	if err != nil {
+		t.Fatalf("insert custom store layout: %v", err)
+	}
+	customLayoutID, _ := res.LastInsertId()
+	res, err = conn.Exec(`INSERT INTO shopping_sessions (store_layout_id, phase, created_at, updated_at) VALUES (?, 'shopping', ?, ?)`, customLayoutID, nowStr, nowStr)
+	if err != nil {
+		t.Fatalf("insert custom shopping session: %v", err)
+	}
+	sessID, _ := res.LastInsertId()
+	var anyProductID int64
+	_ = conn.QueryRow(`SELECT id FROM products LIMIT 1`).Scan(&anyProductID)
+	if _, err := conn.Exec(`INSERT INTO shopping_cart_items (session_id, product_id, quantity, created_at, updated_at) VALUES (?, ?, 2, ?, ?)`, sessID, anyProductID, nowStr, nowStr); err != nil {
+		t.Fatalf("insert custom cart item: %v", err)
+	}
+
+	if err := mgr.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset failed: %v", err)
+	}
+
+	var customLayoutCount, activeSessions, cartItems int
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM store_layouts WHERE name = 'Custom Demo Store'`).Scan(&customLayoutCount)
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM shopping_sessions`).Scan(&activeSessions)
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items`).Scan(&cartItems)
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM store_layouts WHERE name = 'Neighborhood Market'`).Scan(&seededLayouts)
+	if customLayoutCount != 0 || activeSessions != 0 || cartItems != 0 || seededLayouts != 1 {
+		t.Fatalf("expected demo reset to wipe shopping mode data and restore sample layout; customLayouts=%d sessions=%d cart=%d seeded=%d",
+			customLayoutCount, activeSessions, cartItems, seededLayouts)
+	}
 }
 
 func TestManagerLazyResetAndConcurrency(t *testing.T) {

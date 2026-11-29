@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingCart, Sparkles, Trash2, X } from "lucide-react";
-import { apiFetch, AuthStatus, Category, invalidateInventoryQueries, Item, Location, Product } from "../api";
+import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingBag, ShoppingCart, Sparkles, Trash2, X } from "lucide-react";
+import { apiFetch, AuthStatus, Category, invalidateInventoryQueries, Item, Location, Product, ShoppingSessionSummary } from "../api";
 import { useHelp } from "../components/HelpContext";
 import { useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
@@ -175,6 +175,14 @@ export const ProductsPage: React.FC = () => {
     queryKey: ["auth-status"],
     queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
   });
+  const { data: activeShoppingData } = useQuery({
+    queryKey: ["shopping-active-sessions"],
+    queryFn: () => apiFetch<{ sessions: ShoppingSessionSummary[] }>("/api/shopping/sessions/active"),
+    enabled: status === "shopping_list",
+  });
+  const activeShoppingSessions = activeShoppingData?.sessions || [];
+  const shoppingEntryPath =
+    activeShoppingSessions.length === 1 ? `/shopping/${activeShoppingSessions[0].id}` : "/shopping";
   const llmEnabled = Boolean(authStatus?.llm_enabled);
   const quickActionsEnabled = authStatus?.user?.quick_actions_enabled !== false;
 
@@ -675,6 +683,16 @@ export const ProductsPage: React.FC = () => {
             >
               <X className="h-3.5 w-3.5" /> Clear Filters
             </button>
+          )}
+
+          {status === "shopping_list" && (
+            <Link
+              to={shoppingEntryPath}
+              className="flex min-h-[38px] shrink-0 self-stretch items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-semibold text-white hover:bg-emerald-700 @[540px]:self-auto @[540px]:px-3.5 @[540px]:py-2"
+            >
+              <ShoppingBag className="h-4 w-4 shrink-0" />
+              <span>{activeShoppingSessions.length > 0 ? "Resume Shopping" : "Start Shopping"}</span>
+            </Link>
           )}
 
           <Link

@@ -989,4 +989,29 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     expect((screen.getByRole("combobox", { name: "Sort products" }) as HTMLSelectElement).value).toBe("due_date");
     await waitFor(() => expect(mainEl.scrollTop).toBe(420));
   });
+
+  it("shows Start Shopping on Shopping List view and switches to Resume Shopping when an active session exists", async () => {
+    let activeSessions: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/shopping/sessions/active") {
+          return new Response(JSON.stringify({ sessions: activeSessions }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 });
+      })
+    );
+
+    const { unmount } = renderProductsPage("/?status=shopping_list");
+    const startLink = await screen.findByRole("link", { name: /Start Shopping/i });
+    expect(startLink).toHaveAttribute("href", "/shopping");
+    unmount();
+
+    activeSessions = [
+      { id: 99, store_layout_id: 1, store_layout_name: "Costco", phase: "shopping", cart_count: 1, untransferred_count: 0, created_at: "", updated_at: "" },
+    ];
+    renderProductsPage("/?status=shopping_list");
+    const resumeLink = await screen.findByRole("link", { name: /Resume Shopping/i });
+    expect(resumeLink).toHaveAttribute("href", "/shopping/99");
+  });
 });

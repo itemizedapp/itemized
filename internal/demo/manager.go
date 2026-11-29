@@ -89,6 +89,12 @@ func (m *Manager) resetLocked(ctx context.Context) error {
 
 	// Delete in foreign-key-safe order.
 	tables := []string{
+		"shopping_session_committed_items",
+		"shopping_cart_items",
+		"shopping_session_dismissals",
+		"shopping_sessions",
+		"store_layout_categories",
+		"store_layouts",
 		"product_merges",
 		"items",
 		"barcodes",

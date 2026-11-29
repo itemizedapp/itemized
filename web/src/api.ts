@@ -256,6 +256,136 @@ export type ScanResolution =
   | { kind: "barcode"; barcode: Barcode; variant_id: number; variant_name: string; product: Product; items: Item[] }
   | { kind: "unknown"; barcode?: string; input?: string };
 
+export interface StoreLayoutCategoryRule {
+  category_id: number;
+  sort_order: number;
+  excluded: boolean;
+}
+
+export interface ShoppingSessionSummary {
+  id: number;
+  store_layout_id: number;
+  store_layout_name: string;
+  phase: "shopping" | "transferring" | "completed" | "cancelled";
+  cart_count: number;
+  untransferred_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StoreLayout {
+  id: number;
+  name: string;
+  categories: StoreLayoutCategoryRule[];
+  active_session?: ShoppingSessionSummary;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ShoppingListItemView {
+  product_id: number;
+  name: string;
+  category_id: number;
+  category_name: string;
+  default_location_id: number;
+  default_location_name: string;
+  default_location_is_freezer: boolean;
+  in_stock_count: number;
+  minimum_value: number | null;
+  manually_added_to_shopping_list: boolean;
+  needed_quantity: number;
+  in_cart_quantity: number;
+  captured: boolean;
+  default_due_days: number | null;
+  calculated_due_days: number | null;
+  default_due_days_on_freeze: number | null;
+  label_print_mode: "none" | "single" | "per_item";
+}
+
+export interface ShoppingCategoryGroup {
+  category_id: number;
+  category_name: string;
+  unordered: boolean;
+  items: ShoppingListItemView[];
+}
+
+export interface ShoppingDismissedItem {
+  product_id: number;
+  name: string;
+  category_id: number;
+  category_name: string;
+}
+
+export interface ShoppingCartItem {
+  id: number;
+  session_id: number;
+  product_id: number;
+  product_name: string;
+  category_name: string;
+  variant_id: number | null;
+  variant_name?: string;
+  default_location_id: number;
+  default_location_name: string;
+  default_location_is_freezer: boolean;
+  quantity: number;
+  purchased_on_date: string | null;
+  due_on_date: string | null;
+  effective_due_on_date: string | null;
+  going_to_freezer: boolean;
+  notes: string | null;
+  label_print_mode: "none" | "single" | "per_item";
+  added_by_user_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ShoppingTransferItem {
+  item_id: number;
+  product_id: number;
+  product_name: string;
+  variant_id: number | null;
+  variant_name?: string;
+  location_id: number | null;
+  location_name?: string;
+  default_location_id: number;
+  default_location_name: string;
+  default_location_is_freezer: boolean;
+  due_on_date: string | null;
+  going_to_freezer: boolean;
+  notes: string | null;
+}
+
+export interface ShoppingSessionDetail {
+  id: number;
+  store_layout_id: number;
+  store_layout_name: string;
+  phase: "shopping" | "transferring" | "completed" | "cancelled";
+  committed_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  groups: ShoppingCategoryGroup[];
+  dismissed_items: ShoppingDismissedItem[];
+  cart_items: ShoppingCartItem[];
+  transfer_items: ShoppingTransferItem[];
+}
+
+export interface ShoppingCommitResponse {
+  session: ShoppingSessionDetail;
+  committed_items: Item[];
+  print_warnings?: string[];
+  pdf_urls?: string[];
+}
+
+export interface ShoppingTransferResponse {
+  session: ShoppingSessionDetail;
+  transferred: number;
+  remaining: number;
+  completed: boolean;
+  print_warnings?: string[];
+  pdf_urls?: string[];
+}
+
 export class ApiError extends Error {
   status: number;
   data?: Record<string, unknown>;

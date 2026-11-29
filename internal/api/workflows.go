@@ -966,6 +966,37 @@ func (s *Server) browserBatchPDFURLs(ctx context.Context, entityType string, ent
 	return urls
 }
 
+type batchLabelEntry struct {
+	EntityType string
+	ID         int64
+}
+
+func (s *Server) browserMixedBatchPDFURLs(ctx context.Context, entries []batchLabelEntry) []string {
+	if s.DemoMode || len(entries) == 0 {
+		return nil
+	}
+	printers, err := s.listPrinters(ctx, true)
+	if err != nil {
+		return nil
+	}
+	parts := make([]string, 0, len(entries))
+	for _, e := range entries {
+		parts = append(parts, fmt.Sprintf("%s:%d", e.EntityType, e.ID))
+	}
+	csvEntries := strings.Join(parts, ",")
+	var urls []string
+	for _, pr := range printers {
+		if pr.Driver == printer.DriverBrowserPDF {
+			if len(entries) == 1 {
+				urls = append(urls, fmt.Sprintf("/api/labels/%s/%d/pdf?printer_id=%d", entries[0].EntityType, entries[0].ID, pr.ID))
+			} else {
+				urls = append(urls, fmt.Sprintf("/api/labels/batch/pdf?entries=%s&printer_id=%d", csvEntries, pr.ID))
+			}
+		}
+	}
+	return urls
+}
+
 func (s *Server) purchasePDFURLs(ctx context.Context, p *Product, items []Item, mode string) []string {
 	if p == nil || len(items) == 0 || mode == "none" {
 		return nil
@@ -1654,47 +1685,85 @@ func (s *Server) handleRenderLabelPDF(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRenderBatchLabelPDF(w http.ResponseWriter, r *http.Request) {
-	et := strings.TrimSpace(r.URL.Query().Get("entity_type"))
-	if et == "" {
-		et = printer.EntityItem
-	}
-	if et != printer.EntityItem && et != printer.EntityProduct && et != printer.EntityLocation {
-		writeError(w, http.StatusBadRequest, "invalid entity_type")
-		return
-	}
-	rawIDs := strings.TrimSpace(r.URL.Query().Get("ids"))
-	if rawIDs == "" {
-		writeError(w, http.StatusBadRequest, "ids is required")
-		return
-	}
-	parts := strings.Split(rawIDs, ",")
-	if len(parts) > 200 {
-		writeError(w, http.StatusUnprocessableEntity, "maximum 200 labels per batch")
-		return
-	}
-	ids := make([]int64, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		id, err := strconv.ParseInt(part, 10, 64)
-		if err != nil || id <= 0 {
-			writeError(w, http.StatusBadRequest, "invalid id in ids")
+	rawEntries := strings.TrimSpace(r.URL.Query().Get("entries"))
+	var entries []batchLabelEntry
+	filenameTag := "mixed"
+
+	if rawEntries != "" {
+		parts := strings.Split(rawEntries, ",")
+		if len(parts) > 200 {
+			writeError(w, http.StatusUnprocessableEntity, "maximum 200 labels per batch")
 			return
 		}
-		ids = append(ids, id)
-	}
-	if len(ids) == 0 {
-		writeError(w, http.StatusBadRequest, "ids is required")
-		return
+		for _, part := range parts {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			et, idStr, ok := strings.Cut(part, ":")
+			if !ok || (et != printer.EntityItem && et != printer.EntityProduct && et != printer.EntityLocation) {
+				writeError(w, http.StatusBadRequest, "invalid entry in entries")
+				return
+			}
+			id, err := strconv.ParseInt(strings.TrimSpace(idStr), 10, 64)
+			if err != nil || id <= 0 {
+				writeError(w, http.StatusBadRequest, "invalid id in entries")
+				return
+			}
+			entries = append(entries, batchLabelEntry{EntityType: et, ID: id})
+		}
+		if len(entries) == 0 {
+			writeError(w, http.StatusBadRequest, "entries is required")
+			return
+		}
+	} else {
+		et := strings.TrimSpace(r.URL.Query().Get("entity_type"))
+		if et == "" {
+			et = printer.EntityItem
+		}
+		if et != printer.EntityItem && et != printer.EntityProduct && et != printer.EntityLocation {
+			writeError(w, http.StatusBadRequest, "invalid entity_type")
+			return
+		}
+		rawIDs := strings.TrimSpace(r.URL.Query().Get("ids"))
+		if rawIDs == "" {
+			writeError(w, http.StatusBadRequest, "ids is required")
+			return
+		}
+		parts := strings.Split(rawIDs, ",")
+		if len(parts) > 200 {
+			writeError(w, http.StatusUnprocessableEntity, "maximum 200 labels per batch")
+			return
+		}
+		for _, part := range parts {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			id, err := strconv.ParseInt(part, 10, 64)
+			if err != nil || id <= 0 {
+				writeError(w, http.StatusBadRequest, "invalid id in ids")
+				return
+			}
+			entries = append(entries, batchLabelEntry{EntityType: et, ID: id})
+		}
+		if len(entries) == 0 {
+			writeError(w, http.StatusBadRequest, "ids is required")
+			return
+		}
+		filenameTag = et
 	}
 
 	media := s.resolvePDFMedia(r.Context(), r)
-	override := s.getTemplateOverride(r.Context(), et)
+	overrides := make(map[string]string)
 	var renderedLabels []*printer.RenderedLabel
-	for _, id := range ids {
-		payload, err := s.buildLabelPayload(r.Context(), r, et, id)
+	for _, entry := range entries {
+		override, ok := overrides[entry.EntityType]
+		if !ok {
+			override = s.getTemplateOverride(r.Context(), entry.EntityType)
+			overrides[entry.EntityType] = override
+		}
+		payload, err := s.buildLabelPayload(r.Context(), r, entry.EntityType, entry.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -1702,7 +1771,7 @@ func (s *Server) handleRenderBatchLabelPDF(w http.ResponseWriter, r *http.Reques
 			writeInternalError(w, "render batch pdf load", err)
 			return
 		}
-		rendered, err := s.Printer.Render(et, override, payload, media)
+		rendered, err := s.Printer.Render(entry.EntityType, override, payload, media)
 		if err != nil {
 			writeInternalError(w, "render batch pdf", err)
 			return
@@ -1719,7 +1788,7 @@ func (s *Server) handleRenderBatchLabelPDF(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="labels-%s-batch.pdf"`, et))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="labels-%s-batch.pdf"`, filenameTag))
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(pdfBytes)

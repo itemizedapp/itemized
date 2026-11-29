@@ -102,3 +102,75 @@ func TestShoppingListAndDuePredicates(t *testing.T) {
 		t.Fatalf("expected +5 days to be due soon")
 	}
 }
+
+func int64Ptr(v int64) *int64 { return &v }
+
+func TestCalculateStagedDueDates(t *testing.T) {
+	base := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	entered10 := base.AddDate(0, 0, 10)
+
+	// Going to freezer overrides manually entered 10-day due date with 365-day freeze date.
+	eff, nonFreeze := CalculateStagedDueDates(base, &entered10, intPtr(14), false, nil, true, intPtr(365))
+	if eff == nil || eff.Format(DateLayout) != "2027-06-01" {
+		t.Fatalf("expected freeze override 2027-06-01, got %v", eff)
+	}
+	if nonFreeze == nil || nonFreeze.Format(DateLayout) != "2026-06-11" {
+		t.Fatalf("expected non-freezer baseline 2026-06-11, got %v", nonFreeze)
+	}
+
+	// Going to freezer false keeps entered due date.
+	eff, nonFreeze = CalculateStagedDueDates(base, &entered10, intPtr(14), false, nil, false, intPtr(365))
+	if eff == nil || eff.Format(DateLayout) != "2026-06-11" {
+		t.Fatalf("expected entered due date 2026-06-11, got %v", eff)
+	}
+	if nonFreeze == nil || nonFreeze.Format(DateLayout) != "2026-06-11" {
+		t.Fatalf("expected non-freezer baseline 2026-06-11, got %v", nonFreeze)
+	}
+
+	// Going to freezer true without freezeDays falls back to default/average due date.
+	eff, _ = CalculateStagedDueDates(base, nil, intPtr(14), false, nil, true, nil)
+	if eff == nil || eff.Format(DateLayout) != "2026-06-15" {
+		t.Fatalf("expected default due date 2026-06-15 when freezeDays is nil, got %v", eff)
+	}
+}
+
+func TestResolveStoreLayoutCategories(t *testing.T) {
+	nodes := []LayoutCategoryNode{
+		{ID: 1, Name: "Dairy", HierarchyName: "Dairy"},
+		{ID: 2, ParentID: int64Ptr(1), Name: "Cheese", HierarchyName: "Dairy > Cheese"},
+		{ID: 3, Name: "Produce", HierarchyName: "Produce"},
+		{ID: 4, ParentID: int64Ptr(3), Name: "Fruit", HierarchyName: "Produce > Fruit"},
+		{ID: 5, Name: "Bakery", HierarchyName: "Bakery"},
+		{ID: 6, Name: "New Category", HierarchyName: "New Category"},
+	}
+	rules := []StoreLayoutRule{
+		{CategoryID: 1, SortOrder: 0, Excluded: true},  // Dairy excluded -> Cheese also excluded
+		{CategoryID: 5, SortOrder: 1, Excluded: false}, // Bakery first
+		{CategoryID: 3, SortOrder: 2, Excluded: false}, // Produce second -> Fruit inherits 2
+	}
+
+	resolved := ResolveStoreLayoutCategories(nodes, rules)
+
+	if !resolved[1].Excluded || !resolved[2].Excluded {
+		t.Fatalf("expected Dairy and descendant Cheese to be excluded: %+v %+v", resolved[1], resolved[2])
+	}
+	if resolved[3].Excluded || resolved[4].Excluded {
+		t.Fatalf("did not expect Produce or Fruit to be excluded")
+	}
+	if !resolved[4].HasOrder || resolved[4].SortOrder != 2 || !resolved[4].InheritedFrom {
+		t.Fatalf("expected Fruit to inherit Produce sort order 2, got %+v", resolved[4])
+	}
+	if resolved[6].HasOrder {
+		t.Fatalf("expected New Category to be unordered, got %+v", resolved[6])
+	}
+	// Ordering: Bakery (1) < Produce (2) < Fruit (2, inherited) < New Category (unordered)
+	if CompareResolvedLayoutCategories(resolved[5], resolved[3]) >= 0 {
+		t.Fatalf("expected Bakery before Produce")
+	}
+	if CompareResolvedLayoutCategories(resolved[3], resolved[4]) >= 0 {
+		t.Fatalf("expected Produce before inherited child Fruit")
+	}
+	if CompareResolvedLayoutCategories(resolved[4], resolved[6]) >= 0 {
+		t.Fatalf("expected ordered Fruit before unordered New Category")
+	}
+}

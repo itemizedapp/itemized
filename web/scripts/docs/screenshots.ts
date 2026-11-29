@@ -142,6 +142,57 @@ async function main() {
       await snap("/?status=due_soon", "due-soon.png");
       await snap("/?status=shopping_list", "shopping-list.png");
 
+      // Shopping Mode (create a store layout, start a session, stage one item, capture shopping + transfer views)
+      const catsRes = await fetch(`${baseUrl}/api/categories`);
+      const catsJson = (await catsRes.json()) as { categories: Array<{ id: number; name: string }> };
+      const layoutRes = await fetch(`${baseUrl}/api/store-layouts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Neighborhood Market",
+          categories: (catsJson.categories || []).map((c, idx) => ({
+            category_id: c.id,
+            sort_order: idx + 1,
+            excluded: false,
+          })),
+        }),
+      });
+      if (layoutRes.ok) {
+        const layoutJson = (await layoutRes.json()) as { store_layout: { id: number } };
+        const sessRes = await fetch(`${baseUrl}/api/shopping/sessions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ store_layout_id: layoutJson.store_layout.id }),
+        });
+        if (sessRes.ok) {
+          const sessJson = (await sessRes.json()) as {
+            session: { id: number; groups: Array<{ items: Array<{ product_id: number }> }> };
+          };
+          const firstItem = sessJson.session.groups?.[0]?.items?.[0];
+          if (firstItem) {
+            await fetch(`${baseUrl}/api/shopping/sessions/${sessJson.session.id}/cart`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                product_id: firstItem.product_id,
+                quantity: 1,
+                label_print_mode: "none",
+              }),
+            });
+          }
+          await snap(`/shopping/${sessJson.session.id}`, "shopping-mode.png");
+
+          await fetch(`${baseUrl}/api/shopping/sessions/${sessJson.session.id}/commit`, {
+            method: "POST",
+          });
+          await snap(`/shopping/${sessJson.session.id}`, "shopping-mode-transfer.png");
+
+          await fetch(`${baseUrl}/api/shopping/sessions/${sessJson.session.id}/complete`, {
+            method: "POST",
+          });
+        }
+      }
+
       // Open first product detail
       await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
       const firstProductLink = page.locator('a[href^="/products/"]').first();

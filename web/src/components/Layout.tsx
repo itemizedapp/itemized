@@ -15,11 +15,12 @@ import {
   ScanBarcode,
   Search,
   Settings,
+  ShoppingBag,
   ShoppingCart,
   Snowflake,
   X,
 } from "lucide-react";
-import { apiFetch, Category, Location, Product, User } from "../api";
+import { apiFetch, Category, Location, Product, ShoppingSessionSummary, User } from "../api";
 import { BrandLogo } from "./BrandLogo";
 import { useHelp } from "./HelpContext";
 import { buildHierarchyTree, flattenHierarchyTree } from "./HierarchySelect";
@@ -38,6 +39,18 @@ export const ScannerControlContext = createContext<ScannerControlContextValue>({
 
 export function useScannerControl(): ScannerControlContextValue {
   return useContext(ScannerControlContext);
+}
+
+interface MobileDockContextValue {
+  setMobileDock: (content: React.ReactNode | null) => void;
+}
+
+export const MobileDockContext = createContext<MobileDockContextValue>({
+  setMobileDock: () => {},
+});
+
+export function useMobileDock(): MobileDockContextValue {
+  return useContext(MobileDockContext);
 }
 
 interface LayoutProps {
@@ -89,6 +102,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerRequestedMode, setScannerRequestedMode] = useState<ScanMode | undefined>(undefined);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [mobileDock, setMobileDock] = useState<React.ReactNode | null>(null);
 
   const openScanner = (mode?: ScanMode) => {
     setScannerRequestedMode(mode);
@@ -133,6 +147,10 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
     queryKey: ["products", "counts"],
     queryFn: () => apiFetch<{ status_counts: Record<string, number> }>("/api/products?status=in_stock"),
   });
+  const { data: activeShoppingData } = useQuery({
+    queryKey: ["shopping-active-sessions"],
+    queryFn: () => apiFetch<{ sessions: ShoppingSessionSummary[] }>("/api/shopping/sessions/active"),
+  });
   const { data: quickSearchData } = useQuery({
     queryKey: ["quick-search", searchQuery],
     queryFn: () => apiFetch<{ products: Product[] }>(`/api/products?status=all&q=${encodeURIComponent(searchQuery)}`),
@@ -142,6 +160,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
   const categories = catData?.categories || [];
   const locations = locData?.locations || [];
   const counts = countsData?.status_counts || {};
+  const activeShoppingCount = (activeShoppingData?.sessions || []).length;
   const activeStatus = searchParams.get("status") || "in_stock";
   const activeCatId = searchParams.get("category_id");
   const activeLocId = searchParams.get("location_id");
@@ -256,18 +275,40 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
           })}
         </div>
 
-        <div className="hidden space-y-1 border-t border-slate-200 pt-3 dark:border-slate-800 lg:block">
+        <div className="space-y-1 border-t border-slate-200 pt-3 dark:border-slate-800">
           <button
             type="button"
             onClick={() => setScannerOpen(true)}
-            className="flex w-full items-center gap-2.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
+            className="hidden w-full items-center gap-2.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 lg:flex"
           >
             <ScanBarcode className="h-4 w-4" /> Scan / Action
           </button>
+          <Link
+            to="/shopping"
+            onClick={() => setMobileMenuOpen(false)}
+            className={`flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition ${
+              loc.pathname === "/shopping" || loc.pathname.startsWith("/shopping/")
+                ? "bg-indigo-50 text-indigo-800 dark:bg-indigo-600/20 dark:text-indigo-300"
+                : "text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <ShoppingBag className="h-4 w-4" />
+              Shopping Mode
+            </span>
+            {activeShoppingCount > 0 ? (
+              <span
+                data-testid="active-shopping-badge"
+                className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/25 dark:text-emerald-200"
+              >
+                {activeShoppingCount}
+              </span>
+            ) : null}
+          </Link>
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+            className="hidden w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white lg:flex"
           >
             <Search className="h-4 w-4" /> Quick Search
           </button>
@@ -461,7 +502,9 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
           }`}
         >
           <ScannerControlContext.Provider value={{ openScanner }}>
-            {children}
+            <MobileDockContext.Provider value={{ setMobileDock }}>
+              {children}
+            </MobileDockContext.Provider>
           </ScannerControlContext.Provider>
         </main>
       </div>
@@ -469,36 +512,44 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
       {/* Mobile Bottom Dock */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-40 grid h-[calc(4rem+env(safe-area-inset-bottom))] grid-cols-3 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden"
+        className={`fixed inset-x-0 bottom-0 z-40 grid h-[calc(4rem+env(safe-area-inset-bottom))] ${
+          mobileDock ? "grid-cols-2" : "grid-cols-3"
+        } border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden`}
       >
-        <Link
-          to="/"
-          aria-current={loc.pathname === "/" ? "page" : undefined}
-          className={`flex flex-col items-center justify-center gap-0.5 text-xs transition ${
-            loc.pathname === "/" ? "font-semibold text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"
-          }`}
-        >
-          <Box className="h-5 w-5" />
-          <span>Inventory</span>
-        </Link>
-        <button
-          type="button"
-          onClick={() => setScannerOpen(true)}
-          className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 text-xs font-semibold text-white"
-        >
-          <ScanBarcode className="h-5 w-5" />
-          <span>Scan / Action</span>
-        </button>
-        <Link
-          to="/search"
-          aria-current={loc.pathname === "/search" ? "page" : undefined}
-          className={`flex flex-col items-center justify-center gap-0.5 text-xs transition ${
-            loc.pathname === "/search" ? "font-semibold text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"
-          }`}
-        >
-          <Search className="h-5 w-5" />
-          <span>Search</span>
-        </Link>
+        {mobileDock ? (
+          mobileDock
+        ) : (
+          <>
+            <Link
+              to="/"
+              aria-current={loc.pathname === "/" ? "page" : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 text-xs transition ${
+                loc.pathname === "/" ? "font-semibold text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"
+              }`}
+            >
+              <Box className="h-5 w-5" />
+              <span>Inventory</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setScannerOpen(true)}
+              className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 text-xs font-semibold text-white"
+            >
+              <ScanBarcode className="h-5 w-5" />
+              <span>Scan / Action</span>
+            </button>
+            <Link
+              to="/search"
+              aria-current={loc.pathname === "/search" ? "page" : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 text-xs transition ${
+                loc.pathname === "/search" ? "font-semibold text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"
+              }`}
+            >
+              <Search className="h-5 w-5" />
+              <span>Search</span>
+            </Link>
+          </>
+        )}
       </nav>
 
       {/* Unified Scanner Drawer */}
