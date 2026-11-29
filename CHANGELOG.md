@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/itemizedapp/itemized/compare/v1.2.0...v1.2.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* auto-start camera for shopping mode scanners on mobile devices ([9ee4537](https://github.com/itemizedapp/itemized/commit/9ee45373f7d9c0b46d16f786707af1bfc8b61db0))
+
 ## [1.2.0](https://github.com/itemizedapp/itemized/compare/v1.1.0...v1.2.0) (2026-11-29)
 
 
