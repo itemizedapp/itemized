@@ -915,22 +915,57 @@ func (s *Server) getTemplateOverride(ctx context.Context, entityType string) str
 }
 
 func (s *Server) printToActivePrinters(ctx context.Context, entityType string, payload printer.LabelPayload) []string {
+	return s.printBatchToActivePrinters(ctx, []printer.PrintJob{{
+		EntityType: entityType,
+		Payload:    payload,
+	}})
+}
+
+func (s *Server) printBatchToActivePrinters(ctx context.Context, jobs []printer.PrintJob) []string {
+	if len(jobs) == 0 {
+		return nil
+	}
 	if s.DemoMode {
 		return []string{"label printing is disabled in demo mode"}
 	}
 	printers, err := s.listPrinters(ctx, true)
-	if err != nil || len(printers) == 0 {
+	if err != nil {
+		log.Printf("label print: failed to list active printers: %v", err)
 		return nil
 	}
-	override := s.getTemplateOverride(ctx, entityType)
+	if len(printers) == 0 {
+		return nil
+	}
+
+	overrides := make(map[string]string, 3)
+	resolved := make([]printer.PrintJob, len(jobs))
+	for i, job := range jobs {
+		override := job.OverrideTemplate
+		if override == "" {
+			cached, ok := overrides[job.EntityType]
+			if !ok {
+				cached = s.getTemplateOverride(ctx, job.EntityType)
+				overrides[job.EntityType] = cached
+			}
+			override = cached
+		}
+		job.OverrideTemplate = override
+		resolved[i] = job
+	}
+
 	var warnings []string
 	for _, pr := range printers {
 		// Skip client-side browser_pdf printers during server-side printing / auto-prints.
 		if pr.Driver == printer.DriverBrowserPDF {
 			continue
 		}
-		if err := s.Printer.Print(ctx, pr.toConfig(), entityType, override, payload); err != nil {
-			warnings = append(warnings, fmt.Sprintf("%s: %v", pr.Name, err))
+		errs := s.Printer.PrintBatch(ctx, pr.toConfig(), resolved)
+		for _, printErr := range errs {
+			log.Printf("label print failed on printer %d (%s, driver=%s): %v", pr.ID, pr.Name, pr.Driver, printErr)
+			warnings = append(warnings, fmt.Sprintf("%s: %v", pr.Name, printErr))
+		}
+		if len(errs) > 0 && len(resolved) > 1 {
+			log.Printf("label print batch summary for printer %d (%s, driver=%s): %d/%d labels failed", pr.ID, pr.Name, pr.Driver, len(errs), len(resolved))
 		}
 	}
 	return warnings
@@ -1011,26 +1046,35 @@ func (s *Server) purchasePDFURLs(ctx context.Context, p *Product, items []Item, 
 	return s.browserBatchPDFURLs(ctx, printer.EntityItem, ids)
 }
 
-func (s *Server) printBatchForPurchase(ctx context.Context, r *http.Request, p *Product, items []Item, mode string) []string {
+func (s *Server) buildPurchasePrintJobs(ctx context.Context, r *http.Request, p *Product, items []Item, mode string) []printer.PrintJob {
 	if p == nil || len(items) == 0 || mode == "none" {
 		return nil
 	}
 	if mode == "single" {
-		payload := printer.LabelPayload{
-			EntityType:   printer.EntityProduct,
-			ProductID:    p.ID,
-			ProductName:  p.Name,
-			CategoryName: p.CategoryName,
-			LocationName: p.DefaultLocationName,
-			Barcode:      fmt.Sprintf("%s/go/p/%d", s.baseURL(ctx, r), p.ID),
-		}
-		return s.printToActivePrinters(ctx, printer.EntityProduct, payload)
+		return []printer.PrintJob{{
+			EntityType: printer.EntityProduct,
+			Payload: printer.LabelPayload{
+				EntityType:   printer.EntityProduct,
+				ProductID:    p.ID,
+				ProductName:  p.Name,
+				CategoryName: p.CategoryName,
+				LocationName: p.DefaultLocationName,
+				Barcode:      fmt.Sprintf("%s/go/p/%d", s.baseURL(ctx, r), p.ID),
+			},
+		}}
 	}
-	var warnings []string
+	jobs := make([]printer.PrintJob, 0, len(items))
 	for _, it := range items {
-		warnings = append(warnings, s.printItemLabel(ctx, r, it)...)
+		jobs = append(jobs, printer.PrintJob{
+			EntityType: printer.EntityItem,
+			Payload:    s.itemLabelPayload(ctx, r, it),
+		})
 	}
-	return warnings
+	return jobs
+}
+
+func (s *Server) printBatchForPurchase(ctx context.Context, r *http.Request, p *Product, items []Item, mode string) []string {
+	return s.printBatchToActivePrinters(ctx, s.buildPurchasePrintJobs(ctx, r, p, items, mode))
 }
 
 func (s *Server) handleListPrinters(w http.ResponseWriter, r *http.Request) {

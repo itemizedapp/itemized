@@ -932,4 +932,82 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       createObjectURLSpy.mockRestore();
     }
   });
+
+  it("displays print_warnings on item Print, bulk Reprint Labels, and Quick Add actions", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method || "GET";
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              printers_enabled: true,
+              user: { id: 1, email: "a@b.c", role: "member" },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(MOCK_PRODUCT_RESPONSE), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(
+            JSON.stringify({
+              locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/items/5/print-label" && method === "POST") {
+          return new Response(
+            JSON.stringify({ ok: true, print_warnings: ["Zebra ZSB: ipp print-job failed"] }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/items/bulk" && method === "POST") {
+          return new Response(
+            JSON.stringify({ processed: 1, print_warnings: ["Zebra ZSB: bulk busy"] }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/items" && method === "POST") {
+          return new Response(
+            JSON.stringify({ items: [{ id: 99 }], print_warnings: ["Zebra ZSB: offline"] }),
+            { status: 201 }
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(screen.getByLabelText("Select item #5")).toBeInTheDocument());
+
+    // 1. Item-level Print button surfaces print_warnings
+    const printButtons = screen.getAllByRole("button", { name: "Print" });
+    fireEvent.click(printButtons[0]);
+    expect(await screen.findByText("Print warning: Zebra ZSB: ipp print-job failed")).toBeInTheDocument();
+
+    // 2. Bulk Reprint Labels surfaces print_warnings
+    fireEvent.click(screen.getByLabelText("Select item #5"));
+    fireEvent.click(screen.getByRole("button", { name: "Reprint Labels" }));
+    expect(await screen.findByText("Print warning: Zebra ZSB: bulk busy")).toBeInTheDocument();
+
+    // 3. Quick Add Item surfaces print_warnings
+    fireEvent.click(screen.getByRole("button", { name: /Quick Add Item/i }));
+    expect(await screen.findByText("Added 1 item. Print warning: Zebra ZSB: offline")).toBeInTheDocument();
+  });
 });

@@ -117,7 +117,11 @@ export const ProductDetailPage: React.FC = () => {
     }
     setSelectedIds([]);
     if (action === "update_variant") setBulkVariantId("");
-    setNotice(`Applied ${action} to ${selectedIds.length} item(s).`);
+    setNotice(
+      res.print_warnings?.length
+        ? `Print warning: ${res.print_warnings.join("; ")}`
+        : `Applied ${action} to ${selectedIds.length} item(s).`
+    );
     refresh();
   };
 
@@ -130,7 +134,11 @@ export const ProductDetailPage: React.FC = () => {
     for (const pdfUrl of res.pdf_urls || []) {
       await openPDFForPrint(pdfUrl);
     }
-    setNotice("Added 1 item.");
+    setNotice(
+      res.print_warnings?.length
+        ? `Added 1 item. Print warning: ${res.print_warnings.join("; ")}`
+        : "Added 1 item."
+    );
     refresh();
   };
 
@@ -603,7 +611,11 @@ export const ProductDetailPage: React.FC = () => {
                                 for (const pdfUrl of res.pdf_urls || []) {
                                   await openPDFForPrint(pdfUrl);
                                 }
-                                setNotice(`Printed label for item #${it.id}`);
+                                setNotice(
+                                  res.print_warnings?.length
+                                    ? `Print warning: ${res.print_warnings.join("; ")}`
+                                    : `Printed label for item #${it.id}`
+                                );
                               }}
                               className="rounded-lg bg-slate-100 dark:bg-slate-800 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
                             >
@@ -729,7 +741,11 @@ export const ProductDetailPage: React.FC = () => {
                               for (const pdfUrl of res.pdf_urls || []) {
                                 await openPDFForPrint(pdfUrl);
                               }
-                              setNotice(`Printed label for item #${it.id}`);
+                              setNotice(
+                                res.print_warnings?.length
+                                  ? `Print warning: ${res.print_warnings.join("; ")}`
+                                  : `Printed label for item #${it.id}`
+                              );
                             }} className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-1 text-xs hover:bg-slate-200 dark:hover:bg-slate-700">Print</button>
                           )}
                         </td>

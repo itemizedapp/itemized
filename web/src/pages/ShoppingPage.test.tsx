@@ -885,4 +885,99 @@ describe("ShoppingPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /Scan Location/i }));
     expect(await screen.findByRole("button", { name: "Start camera" })).toBeInTheDocument();
   });
+
+  it("reprints selected or all untransferred labels in Transfer Mode, shows warnings, and hides when printers disabled", async () => {
+    const bulkRequests: Array<{ action: string; item_ids: number[] }> = [];
+    let printersEnabled = true;
+
+    const session: ShoppingSessionDetail = {
+      id: 14,
+      store_layout_id: 1,
+      store_layout_name: "Trader Joe's",
+      phase: "transferring",
+      committed_at: "2026-11-29T12:00:00Z",
+      completed_at: null,
+      created_at: "",
+      updated_at: "",
+      groups: [],
+      dismissed_items: [],
+      cart_items: [],
+      transfer_items: [
+        {
+          item_id: 101,
+          product_id: 10,
+          product_name: "Whole Milk",
+          variant_name: "1 gal",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          due_on_date: "2026-12-06",
+          going_to_freezer: false,
+          non_freezer_due_on_date: "2026-12-06",
+          transferred_at: null,
+        },
+        {
+          item_id: 102,
+          product_id: 11,
+          product_name: "Sour Jelly Beans",
+          variant_name: "Trader Joe's",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          due_on_date: "2027-10-31",
+          going_to_freezer: false,
+          non_freezer_due_on_date: "2027-10-31",
+          transferred_at: null,
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || "GET";
+        if (url === "/api/auth/status") {
+          return jsonResponse({
+            initialized: true,
+            printers_enabled: printersEnabled,
+            user: { id: 1, email: "a@b.c", role: "member" },
+          });
+        }
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url === "/api/shopping/sessions/14") return jsonResponse({ session });
+        if (url === "/api/items/bulk" && method === "POST") {
+          const body = JSON.parse(String(init?.body || "{}"));
+          bulkRequests.push(body);
+          return jsonResponse({
+            processed: body.item_ids.length,
+            print_warnings: body.item_ids.length === 1 ? ["Zebra ZSB: printer busy"] : [],
+            pdf_urls: [],
+          });
+        }
+        return jsonResponse({});
+      })
+    );
+
+    const { unmount } = renderShopping("/shopping/14");
+
+    // 1. With none selected, Reprint Labels prints all untransferred items.
+    const reprintBtn = await screen.findByRole("button", { name: "Reprint Labels" });
+    fireEvent.click(reprintBtn);
+    await waitFor(() => expect(bulkRequests).toHaveLength(1));
+    expect(bulkRequests[0]).toEqual({ action: "print_label", item_ids: [101, 102] });
+
+    // 2. With 1 item selected, Reprint Labels (1) prints only that item and surfaces warnings.
+    fireEvent.click(screen.getByRole("checkbox", { name: /Sour Jelly Beans/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Reprint Labels (1)" }));
+    await waitFor(() => expect(bulkRequests).toHaveLength(2));
+    expect(bulkRequests[1]).toEqual({ action: "print_label", item_ids: [102] });
+    expect(await screen.findByText("Zebra ZSB: printer busy")).toBeInTheDocument();
+    unmount();
+
+    // 3. When printers are disabled, Reprint Labels is hidden.
+    printersEnabled = false;
+    renderShopping("/shopping/14");
+    await screen.findByText(/Items to put away/i);
+    expect(screen.queryByRole("button", { name: /Reprint Labels/i })).not.toBeInTheDocument();
+  });
 });

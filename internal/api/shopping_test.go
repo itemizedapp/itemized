@@ -619,3 +619,89 @@ func TestShoppingRejoinWithRollingAverageProducts(t *testing.T) {
 		t.Fatalf("unexpected rejoin response: %+v", rejoinResp)
 	}
 }
+
+type cancelOnFirstPrintDriver struct {
+	cancel     context.CancelFunc
+	printCalls int
+	mediaCalls int
+	ctxErrs    []error
+}
+
+func (d *cancelOnFirstPrintDriver) Print(ctx context.Context, _ printer.PrinterConfig, _ *printer.RenderedLabel) error {
+	d.printCalls++
+	if d.printCalls == 1 && d.cancel != nil {
+		d.cancel()
+	}
+	d.ctxErrs = append(d.ctxErrs, ctx.Err())
+	return ctx.Err()
+}
+
+func (d *cancelOnFirstPrintDriver) MediaReady(_ context.Context, _ string) (string, error) {
+	d.mediaCalls++
+	return "na_label_2.25x1.25in", nil
+}
+
+func TestShoppingCommitSingleMediaReadyAndDetachedContext(t *testing.T) {
+	srv, h, adminToken, _ := setupShoppingTestEnv(t)
+
+	reqCtx, cancelReq := context.WithCancel(context.Background())
+	defer cancelReq()
+
+	drv := &cancelOnFirstPrintDriver{cancel: cancelReq}
+	srv.Printer.RegisterDriver(printer.DriverIPPZPL, drv)
+
+	doReq(t, h, http.MethodPost, "/api/printers", map[string]any{
+		"name": "Zebra ZSB", "driver": "ipp_zpl", "endpoint": "http://192.168.1.50:631/ipp/print",
+		"enabled": true, "auto_detect_media": true,
+	}, adminToken)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Dairy"}, adminToken)
+	var catOut struct{ Category struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Fridge"}, adminToken)
+	var locOut struct{ Location struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locOut)
+
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name": "Milk, Whole", "category_id": catOut.Category.ID,
+		"default_location_id": locOut.Location.ID, "label_print_mode": "per_item",
+	}, adminToken)
+	var pOut struct{ Product Product }
+	_ = json.Unmarshal(rec.Body.Bytes(), &pOut)
+
+	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Trader Joe's"}, adminToken)
+	var lr struct{ StoreLayout StoreLayout `json:"store_layout"` }
+	_ = json.Unmarshal(rec.Body.Bytes(), &lr)
+
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/sessions", map[string]any{"store_layout_id": lr.StoreLayout.ID}, adminToken)
+	var sr struct{ Session ShoppingSessionDetail `json:"session"` }
+	_ = json.Unmarshal(rec.Body.Bytes(), &sr)
+
+	// Stage 3 units -> commit will print 3 item labels.
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/cart", sr.Session.ID), map[string]any{
+		"product_id": pOut.Product.ID, "quantity": 3,
+	}, adminToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("stage failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/commit", sr.Session.ID), nil).WithContext(reqCtx)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	commitRec := httptest.NewRecorder()
+	h.ServeHTTP(commitRec, req)
+
+	if reqCtx.Err() == nil {
+		t.Fatalf("expected simulated client request context to be canceled during print #1")
+	}
+	if drv.mediaCalls != 1 {
+		t.Fatalf("expected exactly 1 MediaReady probe across 3-label commit, got %d", drv.mediaCalls)
+	}
+	if drv.printCalls != 3 {
+		t.Fatalf("expected all 3 labels printed despite client disconnect, got %d", drv.printCalls)
+	}
+	for i, ce := range drv.ctxErrs {
+		if ce != nil {
+			t.Fatalf("label #%d received canceled context error: %v", i+1, ce)
+		}
+	}
+}

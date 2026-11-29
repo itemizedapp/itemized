@@ -2,7 +2,10 @@ package printer
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
+	"encoding/base64"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -11,6 +14,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OpenPrinting/goipp"
 )
@@ -584,73 +588,229 @@ func TestRawTCPDriverNormalizesEndpointOnDial(t *testing.T) {
 	}
 }
 
-func TestCompressZPLHexRoundTrip(t *testing.T) {
-	// 4 rows x 4 bytes (8 hex nibbles/row): includes repeated row, trailing zeros, trailing FF, and runs.
+func TestEncodeZPLZ64RoundTrip(t *testing.T) {
+	// Standard CRC-16/XMODEM check vector: "123456789" -> 0x31C3.
+	if got := crc16XMODEM([]byte("123456789")); got != 0x31C3 {
+		t.Fatalf("crc16XMODEM(\"123456789\") = %04X, want 31C3", got)
+	}
+
 	raw := []byte{
 		0x00, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00,
 		0xFF, 0xA5, 0xFF, 0xFF,
 		0x12, 0x34, 0x00, 0x00,
 	}
-	comp := compressZPLHex(raw, 4, 4)
-	if len(comp) >= len(raw)*2 {
-		t.Fatalf("expected compressed ZPL hex to be smaller than raw hex (%d >= %d): %q", len(comp), len(raw)*2, comp)
+	z64 := encodeZPLZ64(raw)
+	if !strings.HasPrefix(z64, ":Z64:") {
+		t.Fatalf("expected :Z64: prefix, got %q", z64)
 	}
-	// Decode ZPL ASCII RLE back to full hex and compare.
-	var decoded []string
-	var cur strings.Builder
-	rowHexLen := 8
-	repeat := 0
-	for i := 0; i < len(comp); i++ {
-		ch := comp[i]
-		switch {
-		case ch == ':':
-			decoded = append(decoded, decoded[len(decoded)-1])
-		case ch == ',':
-			for cur.Len() < rowHexLen {
-				cur.WriteByte('0')
+	rest := strings.TrimPrefix(z64, ":Z64:")
+	b64, crcHex, ok := strings.Cut(rest, ":")
+	if !ok || len(crcHex) != 4 {
+		t.Fatalf("malformed :Z64: suffix %q", z64)
+	}
+	if strings.ContainsAny(b64, "\r\n ") {
+		t.Fatalf("base64 payload must not contain whitespace: %q", b64)
+	}
+	wantCRC := fmt.Sprintf("%04X", crc16XMODEM([]byte(b64)))
+	if crcHex != wantCRC {
+		t.Fatalf("CRC mismatch: got %s, want %s", crcHex, wantCRC)
+	}
+	zlibBytes, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		t.Fatalf("base64 decode: %v", err)
+	}
+	zr, err := zlib.NewReader(bytes.NewReader(zlibBytes))
+	if err != nil {
+		t.Fatalf("zlib reader: %v", err)
+	}
+	defer zr.Close()
+	decoded, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("zlib decompress: %v", err)
+	}
+	if !bytes.Equal(decoded, raw) {
+		t.Fatalf("Z64 round-trip mismatch:\ngot:  %X\nwant: %X", decoded, raw)
+	}
+
+	// Verify EncodeZPL embeds :Z64: and omits ^PW/^LL on a real rendered label.
+	svc := NewService()
+	media := MediaSpec{WidthMM: 57.15, HeightMM: 31.75, DPI: 300, MediaType: MediaTypeDieCut}
+	rendered, err := svc.Render(EntityItem, "", LabelPayload{
+		EntityType:  EntityItem,
+		ProductName: "Candy, Jelly Beans",
+		Barcode:     "https://itemized.example/go/i/42",
+		DueOnDate:   "2027-10-31",
+	}, media)
+	if err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+	zpl := string(EncodeZPL(rendered))
+	if !strings.Contains(zpl, "^GFA,") || !strings.Contains(zpl, ",:Z64:") || !strings.Contains(zpl, "^FS") {
+		t.Fatalf("unexpected Z64 ZPL output: %q", zpl[:min(len(zpl), 120)])
+	}
+	if strings.Contains(zpl, "^PW") || strings.Contains(zpl, "^LL") {
+		t.Fatalf("expected ^PW/^LL omitted for ZSB compatibility")
+	}
+	// 300 DPI 2.25x1.25" label should compress well under 4 KB with Z64.
+	if len(zpl) > 4096 {
+		t.Fatalf("expected compact Z64 payload (<4096 bytes), got %d bytes", len(zpl))
+	}
+}
+
+func TestPrintBatchSingleMediaReadyAndPacing(t *testing.T) {
+	svc := NewService()
+	var getAttrsCount, printJobCount int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var reqMsg goipp.Message
+		_ = reqMsg.DecodeBytes(body)
+		switch goipp.Op(reqMsg.Code) {
+		case goipp.OpGetPrinterAttributes:
+			getAttrsCount++
+			respMsg := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusOk, 1)
+			respMsg.Printer.Add(goipp.MakeAttribute("media-ready", goipp.TagKeyword, goipp.String("om_label_50x25mm")))
+			enc, _ := respMsg.EncodeBytes()
+			w.Header().Set("Content-Type", goipp.ContentType)
+			_, _ = w.Write(enc)
+		case goipp.OpPrintJob:
+			printJobCount++
+			if !bytes.Contains(body, []byte("^GFA,21830,21830,74,:Z64:")) {
+				t.Errorf("job %d missing auto-detected 50x25mm Z64 payload", printJobCount)
 			}
-			decoded = append(decoded, cur.String())
-			cur.Reset()
-		case ch == '!':
-			for cur.Len() < rowHexLen {
-				cur.WriteByte('F')
-			}
-			decoded = append(decoded, cur.String())
-			cur.Reset()
-		case ch >= 'g' && ch <= 'z':
-			repeat += int(ch-'g'+1) * 20
-		case ch >= 'G' && ch <= 'Y':
-			repeat += int(ch - 'G' + 1)
+			respMsg := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusOk, 1)
+			enc, _ := respMsg.EncodeBytes()
+			w.Header().Set("Content-Type", goipp.ContentType)
+			_, _ = w.Write(enc)
 		default:
-			n := repeat
-			if n == 0 {
-				n = 1
-			}
-			for k := 0; k < n; k++ {
-				cur.WriteByte(ch)
-			}
-			repeat = 0
-			if cur.Len() == rowHexLen {
-				decoded = append(decoded, cur.String())
-				cur.Reset()
-			}
+			t.Errorf("unexpected IPP op %v", reqMsg.Code)
+		}
+	}))
+	defer srv.Close()
+
+	svc.RegisterDriver(DriverIPPZPL, &IPPDriver{
+		Format:        "zpl",
+		HTTPClient:    srv.Client(),
+		InterJobDelay: time.Millisecond,
+		RetryDelays:   []time.Duration{},
+	})
+
+	jobs := make([]PrintJob, 5)
+	for i := range jobs {
+		jobs[i] = PrintJob{
+			EntityType: EntityItem,
+			Payload: LabelPayload{
+				EntityType:  EntityItem,
+				ItemID:      int64(i + 1),
+				ProductName: "Milk, Whole",
+				Barcode:     fmt.Sprintf("https://itemized.example/go/i/%d", i+1),
+				DueOnDate:   "2026-12-10",
+			},
 		}
 	}
-	gotHex := strings.Join(decoded, "")
-	wantHex := "0000000000000000FFA5FFFF12340000"
-	if gotHex != wantHex {
-		t.Fatalf("ZPL RLE round-trip mismatch:\ngot:  %s\nwant: %s\ncomp: %s", gotHex, wantHex, comp)
+	errs := svc.PrintBatch(context.Background(), PrinterConfig{
+		Driver: DriverIPPZPL, Endpoint: srv.URL, Enabled: true,
+		LabelWidthMM: 57.15, LabelHeightMM: 31.75, DPI: 300, MediaType: MediaTypeDieCut, AutoDetectMedia: true,
+	}, jobs)
+	if len(errs) != 0 {
+		t.Fatalf("expected 0 errors, got %v", errs)
 	}
-	// Spot-check Zebra ZPL II Programming Guide examples: 2 Fs -> "HF", 23 zeros -> "gI0".
-	var sb strings.Builder
-	writeZPLRun(&sb, 'F', 2)
-	if sb.String() != "HF" {
-		t.Fatalf("writeZPLRun('F', 2) = %q, want %q", sb.String(), "HF")
+	if getAttrsCount != 1 {
+		t.Fatalf("expected exactly 1 Get-Printer-Attributes call across 5-label batch, got %d", getAttrsCount)
 	}
-	sb.Reset()
-	writeZPLRun(&sb, '0', 23)
-	if sb.String() != "gI0" {
-		t.Fatalf("writeZPLRun('0', 23) = %q, want %q", sb.String(), "gI0")
+	if printJobCount != 5 {
+		t.Fatalf("expected 5 Print-Job calls, got %d", printJobCount)
+	}
+}
+
+func TestIPPDriverTransientRetryAndMalformedResponse(t *testing.T) {
+	svc := NewService()
+	media := MediaSpec{WidthMM: 57.15, HeightMM: 31.75, DPI: 300, MediaType: MediaTypeDieCut}
+	rendered, err := svc.Render(EntityItem, "", LabelPayload{
+		EntityType:  EntityItem,
+		ProductName: "Test",
+		Barcode:     "https://itemized.example/go/i/1",
+	}, media)
+	if err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+	cfg := PrinterConfig{Driver: DriverIPPZPL, Enabled: true, LabelWidthMM: 57.15, LabelHeightMM: 31.75, DPI: 300}
+
+	// 1. Transient recovery: HTTP 503 -> IPP server-error-busy -> OK.
+	attempts := 0
+	srv1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts++
+		switch attempts {
+		case 1:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 2:
+			respMsg := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusErrorBusy, 1)
+			respMsg.Operation.Add(goipp.MakeAttribute("status-message", goipp.TagText, goipp.String("printer busy")))
+			enc, _ := respMsg.EncodeBytes()
+			_, _ = w.Write(enc)
+		default:
+			respMsg := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusOk, 1)
+			enc, _ := respMsg.EncodeBytes()
+			_, _ = w.Write(enc)
+		}
+	}))
+	defer srv1.Close()
+
+	drv1 := &IPPDriver{Format: "zpl", HTTPClient: srv1.Client(), RetryDelays: []time.Duration{time.Millisecond, time.Millisecond}}
+	cfg.Endpoint = srv1.URL
+	if err := drv1.Print(context.Background(), cfg, rendered); err != nil {
+		t.Fatalf("expected transient retry to recover, got: %v", err)
+	}
+	if attempts != 3 {
+		t.Fatalf("expected 3 attempts, got %d", attempts)
+	}
+
+	// 2. Exhausted retries: always IPP server-error-service-unavailable.
+	exhaustedAttempts := 0
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		exhaustedAttempts++
+		respMsg := goipp.NewResponse(goipp.DefaultVersion, goipp.StatusErrorServiceUnavailable, 1)
+		enc, _ := respMsg.EncodeBytes()
+		_, _ = w.Write(enc)
+	}))
+	defer srv2.Close()
+
+	drv2 := &IPPDriver{Format: "zpl", HTTPClient: srv2.Client(), RetryDelays: []time.Duration{time.Millisecond, time.Millisecond}}
+	cfg.Endpoint = srv2.URL
+	if err := drv2.Print(context.Background(), cfg, rendered); err == nil {
+		t.Fatalf("expected error after exhausted retries")
+	}
+	if exhaustedAttempts != 3 {
+		t.Fatalf("expected 3 attempts before failing, got %d", exhaustedAttempts)
+	}
+
+	// 3. Non-retryable 4xx fast-fail (HTTP 400).
+	fastFailAttempts := 0
+	srv3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fastFailAttempts++
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv3.Close()
+
+	drv3 := &IPPDriver{Format: "zpl", HTTPClient: srv3.Client(), RetryDelays: []time.Duration{time.Millisecond, time.Millisecond}}
+	cfg.Endpoint = srv3.URL
+	if err := drv3.Print(context.Background(), cfg, rendered); err == nil {
+		t.Fatalf("expected error for HTTP 400")
+	}
+	if fastFailAttempts != 1 {
+		t.Fatalf("expected fast-fail on 1st attempt for HTTP 400, got %d", fastFailAttempts)
+	}
+
+	// 4. Malformed IPP response body returns decode error instead of nil.
+	srv4 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("not-a-valid-ipp-packet"))
+	}))
+	defer srv4.Close()
+
+	drv4 := &IPPDriver{Format: "zpl", HTTPClient: srv4.Client(), RetryDelays: []time.Duration{time.Millisecond}}
+	cfg.Endpoint = srv4.URL
+	if err := drv4.Print(context.Background(), cfg, rendered); err == nil || !strings.Contains(err.Error(), "decode ipp response") {
+		t.Fatalf("expected decode ipp response error, got: %v", err)
 	}
 }

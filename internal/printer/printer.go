@@ -208,9 +208,9 @@ type Service struct {
 func NewService() *Service {
 	return &Service{
 		drivers: map[string]Driver{
-			DriverIPPZPL:       &IPPDriver{Format: "zpl"},
+			DriverIPPZPL:       &IPPDriver{Format: "zpl", InterJobDelay: defaultIPPInterJobDelay},
 			DriverRawTCPZPL:    &RawTCPDriver{Protocol: "zpl"},
-			DriverIPPPDF:       &IPPDriver{Format: "pdf"},
+			DriverIPPPDF:       &IPPDriver{Format: "pdf", InterJobDelay: defaultIPPInterJobDelay},
 			DriverBrotherQLTCP: &RawTCPDriver{Protocol: "brother_ql"},
 			DriverTSPLTCP:      &RawTCPDriver{Protocol: "tspl"},
 			DriverBrowserPDF:   &BrowserPDFDriver{},
@@ -261,16 +261,46 @@ func (s *Service) DetectMediaSize(ctx context.Context, driver, endpoint string) 
 	return w, h, nil
 }
 
+// PrintJob describes a single label to render and print as part of a batch.
+type PrintJob struct {
+	EntityType       string
+	OverrideTemplate string
+	Payload          LabelPayload
+}
+
+type pacedDriver interface {
+	interJobDelay() time.Duration
+}
+
 // Print resolves media (querying IPP media-ready when auto_detect_media is enabled),
 // renders the structured template, and dispatches to the configured driver.
 func (s *Service) Print(ctx context.Context, cfg PrinterConfig, entityType, overrideTemplate string, payload LabelPayload) error {
+	errs := s.PrintBatch(ctx, cfg, []PrintJob{{
+		EntityType:       entityType,
+		OverrideTemplate: overrideTemplate,
+		Payload:          payload,
+	}})
+	if len(errs) > 0 {
+		return errs[0]
+	}
+	return nil
+}
+
+// PrintBatch prints a sequence of labels to a single printer, querying IPP media-ready at most
+// once per batch when auto_detect_media is enabled and pacing consecutive jobs for drivers that
+// require an inter-job delay. It continues attempting remaining jobs if an individual job fails,
+// returning one error per failed job.
+func (s *Service) PrintBatch(ctx context.Context, cfg PrinterConfig, jobs []PrintJob) []error {
+	if len(jobs) == 0 {
+		return nil
+	}
 	drv, ok := s.drivers[cfg.Driver]
 	if !ok {
-		return fmt.Errorf("unsupported printer driver: %s", cfg.Driver)
+		return []error{fmt.Errorf("unsupported printer driver: %s", cfg.Driver)}
 	}
 	media, err := cfg.MediaSpec()
 	if err != nil {
-		return err
+		return []error{err}
 	}
 	if cfg.AutoDetectMedia && IsIPPDriver(cfg.Driver) {
 		if mr, mrErr := drv.MediaReady(ctx, cfg.Endpoint); mrErr == nil && mr != "" {
@@ -280,9 +310,32 @@ func (s *Service) Print(ctx context.Context, cfg PrinterConfig, entityType, over
 			}
 		}
 	}
-	rendered, err := s.Render(entityType, overrideTemplate, payload, media)
-	if err != nil {
-		return err
+
+	var delay time.Duration
+	if pd, ok := drv.(pacedDriver); ok {
+		delay = pd.interJobDelay()
 	}
-	return drv.Print(ctx, cfg, rendered)
+
+	var errs []error
+	for i, job := range jobs {
+		if i > 0 && delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				errs = append(errs, ctx.Err())
+				return errs
+			case <-timer.C:
+			}
+		}
+		rendered, renderErr := s.Render(job.EntityType, job.OverrideTemplate, job.Payload, media)
+		if renderErr != nil {
+			errs = append(errs, renderErr)
+			continue
+		}
+		if printErr := drv.Print(ctx, cfg, rendered); printErr != nil {
+			errs = append(errs, printErr)
+		}
+	}
+	return errs
 }

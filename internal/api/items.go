@@ -650,7 +650,7 @@ func (s *Server) handlePrintItemLabel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "print_warnings": warnings, "pdf_urls": pdfURLs})
 }
 
-func (s *Server) printItemLabel(ctx context.Context, r *http.Request, it Item) []string {
+func (s *Server) itemLabelPayload(ctx context.Context, r *http.Request, it Item) printer.LabelPayload {
 	dueStr := ""
 	if it.DueOnDate != nil {
 		dueStr = *it.DueOnDate
@@ -659,7 +659,7 @@ func (s *Server) printItemLabel(ctx context.Context, r *http.Request, it Item) [
 	if it.PurchasedOnDate != nil {
 		purchStr = *it.PurchasedOnDate
 	}
-	payload := printer.LabelPayload{
+	return printer.LabelPayload{
 		EntityType:      printer.EntityItem,
 		ItemID:          it.ID,
 		ProductID:       it.ProductID,
@@ -670,7 +670,10 @@ func (s *Server) printItemLabel(ctx context.Context, r *http.Request, it Item) [
 		PurchasedOnDate: purchStr,
 		DueOnDate:       dueStr,
 	}
-	return s.printToActivePrinters(ctx, printer.EntityItem, payload)
+}
+
+func (s *Server) printItemLabel(ctx context.Context, r *http.Request, it Item) []string {
+	return s.printToActivePrinters(ctx, printer.EntityItem, s.itemLabelPayload(ctx, r, it))
 }
 
 func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
@@ -691,6 +694,7 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 
 	var warnings []string
 	var printedIDs []int64
+	var bulkPrintJobs []printer.PrintJob
 	var processed int
 	today := todayUTC()
 	todayStr := today.Format(domain.DateLayout)
@@ -746,7 +750,10 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 			}
 		case "print_label":
 			if it, err := s.getItemByID(r.Context(), id); err == nil {
-				warnings = append(warnings, s.printItemLabel(r.Context(), r, *it)...)
+				bulkPrintJobs = append(bulkPrintJobs, printer.PrintJob{
+					EntityType: printer.EntityItem,
+					Payload:    s.itemLabelPayload(r.Context(), r, *it),
+				})
 				printedIDs = append(printedIDs, it.ID)
 				processed++
 			}
@@ -754,6 +761,10 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, "unsupported bulk action")
 			return
 		}
+	}
+
+	if len(bulkPrintJobs) > 0 {
+		warnings = append(warnings, s.printBatchToActivePrinters(r.Context(), bulkPrintJobs)...)
 	}
 
 	pdfURLs := s.browserBatchPDFURLs(r.Context(), printer.EntityItem, printedIDs)

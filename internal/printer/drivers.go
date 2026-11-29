@@ -2,15 +2,15 @@ package printer
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"math"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/OpenPrinting/goipp"
@@ -55,9 +55,10 @@ func DefaultDPI(driver string) int {
 	}
 }
 
-// EncodeZPL encodes a rendered 1-bit monochrome label as ZPL II ASCII RLE-compressed ^GFA graphics.
-// ^PW and ^LL are intentionally omitted so Zebra ZSB RFID smart cartridges and calibrated ZPL
-// printers use their native media dimensions without aborting on media conflicts.
+// EncodeZPL encodes a rendered 1-bit monochrome label as ZPL II :Z64:-compressed ^GFA graphics
+// (RFC 1950 zlib + Base64 + CRC-16/XMODEM). ^PW and ^LL are intentionally omitted so Zebra ZSB
+// RFID smart cartridges and calibrated ZPL printers use their native media dimensions without
+// aborting on media conflicts.
 func EncodeZPL(r *RenderedLabel) []byte {
 	w := r.WidthDots
 	h := r.HeightDots
@@ -75,82 +76,40 @@ func EncodeZPL(r *RenderedLabel) []byte {
 		}
 	}
 
-	compressed := compressZPLHex(raw, rowBytes, h)
+	z64 := encodeZPLZ64(raw)
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "^XA\n^FO0,0^GFA,%d,%d,%d,%s^FS\n^XZ\n",
-		totalBytes, totalBytes, rowBytes, compressed)
+		totalBytes, totalBytes, rowBytes, z64)
 	return buf.Bytes()
 }
 
-// compressZPLHex encodes raw 1-bit rows using standard ZPL II ASCII RLE compression
-// (',' trailing zeros, '!' trailing 0xFF, ':' repeat previous row, G-Z/g-z run counts).
-func compressZPLHex(raw []byte, rowBytes, height int) string {
-	var out strings.Builder
-	var prevRow string
-	rowHexLen := rowBytes * 2
+// encodeZPLZ64 compresses raw 1-bit bitmap bytes into Zebra's :Z64:<base64>:<crc16> format.
+func encodeZPLZ64(raw []byte) string {
+	var zbuf bytes.Buffer
+	zw := zlib.NewWriter(&zbuf)
+	_, _ = zw.Write(raw)
+	_ = zw.Close()
 
-	for y := 0; y < height; y++ {
-		row := strings.ToUpper(hex.EncodeToString(raw[y*rowBytes : (y+1)*rowBytes]))
-		if y > 0 && row == prevRow {
-			out.WriteByte(':')
-			continue
-		}
-		prevRow = row
-
-		// Check for trailing '0' or 'F' fill to end of row.
-		end := rowHexLen
-		trailer := byte(0)
-		if end > 0 && row[end-1] == '0' {
-			for end > 0 && row[end-1] == '0' {
-				end--
-			}
-			trailer = ','
-		} else if end > 0 && row[end-1] == 'F' {
-			for end > 0 && row[end-1] == 'F' {
-				end--
-			}
-			trailer = '!'
-		}
-
-		for i := 0; i < end; {
-			ch := row[i]
-			run := 1
-			for i+run < end && row[i+run] == ch {
-				run++
-			}
-			writeZPLRun(&out, ch, run)
-			i += run
-		}
-		if trailer != 0 {
-			out.WriteByte(trailer)
-		}
-	}
-	return out.String()
+	b64 := base64.StdEncoding.EncodeToString(zbuf.Bytes())
+	crc := crc16XMODEM([]byte(b64))
+	return fmt.Sprintf(":Z64:%s:%04X", b64, crc)
 }
 
-func writeZPLRun(out *strings.Builder, ch byte, count int) {
-	if count == 1 {
-		out.WriteByte(ch)
-		return
+// crc16XMODEM computes the CRC-16/XMODEM checksum (poly 0x1021, init 0x0000, non-reflected,
+// no final XOR) required by ZPL II :Z64: over the ASCII Base64 payload bytes.
+func crc16XMODEM(data []byte) uint16 {
+	var crc uint16
+	for _, b := range data {
+		crc ^= uint16(b) << 8
+		for i := 0; i < 8; i++ {
+			if crc&0x8000 != 0 {
+				crc = (crc << 1) ^ 0x1021
+			} else {
+				crc <<= 1
+			}
+		}
 	}
-	for count > 0 {
-		chunk := count
-		if chunk > 419 {
-			chunk = 400
-		}
-		hi := chunk / 20
-		lo := chunk % 20
-		if hi > 0 {
-			// ZPL II spec: lowercase 'g' = 20, 'h' = 40, ..., 'z' = 400.
-			out.WriteByte(byte('g' + hi - 1))
-		}
-		if lo > 0 {
-			// ZPL II spec: uppercase 'G' = 1, 'H' = 2, ..., 'Y' = 19.
-			out.WriteByte(byte('G' + lo - 1))
-		}
-		out.WriteByte(ch)
-		count -= chunk
-	}
+	return crc
 }
 
 // EncodeTSPL encodes a rendered 1-bit monochrome label as TSPL2 BITMAP commands.
@@ -268,10 +227,39 @@ func EncodeBrotherQL(r *RenderedLabel) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+const defaultIPPInterJobDelay = 250 * time.Millisecond
+
+var defaultIPPRetryDelays = []time.Duration{
+	500 * time.Millisecond,
+	1500 * time.Millisecond,
+}
+
 // IPPDriver submits ZPL or PDF jobs over IPP using goipp.
 type IPPDriver struct {
-	HTTPClient *http.Client
-	Format     string // "zpl" or "pdf"
+	HTTPClient    *http.Client
+	Format        string          // "zpl" or "pdf"
+	InterJobDelay time.Duration   // Delay between consecutive jobs in a batch (0 = no delay)
+	RetryDelays   []time.Duration // Backoff delays for transient IPP errors (nil = defaultIPPRetryDelays, empty = no retries)
+}
+
+func (d *IPPDriver) interJobDelay() time.Duration {
+	if d.InterJobDelay > 0 {
+		return d.InterJobDelay
+	}
+	return 0
+}
+
+func (d *IPPDriver) retryDelays() []time.Duration {
+	if d.RetryDelays != nil {
+		return d.RetryDelays
+	}
+	return defaultIPPRetryDelays
+}
+
+func isRetryableIPPStatus(status goipp.Status) bool {
+	return status == goipp.StatusErrorBusy ||
+		status == goipp.StatusErrorServiceUnavailable ||
+		status == goipp.StatusErrorTemporary
 }
 
 func (d *IPPDriver) client() *http.Client {
@@ -372,43 +360,82 @@ func (d *IPPDriver) Print(ctx context.Context, cfg PrinterConfig, label *Rendere
 		return fmt.Errorf("encode ipp request: %w", err)
 	}
 	buf.Write(payload)
+	reqBytes := buf.Bytes()
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &buf)
+	delays := d.retryDelays()
+	var lastErr error
+	for attempt := 0; attempt <= len(delays); attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(delays[attempt-1])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+
+		err, retryable := d.sendPrintJobOnce(ctx, endpoint, reqBytes)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !retryable || ctx.Err() != nil {
+			return err
+		}
+	}
+	return lastErr
+}
+
+func (d *IPPDriver) sendPrintJobOnce(ctx context.Context, endpoint string, reqBytes []byte) (err error, retryable bool) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBytes))
 	if err != nil {
-		return fmt.Errorf("create ipp http request: %w", err)
+		return fmt.Errorf("create ipp http request: %w", err), false
 	}
 	httpReq.Header.Set("Content-Type", goipp.ContentType)
 
 	resp, err := d.client().Do(httpReq)
 	if err != nil {
-		return fmt.Errorf("send ipp print job: %w", err)
+		return fmt.Errorf("send ipp print job: %w", err), ctx.Err() == nil
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("printer returned status %s", resp.Status), true
+	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("printer returned status %s", resp.Status)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("printer returned status %s", resp.Status), false
 	}
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	if err == nil && len(respBytes) > 0 {
+	if err != nil {
+		return fmt.Errorf("read ipp response: %w", err), ctx.Err() == nil
+	}
+	if len(respBytes) > 0 {
 		var respMsg goipp.Message
-		if decErr := respMsg.DecodeBytes(respBytes); decErr == nil {
-			status := goipp.Status(respMsg.Code)
-			if status >= goipp.StatusErrorBadRequest {
-				msg := ""
-				for _, attr := range respMsg.Operation {
-					if attr.Name == "status-message" && len(attr.Values) > 0 {
-						msg = fmt.Sprintf("%v", attr.Values[0].V)
-						break
-					}
+		if decErr := respMsg.DecodeBytes(respBytes); decErr != nil {
+			return fmt.Errorf("decode ipp response: %w", decErr), false
+		}
+		status := goipp.Status(respMsg.Code)
+		if status >= goipp.StatusErrorBadRequest {
+			msg := ""
+			for _, attr := range respMsg.Operation {
+				if attr.Name == "status-message" && len(attr.Values) > 0 {
+					msg = fmt.Sprintf("%v", attr.Values[0].V)
+					break
 				}
-				if msg != "" {
-					return fmt.Errorf("ipp print-job failed (%s): %s", status, msg)
-				}
-				return fmt.Errorf("ipp print-job failed (%s)", status)
 			}
+			var ippErr error
+			if msg != "" {
+				ippErr = fmt.Errorf("ipp print-job failed (%s): %s", status, msg)
+			} else {
+				ippErr = fmt.Errorf("ipp print-job failed (%s)", status)
+			}
+			return ippErr, isRetryableIPPStatus(status)
 		}
 	}
-	return nil
+	return nil, false
 }
 
 func (d *IPPDriver) MediaReady(ctx context.Context, endpoint string) (string, error) {

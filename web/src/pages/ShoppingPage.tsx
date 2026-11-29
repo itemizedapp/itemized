@@ -27,6 +27,7 @@ import {
   invalidateInventoryQueries,
   Location,
   openPDFForPrint,
+  PrintLabelResponse,
   ScanResolution,
   ShoppingCartItem,
   ShoppingCommitResponse,
@@ -89,6 +90,7 @@ export const ShoppingPage: React.FC = () => {
   const [targetLocationId, setTargetLocationId] = useState<number | null>(null);
   const [transferring, setTransferring] = useState(false);
   const [completing, setCompleting] = useState(false);
+  const [reprinting, setReprinting] = useState(false);
 
   const [sseConnected, setSseConnected] = useState(false);
 
@@ -286,6 +288,36 @@ export const ShoppingPage: React.FC = () => {
       setPageError(err instanceof Error ? err.message : "Unable to finish shopping mode.");
     } finally {
       setCompleting(false);
+    }
+  };
+
+  const handleReprintTransferLabels = async () => {
+    if (!session || session.transfer_items.length === 0) return;
+    const itemIds =
+      selectedTransferIds.length > 0
+        ? selectedTransferIds
+        : session.transfer_items.map((t) => t.item_id);
+    if (itemIds.length === 0) return;
+    setReprinting(true);
+    setPageError(null);
+    setPrintWarnings([]);
+    try {
+      const res = await apiFetch<PrintLabelResponse>("/api/items/bulk", {
+        method: "POST",
+        body: JSON.stringify({ action: "print_label", item_ids: itemIds }),
+      });
+      if (res.print_warnings && res.print_warnings.length > 0) {
+        setPrintWarnings(res.print_warnings);
+      }
+      if (res.pdf_urls && res.pdf_urls.length > 0) {
+        for (const pdfUrl of res.pdf_urls) {
+          void openPDFForPrint(pdfUrl).catch(() => {});
+        }
+      }
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : "Unable to reprint labels.");
+    } finally {
+      setReprinting(false);
     }
   };
 
@@ -924,6 +956,21 @@ export const ShoppingPage: React.FC = () => {
                 />
                 Items to put away ({session.transfer_items.length})
               </label>
+              {printersEnabled && session.transfer_items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleReprintTransferLabels()}
+                  disabled={reprinting}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  {reprinting
+                    ? "Printing..."
+                    : selectedTransferIds.length > 0
+                    ? `Reprint Labels (${selectedTransferIds.length})`
+                    : "Reprint Labels"}
+                </button>
+              )}
             </div>
 
             <div className="divide-y divide-slate-200 dark:divide-slate-800">

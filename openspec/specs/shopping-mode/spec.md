@@ -102,7 +102,7 @@ Each staged cart entry SHALL include a `going_to_freezer` boolean defaulting to 
 - **AND** unchecking `going_to_freezer` computes the effective due date using the non-freezer entered or default due date instead of `default_due_days_on_freeze`
 
 ### Requirement: Atomic checkout commit and deferred batch label printing
-When a user finishes shopping (`POST /api/shopping/sessions/{id}/commit`), the system SHALL atomically create all real `items` rows (assigned each product's `default_location_id`), clear `manually_added_to_shopping_list` on purchased products, transition the session to `transferring`, and batch-print labels for enabled network printers and/or return a consolidated `browser_pdf` URL. Concurrent commit attempts SHALL be rejected with HTTP 409.
+When a user finishes shopping (`POST /api/shopping/sessions/{id}/commit`), the system SHALL atomically create all real `items` rows (assigned each product's `default_location_id`), clear `manually_added_to_shopping_list` on purchased products, transition the session to `transferring`, and batch-print labels for enabled network printers (detached from client cancellation with a bounded timeout) and/or return a consolidated `browser_pdf` URL. Concurrent commits SHALL return HTTP 409.
 
 #### Scenario: Commit creates items, clears manual shopping pins, and prints labels once
 - **WHEN** a user clicks Finish Shopping on a session with staged cart items and an enabled printer
@@ -110,6 +110,10 @@ When a user finishes shopping (`POST /api/shopping/sessions/{id}/commit`), the s
 - **AND** `manually_added_to_shopping_list` is cleared on all purchased products
 - **AND** labels are printed honoring each cart entry's `label_print_mode` (or returned as a consolidated `browser_pdf`)
 - **AND** the session phase transitions to `transferring`
+
+#### Scenario: Post-commit batch printing survives client disconnect
+- **WHEN** a client disconnects or cancels the HTTP request after `POST /api/shopping/sessions/{id}/commit` has committed the database transaction while network labels are still printing
+- **THEN** the server continues printing the remaining committed labels up to its bounded server-side timeout rather than aborting with `context canceled`
 
 #### Scenario: Printers disabled omits label controls and skips printing
 - **WHEN** `printers_enabled` is `false`
@@ -217,3 +221,18 @@ The Shopping Mode **Scan / Add Item** inline form SHALL match `Scan / Action` Pu
 #### Scenario: Creating a category or location inline during new-product entry
 - **WHEN** a user is creating a new product in Shopping Mode **Scan / Add Item** and creates a new category or default location inline from the hierarchy selector
 - **THEN** the new category or location is created and immediately selected on the form, and selecting a freezer location updates the `Going to freezer` default accordingly
+
+### Requirement: Transfer Mode label reprint recovery
+In Shopping Mode `transferring` phase when `printers_enabled` is `true`, the system SHALL provide a **Reprint Labels** action that reprints item labels for the currently selected untransferred items (or all untransferred committed items when none are selected), surfacing any `print_warnings` and opening consolidated `pdf_urls` for `browser_pdf` printers.
+
+#### Scenario: Reprinting labels for selected items in Transfer Mode
+- **WHEN** a user in `transferring` phase selects 2 untransferred items and clicks **Reprint Labels**
+- **THEN** the system triggers label printing for only those 2 item IDs, displays any returned `print_warnings`, and opens any returned `pdf_urls`
+
+#### Scenario: Reprinting all untransferred items when none are selected
+- **WHEN** a user in `transferring` phase clicks **Reprint Labels** with zero items selected
+- **THEN** the system triggers label printing for all untransferred items in the session, displays any returned `print_warnings`, and opens any returned `pdf_urls`
+
+#### Scenario: Reprint Labels hidden when printers are disabled
+- **WHEN** `printers_enabled` is `false` in `transferring` phase
+- **THEN** the **Reprint Labels** control is not displayed

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -1553,13 +1554,33 @@ func (s *Server) handleCommitShoppingSession(w http.ResponseWriter, r *http.Requ
 	}
 
 	// Deferred batch label printing after transaction commit.
-	var warnings []string
+	// Detach from client HTTP cancellation with a bounded server-side timeout so a mobile
+	// disconnect or proxy timeout cannot abort remaining labels after items are committed.
+	totalLabelCount := 0
+	for _, b := range batches {
+		if b.mode == "single" && len(b.itemIDs) > 0 {
+			totalLabelCount++
+		} else if b.mode != "none" {
+			totalLabelCount += len(b.itemIDs)
+		}
+	}
+	printTimeout := time.Duration(totalLabelCount) * 10 * time.Second
+	if printTimeout < 30*time.Second {
+		printTimeout = 30 * time.Second
+	}
+	if printTimeout > 2*time.Minute {
+		printTimeout = 2 * time.Minute
+	}
+	printCtx, printCancel := context.WithTimeout(context.WithoutCancel(r.Context()), printTimeout)
+	defer printCancel()
+
+	var printJobs []printer.PrintJob
 	var pdfEntries []batchLabelEntry
 	var allCreated []Item
 	for _, b := range batches {
 		var created []Item
 		for _, id := range b.itemIDs {
-			if it, err := s.getItemByID(r.Context(), id); err == nil {
+			if it, err := s.getItemByID(printCtx, id); err == nil {
 				created = append(created, *it)
 				allCreated = append(allCreated, *it)
 			}
@@ -1567,7 +1588,7 @@ func (s *Server) handleCommitShoppingSession(w http.ResponseWriter, r *http.Requ
 		if b.mode == "none" || len(created) == 0 {
 			continue
 		}
-		warnings = append(warnings, s.printBatchForPurchase(r.Context(), r, b.product, created, b.mode)...)
+		printJobs = append(printJobs, s.buildPurchasePrintJobs(printCtx, r, b.product, created, b.mode)...)
 		if b.mode == "single" {
 			pdfEntries = append(pdfEntries, batchLabelEntry{EntityType: printer.EntityProduct, ID: b.product.ID})
 		} else {
@@ -1576,7 +1597,11 @@ func (s *Server) handleCommitShoppingSession(w http.ResponseWriter, r *http.Requ
 			}
 		}
 	}
-	pdfURLs := s.browserMixedBatchPDFURLs(r.Context(), pdfEntries)
+	warnings := s.printBatchToActivePrinters(printCtx, printJobs)
+	if r.Context().Err() != nil && len(printJobs) > 0 {
+		log.Printf("shopping session %d commit: client disconnected during batch print (%d labels, %d warnings)", sessionID, len(printJobs), len(warnings))
+	}
+	pdfURLs := s.browserMixedBatchPDFURLs(printCtx, pdfEntries)
 
 	if nextPhase == "completed" {
 		s.ShoppingBroker.Publish(sessionID, "session_closed", "completed")

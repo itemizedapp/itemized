@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"log"
 	"net/http"
 	"strings"
 	"testing"
@@ -514,5 +515,108 @@ func TestBrowserPDFOpenAndFreezeThawReprints(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &singleResp)
 	if len(singleResp.PDFURLs) != 0 {
 		t.Fatalf("expected no pdf_urls on open for single-mode product, got %+v", singleResp.PDFURLs)
+	}
+}
+
+type failingNthDriver struct {
+	failOnCall int
+	printCalls int
+	mediaCalls int
+}
+
+func (d *failingNthDriver) Print(_ context.Context, _ printer.PrinterConfig, _ *printer.RenderedLabel) error {
+	d.printCalls++
+	if d.printCalls == d.failOnCall {
+		return errors.New("simulated ipp busy error")
+	}
+	return nil
+}
+
+func (d *failingNthDriver) MediaReady(_ context.Context, _ string) (string, error) {
+	d.mediaCalls++
+	return "na_label_2.25x1.25in", nil
+}
+
+func TestBatchPrintLogsErrorsAndContinuesRemainingLabels(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	srv := NewServer(conn, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html></html>")}})
+	drv := &failingNthDriver{failOnCall: 2}
+	srv.Printer.RegisterDriver(printer.DriverIPPZPL, drv)
+	h := srv.Handler()
+
+	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{
+		"email": "admin@example.com", "password": "password123",
+	}, "")
+	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "admin@example.com", "password": "password123", "mode": "bearer",
+	}, "")
+	var authResp struct{ Token string `json:"token"` }
+	_ = json.Unmarshal(rec.Body.Bytes(), &authResp)
+	tok := authResp.Token
+
+	doReq(t, h, http.MethodPost, "/api/printers", map[string]any{
+		"name": "Zebra ZSB", "driver": "ipp_zpl", "endpoint": "http://192.168.1.50:631/ipp/print",
+		"enabled": true, "auto_detect_media": true,
+	}, tok)
+
+	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Snacks"}, tok)
+	var catResp struct{ Category struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Pantry"}, tok)
+	var locResp struct{ Location struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locResp)
+
+	// Create 3 items via purchase with mode=none, then bulk reprint all 3.
+	rec = doReq(t, h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"new_product": map[string]any{
+			"name": "Jelly Beans", "category_id": catResp.Category.ID,
+			"default_location_id": locResp.Location.ID, "label_print_mode": "per_item",
+		},
+		"quantity":         3,
+		"label_print_mode": "none",
+	}, tok)
+	var purch struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &purch)
+	if len(purch.Items) != 3 {
+		t.Fatalf("expected 3 items, got %d", len(purch.Items))
+	}
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origOut)
+
+	rec = doReq(t, h, http.MethodPost, "/api/items/bulk", map[string]any{
+		"action":   "print_label",
+		"item_ids": []int64{purch.Items[0].ID, purch.Items[1].ID, purch.Items[2].ID},
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bulk print failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var bulkResp struct {
+		Processed     int      `json:"processed"`
+		PrintWarnings []string `json:"print_warnings"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &bulkResp)
+
+	if drv.mediaCalls != 1 {
+		t.Fatalf("expected 1 MediaReady call across 3-item bulk reprint, got %d", drv.mediaCalls)
+	}
+	if drv.printCalls != 3 {
+		t.Fatalf("expected all 3 labels attempted despite #2 failing, got %d", drv.printCalls)
+	}
+	if len(bulkResp.PrintWarnings) != 1 || !strings.Contains(bulkResp.PrintWarnings[0], "simulated ipp busy error") {
+		t.Fatalf("expected 1 print warning for label #2, got %+v", bulkResp.PrintWarnings)
+	}
+	logged := logBuf.String()
+	if !strings.Contains(logged, "label print failed on printer") || !strings.Contains(logged, "simulated ipp busy error") || !strings.Contains(logged, "1/3 labels failed") {
+		t.Fatalf("expected server-side log of print failure and batch summary, got: %q", logged)
 	}
 }
