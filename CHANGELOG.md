@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.1](https://github.com/itemizedapp/itemized/compare/v1.0.0...v1.0.1) (2026-11-29)
+
+
+### Documentation
+
+* update documentation and README with push notifications and universal label printing details ([c177b44](https://github.com/itemizedapp/itemized/commit/c177b4478210172022c4c02a3e2e7e098fa7d31f))
+
+
+### Code Refactoring
+
+* improve push notification target matching, mobile layout, and scroll restoration ([334e888](https://github.com/itemizedapp/itemized/commit/334e8889ef5cfcb5120045d930596bc484452f58))
+
 ## [1.0.0](https://github.com/itemizedapp/itemized/compare/v0.15.1...v1.0.0) (2026-11-28)
 
 
