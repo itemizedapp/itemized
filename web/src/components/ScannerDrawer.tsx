@@ -26,6 +26,7 @@ import {
   measurementToPayload,
   measurementToVariantWorkflowPayload,
 } from "./MeasurementFields";
+import { classifyUpcProduct, formatUpcHint, lookupUpcBarcode } from "../utils/upcLookup";
 
 export type ScanMode = "purchase" | "consume" | "open" | "transfer" | "inventory";
 
@@ -507,10 +508,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setLookupPhase("upc");
 
       try {
-        const upcRes = await apiFetch<{ found: boolean; result?: { title: string; description?: string; measurement?: string } }>("/api/upc/lookup", {
-          method: "POST",
-          body: JSON.stringify({ barcode: raw.trim() }),
-        });
+        const upcRes = await lookupUpcBarcode(raw.trim());
         if (lookupSeqRef.current !== seq) return;
 
         let suggestedName = "";
@@ -519,7 +517,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           const title = upcRes.result.title || "";
           const description = upcRes.result.description || "";
           suggestedName = title;
-          setUpcHint(`OpenFoodFacts: ${title}${upcRes.result.measurement ? ` (${upcRes.result.measurement})` : ""}`);
+          setUpcHint(formatUpcHint(upcRes.result));
           if (title) {
             setVariantName(title);
             if (!userEditedNameRef.current) {
@@ -530,25 +528,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           setLookupPhase("classify");
 
           try {
-            const clsRes = await apiFetch<{
-              enabled: boolean;
-              warning?: string;
-              classification?: {
-                product_name?: string;
-                matched_product_id?: number | null;
-                product_value?: number | null;
-                product_unit_type?: string | null;
-                product_unit?: string | null;
-                category_id?: number | null;
-              } | null;
-              matched_product?: Product | null;
-            }>("/api/upc/classify", {
-              method: "POST",
-              body: JSON.stringify({
-                title,
-                description,
-                quantity: upcRes.result.measurement || "",
-              }),
+            const clsRes = await classifyUpcProduct({
+              title,
+              description,
+              quantity: upcRes.result.measurement || "",
             });
             if (lookupSeqRef.current !== seq) return;
 

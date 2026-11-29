@@ -389,6 +389,9 @@ describe("ShoppingPage", () => {
           variants: [],
         });
       }
+      if (url === "/api/shopping/sessions/9/cart") {
+        return jsonResponse({ cart_item_id: 701, session }, 201);
+      }
       return jsonResponse({});
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -401,12 +404,238 @@ describe("ShoppingPage", () => {
     expect(screen.queryByText(/Live synced/i)).not.toBeInTheDocument();
 
     fireEvent.change(scanInput, { target: { value: "Bananas" } });
-    fireEvent.click(await screen.findByRole("button", { name: /Bananas.*Select/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Bananas\s*Bakery/i }));
+
+    // Persistent top scanner remains visible alongside the inline Confirm & Add form
+    expect(screen.getByPlaceholderText("Scan barcode or type to search...")).toBeInTheDocument();
+    expect(screen.getByText("Confirm & Add: Bananas")).toBeInTheDocument();
 
     const dueInput = (await screen.findByLabelText("Due Date")) as HTMLInputElement;
     const expected5 = new Date(Date.now() + 5 * 86400 * 1000).toISOString().slice(0, 10);
     await waitFor(() => {
       expect(dueInput.value).toBe(expected5);
+    });
+
+    // Submitting in Scan / Add mode stages to cart, shows confirmation banner, and keeps scanner open
+    fireEvent.click(screen.getByRole("button", { name: "Add to Cart (1)" }));
+    expect(await screen.findByText("Added 1 × Bananas to cart")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Scan barcode or type to search...")).toBeInTheDocument();
+    expect(screen.queryByText("Confirm & Add: Bananas")).not.toBeInTheDocument();
+  });
+
+  it("runs OpenFoodFacts UPC lookup and LLM classification auto-match with Create new product instead override", async () => {
+    const session: ShoppingSessionDetail = {
+      id: 14,
+      store_layout_id: 1,
+      store_layout_name: "Publix",
+      phase: "shopping",
+      committed_at: null,
+      completed_at: null,
+      created_at: "",
+      updated_at: "",
+      groups: [],
+      dismissed_items: [],
+      cart_items: [],
+      transfer_items: [],
+    };
+
+    const matchedProduct = {
+      id: 301,
+      name: "Salt, Pink Himalayan",
+      category_id: 3,
+      category_name: "Bakery",
+      default_location_id: 10,
+      default_location_name: "Fridge",
+      default_due_days: 365,
+      calculated_due_days: null,
+      default_due_days_on_freeze: null,
+      label_print_mode: "per_item" as const,
+    };
+
+    const cartPayloads: Array<Record<string, unknown>> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method || "GET";
+      if (url === "/api/auth/status") {
+        return jsonResponse({ initialized: true, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } });
+      }
+      if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+      if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+      if (url === "/api/shopping/sessions/14" && method === "GET") return jsonResponse({ session });
+      if (url === "/api/scan/resolve" && method === "POST") {
+        const body = JSON.parse(String(init?.body));
+        return jsonResponse({ kind: "unknown", barcode: body.input });
+      }
+      if (url === "/api/upc/lookup" && method === "POST") {
+        return jsonResponse({
+          found: true,
+          result: { title: "Himalayan pink salt", description: "Fine grain", measurement: "16 oz" },
+        });
+      }
+      if (url === "/api/upc/classify" && method === "POST") {
+        return jsonResponse({
+          enabled: true,
+          classification: {
+            product_name: "Salt, Pink Himalayan",
+            matched_product_id: 301,
+            category_id: 3,
+            product_value: 16,
+            product_unit_type: "weight",
+            product_unit: "oz",
+          },
+          matched_product: matchedProduct,
+        });
+      }
+      if (url === "/api/products/301") {
+        return jsonResponse({ product: matchedProduct, variants: [] });
+      }
+      if (url === "/api/shopping/sessions/14/cart" && method === "POST") {
+        cartPayloads.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ cart_item_id: 801, session }, 201);
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShopping("/shopping/14");
+
+    fireEvent.click(await screen.findByRole("button", { name: /Scan \/ Add Item/i }));
+    const scanInput = await screen.findByPlaceholderText("Scan barcode or type to search...");
+    fireEvent.change(scanInput, { target: { value: "492610212100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+
+    // Shows OpenFoodFacts hint and emerald LLM matched-product banner
+    expect(await screen.findByText("OpenFoodFacts: Himalayan pink salt (16 oz)")).toBeInTheDocument();
+    expect(await screen.findByTestId("llm-matched-product-banner")).toHaveTextContent(
+      "Matched existing product: Salt, Pink Himalayan"
+    );
+    expect(screen.getByText("Confirm & Add: Salt, Pink Himalayan")).toBeInTheDocument();
+    expect(screen.getByLabelText("Primary barcode")).toHaveValue("492610212100");
+    expect(screen.getByLabelText("Variant name")).toHaveValue("Himalayan pink salt");
+
+    // Clicking "Create new product instead" switches to create form preserving classified name & category
+    fireEvent.click(screen.getByRole("button", { name: "Create new product instead" }));
+    expect(await screen.findByText("Create Product & Add to Cart")).toBeInTheDocument();
+    expect(screen.getByLabelText("Product name")).toHaveValue("Salt, Pink Himalayan");
+    expect(screen.getByLabelText("Primary barcode")).toHaveValue("492610212100");
+
+    // Re-scan a fresh unknown barcode -> submit directly on LLM-matched existing product with pack/second barcode/measurement
+    fireEvent.change(scanInput, { target: { value: "492610212101" } });
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    expect(await screen.findByText("Confirm & Add: Salt, Pink Himalayan")).toBeInTheDocument();
+
+    // Capture second barcode via scan-into-field button
+    fireEvent.click(screen.getByRole("button", { name: "Scan second barcode" }));
+    expect(screen.getByText(/Ready to scan into second barcode/i)).toBeInTheDocument();
+    fireEvent.change(scanInput, { target: { value: "009988776655" } });
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    expect(screen.getByLabelText("Second barcode")).toHaveValue("009988776655");
+
+    fireEvent.change(screen.getByLabelText("Primary pack quantity"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add to Cart (1)" }));
+
+    expect(await screen.findByText("Added 1 × Salt, Pink Himalayan to cart")).toBeInTheDocument();
+    expect(cartPayloads).toHaveLength(1);
+    expect(cartPayloads[0]).toMatchObject({
+      product_id: 301,
+      variant_name: "Himalayan pink salt",
+      barcode: "492610212101",
+      barcode_quantity: 2,
+      second_barcode: "009988776655",
+      second_barcode_quantity: 1,
+      variant_weight_value: 16,
+      variant_weight_unit: "oz",
+      quantity: 1,
+      going_to_freezer: false,
+      label_print_mode: "per_item",
+    });
+  });
+
+  it("supports inline existing-product attachment and new-product creation with inline location/freezer sync and measurements", async () => {
+    const session: ShoppingSessionDetail = {
+      id: 15,
+      store_layout_id: 1,
+      store_layout_name: "Costco",
+      phase: "shopping",
+      committed_at: null,
+      completed_at: null,
+      created_at: "",
+      updated_at: "",
+      groups: [],
+      dismissed_items: [],
+      cart_items: [],
+      transfer_items: [],
+    };
+
+    const cartPayloads: Array<Record<string, unknown>> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method || "GET";
+      if (url === "/api/auth/status") {
+        return jsonResponse({ initialized: true, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } });
+      }
+      if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+      if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+      if (url === "/api/shopping/sessions/15" && method === "GET") return jsonResponse({ session });
+      if (url === "/api/scan/resolve" && method === "POST") {
+        return jsonResponse({ kind: "unknown", barcode: "012345678905" });
+      }
+      if (url === "/api/upc/lookup" && method === "POST") {
+        return jsonResponse({ found: false });
+      }
+      if (url.startsWith("/api/products?status=all&q=")) {
+        return jsonResponse({ products: [] });
+      }
+      if (url === "/api/shopping/sessions/15/cart" && method === "POST") {
+        cartPayloads.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ cart_item_id: 901, session }, 201);
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShopping("/shopping/15");
+
+    fireEvent.click(await screen.findByRole("button", { name: /Scan \/ Add Item/i }));
+    const scanInput = await screen.findByPlaceholderText("Scan barcode or type to search...");
+    fireEvent.change(scanInput, { target: { value: "012345678905" } });
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+
+    expect(
+      await screen.findByText("Barcode not found in OpenFoodFacts. Pick an existing product or create a new one.")
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Search existing products")).toBeInTheDocument();
+
+    // Fill new product name, category, freezer default location, and verify going_to_freezer syncs
+    fireEvent.change(screen.getByLabelText("Product name"), { target: { value: "Peas, Frozen" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "New product category" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Bakery" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Default location" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Chest Freezer" }));
+
+    const freezerCheckbox = screen.getByRole("checkbox", { name: /Going to freezer/i });
+    await waitFor(() => {
+      expect(freezerCheckbox).toBeChecked();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to Cart (1)" }));
+    expect(await screen.findByText("Added 1 × Peas, Frozen to cart")).toBeInTheDocument();
+    expect(cartPayloads).toHaveLength(1);
+    expect(cartPayloads[0]).toMatchObject({
+      new_product: {
+        name: "Peas, Frozen",
+        category_id: 3,
+        default_location_id: 11,
+        use_average_for_due_date: true,
+        label_print_mode: "per_item",
+      },
+      barcode: "012345678905",
+      going_to_freezer: true,
+      quantity: 1,
     });
   });
 
