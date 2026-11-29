@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.3](https://github.com/itemizedapp/itemized/compare/v1.2.2...v1.2.3) (2026-11-29)
+
+
+### Bug Fixes
+
+* add timeout resilience and split recovery for LLM reclassification batches ([80ba25f](https://github.com/itemizedapp/itemized/commit/80ba25fcaa1ce09d5e40efbeeda51263f1a43313))
+
 ## [1.2.2](https://github.com/itemizedapp/itemized/compare/v1.2.1...v1.2.2) (2026-11-29)
 
 
