@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2](https://github.com/itemizedapp/itemized/compare/v1.2.1...v1.2.2) (2026-11-29)
+
+
+### Code Refactoring
+
+* align shopping purchase modal scan flow with scanner drawer purchase mode ([7569638](https://github.com/itemizedapp/itemized/commit/7569638305d24e68fc85bd248de4e64f0515a739))
+
 ## [1.2.1](https://github.com/itemizedapp/itemized/compare/v1.2.0...v1.2.1) (2026-11-29)
 
 
