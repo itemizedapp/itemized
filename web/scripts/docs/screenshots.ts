@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 import { execFileSync, spawn } from "node:child_process";
-import { chromium } from "playwright";
+import { type BrowserContext, chromium } from "playwright";
 import { repoRoot } from "./lib";
 
 async function findFreePort(): Promise<number> {
@@ -34,6 +34,57 @@ async function waitForHealth(baseUrl: string, timeoutMs = 30000): Promise<void> 
     await new Promise((r) => setTimeout(r, 250));
   }
   throw new Error(`Timed out waiting for ${baseUrl}/up`);
+}
+
+async function attachNormalHouseholdRoutes(context: BrowserContext): Promise<void> {
+  await context.route("**/api/auth/status", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as Record<string, unknown>;
+    body.demo_mode = false;
+    delete body.demo_reset_at;
+    await route.fulfill({ response, json: body });
+  });
+
+  await context.route("**/api/notifications/config", async (route) => {
+    await route.fulfill({
+      status: 200,
+      json: {
+        enabled: true,
+        vapid_public_key: "BDocsScreenshotPlaceholderKey",
+        timezone: "Local",
+      },
+    });
+  });
+
+  await context.route("**/api/notifications/preferences", async (route) => {
+    await route.fulfill({
+      status: 200,
+      json: {
+        digest_time: "08:30",
+        expiration_enabled: true,
+        shopping_list_enabled: true,
+        timezone: "Local",
+      },
+    });
+  });
+
+  await context.route("**/api/notifications/targets", async (route) => {
+    await route.fulfill({
+      status: 200,
+      json: {
+        targets: [
+          {
+            id: 1,
+            channel: "web_push",
+            label: "iPhone",
+            created_at: "2026-11-20T09:00:00Z",
+            last_used_at: "2026-11-28T08:30:00Z",
+            last_error: null,
+          },
+        ],
+      },
+    });
+  });
 }
 
 async function main() {
@@ -73,13 +124,11 @@ async function main() {
         viewport: { width: 1280, height: 800 },
         deviceScaleFactor: 2,
       });
+      await attachNormalHouseholdRoutes(context);
       const page = await context.newPage();
-
-      const HIDE_DEMO_BANNER_CSS = `[data-testid="demo-banner"] { display: none !important; }`;
 
       const snap = async (url: string, fileName: string, setup?: () => Promise<void>) => {
         await page.goto(`${baseUrl}${url}`, { waitUntil: "networkidle" });
-        await page.addStyleTag({ content: HIDE_DEMO_BANNER_CSS });
         await page.waitForTimeout(350);
         if (setup) {
           await setup();
@@ -162,9 +211,9 @@ async function main() {
         viewport: { width: 390, height: 844 },
         deviceScaleFactor: 2,
       });
+      await attachNormalHouseholdRoutes(mobileContext);
       const mobilePage = await mobileContext.newPage();
       await mobilePage.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
-      await mobilePage.addStyleTag({ content: HIDE_DEMO_BANNER_CSS });
       await mobilePage.waitForTimeout(350);
       await mobilePage.screenshot({ path: path.join(assetsDir, "mobile-pwa.png"), fullPage: false });
       console.log("Captured docs/assets/mobile-pwa.png");

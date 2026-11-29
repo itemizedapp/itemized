@@ -51,7 +51,7 @@ The documentation SHALL include a task-oriented user guide for people using Item
 - settings (reflecting every Settings panel and option under Personal and Admin navigation groups)
 - troubleshooting
 
-User guide pages SHALL be under 600 words each and lead with a screenshot. The keyboard shortcuts guide SHALL be generated from the app's canonical shortcut table so the `?` overlay and the guide cannot drift. An automated screenshot script SHALL capture up-to-date UI screenshots against a seeded local Itemized instance (using demo seed data) while hiding the demo-mode banner on standard user guide screenshots so screenshots reflect a normal household instance and can be refreshed reproducibly.
+User guide pages SHALL be under 600 words each and lead with a screenshot. The keyboard shortcuts guide SHALL be generated from the app's canonical shortcut table so the `?` overlay and the guide cannot drift. An automated screenshot script SHALL capture up-to-date UI screenshots against a seeded local Itemized instance (using demo seed data) while suppressing all demo-mode banners, inline demo-mode notices, demo-session copy, and demo-disabled control states on standard user guide screenshots so screenshots reflect a normal household instance and can be refreshed reproducibly.
 
 #### Scenario: First steps
 - **WHEN** a new user opens Getting started
@@ -63,7 +63,7 @@ User guide pages SHALL be under 600 words each and lead with a screenshot. The k
 
 #### Scenario: Automated screenshot capture
 - **WHEN** a contributor runs the screenshot capture target
-- **THEN** it launches or connects to a seeded Itemized instance and captures the user guide screenshots referenced by `docs/` into `docs/assets/` with the demo-mode banner hidden (including Settings panel views such as `settings.png`, `settings-notifications.png`, and `settings-printers.png`), with `settings-printers.png` scrolled down in the Label Printing Settings content pane to frame the Label Designer with its rendered live preview and 3×3 layout grid visible
+- **THEN** it launches or connects to a seeded Itemized instance and captures the user guide screenshots referenced by `docs/` into `docs/assets/` without any demo-mode banners, inline `"Disabled in demo mode"` indicators, demo-session helper copy, or demo-disabled control states (including Settings panel views such as `settings.png`, `settings-notifications.png`, and `settings-printers.png`), with `settings-printers.png` scrolled down in the Label Printing Settings content pane to frame the Label Designer with its rendered live preview and 3×3 layout grid visible
 
 #### Scenario: Word count limit enforced
 - **WHEN** a user guide page exceeds 600 words
