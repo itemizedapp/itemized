@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"itemized/internal/db"
-	"itemized/internal/notify"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/notify"
 )
 
 func openTestDB(t *testing.T) (*sql.DB, int64, int64) {

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"itemized/internal/domain"
+	"github.com/itemizedapp/itemized/internal/domain"
 )
 
 type Config struct {

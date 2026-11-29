@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/db"
 )
 
 type starterCategoryNode struct {

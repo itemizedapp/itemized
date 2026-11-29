@@ -14,7 +14,7 @@ import (
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 
-	"itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/db"
 )
 
 const (

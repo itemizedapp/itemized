@@ -11,10 +11,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	"itemized/internal/api"
-	"itemized/internal/db"
-	"itemized/internal/demo"
-	"itemized/internal/notify"
+	"github.com/itemizedapp/itemized/internal/api"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/demo"
+	"github.com/itemizedapp/itemized/internal/notify"
 )
 
 type stubPushChannel struct {

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/db"
 )
 
 // Manager coordinates demo-mode seeding and periodic interval-aligned resets.

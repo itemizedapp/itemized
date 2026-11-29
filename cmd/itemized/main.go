@@ -10,11 +10,11 @@ import (
 	"syscall"
 	"time"
 
-	"itemized/internal/api"
-	"itemized/internal/db"
-	"itemized/internal/demo"
-	"itemized/internal/notify"
-	"itemized/web"
+	"github.com/itemizedapp/itemized/internal/api"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/demo"
+	"github.com/itemizedapp/itemized/internal/notify"
+	"github.com/itemizedapp/itemized/web"
 )
 
 func main() {

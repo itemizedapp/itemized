@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/db"
 )
 
 func TestSetupAuthSessionsAndMiddleware(t *testing.T) {

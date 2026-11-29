@@ -26,3 +26,9 @@ This page maps every Go package under `internal/` and documents its write bounda
 - **`internal/printer/fonts`**: Embedded open-source sans-serif TrueType font loaders (`Go Regular` and `Go Bold`) for pure-Go label rasterization. **Writes**: Read-only embedded font assets.
 - **`internal/printer/templates`**: Embedded default structured JSON label templates (`item.json`, `product.json`, `location.json`). **Writes**: Read-only embedded assets rendered by `internal/printer`.
 - **`internal/upc`**: Client for OpenFoodFacts retail barcode lookup. **Writes**: Read-only outbound HTTP GET requests to OpenFoodFacts; does not write to SQLite.
+
+## Module path and importing internal packages
+
+The Go module path is `github.com/itemizedapp/itemized`. Go only allows packages under `internal/` to be imported by code whose import path starts with this module path. A separately maintained module named as a sub-path (for example `github.com/itemizedapp/itemized/cloud`) can therefore import `github.com/itemizedapp/itemized/internal/api` to embed the server.
+
+Packages under `internal/` carry **no compatibility promise**. Their exported names, signatures, and behavior can change in any release without notice. Downstream modules that import them must pin a specific version and absorb breaking changes when they upgrade. Embedding programs should configure servers only through `api.Options` and the exported `api.Server` methods, never through process environment variables.

@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"strings"
 
-	"itemized/internal/db"
-	"itemized/internal/domain"
-	"itemized/internal/llm"
-	"itemized/internal/printer"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/domain"
+	"github.com/itemizedapp/itemized/internal/llm"
+	"github.com/itemizedapp/itemized/internal/printer"
 )
 
 type Category struct {

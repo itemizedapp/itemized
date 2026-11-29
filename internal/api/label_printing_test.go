@@ -13,8 +13,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"itemized/internal/db"
-	"itemized/internal/printer"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/printer"
 )
 
 type fakeAutoDetectDriver struct {
@@ -45,13 +45,17 @@ func TestUniversalLabelPrintingAPI(t *testing.T) {
 	// Setup admin + member users.
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var adminLogin struct{ Token string `json:"token"` }
+	var adminLogin struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &adminLogin)
 	adminTok := adminLogin.Token
 
 	doReq(t, h, http.MethodPost, "/api/users", map[string]any{"email": "member@home.local", "password": "password123", "role": "member"}, adminTok)
 	rec = doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "member@home.local", "password": "password123", "mode": "bearer"}, "")
-	var memberLogin struct{ Token string `json:"token"` }
+	var memberLogin struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &memberLogin)
 	memberTok := memberLogin.Token
 
@@ -555,7 +559,9 @@ func TestBatchPrintLogsErrorsAndContinuesRemainingLabels(t *testing.T) {
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{
 		"email": "admin@example.com", "password": "password123", "mode": "bearer",
 	}, "")
-	var authResp struct{ Token string `json:"token"` }
+	var authResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &authResp)
 	tok := authResp.Token
 

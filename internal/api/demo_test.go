@@ -11,10 +11,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	"itemized/internal/db"
-	"itemized/internal/demo"
-	"itemized/internal/printer"
-	"itemized/internal/upc"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/demo"
+	"github.com/itemizedapp/itemized/internal/printer"
+	"github.com/itemizedapp/itemized/internal/upc"
 )
 
 func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {

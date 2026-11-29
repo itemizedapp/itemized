@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"itemized/internal/auth"
-	"itemized/internal/db"
-	"itemized/internal/domain"
-	"itemized/internal/printer"
+	"github.com/itemizedapp/itemized/internal/auth"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/domain"
+	"github.com/itemizedapp/itemized/internal/printer"
 )
 
 // --- Store Layouts ---
@@ -357,30 +357,30 @@ func replaceStoreLayoutCategories(ctx context.Context, tx *sql.Tx, layoutID int6
 // --- Shopping Sessions ---
 
 type ShoppingListItemView struct {
-	ProductID                   int64   `json:"product_id"`
-	Name                        string  `json:"name"`
-	CategoryID                  int64   `json:"category_id"`
-	CategoryName                string  `json:"category_name"`
-	DefaultLocationID           int64   `json:"default_location_id"`
-	DefaultLocationName         string  `json:"default_location_name"`
-	DefaultLocationIsFreezer    bool    `json:"default_location_is_freezer"`
-	InStockCount                int     `json:"in_stock_count"`
-	MinimumValue                *int    `json:"minimum_value"`
-	ManuallyAddedToShoppingList bool    `json:"manually_added_to_shopping_list"`
-	NeededQuantity              int     `json:"needed_quantity"`
-	InCartQuantity              int     `json:"in_cart_quantity"`
-	Captured                    bool    `json:"captured"`
-	DefaultDueDays              *int    `json:"default_due_days"`
-	CalculatedDueDays           *int    `json:"calculated_due_days"`
-	DefaultDueDaysOnFreeze      *int    `json:"default_due_days_on_freeze"`
-	LabelPrintMode              string  `json:"label_print_mode"`
+	ProductID                   int64  `json:"product_id"`
+	Name                        string `json:"name"`
+	CategoryID                  int64  `json:"category_id"`
+	CategoryName                string `json:"category_name"`
+	DefaultLocationID           int64  `json:"default_location_id"`
+	DefaultLocationName         string `json:"default_location_name"`
+	DefaultLocationIsFreezer    bool   `json:"default_location_is_freezer"`
+	InStockCount                int    `json:"in_stock_count"`
+	MinimumValue                *int   `json:"minimum_value"`
+	ManuallyAddedToShoppingList bool   `json:"manually_added_to_shopping_list"`
+	NeededQuantity              int    `json:"needed_quantity"`
+	InCartQuantity              int    `json:"in_cart_quantity"`
+	Captured                    bool   `json:"captured"`
+	DefaultDueDays              *int   `json:"default_due_days"`
+	CalculatedDueDays           *int   `json:"calculated_due_days"`
+	DefaultDueDaysOnFreeze      *int   `json:"default_due_days_on_freeze"`
+	LabelPrintMode              string `json:"label_print_mode"`
 }
 
 type ShoppingCategoryGroup struct {
-	CategoryID    int64                  `json:"category_id"`
-	CategoryName  string                 `json:"category_name"`
-	Unordered     bool                   `json:"unordered"`
-	Items         []ShoppingListItemView `json:"items"`
+	CategoryID   int64                  `json:"category_id"`
+	CategoryName string                 `json:"category_name"`
+	Unordered    bool                   `json:"unordered"`
+	Items        []ShoppingListItemView `json:"items"`
 }
 
 type ShoppingDismissedItem struct {
@@ -645,12 +645,12 @@ func (s *Server) loadShoppingSessionDetail(ctx context.Context, sessionID int64)
 	defer pRows.Close()
 
 	type scannedProductRow struct {
-		pid, catID, defLocID   int64
-		name, printMode        string
-		defDue, freezeDue      *int
-		minVal                 *int
-		useAvg, isManual       bool
-		inStock                int
+		pid, catID, defLocID int64
+		name, printMode      string
+		defDue, freezeDue    *int
+		minVal               *int
+		useAvg, isManual     bool
+		inStock              int
 	}
 	var productRows []scannedProductRow
 	for pRows.Next() {

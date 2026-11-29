@@ -14,20 +14,20 @@ import (
 	"strings"
 	"time"
 
-	"itemized/internal/auth"
-	"itemized/internal/db"
-	"itemized/internal/demo"
-	"itemized/internal/llm"
-	"itemized/internal/notify"
-	"itemized/internal/printer"
-	"itemized/internal/upc"
+	"github.com/itemizedapp/itemized/internal/auth"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/demo"
+	"github.com/itemizedapp/itemized/internal/llm"
+	"github.com/itemizedapp/itemized/internal/notify"
+	"github.com/itemizedapp/itemized/internal/printer"
+	"github.com/itemizedapp/itemized/internal/upc"
 )
 
 const (
-	maxJSONBodyBytes    = 1 << 20 // 1 MiB
-	maxBatchQuantity    = 500
-	demoUPCRateLimit    = 5
-	demoUPCRateWindow   = time.Minute
+	maxJSONBodyBytes  = 1 << 20 // 1 MiB
+	maxBatchQuantity  = 500
+	demoUPCRateLimit  = 5
+	demoUPCRateWindow = time.Minute
 )
 
 type Server struct {

@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"itemized/internal/api"
-	"itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/api"
+	"github.com/itemizedapp/itemized/internal/db"
 )
 
 func TestAPIDocsErrorCatalog(t *testing.T) {

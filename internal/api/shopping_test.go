@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"itemized/internal/db"
-	"itemized/internal/domain"
-	"itemized/internal/printer"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/domain"
+	"github.com/itemizedapp/itemized/internal/printer"
 )
 
 func setupShoppingTestEnv(t *testing.T) (*Server, http.Handler, string, string) {
@@ -120,9 +120,9 @@ func TestShoppingStoreLayoutsAndHierarchy(t *testing.T) {
 	// Seed products on shopping list in each category.
 	createShoppingProd := func(name string, catID int64) int64 {
 		rec := doReq(t, h, http.MethodPost, "/api/products", map[string]any{
-			"name":                           name,
-			"category_id":                    catID,
-			"default_location_id":            fridgeID,
+			"name":                            name,
+			"category_id":                     catID,
+			"default_location_id":             fridgeID,
 			"manually_added_to_shopping_list": true,
 		}, adminToken)
 		if rec.Code != http.StatusCreated {
@@ -317,15 +317,15 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 
 	// Product 1: Chicken (default Fridge, default_due_days=7, freeze=365, min=3, manual=true, per_item)
 	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
-		"name":                           "Chicken Breast",
-		"category_id":                    catID,
-		"default_location_id":            fridgeID,
-		"default_due_days":               7,
-		"default_due_days_on_freeze":     365,
-		"default_due_days_on_thaw":       3,
-		"minimum_value":                  3,
+		"name":                            "Chicken Breast",
+		"category_id":                     catID,
+		"default_location_id":             fridgeID,
+		"default_due_days":                7,
+		"default_due_days_on_freeze":      365,
+		"default_due_days_on_thaw":        3,
+		"minimum_value":                   3,
 		"manually_added_to_shopping_list": true,
-		"label_print_mode":               "per_item",
+		"label_print_mode":                "per_item",
 	}, adminToken)
 	var p1Out struct{ Product Product }
 	_ = json.Unmarshal(rec.Body.Bytes(), &p1Out)
@@ -333,14 +333,14 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 
 	// Product 2: Frozen Peas (default Chest Freezer, default_due_days=14, freeze=180, thaw=4, single label)
 	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
-		"name":                           "Frozen Peas",
-		"category_id":                    catID,
-		"default_location_id":            freezerID,
-		"default_due_days":               14,
-		"default_due_days_on_freeze":     180,
-		"default_due_days_on_thaw":       4,
+		"name":                            "Frozen Peas",
+		"category_id":                     catID,
+		"default_location_id":             freezerID,
+		"default_due_days":                14,
+		"default_due_days_on_freeze":      180,
+		"default_due_days_on_thaw":        4,
 		"manually_added_to_shopping_list": true,
-		"label_print_mode":               "single",
+		"label_print_mode":                "single",
 	}, adminToken)
 	var p2Out struct{ Product Product }
 	_ = json.Unmarshal(rec.Body.Bytes(), &p2Out)
@@ -348,11 +348,15 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 
 	// Create layout & start session
 	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Grocery"}, adminToken)
-	var lr struct{ StoreLayout StoreLayout `json:"store_layout"` }
+	var lr struct {
+		StoreLayout StoreLayout `json:"store_layout"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &lr)
 
 	rec = doReq(t, h, http.MethodPost, "/api/shopping/sessions", map[string]any{"store_layout_id": lr.StoreLayout.ID}, adminToken)
-	var sr struct{ Session ShoppingSessionDetail `json:"session"` }
+	var sr struct {
+		Session ShoppingSessionDetail `json:"session"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &sr)
 	sid := sr.Session.ID
 
@@ -361,7 +365,9 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("dismiss failed: %d", rec.Code)
 	}
-	var disResp struct{ Session ShoppingSessionDetail `json:"session"` }
+	var disResp struct {
+		Session ShoppingSessionDetail `json:"session"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &disResp)
 	if len(disResp.Session.DismissedItems) != 1 || disResp.Session.DismissedItems[0].ProductID != peasID {
 		t.Fatalf("expected peas dismissed, got %+v", disResp.Session.DismissedItems)
@@ -413,7 +419,9 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update cart item failed: %d %s", rec.Code, rec.Body.String())
 	}
-	var updResp struct{ Session ShoppingSessionDetail `json:"session"` }
+	var updResp struct {
+		Session ShoppingSessionDetail `json:"session"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &updResp)
 	if updResp.Session.CartItems[0].EffectiveDueOnDate == nil || *updResp.Session.CartItems[0].EffectiveDueOnDate != expected365 {
 		t.Fatalf("expected effective due %s, got %v", expected365, updResp.Session.CartItems[0].EffectiveDueOnDate)
@@ -579,7 +587,9 @@ func TestShoppingRejoinWithRollingAverageProducts(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &pOut)
 
 	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Publix"}, adminToken)
-	var lr struct{ StoreLayout StoreLayout `json:"store_layout"` }
+	var lr struct {
+		StoreLayout StoreLayout `json:"store_layout"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &lr)
 
 	// Start session and stage 2 units of the rolling-average product.
@@ -587,7 +597,9 @@ func TestShoppingRejoinWithRollingAverageProducts(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("start session failed: %d %s", rec.Code, rec.Body.String())
 	}
-	var sr struct{ Session ShoppingSessionDetail `json:"session"` }
+	var sr struct {
+		Session ShoppingSessionDetail `json:"session"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &sr)
 
 	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/cart", sr.Session.ID), map[string]any{
@@ -670,11 +682,15 @@ func TestShoppingCommitSingleMediaReadyAndDetachedContext(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &pOut)
 
 	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Trader Joe's"}, adminToken)
-	var lr struct{ StoreLayout StoreLayout `json:"store_layout"` }
+	var lr struct {
+		StoreLayout StoreLayout `json:"store_layout"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &lr)
 
 	rec = doReq(t, h, http.MethodPost, "/api/shopping/sessions", map[string]any{"store_layout_id": lr.StoreLayout.ID}, adminToken)
-	var sr struct{ Session ShoppingSessionDetail `json:"session"` }
+	var sr struct {
+		Session ShoppingSessionDetail `json:"session"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &sr)
 
 	// Stage 3 units -> commit will print 3 item labels.

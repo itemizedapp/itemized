@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/itemizedapp/itemized/internal/db"
 	"golang.org/x/crypto/bcrypt"
-	"itemized/internal/db"
 )
 
 const (

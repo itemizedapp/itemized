@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"itemized/internal/db"
-	"itemized/internal/domain"
-	"itemized/internal/printer"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/domain"
+	"github.com/itemizedapp/itemized/internal/printer"
 )
 
 type Item struct {

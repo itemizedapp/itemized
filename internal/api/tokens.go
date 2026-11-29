@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"itemized/internal/auth"
+	"github.com/itemizedapp/itemized/internal/auth"
 )
 
 func (s *Server) handleListAPITokens(w http.ResponseWriter, r *http.Request) {

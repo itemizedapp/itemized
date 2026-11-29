@@ -16,7 +16,7 @@ import (
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 
-	"itemized/internal/printer/fonts"
+	"github.com/itemizedapp/itemized/internal/printer/fonts"
 )
 
 // RenderedLabel holds the rendered 1-bit monochrome bitmap and physical metadata.

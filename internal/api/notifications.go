@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"itemized/internal/auth"
-	"itemized/internal/notify"
+	"github.com/itemizedapp/itemized/internal/auth"
+	"github.com/itemizedapp/itemized/internal/notify"
 )
 
 func (s *Server) handleGetNotificationConfig(w http.ResponseWriter, r *http.Request) {

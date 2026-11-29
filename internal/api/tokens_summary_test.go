@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"itemized/internal/auth"
-	"itemized/internal/db"
-	"itemized/internal/demo"
-	"itemized/internal/domain"
+	"github.com/itemizedapp/itemized/internal/auth"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/demo"
+	"github.com/itemizedapp/itemized/internal/domain"
 )
 
 func TestAPITokensAndSummaryEndpoint(t *testing.T) {

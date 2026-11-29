@@ -16,8 +16,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"itemized/internal/db"
-	"itemized/internal/printer"
+	"github.com/itemizedapp/itemized/internal/db"
+	"github.com/itemizedapp/itemized/internal/printer"
 )
 
 type fakeDriver struct {
@@ -342,7 +342,9 @@ func TestShoppingListClearedOnPurchase(t *testing.T) {
 	// Setup admin + bearer token
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -430,7 +432,9 @@ func TestPurchaseWorkflowVariantMeasurements(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -511,7 +515,9 @@ func TestNextLocationNameAndBulkUpdateVariant(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -605,7 +611,9 @@ func TestCalculatedRollingAverageDueDays(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -673,7 +681,9 @@ func TestAutoReprintOnDueDateChangeAndInventoryAudit(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -767,7 +777,9 @@ func TestSecurityAdminOnlyEndpointsAndMemberPrinting(t *testing.T) {
 	// Setup admin + create member
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	adminTok := loginResp.Token
 
@@ -855,7 +867,9 @@ func TestSecuritySessionRevocationAndLoginRateLimiting(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	adminTok1 := loginResp.Token
 
@@ -963,7 +977,9 @@ func TestSecurityBodyLimitAndQuantityCaps(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -1048,7 +1064,9 @@ func TestRawTCPPrinterEndpointNormalizationAndTestPrint(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -1366,7 +1384,9 @@ func TestTaxonomyUpdateValidation(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
