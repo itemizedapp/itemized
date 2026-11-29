@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.4](https://github.com/itemizedapp/itemized/compare/v1.2.3...v1.2.4) (2026-11-29)
+
+
+### Code Refactoring
+
+* support resilient batch label printing and shopping mode cancellation protection ([3e098c7](https://github.com/itemizedapp/itemized/commit/3e098c7011c77db488548fb368a446274b213214))
+
 ## [1.2.3](https://github.com/itemizedapp/itemized/compare/v1.2.2...v1.2.3) (2026-11-29)
 
 
