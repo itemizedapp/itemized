@@ -46,6 +46,16 @@ const NATIVE_ALL_FORMATS = ["qr_code", ...NATIVE_1D_FORMATS];
 const MAX_CAPTURE_DIMENSION = 1024;
 const WASM_DECODE_INTERVAL_MS = 120;
 
+export function isMobileDevice(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return (
+    window.matchMedia("(max-width: 767px)").matches ||
+    window.matchMedia("(pointer: coarse)").matches
+  );
+}
+
 interface BarcodeScannerProps {
   onScan: (value: string) => void;
   onInputChange?: (value: string) => void;

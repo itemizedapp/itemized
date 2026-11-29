@@ -13,7 +13,7 @@ import {
   ScanResolution,
   usePrintersEnabled,
 } from "../api";
-import { BarcodeScanner } from "./BarcodeScanner";
+import { BarcodeScanner, isMobileDevice } from "./BarcodeScanner";
 import { useHelp } from "./HelpContext";
 import { HierarchyCreateInput, HierarchySelect } from "./HierarchySelect";
 import { ModalBackdrop } from "./ModalBackdrop";
@@ -82,16 +82,6 @@ function writeSavedScanMode(mode: ScanMode): void {
   } catch {
     // Ignore storage errors (e.g., private browsing / quota exceeded)
   }
-}
-
-function isMobileDevice(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return false;
-  }
-  return (
-    window.matchMedia("(max-width: 767px)").matches ||
-    window.matchMedia("(pointer: coarse)").matches
-  );
 }
 
 function computeDefaultDueDateStr(p: Product): string {

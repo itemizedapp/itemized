@@ -43,6 +43,7 @@ function jsonResponse(body: unknown, status = 200) {
 describe("ShoppingPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("lists store layouts, creates a layout with ordering/exclusions, and joins active trip", async () => {
@@ -467,5 +468,192 @@ describe("ShoppingPage", () => {
     expect(await within(mobileNav).findByRole("button", { name: /Scan \/ Add Item/i })).toBeInTheDocument();
     expect(within(mobileNav).getByRole("button", { name: /Finish & Print/i })).toBeInTheDocument();
     expect(within(mobileNav).queryByText("Inventory")).not.toBeInTheDocument();
+  });
+
+  it("auto-starts live camera on mobile and keeps it hidden on desktop for Scan / Add Item", async () => {
+    const session: ShoppingSessionDetail = {
+      id: 12,
+      store_layout_id: 1,
+      store_layout_name: "Publix",
+      phase: "shopping",
+      committed_at: null,
+      completed_at: null,
+      created_at: "",
+      updated_at: "",
+      groups: [],
+      dismissed_items: [],
+      cart_items: [],
+      transfer_items: [],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/auth/status") {
+          return jsonResponse({ initialized: true, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } });
+        }
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url === "/api/products?status=in_stock") return jsonResponse({ status_counts: {} });
+        if (url === "/api/shopping/sessions/active") return jsonResponse({ sessions: [] });
+        if (url === "/api/shopping/sessions/12") return jsonResponse({ session });
+        return jsonResponse({});
+      })
+    );
+
+    // Mobile viewport -> camera auto-starts
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 767px)",
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+
+    const mobileQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={mobileQc}>
+        <MemoryRouter initialEntries={["/shopping/12"]}>
+          <Routes>
+            <Route
+              path="/shopping/:id"
+              element={
+                <Layout
+                  user={{ id: 1, email: "a@b.c", role: "member", created_at: "", updated_at: "" }}
+                  onLogout={() => {}}
+                  title="Shopping Mode"
+                >
+                  <ShoppingPage />
+                </Layout>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
+    fireEvent.click(await within(mobileNav).findByRole("button", { name: /Scan \/ Add Item/i }));
+    expect(await screen.findByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+    unmount();
+
+    // Desktop viewport -> camera stays hidden by default
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+
+    renderShopping("/shopping/12");
+    fireEvent.click(await screen.findByRole("button", { name: /Scan \/ Add Item/i }));
+    expect(await screen.findByRole("button", { name: "Start camera" })).toBeInTheDocument();
+  });
+
+  it("auto-starts live camera on mobile and keeps it hidden on desktop for Transfer Mode Scan Location", async () => {
+    const session: ShoppingSessionDetail = {
+      id: 13,
+      store_layout_id: 1,
+      store_layout_name: "Publix",
+      phase: "transferring",
+      committed_at: "2026-11-29T00:00:00Z",
+      completed_at: null,
+      created_at: "",
+      updated_at: "",
+      groups: [],
+      dismissed_items: [],
+      cart_items: [],
+      transfer_items: [
+        {
+          item_id: 501,
+          product_id: 201,
+          product_name: "Whole Milk",
+          variant_id: null,
+          variant_name: "",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          location_id: 10,
+          going_to_freezer: false,
+          due_on_date: "2026-12-06",
+          notes: null,
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/auth/status") {
+          return jsonResponse({ initialized: true, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } });
+        }
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url === "/api/products?status=in_stock") return jsonResponse({ status_counts: {} });
+        if (url === "/api/shopping/sessions/active") return jsonResponse({ sessions: [] });
+        if (url === "/api/shopping/sessions/13") return jsonResponse({ session });
+        return jsonResponse({});
+      })
+    );
+
+    // Mobile coarse-pointer device -> camera auto-starts when clicking Scan Location in mobile dock
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(pointer: coarse)",
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+
+    const mobileQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={mobileQc}>
+        <MemoryRouter initialEntries={["/shopping/13"]}>
+          <Routes>
+            <Route
+              path="/shopping/:id"
+              element={
+                <Layout
+                  user={{ id: 1, email: "a@b.c", role: "member", created_at: "", updated_at: "" }}
+                  onLogout={() => {}}
+                  title="Shopping Mode"
+                >
+                  <ShoppingPage />
+                </Layout>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const milkCheckbox = await screen.findByRole("checkbox", { name: /Whole Milk/i });
+    fireEvent.click(milkCheckbox);
+    const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
+    fireEvent.click(await within(mobileNav).findByRole("button", { name: /Scan Location/i }));
+    expect(await screen.findByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: "Scan Location QR Code" });
+    expect(dialog).not.toHaveClass("p-4");
+    const heading = within(dialog).getByRole("heading", { name: "Scan Location QR Code" });
+    expect(heading).toHaveClass("text-base");
+    expect(
+      within(dialog).getByText("Scan a location QR code to move selected items.")
+    ).toBeInTheDocument();
+    expect(dialog.firstElementChild).toHaveClass("max-w-2xl", "rounded-t-2xl");
+    unmount();
+
+    // Desktop viewport -> camera stays hidden by default
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+
+    renderShopping("/shopping/13");
+    const desktopCheckbox = await screen.findByRole("checkbox", { name: /Whole Milk/i });
+    fireEvent.click(desktopCheckbox);
+    fireEvent.click(screen.getByRole("button", { name: /Scan Location/i }));
+    expect(await screen.findByRole("button", { name: "Start camera" })).toBeInTheDocument();
   });
 });

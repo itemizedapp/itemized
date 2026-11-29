@@ -13,7 +13,7 @@ import {
   usePrintersEnabled,
   Variant,
 } from "../../api";
-import { BarcodeScanner } from "../BarcodeScanner";
+import { BarcodeScanner, isMobileDevice } from "../BarcodeScanner";
 import { HierarchySelect } from "../HierarchySelect";
 import { ModalBackdrop } from "../ModalBackdrop";
 import { NumberInput } from "../NumberInput";
@@ -536,6 +536,7 @@ export const ShoppingPurchaseModal: React.FC<ShoppingPurchaseModalProps> = ({
             <BarcodeScanner
               active
               allowQrCodes
+              defaultCameraEnabled={isMobileDevice()}
               placeholder="Scan barcode or type to search..."
               onInputChange={setSearchQuery}
               onScan={(code) => void handleScanOrSubmitInput(code)}

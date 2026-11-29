@@ -36,6 +36,7 @@ import {
   usePrintersEnabled,
 } from "../api";
 import { BarcodeScanModal } from "../components/BarcodeScanModal";
+import { isMobileDevice } from "../components/BarcodeScanner";
 import { HierarchySelect } from "../components/HierarchySelect";
 import { useMobileDock } from "../components/Layout";
 import {
@@ -1035,7 +1036,13 @@ export const ShoppingPage: React.FC = () => {
       <BarcodeScanModal
         open={barcodeModalMode != null}
         title={barcodeModalMode === "transfer_location" ? "Scan Location QR Code" : "Scan Item Barcode"}
+        subtitle={
+          barcodeModalMode === "transfer_location"
+            ? "Scan a location QR code to move selected items."
+            : undefined
+        }
         allowQrCodes
+        defaultCameraEnabled={isMobileDevice()}
         onCapture={(code) => void handleScanCapture(code)}
         onClose={() => setBarcodeModalMode(null)}
       />
