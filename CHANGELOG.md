@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0](https://github.com/itemizedapp/itemized/compare/v1.1.0...v1.2.0) (2026-11-29)
+
+
+### Features
+
+* add shopping mode with store layouts and real-time session streaming ([c1ed7f3](https://github.com/itemizedapp/itemized/commit/c1ed7f38f1b7af728d92f34fc5911e22d905a19b))
+
+
+### Bug Fixes
+
+* prevent iOS settings horizontal scroll overflow caused by native select controls ([0a8d8c1](https://github.com/itemizedapp/itemized/commit/0a8d8c1a59a3ac68dceb335b4fdb3be51237576a))
+
 ## [1.1.0](https://github.com/itemizedapp/itemized/compare/v1.0.1...v1.1.0) (2026-11-29)
 
 
