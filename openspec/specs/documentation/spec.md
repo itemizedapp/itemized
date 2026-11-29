@@ -63,7 +63,7 @@ User guide pages SHALL be under 600 words each and lead with a screenshot. The k
 
 #### Scenario: Automated screenshot capture
 - **WHEN** a contributor runs the screenshot capture target
-- **THEN** it launches or connects to a seeded Itemized instance and captures the user guide screenshots referenced by `docs/` into `docs/assets/` with the demo-mode banner hidden (including Settings panel views such as `settings.png`, `settings-notifications.png`, and `settings-printers.png`)
+- **THEN** it launches or connects to a seeded Itemized instance and captures the user guide screenshots referenced by `docs/` into `docs/assets/` with the demo-mode banner hidden (including Settings panel views such as `settings.png`, `settings-notifications.png`, and `settings-printers.png`), with `settings-printers.png` scrolled down in the Label Printing Settings content pane to frame the Label Designer with its rendered live preview and 3×3 layout grid visible
 
 #### Scenario: Word count limit enforced
 - **WHEN** a user guide page exceeds 600 words

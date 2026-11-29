@@ -120,7 +120,40 @@ async function main() {
       // Settings panels (Account & Preferences, Notifications, Label Printing)
       await snap("/settings", "settings.png");
       await snap("/settings?tab=notifications", "settings-notifications.png");
-      await snap("/settings?tab=printing", "settings-printers.png");
+      await snap("/settings?tab=printing", "settings-printers.png", async () => {
+        const designerSection = page
+          .locator("section", { has: page.getByRole("heading", { name: "Label Designer" }) })
+          .first();
+        const previewImg = designerSection.locator('img[alt*="label preview"]');
+        await previewImg.waitFor({ state: "visible" });
+        await previewImg.evaluate((el: HTMLImageElement) =>
+          el.complete && el.naturalWidth > 0
+            ? Promise.resolve()
+            : new Promise<void>((resolve, reject) => {
+                el.addEventListener("load", () => resolve(), { once: true });
+                el.addEventListener("error", () => reject(new Error("Label preview image failed to load")), {
+                  once: true,
+                });
+              }),
+        );
+        await designerSection.evaluate((section: HTMLElement) => {
+          let scroller: HTMLElement | null = section.parentElement;
+          while (scroller) {
+            const style = window.getComputedStyle(scroller);
+            if (/(auto|scroll)/.test(style.overflowY) && scroller.scrollHeight > scroller.clientHeight) {
+              break;
+            }
+            scroller = scroller.parentElement;
+          }
+          if (scroller) {
+            const scrollerRect = scroller.getBoundingClientRect();
+            const sectionRect = section.getBoundingClientRect();
+            scroller.scrollTop += sectionRect.top - scrollerRect.top - 24;
+          } else {
+            section.scrollIntoView({ block: "start" });
+          }
+        });
+      });
 
       await context.close();
 

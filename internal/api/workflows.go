@@ -1492,7 +1492,7 @@ func (s *Server) handlePreviewLabelTemplate(w http.ResponseWriter, r *http.Reque
 	base := s.baseURL(r.Context(), r)
 	sample := printer.LabelPayload{
 		EntityType:         req.EntityType,
-		ProductName:        "Organic Whole Milk",
+		ProductName:        "Milk, Whole",
 		LocationName:       "Garage Freezer",
 		ParentLocationName: "Garage",
 		CategoryName:       "Dairy & Eggs",

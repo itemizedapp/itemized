@@ -31,7 +31,7 @@ const DESKTOP_SHOWCASE: ShowcaseShot[] = [
     src: "docs/assets/settings-printers.png",
     docRelPath: "configure/label-printing.md",
     fallbackTitle: "Label printing and visual label designer",
-    fallbackAlt: "Label Printing panel in Settings showing Label Printers and the Label Designer",
+    fallbackAlt: "Label Printing panel in Settings showing the Visual Label Designer with live preview and 3×3 layout grid",
   },
 ];
 

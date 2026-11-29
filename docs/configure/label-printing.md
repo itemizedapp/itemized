@@ -11,7 +11,7 @@ screens:
   - settings/label-templates
 ---
 
-![Label Printing panel in Settings showing Label Printers and the Label Designer](../assets/settings-printers.png)
+![Label Printing panel in Settings showing the Visual Label Designer with live preview and 3×3 layout grid](../assets/settings-printers.png)
 
 Itemized renders printer-agnostic QR labels directly on the server and supports network thermal printers, CUPS/AirPrint printers, and local browser PDF printing—no companion print server required.
 

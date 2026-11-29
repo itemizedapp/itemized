@@ -70,7 +70,7 @@ Itemized is designed to make tracking everything in your pantry, fridge, freezer
       <strong><a href="docs/use/inventory-and-expiration.md">Inventory and expiration tracking</a></strong>
     </td>
     <td align="center" width="50%">
-      <a href="docs/configure/label-printing.md"><img src="docs/assets/settings-printers.png" alt="Label Printing panel in Settings showing Label Printers and the Label Designer" width="440" /></a><br />
+      <a href="docs/configure/label-printing.md"><img src="docs/assets/settings-printers.png" alt="Label Printing panel in Settings showing the Visual Label Designer with live preview and 3×3 layout grid" width="440" /></a><br />
       <strong><a href="docs/configure/label-printing.md">Label printing and visual label designer</a></strong>
     </td>
   </tr>

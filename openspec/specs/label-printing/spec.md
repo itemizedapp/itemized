@@ -58,7 +58,7 @@ The system SHALL ship embedded default structured JSON templates for `item`, `pr
 
 #### Scenario: Live server-rendered preview with size switcher
 - **WHEN** an administrator edits a template in Settings and selects a configured printer or label size preset in the preview switcher
-- **THEN** the system renders a preview image using the same layout engine used for printing at that label's physical dimensions and DPI
+- **THEN** the system renders a preview image using the same layout engine used for printing at that label's physical dimensions and DPI, using sample payload data whose product name follows the standardized LLM-classified comma-inverted Title Case format (e.g., `"Milk, Whole"`)
 
 #### Scenario: Saving and resetting a structured template
 - **WHEN** an administrator saves a valid structured JSON template for `item` labels (including QR/field anchor positions, text alignment, field toggles, ordering, font scale, bold styling, line limits, icons, and date formatting)
