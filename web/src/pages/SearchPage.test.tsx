@@ -74,16 +74,22 @@ describe("SearchPage", () => {
       return new Response(JSON.stringify({ locations: [] }), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
         <MemoryRouter initialEntries={["/search"]}>
           <LocationAndBackControls />
-          <Routes>
-            <Route path="/search" element={<SearchPage />} />
-            <Route path="/products/:id" element={<ProductDetailPage />} />
-          </Routes>
+          <main id="main-content">
+            <Routes>
+              <Route path="/search" element={<SearchPage />} />
+              <Route path="/products/:id" element={<ProductDetailPage />} />
+            </Routes>
+          </main>
         </MemoryRouter>
       </QueryClientProvider>
     );
@@ -92,7 +98,13 @@ describe("SearchPage", () => {
     expect(screen.queryByRole("separator")).not.toBeInTheDocument();
     expect(screen.queryByText("No products match this search.")).not.toBeInTheDocument();
 
+    // Verify search input box matches Inventory filter box dimensions (rounded-xl, py-2, pl-9, no p-4 card padding)
+    const searchBox = screen.getByTestId("search-page-box");
+    expect(searchBox.className).toContain("rounded-xl");
+    expect(searchBox.className).not.toContain("p-4");
     const input = screen.getByPlaceholderText("Search products...") as HTMLInputElement;
+    expect(input.className).toContain("py-2");
+    expect(input.className).toContain("pl-9");
     fireEvent.change(input, { target: { value: "soda" } });
 
     expect(screen.getByTestId("current-url").textContent).toBe("/search?q=soda");
@@ -113,13 +125,17 @@ describe("SearchPage", () => {
     expect(screen.getByText("Coca-Cola Original Taste Soda")).toBeInTheDocument();
     expect(screen.getByText("Ginger Ale Soda")).toBeInTheDocument();
 
-    // Navigate to result again and use ProductDetailPage's in-app back link
+    // Navigate to result again after scrolling and use ProductDetailPage's in-app back link
+    const mainEl = document.getElementById("main-content")!;
+    mainEl.scrollTop = 260;
     fireEvent.click(screen.getByText("Coca-Cola Original Taste Soda"));
     const backLink = await waitFor(() => screen.getByRole("link", { name: "Back to search results" }));
+    mainEl.scrollTop = 0;
     fireEvent.click(backLink);
     await waitFor(() => expect(screen.getByTestId("current-url").textContent).toBe("/search?q=soda"));
     expect((screen.getByPlaceholderText("Search products...") as HTMLInputElement).value).toBe("soda");
     expect(screen.getByText("Ginger Ale Soda")).toBeInTheDocument();
+    await waitFor(() => expect(mainEl.scrollTop).toBe(260));
   });
 
   it("shows divider and empty-results message when a non-empty search returns no products, and hides both when cleared", async () => {

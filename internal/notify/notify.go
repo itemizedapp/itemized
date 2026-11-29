@@ -75,6 +75,7 @@ type TargetSummary struct {
 	ID         int64   `json:"id"`
 	Channel    string  `json:"channel"`
 	Label      string  `json:"label"`
+	DedupeKey  string  `json:"dedupe_key"`
 	CreatedAt  string  `json:"created_at"`
 	LastUsedAt *string `json:"last_used_at"`
 	LastError  *string `json:"last_error"`
@@ -366,10 +367,10 @@ func (s *Store) UpsertWebPushTarget(ctx context.Context, userID int64, label str
 	var out TargetSummary
 	var lastUsed, lastErr sql.NullString
 	err = s.db.QueryRowContext(ctx, `
-		SELECT id, channel, label, created_at, last_used_at, last_error
+		SELECT id, channel, label, dedupe_key, created_at, last_used_at, last_error
 		FROM notification_targets
 		WHERE user_id = ? AND channel = ? AND dedupe_key = ?
-	`, userID, ChannelWebPush, dedupeKey).Scan(&out.ID, &out.Channel, &out.Label, &out.CreatedAt, &lastUsed, &lastErr)
+	`, userID, ChannelWebPush, dedupeKey).Scan(&out.ID, &out.Channel, &out.Label, &out.DedupeKey, &out.CreatedAt, &lastUsed, &lastErr)
 	if err != nil {
 		return TargetSummary{}, fmt.Errorf("reload web push target: %w", err)
 	}
@@ -425,6 +426,7 @@ func (s *Store) ListTargetSummaries(ctx context.Context, userID int64) ([]Target
 			ID:         t.ID,
 			Channel:    t.Channel,
 			Label:      t.Label,
+			DedupeKey:  t.DedupeKey,
 			CreatedAt:  t.CreatedAt,
 			LastUsedAt: t.LastUsedAt,
 			LastError:  t.LastError,

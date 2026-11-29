@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Pencil, Printer, Snowflake, Sparkles, Trash2 } from "lucide-react";
 import { apiFetch, Category, invalidateInventoryQueries, Item, Location, openPDFForPrint, PrintLabelResponse, usePrintersEnabled } from "../api";
@@ -9,6 +9,7 @@ import {
   flattenHierarchyTree,
   HierarchySelect,
 } from "../components/HierarchySelect";
+import { restoreMainScrollPosition, saveMainScrollPosition } from "../scrollRestore";
 
 export const CategoriesPage: React.FC = () => {
   const qc = useQueryClient();
@@ -452,8 +453,10 @@ export const LocationsPage: React.FC = () => {
 
 export const LocationDetailPage: React.FC = () => {
   const { id } = useParams();
+  const location = useLocation();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
+  const currentLocationUrl = `${location.pathname}${location.search}`;
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState("");
@@ -470,6 +473,12 @@ export const LocationDetailPage: React.FC = () => {
     queryKey: ["locations"],
     queryFn: () => apiFetch<{ locations: Location[] }>("/api/locations"),
   });
+
+  useEffect(() => {
+    if (data) {
+      restoreMainScrollPosition(currentLocationUrl);
+    }
+  }, [data, currentLocationUrl]);
 
   if (!data) return <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">Loading location...</div>;
 
@@ -603,7 +612,13 @@ export const LocationDetailPage: React.FC = () => {
       {notice && <div className="rounded-lg bg-indigo-50 dark:bg-indigo-500/15 px-3 py-2 text-sm text-indigo-800 dark:text-indigo-200">{notice}</div>}
       <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
         {data.items.map((it) => (
-          <Link key={it.id} to={`/products/${it.product_id}`} className="flex items-center justify-between px-4 py-3 text-sm hover:bg-slate-50 dark:hover:bg-slate-800/50">
+          <Link
+            key={it.id}
+            to={`/products/${it.product_id}`}
+            state={{ from: currentLocationUrl }}
+            onClick={() => saveMainScrollPosition(currentLocationUrl)}
+            className="flex items-center justify-between px-4 py-3 text-sm hover:bg-slate-50 dark:hover:bg-slate-800/50"
+          >
             <span>{it.product_name}</span>
             <span className="text-xs text-slate-600 dark:text-slate-400">{it.due_on_date ? `Due ${it.due_on_date}` : "No due date"}</span>
           </Link>

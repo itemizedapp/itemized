@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProductsPage } from "./ProductsPage";
+import { ProductDetailPage } from "./ProductDetailPage";
 import { ScannerControlContext } from "../components/Layout";
+import { clearSavedScrollPositions } from "../scrollRestore";
 
 const MOCK_PRODUCTS = [
   {
@@ -908,5 +910,83 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
 
     await screen.findByTestId("products-table");
     expect(screen.queryByRole("button", { name: "Quick consume Milk, Whole" })).not.toBeInTheDocument();
+  });
+
+  it("preserves originating shopping list, filter, sort order, and scroll position when returning from ProductDetailPage", async () => {
+    clearSavedScrollPositions();
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/products?")) {
+          return new Response(JSON.stringify({ products: MOCK_PRODUCTS, status_counts: { all: 1 } }), { status: 200 });
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify({ product: MOCK_PRODUCTS[0], variants: [], items: [] }), { status: 200 });
+        }
+        if (url === "/api/auth/status") {
+          return new Response(JSON.stringify({ initialized: true, user: { id: 1, email: "a@b.com", role: "admin" } }), { status: 200 });
+        }
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const LocationReadout = () => {
+      const loc = useLocation();
+      return <div data-testid="current-location">{loc.pathname + loc.search}</div>;
+    };
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/?status=shopping_list&category_id=2"]}>
+          <LocationReadout />
+          <main id="main-content">
+            <Routes>
+              <Route path="/" element={<ProductsPage />} />
+              <Route path="/products/:id" element={<ProductDetailPage />} />
+            </Routes>
+          </main>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByTestId("products-card-list");
+
+    // Apply text filter and sort order (synced into URL)
+    fireEvent.change(screen.getByPlaceholderText("Filter products..."), { target: { value: "bagel" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort products" }), { target: { value: "due_date" } });
+
+    const expectedUrl = "/?status=shopping_list&category_id=2&q=bagel&sort=due_date";
+    expect(screen.getByTestId("current-location").textContent).toBe(expectedUrl);
+
+    // Simulate scrolling down #main-content before clicking the product card
+    const mainEl = document.getElementById("main-content")!;
+    mainEl.scrollTop = 420;
+
+    const cardList = await screen.findByTestId("products-card-list");
+    fireEvent.click(within(cardList).getByRole("link", { name: /Test/i }));
+
+    await waitFor(() => expect(screen.getByTestId("current-location").textContent).toBe("/products/1"));
+
+    // Reset scrollTop as if user scrolled on detail page
+    mainEl.scrollTop = 0;
+
+    const backLink = await screen.findByRole("link", { name: "Back to inventory" });
+    fireEvent.click(backLink);
+
+    await waitFor(() => expect(screen.getByTestId("current-location").textContent).toBe(expectedUrl));
+    expect((screen.getByPlaceholderText("Filter products...") as HTMLInputElement).value).toBe("bagel");
+    expect((screen.getByRole("combobox", { name: "Sort products" }) as HTMLSelectElement).value).toBe("due_date");
+    await waitFor(() => expect(mainEl.scrollTop).toBe(420));
   });
 });

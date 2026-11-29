@@ -43,6 +43,17 @@ export function arrayBufferToBase64Url(buf: ArrayBuffer | null): string {
   return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+export async function sha256Hex(value: string): Promise<string | null> {
+  if (!value || typeof globalThis.crypto === "undefined" || !globalThis.crypto.subtle) {
+    return null;
+  }
+  const encoded = new TextEncoder().encode(value);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", encoded);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export function detectPushEnvironment(): {
   isSecureContext: boolean;
   isIOSNeedsHomeScreen: boolean;
@@ -109,6 +120,7 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({ demoMode =
   const [enrolling, setEnrolling] = useState(false);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [localEndpointHash, setLocalEndpointHash] = useState<string | null>(null);
 
   useEffect(() => {
     if (!prefs) return;
@@ -117,7 +129,33 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({ demoMode =
     setShoppingListEnabled(prefs.shopping_list_enabled);
   }, [prefs]);
 
+  useEffect(() => {
+    if (demoMode || !env.isSupported) {
+      setLocalEndpointHash(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const registration = await navigator.serviceWorker.getRegistration("/");
+        const subscription = await registration?.pushManager?.getSubscription();
+        if (!subscription?.endpoint) {
+          if (!cancelled) setLocalEndpointHash(null);
+          return;
+        }
+        const hash = await sha256Hex(subscription.endpoint);
+        if (!cancelled) setLocalEndpointHash(hash);
+      } catch {
+        if (!cancelled) setLocalEndpointHash(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [demoMode, env.isSupported]);
+
   const targets = targetsData?.targets || [];
+  const thisDeviceEnrolled = Boolean(localEndpointHash && targets.some((t) => t.dedupe_key === localEndpointHash));
   const serverTimezone = prefs?.timezone || config?.timezone || "Local";
 
   const handleEnrollDevice = async () => {
@@ -152,7 +190,7 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({ demoMode =
       const p256dh = arrayBufferToBase64Url(subscription.getKey("p256dh"));
       const auth = arrayBufferToBase64Url(subscription.getKey("auth"));
 
-      await apiFetch<NotificationTarget>("/api/notifications/targets", {
+      const enrolled = await apiFetch<NotificationTarget>("/api/notifications/targets", {
         method: "POST",
         body: JSON.stringify({
           channel: "web_push",
@@ -162,6 +200,12 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({ demoMode =
           auth,
         }),
       });
+      if (enrolled.dedupe_key) {
+        setLocalEndpointHash(enrolled.dedupe_key);
+      } else {
+        const hash = await sha256Hex(subscription.endpoint);
+        if (hash) setLocalEndpointHash(hash);
+      }
       void qc.invalidateQueries({ queryKey: ["notifications-targets"] });
       onFlash(`Push notifications enabled on ${env.defaultLabel}.`);
     } catch (err) {
@@ -274,15 +318,17 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({ demoMode =
       )}
 
       <div className="flex flex-wrap items-center gap-2.5">
-        <button
-          type="button"
-          disabled={demoMode || !env.isSupported || enrolling}
-          onClick={() => void handleEnrollDevice()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
-        >
-          <BellRing className="h-3.5 w-3.5" />
-          {enrolling ? "Enabling..." : "Enable on This Device"}
-        </button>
+        {!thisDeviceEnrolled && (
+          <button
+            type="button"
+            disabled={demoMode || !env.isSupported || enrolling}
+            onClick={() => void handleEnrollDevice()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
+          >
+            <BellRing className="h-3.5 w-3.5" />
+            {enrolling ? "Enabling..." : "Enable on This Device"}
+          </button>
+        )}
 
         <button
           type="button"

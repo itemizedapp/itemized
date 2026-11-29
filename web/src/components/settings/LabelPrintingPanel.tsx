@@ -545,7 +545,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               aria-label="Label size preset"
               value={pPreset}
               onChange={(e) => applyPreset(e.target.value)}
-              className={`${INLINE_INPUT_CLASS} min-w-52 flex-1`}
+              className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 sm:w-auto sm:min-w-52 sm:flex-1`}
             >
               {kind === "ipp" && <option value="auto">Auto-detect...</option>}
               {LABEL_PRESETS.map((p) => (
@@ -746,7 +746,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
 
         {/* Live Server-Rendered Preview */}
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/60">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               Live Preview ({previewDimensions.width_mm.toFixed(1)} × {previewDimensions.height_mm.toFixed(1)} mm @{" "}
               {previewDimensions.dpi} DPI)
@@ -755,7 +755,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               aria-label="Preview label size"
               value={previewTarget}
               onChange={(e) => setPreviewTarget(e.target.value)}
-              className={`${INLINE_INPUT_CLASS} text-xs`}
+              className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 text-xs sm:w-auto`}
             >
               {printers.length > 0 && (
                 <optgroup label="Configured Printers">
@@ -863,18 +863,18 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
           </div>
         </div>
 
-        {/* Selected Cell Elements Table */}
+        {/* Selected Cell Elements (Stacked cards on mobile, table on desktop) */}
         <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/40">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <h3 className="font-semibold text-slate-900 dark:text-white">
               {cellLabel(selectedCell)} Elements
             </h3>
-            <div className="flex items-center gap-1.5">
+            <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
               <select
                 aria-label={`Element to add to ${cellLabel(selectedCell)}`}
                 value={addChoice}
                 onChange={(e) => setAddChoice(e.target.value as AddChoice)}
-                className={`${INLINE_INPUT_CLASS} text-xs`}
+                className={`${INLINE_INPUT_CLASS} min-w-0 max-w-full flex-1 text-xs sm:flex-initial`}
               >
                 {!spec.qr.enabled && <option value="qr">QR Code</option>}
                 {ALL_FIELDS.map((fk) => (
@@ -886,7 +886,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               <button
                 type="button"
                 onClick={handleAddToSelectedCell}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Plus className="h-3.5 w-3.5" /> Add
               </button>
@@ -898,7 +898,145 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               No elements in {cellLabel(selectedCell)}. Use Add above to place one here.
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              {/* Mobile stacked multi-line element cards (zero horizontal scroll) */}
+              <div data-testid="label-elements-mobile-list" className="space-y-2.5 md:hidden">
+                {selectedCellHasQR && (
+                  <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-900 dark:text-white">
+                        <QrCode className="h-3.5 w-3.5 text-indigo-600" /> QR Code
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Delete QR Code"
+                        onClick={() => {
+                          setSpec((prev) => ({ ...prev, qr: { ...prev.qr, enabled: false } }));
+                          setAddChoice("qr");
+                        }}
+                        className="rounded p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Size
+                      </span>
+                      <select
+                        aria-label="QR size"
+                        value={spec.qr.size}
+                        onChange={(e) =>
+                          setSpec((prev) => ({
+                            ...prev,
+                            qr: { ...prev.qr, size: e.target.value as LabelTemplateSpec["qr"]["size"] },
+                          }))
+                        }
+                        className={`${INLINE_INPUT_CLASS} min-w-0 max-w-full flex-1 text-xs`}
+                      >
+                        <option value="sm">Small</option>
+                        <option value="md">Medium</option>
+                        <option value="lg">Large</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {selectedCellFields.map(({ f, index }, posInCell) => (
+                  <div
+                    key={`mobile-${f.field}-${index}`}
+                    className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900/70"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-slate-900 dark:text-white">{FIELD_LABELS[f.field]}</span>
+                      <div className="inline-flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Move ${FIELD_LABELS[f.field]} up`}
+                          disabled={posInCell === 0}
+                          onClick={() => moveCellField(index, -1)}
+                          className="rounded p-1 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-slate-800"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Move ${FIELD_LABELS[f.field]} down`}
+                          disabled={posInCell === selectedCellFields.length - 1}
+                          onClick={() => moveCellField(index, 1)}
+                          className="rounded p-1 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-slate-800"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${FIELD_LABELS[f.field]}`}
+                          onClick={() => updateField(index, { enabled: false })}
+                          className="rounded p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/20"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <AlignPicker
+                        label={`${FIELD_LABELS[f.field]} alignment`}
+                        value={f.align}
+                        onChange={(align) => updateField(index, { align })}
+                      />
+                      <select
+                        aria-label={`${FIELD_LABELS[f.field]} font size`}
+                        value={f.size}
+                        onChange={(e) => updateField(index, { size: e.target.value as LabelTemplateField["size"] })}
+                        className={`${INLINE_INPUT_CLASS} min-w-0 text-xs`}
+                      >
+                        <option value="xs">XS</option>
+                        <option value="sm">SM</option>
+                        <option value="md">MD</option>
+                        <option value="lg">LG</option>
+                        <option value="xl">XL</option>
+                        <option value="auto">Auto</option>
+                      </select>
+                      <label className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={f.bold}
+                          onChange={(e) => updateField(index, { bold: e.target.checked })}
+                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        Bold
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <select
+                        aria-label={`${FIELD_LABELS[f.field]} icon`}
+                        value={f.icon || "none"}
+                        onChange={(e) => updateField(index, { icon: e.target.value as LabelTemplateField["icon"] })}
+                        className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 text-xs`}
+                      >
+                        <option value="none">No Icon</option>
+                        <option value="hourglass">Hourglass</option>
+                        <option value="snowflake">Snowflake</option>
+                        <option value="calendar">Calendar</option>
+                        <option value="box">Box</option>
+                        <option value="pin">Pin</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={f.prefix || ""}
+                        onChange={(e) => updateField(index, { prefix: e.target.value })}
+                        placeholder={f.field === "custom_text" ? "Custom text" : "Prefix"}
+                        className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 text-xs`}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop multi-column elements table */}
+              <div data-testid="label-elements-desktop-table" className="hidden overflow-x-auto md:block">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
@@ -1049,7 +1187,8 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
 

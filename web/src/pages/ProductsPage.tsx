@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingCart, Sparkles, Trash2, X } from "lucide-react";
 import { apiFetch, AuthStatus, Category, invalidateInventoryQueries, Item, Location, Product } from "../api";
 import { useHelp } from "../components/HelpContext";
 import { useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
+import { restoreMainScrollPosition, saveMainScrollPosition } from "../scrollRestore";
 
 interface ReclassifyRow {
   productId: number;
@@ -39,6 +40,7 @@ const SORT_OPTIONS = [
 
 export const ProductsPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const qc = useQueryClient();
   const { openHelpForScreen } = useHelp();
   const { openScanner } = useScannerControl();
@@ -52,9 +54,35 @@ export const ProductsPage: React.FC = () => {
   const status = searchParams.get("status") || "in_stock";
   const categoryId = searchParams.get("category_id") || "";
   const locationId = searchParams.get("location_id") || "";
-  const [q, setQ] = useState(searchParams.get("q") || "");
-  const [sort, setSort] = useState(searchParams.get("sort") || "name");
+  const urlQ = searchParams.get("q") || "";
+  const [q, setQ] = useState(urlQ);
+  const sort = searchParams.get("sort") || "name";
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setQ(urlQ);
+  }, [urlQ]);
+
+  const handleQueryChange = (value: string) => {
+    setQ(value);
+    const next = new URLSearchParams(searchParams);
+    if (value) {
+      next.set("q", value);
+    } else {
+      next.delete("q");
+    }
+    setSearchParams(next, { replace: true });
+  };
+
+  const setSort = (value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value && value !== "name") {
+      next.set("sort", value);
+    } else {
+      next.delete("sort");
+    }
+    setSearchParams(next, { replace: true });
+  };
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
@@ -274,7 +302,11 @@ export const ProductsPage: React.FC = () => {
   }, [someSelected]);
 
   const clearFilters = () => {
-    setSearchParams({ status });
+    const next = new URLSearchParams({ status });
+    if (sort && sort !== "name") {
+      next.set("sort", sort);
+    }
+    setSearchParams(next);
     setQ("");
   };
 
@@ -545,11 +577,20 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
+  const currentListUrl = `${location.pathname}${location.search}`;
+
+  useEffect(() => {
+    if (!isLoading && data) {
+      restoreMainScrollPosition(currentListUrl);
+    }
+  }, [isLoading, data, currentListUrl]);
+
   const handleRowClick = (e: React.MouseEvent<HTMLTableRowElement>, productId: number) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("a, button, input, label")) return;
-    navigate(`/products/${productId}`);
+    saveMainScrollPosition(currentListUrl);
+    navigate(`/products/${productId}`, { state: { from: currentListUrl } });
   };
 
   return (
@@ -560,7 +601,7 @@ export const ProductsPage: React.FC = () => {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600 dark:text-slate-400" />
             <input
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => handleQueryChange(e.target.value)}
               placeholder="Filter products..."
               className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-2 pl-9 pr-3 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
             />
@@ -789,6 +830,8 @@ export const ProductsPage: React.FC = () => {
               <Link
                 key={p.id}
                 to={`/products/${p.id}`}
+                state={{ from: currentListUrl }}
+                onClick={() => saveMainScrollPosition(currentListUrl)}
                 className="group flex flex-col justify-between rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-4 transition hover:border-indigo-500/60 hover:bg-slate-100 dark:hover:bg-slate-900"
               >
                 <div>
@@ -988,6 +1031,8 @@ export const ProductsPage: React.FC = () => {
                       <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white">
                         <Link
                           to={`/products/${p.id}`}
+                          state={{ from: currentListUrl }}
+                          onClick={() => saveMainScrollPosition(currentListUrl)}
                           className="text-slate-900 dark:text-white transition group-hover:text-indigo-700 dark:group-hover:text-indigo-300"
                         >
                           {p.name}

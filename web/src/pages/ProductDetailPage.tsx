@@ -28,7 +28,11 @@ export const ProductDetailPage: React.FC = () => {
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
   const backTo = (location.state as { from?: string } | null)?.from || "/";
-  const backLabel = backTo.startsWith("/search") ? "Back to search results" : "Back to inventory";
+  const backLabel = backTo.startsWith("/search")
+    ? "Back to search results"
+    : backTo.startsWith("/locations/")
+      ? "Back to location"
+      : "Back to inventory";
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkLocationId, setBulkLocationId] = useState<number>(0);
@@ -264,18 +268,17 @@ export const ProductDetailPage: React.FC = () => {
       {/* Responsive Header: right-aligned actions stay on the same line when space permits, wrapping right-aligned when constrained */}
       <div
         data-testid="product-detail-header"
-        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:flex-nowrap"
+        className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 sm:flex-nowrap sm:items-center"
       >
-        <div className="flex min-w-0 max-w-full items-center gap-3">
-          <Link to={backTo} aria-label={backLabel} className="shrink-0 rounded-lg border border-slate-200 dark:border-slate-800 p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
+        <div className="flex min-w-0 max-w-full items-start gap-3">
+          <Link to={backTo} aria-label={backLabel} className="mt-0.5 shrink-0 rounded-lg border border-slate-200 dark:border-slate-800 p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
             <ArrowLeft className="h-4 w-4" />
           </Link>
           <div className="min-w-0">
-            <h2 className="truncate text-lg font-bold text-slate-900 dark:text-white sm:text-xl">{product.name}</h2>
-            <p className="truncate text-xs text-slate-600 dark:text-slate-400">
-              {product.category_name}
-              {product.next_location_name ? <> &bull; {product.next_location_name}</> : null}
-            </p>
+            <h2 className="break-words text-lg font-bold text-slate-900 dark:text-white sm:text-xl">{product.name}</h2>
+            {product.category_name && (
+              <p className="break-words text-xs text-slate-600 dark:text-slate-400">{product.category_name}</p>
+            )}
           </div>
         </div>
         <div
@@ -319,6 +322,7 @@ export const ProductDetailPage: React.FC = () => {
           )}
           <Link
             to={`/products/${product.id}/edit`}
+            state={{ from: backTo }}
             aria-label="Edit Product"
             title="Edit Product"
             className="flex items-center gap-1.5 rounded-lg bg-indigo-600 p-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 sm:px-3 sm:py-2"

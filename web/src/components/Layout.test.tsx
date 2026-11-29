@@ -77,12 +77,19 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     fireEvent.click(fridgeLink);
     expect(screen.getByTestId("current-url").textContent).toBe("/?status=in_stock");
 
-    // Verify shell uses dynamic viewport height, top safe-area inset, and solid non-blurred header for iOS
+    // Verify shell uses dynamic viewport height, top safe-area inset, and solid fixed mobile header for iOS
     const header = screen.getByRole("banner");
+    expect(header.className).toContain("fixed");
+    expect(header.className).toContain("inset-x-0");
+    expect(header.className).toContain("top-0");
+    expect(header.className).toContain("z-30");
+    expect(header.className).toContain("lg:static");
     expect(header.className).toContain("pt-[env(safe-area-inset-top)]");
     expect(header.className).toContain("bg-slate-900");
     expect(header.className).not.toContain("backdrop-blur");
     expect(header.className).not.toContain("bg-slate-900/70");
+    expect(header.parentElement?.className).toContain("pt-[calc(4rem+env(safe-area-inset-top))]");
+    expect(header.parentElement?.className).toContain("lg:pt-0");
     expect(header.closest("div.h-dvh")).not.toBeNull();
 
     // Verify mobile bottom dock expands height for bottom safe-area inset instead of squishing inside fixed h-16

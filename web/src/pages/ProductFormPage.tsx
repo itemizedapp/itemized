@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, apiFetch, Category, invalidateInventoryQueries, Location, Product, usePrintersEnabled } from "../api";
 import { HierarchyCreateInput, HierarchySelect } from "../components/HierarchySelect";
@@ -15,6 +15,7 @@ import {
 export const ProductFormPage: React.FC = () => {
   const { id } = useParams();
   const isEdit = Boolean(id);
+  const location = useLocation();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
@@ -157,7 +158,7 @@ export const ProductFormPage: React.FC = () => {
         );
       }
       invalidateInventoryQueries(qc);
-      navigate(`/products/${res.product.id}`);
+      navigate(`/products/${res.product.id}`, { state: location.state });
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.data?.existing_product) {
         const ep = err.data.existing_product as { id?: number; name?: string };

@@ -156,8 +156,19 @@ func TestNotificationsAPIFlow(t *testing.T) {
 	var targetOut notify.TargetSummary
 	_ = json.NewDecoder(createTarget.Body).Decode(&targetOut)
 	_ = createTarget.Body.Close()
-	if createTarget.StatusCode != http.StatusCreated || targetOut.ID == 0 || targetOut.Label != "iPhone" {
+	if createTarget.StatusCode != http.StatusCreated || targetOut.ID == 0 || targetOut.Label != "iPhone" || len(targetOut.DedupeKey) != 64 {
 		t.Fatalf("unexpected create target: status=%d body=%+v", createTarget.StatusCode, targetOut)
+	}
+
+	// List targets returns dedupe_key without exposing raw keys
+	listResp := doReq("GET", "/api/notifications/targets", "", adminCookies)
+	var listOut struct {
+		Targets []notify.TargetSummary `json:"targets"`
+	}
+	_ = json.NewDecoder(listResp.Body).Decode(&listOut)
+	_ = listResp.Body.Close()
+	if listResp.StatusCode != http.StatusOK || len(listOut.Targets) != 1 || listOut.Targets[0].DedupeKey != targetOut.DedupeKey {
+		t.Fatalf("unexpected list targets: status=%d body=%+v", listResp.StatusCode, listOut)
 	}
 
 	// Member cannot delete admin's target -> 404

@@ -118,8 +118,14 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
 
     await waitFor(() => expect(screen.getByText("Coca-Cola Original Taste Soda")).toBeInTheDocument());
 
-    // Header shows next-due item location ("Fridge") rather than default location ("Pantry")
-    expect(screen.getByText(/Beverages\s*•\s*Fridge/)).toBeInTheDocument();
+    // Header displays wrapping product name and category without truncating or showing location
+    const titleEl = screen.getByRole("heading", { name: "Coca-Cola Original Taste Soda" });
+    expect(titleEl.className).not.toContain("truncate");
+    expect(titleEl.className).toContain("break-words");
+    const categoryEl = screen.getByText("Beverages");
+    expect(categoryEl.className).not.toContain("truncate");
+    expect(categoryEl.className).toContain("break-words");
+    expect(screen.queryByText(/Beverages\s*•/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Pantry/)).not.toBeInTheDocument();
 
     // Label Mode renders human-readable text rather than raw slug

@@ -682,14 +682,34 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
       endpoint: "",
     });
 
-    // Cell-focused 3x3 Label Grid: select Middle Left -> delete QR -> select Top Center -> add QR -> select Top Right -> center-align Product Name
+    // Preview size dropdown and add-element dropdown are width-constrained to prevent mobile horizontal overflow
+    const previewSizeSelect = screen.getByLabelText("Preview label size");
+    expect(previewSizeSelect.className).toContain("w-full");
+    expect(previewSizeSelect.className).toContain("max-w-full");
+    expect(previewSizeSelect.className).toContain("min-w-0");
+
+    // Cell-focused 3x3 Label Grid: select Middle Left -> delete QR (from mobile card) -> select Top Center -> add QR -> select Top Right -> center-align Product Name (from desktop table)
     fireEvent.click(screen.getByRole("button", { name: "Select Middle Left cell" }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete QR Code" }));
+    const mobileElements = screen.getByTestId("label-elements-mobile-list");
+    expect(mobileElements.className).toContain("md:hidden");
+    expect(mobileElements.className).not.toContain("overflow-x-auto");
+    const desktopElements = screen.getByTestId("label-elements-desktop-table");
+    expect(desktopElements.className).toContain("hidden");
+    expect(desktopElements.className).toContain("md:block");
+
+    fireEvent.click(within(mobileElements).getByRole("button", { name: "Delete QR Code" }));
     fireEvent.click(screen.getByRole("button", { name: "Select Top Center cell" }));
-    fireEvent.change(screen.getByLabelText("Element to add to Top Center"), { target: { value: "qr" } });
+    const addSelect = screen.getByLabelText("Element to add to Top Center");
+    expect(addSelect.className).toContain("min-w-0");
+    expect(addSelect.className).toContain("max-w-full");
+    fireEvent.change(addSelect, { target: { value: "qr" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.click(screen.getByRole("button", { name: "Select Top Right cell" }));
-    fireEvent.click(screen.getByRole("button", { name: "Product Name alignment: center" }));
+    fireEvent.click(
+      within(screen.getByTestId("label-elements-desktop-table")).getByRole("button", {
+        name: "Product Name alignment: center",
+      })
+    );
     fireEvent.click(screen.getByRole("button", { name: "Save Template" }));
 
     await waitFor(() => {
