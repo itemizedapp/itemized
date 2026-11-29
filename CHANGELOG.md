@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.1.0](https://github.com/itemizedapp/itemized/compare/v1.0.1...v1.1.0) (2026-11-29)
+
+
+### Features
+
+* hide unused printer media type for non-brother and non-tspl drivers ([2d7d7d3](https://github.com/itemizedapp/itemized/commit/2d7d7d3559d32a43f90fe12ec7f029135f4fe9c4))
+
+
+### Bug Fixes
+
+* prevent horizontal overflow and clipping in label settings on mobile and desktop ([b1421aa](https://github.com/itemizedapp/itemized/commit/b1421aa6c7c65ee7b95539ad5b86b33d52401526))
+
+
+### Code Refactoring
+
+* intercept API requests in Playwright to remove demo banners from documentation screenshots ([c0363b0](https://github.com/itemizedapp/itemized/commit/c0363b0300f531be571f392411578543e8fdd890))
+
 ## [1.0.1](https://github.com/itemizedapp/itemized/compare/v1.0.0...v1.0.1) (2026-11-29)
 
 
