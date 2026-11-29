@@ -424,8 +424,8 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
     .filter(({ f }) => f.enabled && f.position === selectedCell);
 
   return (
-    <div className="space-y-6">
-      <section className={CARD_CLASS}>
+    <div className="min-w-0 space-y-6">
+      <section className={`${CARD_CLASS} min-w-0`}>
         <div className="flex items-center gap-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">Label Printers</h2>
           <button
@@ -492,13 +492,13 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
           }}
           className="space-y-3"
         >
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-12">
             <input
               required
               value={pName}
               onChange={(e) => setPName(e.target.value)}
               placeholder="Printer name"
-              className={`${INLINE_INPUT_CLASS} sm:col-span-4`}
+              className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 sm:col-span-4`}
             />
             <select
               aria-label="Printer driver"
@@ -520,7 +520,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   }
                 }
               }}
-              className={`${INLINE_INPUT_CLASS} sm:col-span-8`}
+              className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 sm:col-span-8`}
             >
               {DRIVER_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -536,11 +536,11 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               value={pEndpoint}
               onChange={(e) => setPEndpoint(e.target.value)}
               placeholder={kind === "tcp" ? "192.168.1.50:9100" : "http://192.168.1.50:631/ipp/print"}
-              className={`${INLINE_INPUT_CLASS} w-full`}
+              className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0`}
             />
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <select
               aria-label="Label size preset"
               value={pPreset}
@@ -557,7 +557,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
             </select>
 
             {pPreset !== "auto" && (
-              <div className="flex items-center gap-1.5">
+              <div className="flex max-w-full flex-wrap items-center gap-1.5">
                 <input
                   type="number"
                   step="0.01"
@@ -605,7 +605,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               </div>
             )}
 
-            <div className="flex items-center gap-2">
+            <div className="flex max-w-full flex-wrap items-center gap-2">
               <select
                 aria-label="Printer DPI"
                 value={pDPI}
@@ -649,16 +649,16 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
 
         <div className="divide-y divide-slate-200 dark:divide-slate-800">
           {printers.map((pr) => (
-            <div key={pr.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
-              <div>
-                <div className="font-medium text-slate-900 dark:text-white">
+            <div key={pr.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
+              <div className="min-w-0">
+                <div className="break-words font-medium text-slate-900 dark:text-white">
                   {pr.name}{" "}
                   <span className="text-xs font-normal text-slate-600 dark:text-slate-400">
                     ({driverLabel(pr.driver)})
                   </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
-                  <span className="font-mono">{pr.driver === "browser_pdf" ? "Client-side PDF" : pr.endpoint}</span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-400">
+                  <span className="break-all font-mono">{pr.driver === "browser_pdf" ? "Client-side PDF" : pr.endpoint}</span>
                   <span>·</span>
                   <span>
                     {(pr.label_width_mm ?? 57.15).toFixed(1)} × {(pr.label_height_mm ?? 31.75).toFixed(1)} mm
@@ -715,7 +715,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
         </div>
       </section>
 
-      <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/60 dark:shadow-none">
+      <section className="min-w-0 space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/60 dark:shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">Label Designer</h2>
@@ -829,29 +829,29 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   aria-label={`Select ${cell.label} cell`}
                   aria-pressed={isSelected}
                   onClick={() => setSelectedCell(cell.value)}
-                  className={`flex min-h-16 flex-col items-start gap-1.5 rounded-lg border p-2 text-left transition ${
+                  className={`flex min-h-16 min-w-0 flex-col items-start gap-1.5 overflow-hidden rounded-lg border p-2 text-left transition ${
                     isSelected
                       ? "border-indigo-500 bg-indigo-50/80 ring-1 ring-indigo-500 dark:border-indigo-400 dark:bg-indigo-950/40"
                       : "border-slate-300 bg-white hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-900/70 dark:hover:border-indigo-500"
                   }`}
                 >
                   <span
-                    className={`text-[10px] font-semibold uppercase tracking-wider ${
+                    className={`max-w-full break-words text-[10px] font-semibold uppercase tracking-wider ${
                       isSelected ? "text-indigo-700 dark:text-indigo-300" : "text-slate-400 dark:text-slate-500"
                     }`}
                   >
                     {cell.label}
                   </span>
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex max-w-full flex-wrap gap-1">
                     {hasQRHere && (
-                      <span className="inline-flex items-center gap-1 rounded bg-slate-200/90 px-1.5 py-0.5 text-[11px] font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                        <QrCode className="h-3 w-3" /> QR Code
+                      <span className="inline-flex max-w-full items-center gap-1 break-words rounded bg-slate-200/90 px-1.5 py-0.5 text-[11px] font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                        <QrCode className="h-3 w-3 shrink-0" /> QR Code
                       </span>
                     )}
                     {cellFields.map((f, i) => (
                       <span
                         key={`${f.field}-${i}`}
-                        className="inline-flex items-center rounded bg-slate-200/90 px-1.5 py-0.5 text-[11px] font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200"
+                        className="inline-flex max-w-full items-center break-words rounded bg-slate-200/90 px-1.5 py-0.5 text-[11px] font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200"
                       >
                         {FIELD_LABELS[f.field]}
                       </span>
@@ -863,8 +863,11 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
           </div>
         </div>
 
-        {/* Selected Cell Elements (Stacked cards on mobile, table on desktop) */}
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/40">
+        {/* Selected Cell Elements (Stacked cards below @[680px], compact table at @[680px]+) */}
+        <div
+          data-testid="label-elements-container"
+          className="@container min-w-0 space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/40"
+        >
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <h3 className="font-semibold text-slate-900 dark:text-white">
               {cellLabel(selectedCell)} Elements
@@ -899,8 +902,8 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
             </p>
           ) : (
             <>
-              {/* Mobile stacked multi-line element cards (zero horizontal scroll) */}
-              <div data-testid="label-elements-mobile-list" className="space-y-2.5 md:hidden">
+              {/* Stacked multi-line element cards (zero horizontal scroll below @[680px]) */}
+              <div data-testid="label-elements-mobile-list" className="space-y-2.5 @[680px]:hidden">
                 {selectedCellHasQR && (
                   <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900/70">
                     <div className="flex items-center justify-between gap-2">
@@ -1035,8 +1038,8 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                 ))}
               </div>
 
-              {/* Desktop multi-column elements table */}
-              <div data-testid="label-elements-desktop-table" className="hidden overflow-x-auto md:block">
+              {/* Compact multi-column elements table (only when container >= 680px so all columns fit cleanly) */}
+              <div data-testid="label-elements-desktop-table" className="hidden @[680px]:block">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
@@ -1067,7 +1070,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                               qr: { ...prev.qr, size: e.target.value as LabelTemplateSpec["qr"]["size"] },
                             }))
                           }
-                          className={`${INLINE_INPUT_CLASS} text-xs`}
+                          className={`${INLINE_INPUT_CLASS} px-2 py-1.5 text-xs`}
                         >
                           <option value="sm">Small</option>
                           <option value="md">Medium</option>
@@ -1108,7 +1111,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                           aria-label={`${FIELD_LABELS[f.field]} font size`}
                           value={f.size}
                           onChange={(e) => updateField(index, { size: e.target.value as LabelTemplateField["size"] })}
-                          className={`${INLINE_INPUT_CLASS} text-xs`}
+                          className={`${INLINE_INPUT_CLASS} px-2 py-1.5 text-xs`}
                         >
                           <option value="xs">XS</option>
                           <option value="sm">SM</option>
@@ -1119,7 +1122,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                         </select>
                       </td>
                       <td className="py-2 pr-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                           <label className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300">
                             <input
                               type="checkbox"
@@ -1133,7 +1136,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                             aria-label={`${FIELD_LABELS[f.field]} icon`}
                             value={f.icon || "none"}
                             onChange={(e) => updateField(index, { icon: e.target.value as LabelTemplateField["icon"] })}
-                            className={`${INLINE_INPUT_CLASS} text-xs`}
+                            className={`${INLINE_INPUT_CLASS} px-2 py-1.5 text-xs`}
                           >
                             <option value="none">No Icon</option>
                             <option value="hourglass">Hourglass</option>
@@ -1150,7 +1153,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                           value={f.prefix || ""}
                           onChange={(e) => updateField(index, { prefix: e.target.value })}
                           placeholder={f.field === "custom_text" ? "Custom text" : "Prefix"}
-                          className={`${INLINE_INPUT_CLASS} w-28 text-xs`}
+                          className={`${INLINE_INPUT_CLASS} w-24 px-2 py-1.5 text-xs`}
                         />
                       </td>
                       <td className="py-2 text-right whitespace-nowrap">

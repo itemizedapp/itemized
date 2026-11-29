@@ -682,7 +682,10 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
       endpoint: "",
     });
 
-    // Preview size dropdown and add-element dropdown are width-constrained to prevent mobile horizontal overflow
+    // Printer driver, preview size, and add-element dropdowns are width-constrained to prevent mobile horizontal overflow
+    expect(driverSelect.className).toContain("w-full");
+    expect(driverSelect.className).toContain("max-w-full");
+    expect(driverSelect.className).toContain("min-w-0");
     const previewSizeSelect = screen.getByLabelText("Preview label size");
     expect(previewSizeSelect.className).toContain("w-full");
     expect(previewSizeSelect.className).toContain("max-w-full");
@@ -690,12 +693,15 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
 
     // Cell-focused 3x3 Label Grid: select Middle Left -> delete QR (from mobile card) -> select Top Center -> add QR -> select Top Right -> center-align Product Name (from desktop table)
     fireEvent.click(screen.getByRole("button", { name: "Select Middle Left cell" }));
+    const elementsContainer = screen.getByTestId("label-elements-container");
+    expect(elementsContainer.className).toContain("@container");
     const mobileElements = screen.getByTestId("label-elements-mobile-list");
-    expect(mobileElements.className).toContain("md:hidden");
+    expect(mobileElements.className).toContain("@[680px]:hidden");
     expect(mobileElements.className).not.toContain("overflow-x-auto");
     const desktopElements = screen.getByTestId("label-elements-desktop-table");
     expect(desktopElements.className).toContain("hidden");
-    expect(desktopElements.className).toContain("md:block");
+    expect(desktopElements.className).toContain("@[680px]:block");
+    expect(desktopElements.className).not.toContain("overflow-x-auto");
 
     fireEvent.click(within(mobileElements).getByRole("button", { name: "Delete QR Code" }));
     fireEvent.click(screen.getByRole("button", { name: "Select Top Center cell" }));
