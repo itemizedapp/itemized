@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -68,9 +70,14 @@ type Classifier struct {
 	HTTPClient *http.Client
 }
 
+const (
+	defaultHTTPTimeout     = 120 * time.Second
+	maxReclassifyBatchSize = 5
+)
+
 func NewClassifier() *Classifier {
 	return &Classifier{
-		HTTPClient: &http.Client{Timeout: 60 * time.Second},
+		HTTPClient: &http.Client{Timeout: defaultHTTPTimeout},
 	}
 }
 
@@ -148,9 +155,56 @@ func (c *Classifier) ReclassifyNames(ctx context.Context, cfg Config, items []Re
 		return []ReclassifySuggestion{}, nil
 	}
 
+	out := make([]ReclassifySuggestion, 0, len(items))
+	for start := 0; start < len(items); start += maxReclassifyBatchSize {
+		end := start + maxReclassifyBatchSize
+		if end > len(items) {
+			end = len(items)
+		}
+		batchRes, err := c.reclassifyBatch(ctx, cfg, items[start:end], existingProducts, commonPrefixes)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, batchRes...)
+	}
+	return out, nil
+}
+
+func isTimeoutError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func (c *Classifier) reclassifyBatch(ctx context.Context, cfg Config, items []ReclassifyInput, existingProducts []ProductCandidate, commonPrefixes []string) ([]ReclassifySuggestion, error) {
 	prompt := buildReclassifyPrompt(items, existingProducts, commonPrefixes)
 	rawJSON, err := c.invokeProvider(ctx, cfg, prompt, 2048)
 	if err != nil {
+		if ctx.Err() == nil && isTimeoutError(err) {
+			if len(items) == 1 {
+				return []ReclassifySuggestion{{
+					ProductID:     items[0].ProductID,
+					CurrentName:   items[0].CurrentName,
+					SuggestedName: items[0].CurrentName,
+					Error:         "classification timed out",
+				}}, nil
+			}
+			mid := len(items) / 2
+			left, lErr := c.reclassifyBatch(ctx, cfg, items[:mid], existingProducts, commonPrefixes)
+			if lErr != nil {
+				return nil, lErr
+			}
+			right, rErr := c.reclassifyBatch(ctx, cfg, items[mid:], existingProducts, commonPrefixes)
+			if rErr != nil {
+				return nil, rErr
+			}
+			return append(left, right...), nil
+		}
 		return nil, err
 	}
 
@@ -167,7 +221,7 @@ func (c *Classifier) ReclassifyNames(ctx context.Context, cfg Config, items []Re
 		// Fallback to per-item classification so one malformed batch doesn't lose all suggestions.
 		results := make([]ReclassifySuggestion, 0, len(items))
 		for _, item := range items {
-			single, sErr := c.ReclassifyNames(ctx, cfg, []ReclassifyInput{item}, existingProducts, commonPrefixes)
+			single, sErr := c.reclassifyBatch(ctx, cfg, []ReclassifyInput{item}, existingProducts, commonPrefixes)
 			if sErr != nil || len(single) == 0 {
 				results = append(results, ReclassifySuggestion{
 					ProductID:     item.ProductID,
@@ -236,7 +290,7 @@ func (c *Classifier) client() *http.Client {
 	if c.HTTPClient != nil {
 		return c.HTTPClient
 	}
-	return &http.Client{Timeout: 60 * time.Second}
+	return &http.Client{Timeout: defaultHTTPTimeout}
 }
 
 func (c *Classifier) callOpenAI(ctx context.Context, cfg Config, prompt string) (string, error) {

@@ -27,7 +27,7 @@ type ReclassifyPreviewAction =
   | { kind: "merge_survivor"; mergeCount: number; renamed: boolean }
   | { kind: "merge_batch"; targetId: number; targetName: string };
 
-const RECLASSIFY_CHUNK_SIZE = 10;
+const RECLASSIFY_CHUNK_SIZE = 5;
 
 const SORT_OPTIONS = [
   { value: "name", label: "Name", selectLabel: "Sort: Name" },
@@ -436,40 +436,166 @@ export const ProductsPage: React.FC = () => {
       for (let i = 0; i < targetProducts.length; i += RECLASSIFY_CHUNK_SIZE) {
         if (reclassifySeqRef.current !== seq) return;
         const chunk = targetProducts.slice(i, i + RECLASSIFY_CHUNK_SIZE);
-        const res = await apiFetch<{
-          suggestions: Array<{
-            product_id: number;
-            current_name: string;
-            suggested_name: string;
-            error?: string;
-          }>;
-        }>("/api/products/reclassify/suggest", {
-          method: "POST",
-          body: JSON.stringify({ product_ids: chunk.map((p) => p.id) }),
-        });
-        if (reclassifySeqRef.current !== seq) return;
-
-        for (const s of res.suggestions || []) {
-          const prod = byID.get(s.product_id);
-          const suggested = (s.suggested_name || s.current_name || "").trim();
-          const current = (s.current_name || prod?.name || "").trim();
-          const changed = suggested.toLowerCase() !== current.toLowerCase();
-          collected.push({
-            productId: s.product_id,
-            currentName: current,
-            suggestedName: suggested,
-            newName: suggested,
-            included: changed && !s.error,
-            inStockCount: prod?.in_stock_count ?? 0,
-            error: s.error,
+        try {
+          const res = await apiFetch<{
+            suggestions: Array<{
+              product_id: number;
+              current_name: string;
+              suggested_name: string;
+              error?: string;
+            }>;
+          }>("/api/products/reclassify/suggest", {
+            method: "POST",
+            body: JSON.stringify({ product_ids: chunk.map((p) => p.id) }),
           });
+          if (reclassifySeqRef.current !== seq) return;
+
+          const returnedIds = new Set<number>();
+          for (const s of res.suggestions || []) {
+            returnedIds.add(s.product_id);
+            const prod = byID.get(s.product_id);
+            const suggested = (s.suggested_name || s.current_name || "").trim();
+            const current = (s.current_name || prod?.name || "").trim();
+            const changed = suggested.toLowerCase() !== current.toLowerCase();
+            collected.push({
+              productId: s.product_id,
+              currentName: current,
+              suggestedName: suggested,
+              newName: suggested,
+              included: changed && !s.error,
+              inStockCount: prod?.in_stock_count ?? 0,
+              error: s.error,
+            });
+          }
+          for (const prod of chunk) {
+            if (!returnedIds.has(prod.id)) {
+              const current = prod.name.trim();
+              collected.push({
+                productId: prod.id,
+                currentName: current,
+                suggestedName: current,
+                newName: current,
+                included: false,
+                inStockCount: prod.in_stock_count ?? 0,
+                error: "no suggestion returned",
+              });
+            }
+          }
+        } catch (err) {
+          if (reclassifySeqRef.current !== seq) return;
+          const errMsg = err instanceof Error ? err.message : "classification unavailable";
+          for (const prod of chunk) {
+            const current = prod.name.trim();
+            collected.push({
+              productId: prod.id,
+              currentName: current,
+              suggestedName: current,
+              newName: current,
+              included: false,
+              inStockCount: prod.in_stock_count ?? 0,
+              error: errMsg,
+            });
+          }
         }
         setReclassifyRows([...collected]);
         setReclassifyProgress({ done: Math.min(i + chunk.length, targetProducts.length), total: targetProducts.length });
       }
-    } catch (err) {
       if (reclassifySeqRef.current === seq) {
-        setReclassifyError(err instanceof Error ? err.message : "Failed to generate name suggestions.");
+        const failedCount = collected.filter((r) => Boolean(r.error)).length;
+        if (failedCount > 0) {
+          setReclassifyError(
+            `${failedCount} product${failedCount === 1 ? "" : "s"} failed to classify. You can retry failed items or apply the rest.`
+          );
+        }
+      }
+    } finally {
+      if (reclassifySeqRef.current === seq) {
+        setReclassifyLoading(false);
+      }
+    }
+  };
+
+  const handleRetryFailedReclassify = async () => {
+    if (reclassifyLoading || reclassifyApplying) return;
+    const failedRows = reclassifyRows.filter((r) => Boolean(r.error));
+    if (failedRows.length === 0) return;
+
+    const seq = ++reclassifySeqRef.current;
+    const failedByID = new Map(failedRows.map((r) => [r.productId, r]));
+    setReclassifyLoading(true);
+    setReclassifyError(null);
+    setReclassifyProgress({ done: 0, total: failedRows.length });
+
+    try {
+      const updatedByID = new Map<number, ReclassifyRow>();
+      for (let i = 0; i < failedRows.length; i += RECLASSIFY_CHUNK_SIZE) {
+        if (reclassifySeqRef.current !== seq) return;
+        const chunk = failedRows.slice(i, i + RECLASSIFY_CHUNK_SIZE);
+        try {
+          const res = await apiFetch<{
+            suggestions: Array<{
+              product_id: number;
+              current_name: string;
+              suggested_name: string;
+              error?: string;
+            }>;
+          }>("/api/products/reclassify/suggest", {
+            method: "POST",
+            body: JSON.stringify({ product_ids: chunk.map((r) => r.productId) }),
+          });
+          if (reclassifySeqRef.current !== seq) return;
+
+          const returnedIds = new Set<number>();
+          for (const s of res.suggestions || []) {
+            returnedIds.add(s.product_id);
+            const prevRow = failedByID.get(s.product_id);
+            const current = (s.current_name || prevRow?.currentName || "").trim();
+            const suggested = (s.suggested_name || current).trim();
+            const changed = suggested.toLowerCase() !== current.toLowerCase();
+            updatedByID.set(s.product_id, {
+              productId: s.product_id,
+              currentName: current,
+              suggestedName: suggested,
+              newName: suggested,
+              included: changed && !s.error,
+              inStockCount: prevRow?.inStockCount ?? 0,
+              error: s.error,
+            });
+          }
+          for (const prevRow of chunk) {
+            if (!returnedIds.has(prevRow.productId)) {
+              updatedByID.set(prevRow.productId, {
+                ...prevRow,
+                included: false,
+                error: "no suggestion returned",
+              });
+            }
+          }
+        } catch (err) {
+          if (reclassifySeqRef.current !== seq) return;
+          const errMsg = err instanceof Error ? err.message : "classification unavailable";
+          for (const prevRow of chunk) {
+            updatedByID.set(prevRow.productId, {
+              ...prevRow,
+              included: false,
+              error: errMsg,
+            });
+          }
+        }
+        setReclassifyRows((prev) => prev.map((r) => updatedByID.get(r.productId) ?? r));
+        setReclassifyProgress({ done: Math.min(i + chunk.length, failedRows.length), total: failedRows.length });
+      }
+      if (reclassifySeqRef.current === seq) {
+        let remainingFailed = 0;
+        for (const r of failedRows) {
+          const next = updatedByID.get(r.productId) ?? r;
+          if (next.error) remainingFailed += 1;
+        }
+        if (remainingFailed > 0) {
+          setReclassifyError(
+            `${remainingFailed} product${remainingFailed === 1 ? "" : "s"} still failed to classify. You can retry again or apply the rest.`
+          );
+        }
       }
     } finally {
       if (reclassifySeqRef.current === seq) {
@@ -1425,8 +1551,25 @@ export const ProductsPage: React.FC = () => {
                   <div className="text-xs text-slate-600 dark:text-slate-400">
                     {reclassifyPreview.renameCount} rename{reclassifyPreview.renameCount === 1 ? "" : "s"},{" "}
                     {reclassifyPreview.mergeCount} merge{reclassifyPreview.mergeCount === 1 ? "" : "s"}
+                    {reclassifyRows.some((r) => Boolean(r.error)) && (
+                      <span className="text-amber-800 dark:text-amber-300">
+                        {", "}
+                        {reclassifyRows.filter((r) => Boolean(r.error)).length} failed
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
+                    {!reclassifyLoading && reclassifyRows.some((r) => Boolean(r.error)) && (
+                      <button
+                        type="button"
+                        disabled={reclassifyApplying}
+                        onClick={() => void handleRetryFailedReclassify()}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 px-3.5 py-2 text-sm font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25 disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                        Retry Failed
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={reclassifyApplying}

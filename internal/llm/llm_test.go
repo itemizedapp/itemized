@@ -2,10 +2,14 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -298,5 +302,171 @@ func TestReclassifyNamesBatchAndFallback(t *testing.T) {
 	}
 	if len(gotFallback) != 2 || gotFallback[0].SuggestedName != "Apples, Gala" || gotFallback[1].SuggestedName != "Chicken, Breast" {
 		t.Fatalf("unexpected fallback suggestions: %+v", gotFallback)
+	}
+}
+
+func extractReclassifyPromptItems(t *testing.T, r *http.Request) []ReclassifyInput {
+	t.Helper()
+	var reqBody struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
+		t.Fatalf("decode openai request: %v", err)
+	}
+	if len(reqBody.Messages) < 2 {
+		t.Fatalf("expected user prompt message, got %d messages", len(reqBody.Messages))
+	}
+	content := reqBody.Messages[1].Content
+	const marker = "Products to standardize: "
+	idx := strings.Index(content, marker)
+	if idx < 0 {
+		t.Fatalf("prompt missing marker %q", marker)
+	}
+	var items []ReclassifyInput
+	if err := json.Unmarshal([]byte(content[idx+len(marker):]), &items); err != nil {
+		t.Fatalf("unmarshal prompt items: %v", err)
+	}
+	return items
+}
+
+func mockOpenAIReclassifyResp(items []ReclassifyInput) *http.Response {
+	type outItem struct {
+		ProductID     int64  `json:"product_id"`
+		SuggestedName string `json:"suggested_name"`
+	}
+	out := make([]outItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, outItem{
+			ProductID:     it.ProductID,
+			SuggestedName: "Std, " + it.CurrentName,
+		})
+	}
+	inner, _ := json.Marshal(map[string]any{"items": out})
+	outer, _ := json.Marshal(map[string]any{
+		"choices": []map[string]any{
+			{"message": map[string]string{"content": string(inner)}},
+		},
+	})
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(string(outer))),
+	}
+}
+
+func TestReclassifyNamesSubBatchingAndTimeoutRecovery(t *testing.T) {
+	c := NewClassifier()
+	if c.HTTPClient.Timeout != 120*time.Second {
+		t.Fatalf("expected default timeout 120s, got %v", c.HTTPClient.Timeout)
+	}
+
+	cfg := Config{Provider: "openai", Model: "openrouter/auto", BaseURL: "http://llm.test/v1", APIKey: "k"}
+
+	// 1. Bounded sub-batching: 12 items -> sub-batches of 5, 5, 2 in order.
+	inputs12 := make([]ReclassifyInput, 12)
+	for i := range inputs12 {
+		inputs12[i] = ReclassifyInput{
+			ProductID:   int64(i + 1),
+			CurrentName: fmt.Sprintf("Item %d", i+1),
+		}
+	}
+	var batchSizes []int
+	c.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			items := extractReclassifyPromptItems(t, r)
+			batchSizes = append(batchSizes, len(items))
+			return mockOpenAIReclassifyResp(items), nil
+		}),
+	}
+	got12, err := c.ReclassifyNames(context.Background(), cfg, inputs12, nil, nil)
+	if err != nil {
+		t.Fatalf("ReclassifyNames(12) failed: %v", err)
+	}
+	if len(batchSizes) != 3 || batchSizes[0] != 5 || batchSizes[1] != 5 || batchSizes[2] != 2 {
+		t.Fatalf("expected sub-batch sizes [5 5 2], got %v", batchSizes)
+	}
+	if len(got12) != 12 {
+		t.Fatalf("expected 12 suggestions, got %d", len(got12))
+	}
+	for i, s := range got12 {
+		wantID := int64(i + 1)
+		wantName := fmt.Sprintf("Std, Item %d", i+1)
+		if s.ProductID != wantID || s.SuggestedName != wantName || s.Error != "" {
+			t.Fatalf("unexpected suggestion[%d]: %+v", i, s)
+		}
+	}
+
+	// 2. Timeout on multi-item batch splits in half; persistent single-item timeout yields per-item error.
+	inputs4 := inputs12[:4]
+	var splitSizes []int
+	c.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			items := extractReclassifyPromptItems(t, r)
+			splitSizes = append(splitSizes, len(items))
+			// Simulate timeout for any batch > 2, and for item 3 even when isolated.
+			if len(items) > 2 {
+				return nil, context.DeadlineExceeded
+			}
+			for _, it := range items {
+				if it.ProductID == 3 {
+					return nil, context.DeadlineExceeded
+				}
+			}
+			return mockOpenAIReclassifyResp(items), nil
+		}),
+	}
+	gotSplit, err := c.ReclassifyNames(context.Background(), cfg, inputs4, nil, nil)
+	if err != nil {
+		t.Fatalf("ReclassifyNames split recovery failed: %v", err)
+	}
+	if len(gotSplit) != 4 {
+		t.Fatalf("expected 4 suggestions, got %d", len(gotSplit))
+	}
+	if gotSplit[0].SuggestedName != "Std, Item 1" || gotSplit[0].Error != "" {
+		t.Fatalf("expected item 1 recovered, got %+v", gotSplit[0])
+	}
+	if gotSplit[1].SuggestedName != "Std, Item 2" || gotSplit[1].Error != "" {
+		t.Fatalf("expected item 2 recovered, got %+v", gotSplit[1])
+	}
+	if gotSplit[2].SuggestedName != "Item 3" || gotSplit[2].Error != "classification timed out" {
+		t.Fatalf("expected item 3 per-item timeout fallback, got %+v", gotSplit[2])
+	}
+	if gotSplit[3].SuggestedName != "Std, Item 4" || gotSplit[3].Error != "" {
+		t.Fatalf("expected item 4 recovered, got %+v", gotSplit[3])
+	}
+
+	// 3. Caller context cancellation propagates immediately without splitting.
+	cancelCalls := 0
+	ctx, cancel := context.WithCancel(context.Background())
+	c.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			cancelCalls++
+			cancel()
+			return nil, context.DeadlineExceeded
+		}),
+	}
+	if _, err := c.ReclassifyNames(ctx, cfg, inputs4, nil, nil); err == nil {
+		t.Fatalf("expected error when caller context is canceled")
+	}
+	if cancelCalls != 1 {
+		t.Fatalf("expected 1 call before stopping on canceled context, got %d", cancelCalls)
+	}
+
+	// 4. Non-timeout provider error propagates immediately without splitting.
+	errCalls := 0
+	c.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			errCalls++
+			return nil, errors.New("connection refused")
+		}),
+	}
+	if _, err := c.ReclassifyNames(context.Background(), cfg, inputs4, nil, nil); err == nil {
+		t.Fatalf("expected error on non-timeout provider failure")
+	}
+	if errCalls != 1 {
+		t.Fatalf("expected 1 call on non-timeout failure, got %d", errCalls)
 	}
 }

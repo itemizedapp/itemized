@@ -2512,6 +2512,182 @@ func TestReclassifySuggestPrefixAwareAndCategoryContext(t *testing.T) {
 	}
 }
 
+func TestReclassifySuggestTimeoutSplitRecovery(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	spaFS := fstest.MapFS{
+		"index.html": {Data: []byte("<!doctype html><html><body>itemized-spa</body></html>")},
+	}
+	srv := NewServer(conn, spaFS)
+	h := srv.Handler()
+
+	rec := doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]string{
+		"email":    "admin@example.com",
+		"password": "adminpassword123",
+	}, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup admin expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"email":    "admin@example.com",
+		"password": "adminpassword123",
+		"mode":     "bearer",
+	}, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var loginResp struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &loginResp); err != nil {
+		t.Fatalf("decode login: %v", err)
+	}
+	tok := loginResp.Token
+
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Pantry Shelf"}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create location expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var locOut struct {
+		Location Location `json:"location"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &locOut); err != nil {
+		t.Fatalf("decode location: %v", err)
+	}
+
+	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create category expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var catOut struct {
+		Category Category `json:"category"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &catOut); err != nil {
+		t.Fatalf("decode category: %v", err)
+	}
+
+	names := []string{"Kirkland Gala Apples", "Bushs Black Beans", "Slow Stubborn Item", "Burmans Dijon Mustard"}
+	var prodIDs []int64
+	for _, n := range names {
+		rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+			"name":                n,
+			"category_id":         catOut.Category.ID,
+			"default_location_id": locOut.Location.ID,
+		}, tok)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create product %q expected 201, got %d: %s", n, rec.Code, rec.Body.String())
+		}
+		var pOut struct {
+			Product Product `json:"product"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &pOut); err != nil {
+			t.Fatalf("decode product: %v", err)
+		}
+		prodIDs = append(prodIDs, pOut.Product.ID)
+	}
+
+	doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{
+		"llm_provider": "openai",
+		"llm_model":    "openrouter/auto",
+		"llm_base_url": "http://llm.test/v1",
+		"llm_api_key":  "test-key",
+	}, tok)
+
+	slowID := prodIDs[2]
+	srv.LLM.HTTPClient = &http.Client{
+		Transport: apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			var openAIReq struct {
+				Messages []struct {
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&openAIReq); err != nil || len(openAIReq.Messages) < 2 {
+				return nil, fmt.Errorf("bad request")
+			}
+			const marker = "Products to standardize: "
+			content := openAIReq.Messages[1].Content
+			idx := strings.Index(content, marker)
+			if idx < 0 {
+				return nil, fmt.Errorf("missing marker")
+			}
+			var items []struct {
+				ProductID   int64  `json:"product_id"`
+				CurrentName string `json:"current_name"`
+			}
+			if err := json.Unmarshal([]byte(content[idx+len(marker):]), &items); err != nil {
+				return nil, err
+			}
+			// Simulate client timeout on multi-item batches > 2 or whenever slowID is present.
+			if len(items) > 2 {
+				return nil, context.DeadlineExceeded
+			}
+			for _, it := range items {
+				if it.ProductID == slowID {
+					return nil, context.DeadlineExceeded
+				}
+			}
+			type sug struct {
+				ProductID     int64  `json:"product_id"`
+				SuggestedName string `json:"suggested_name"`
+			}
+			var out []sug
+			for _, it := range items {
+				out = append(out, sug{ProductID: it.ProductID, SuggestedName: "Standard, " + it.CurrentName})
+			}
+			inner, _ := json.Marshal(map[string]any{"items": out})
+			body, _ := json.Marshal(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]string{"content": string(inner)}},
+				},
+			})
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(string(body))),
+			}, nil
+		}),
+	}
+
+	rec = doReq(t, h, http.MethodPost, "/api/products/reclassify/suggest", map[string]any{
+		"product_ids": prodIDs,
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reclassify suggest expected 200 on split recovery, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Suggestions []struct {
+			ProductID     int64  `json:"product_id"`
+			CurrentName   string `json:"current_name"`
+			SuggestedName string `json:"suggested_name"`
+			Error         string `json:"error"`
+		} `json:"suggestions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode suggestions: %v", err)
+	}
+	if len(resp.Suggestions) != 4 {
+		t.Fatalf("expected 4 suggestions, got %d", len(resp.Suggestions))
+	}
+	for i, s := range resp.Suggestions {
+		if s.ProductID != prodIDs[i] {
+			t.Fatalf("suggestion[%d] expected product_id %d, got %d", i, prodIDs[i], s.ProductID)
+		}
+		if s.ProductID == slowID {
+			if s.SuggestedName != names[i] || s.Error != "classification timed out" {
+				t.Fatalf("expected slow item per-item timeout fallback, got %+v", s)
+			}
+		} else {
+			if s.SuggestedName != "Standard, "+names[i] || s.Error != "" {
+				t.Fatalf("expected recovered suggestion for item %d, got %+v", i, s)
+			}
+		}
+	}
+}
+
 func TestAuthStatusPrintersEnabled(t *testing.T) {
 	conn, err := db.Open(":memory:")
 	if err != nil {
