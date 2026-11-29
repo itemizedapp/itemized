@@ -27,6 +27,13 @@
   input[type="date"]::-webkit-date-and-time-value {
     text-align: left;
   }
+
+  /* Prevent iOS WebKit native <select> long option text from leaking horizontal scroll overflow */
+  select {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 /* Prevent iOS Safari and standalone PWAs from auto-zooming on focus for form

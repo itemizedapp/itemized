@@ -302,7 +302,7 @@ Every modal dialog in the web application (including the Scanner modal, Barcode 
 - **THEN** the modal dialog remains open
 
 ### Requirement: iOS and mobile form control layout and dark-mode styling
-Form controls in multi-column responsive grids—including native `<input type="date">` and `<select>` controls—SHALL stay within their assigned column bounds on iOS, maintain consistent heights across adjacent fields, and declare `color-scheme` matching the active theme (`light` in light mode, `dark` in dark mode). In the Purchase form, `Label Mode` SHALL be shown only when `printers_enabled` is `true` and omitted otherwise without empty trailing columns.
+Form controls in multi-column responsive grids—including native `<input type="date">` and `<select>` controls—SHALL stay within their assigned column bounds on iOS, clip long `<select>` option text inside control bounds without leaking horizontal scroll width, maintain consistent heights across adjacent fields, and declare `color-scheme` matching the active theme (`light` in light mode, `dark` in dark mode). The main vertical scroll containers (`<main id="main-content">` and split-pane content panes) SHALL explicitly set `overflow-x-hidden` alongside `overflow-y-auto` so iOS WebKit shadow-DOM overflow cannot trigger spurious horizontal scrolling. In the Purchase form, `Label Mode` SHALL be shown only when `printers_enabled` is `true` and omitted otherwise without empty trailing columns.
 
 #### Scenario: Due Date does not overlap Label Mode in the Purchase form on iOS
 - **WHEN** `printers_enabled` is `true` and a user opens the `Scan & Action` Purchase form on an iOS mobile viewport (whether `Due Date` is empty or populated)
@@ -323,6 +323,10 @@ Form controls in multi-column responsive grids—including native `<input type="
 #### Scenario: Native form chrome respects light theme contrast
 - **WHEN** a user views native `<select>` or `<input type="date">` controls across the web application on iOS or desktop while light mode is active
 - **THEN** the root document declares `color-scheme: light` so native select chevrons, calendar icons, and picker sheets render with light-theme contrast
+
+#### Scenario: Long native select options do not trigger horizontal scrolling on iOS PWA
+- **WHEN** a user views a page containing long native `<select>` options (such as `/settings?tab=printing`) in iOS Safari or standalone PWA mode where form controls render at `16px`
+- **THEN** `<select>` text is clipped cleanly inside its box (`max-width: 100%`, `overflow: hidden`, `text-overflow: ellipsis`) and `<main id="main-content">` explicitly sets `overflow-x-hidden` so the page cannot scroll horizontally into blank space
 
 ### Requirement: Duplicate prevention and similar-product guidance on product form
 On `/products/new` and `/products/:id/edit`, the Product Name field SHALL display a concise naming convention hint (e.g., `Item, Variety, Detail`) and, as the user types, SHALL query and display a live debounced list of similar existing products (excluding the product currently being edited) with links to view them, clearly highlighting any exact case-insensitive duplicate name and surfacing API `409 Conflict` duplicate errors inline.

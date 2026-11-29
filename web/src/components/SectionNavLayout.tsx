@@ -197,7 +197,7 @@ export const SectionNavLayout: React.FC<SectionNavLayoutProps> = ({
       </nav>
 
       {/* Desktop independently scrollable right content pane */}
-      <div ref={contentRef} className="min-w-0 md:flex-1 md:overflow-y-auto md:p-6">
+      <div ref={contentRef} className="min-w-0 md:flex-1 md:overflow-x-hidden md:overflow-y-auto md:p-6">
         <div className="max-w-4xl space-y-6">{children}</div>
       </div>
     </div>

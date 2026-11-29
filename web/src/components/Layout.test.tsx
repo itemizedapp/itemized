@@ -91,6 +91,9 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     expect(header.parentElement?.className).toContain("pt-[calc(4rem+env(safe-area-inset-top))]");
     expect(header.parentElement?.className).toContain("lg:pt-0");
     expect(header.closest("div.h-dvh")).not.toBeNull();
+    const main = screen.getByRole("main");
+    expect(main.className).toContain("overflow-x-hidden");
+    expect(main.className).toContain("overflow-y-auto");
 
     // Verify mobile bottom dock expands height for bottom safe-area inset instead of squishing inside fixed h-16
     const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });

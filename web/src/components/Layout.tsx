@@ -456,7 +456,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
         <main
           id="main-content"
           tabIndex={-1}
-          className={`flex-1 overflow-y-auto p-4 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-6 ${
+          className={`flex-1 overflow-x-hidden overflow-y-auto p-4 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-6 ${
             splitPane ? "md:overflow-hidden md:p-0 lg:pb-0" : "[scrollbar-gutter:stable]"
           }`}
         >

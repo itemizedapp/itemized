@@ -440,7 +440,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
 
   return (
     <div className="min-w-0 space-y-6">
-      <section className={`${CARD_CLASS} min-w-0`}>
+      <section className={`${CARD_CLASS} min-w-0 overflow-x-hidden`}>
         <div className="flex items-center gap-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">Label Printers</h2>
           <button
@@ -736,7 +736,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
         </div>
       </section>
 
-      <section className="min-w-0 space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/60 dark:shadow-none">
+      <section className="min-w-0 space-y-4 overflow-x-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/60 dark:shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">Label Designer</h2>
