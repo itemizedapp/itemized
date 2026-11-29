@@ -726,4 +726,144 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     expect(parsed.fields[0].align).toBe("center");
     expect(Array.isArray(parsed.fields)).toBe(true);
   });
+
+  it("shows Die-Cut/Continuous media type only for Brother QL and TSPL drivers", async () => {
+    const createdPrinters: Record<string, unknown>[] = [];
+    const existingPrinters = [
+      {
+        id: 1,
+        name: "Brother QL",
+        driver: "brother_ql_tcp",
+        endpoint: "192.168.1.50:9100",
+        enabled: true,
+        label_width_mm: 62,
+        label_height_mm: 40,
+        dpi: 300,
+        media_type: "continuous",
+      },
+      {
+        id: 2,
+        name: "Rollo TSPL",
+        driver: "tspl_tcp",
+        endpoint: "192.168.1.51:9100",
+        enabled: true,
+        label_width_mm: 50,
+        label_height_mm: 25,
+        dpi: 203,
+        media_type: "die_cut",
+      },
+      {
+        id: 3,
+        name: "Zebra Raw",
+        driver: "raw_tcp_zpl",
+        endpoint: "192.168.1.52:9100",
+        enabled: true,
+        label_width_mm: 57.15,
+        label_height_mm: 31.75,
+        dpi: 203,
+        media_type: "die_cut",
+      },
+      {
+        id: 4,
+        name: "CUPS PDF",
+        driver: "ipp_pdf",
+        endpoint: "http://192.168.1.53:631/printers/dymo",
+        enabled: true,
+        label_width_mm: 57.15,
+        label_height_mm: 31.75,
+        dpi: 300,
+        media_type: "die_cut",
+      },
+      {
+        id: 5,
+        name: "Zebra ZSB",
+        driver: "ipp_zpl",
+        endpoint: "http://192.168.1.54:631/ipp/print",
+        enabled: true,
+        label_width_mm: 57.15,
+        label_height_mm: 31.75,
+        dpi: 300,
+        media_type: "die_cut",
+      },
+      {
+        id: 6,
+        name: "Local PDF",
+        driver: "browser_pdf",
+        endpoint: "",
+        enabled: true,
+        label_width_mm: 57.15,
+        label_height_mm: 31.75,
+        dpi: 300,
+        media_type: "die_cut",
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/printers" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ printers: existingPrinters }), { status: 200 });
+        }
+        if (url === "/api/printers" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          createdPrinters.push(body);
+          return new Response(JSON.stringify({ printer: { id: 99, ...body } }), { status: 201 });
+        }
+        if (url === "/api/label-templates") {
+          return new Response(JSON.stringify({ templates: [] }), { status: 200 });
+        }
+        if (url === "/api/label-templates/preview") {
+          return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "Content-Type": "image/png" } });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=printing" });
+
+    // Configured printer list shows media type only for brother_ql_tcp and tspl_tcp
+    const brotherRow = (await screen.findByText("Brother QL")).closest("div.py-2\\.5") as HTMLElement;
+    expect(within(brotherRow).getByText("Continuous")).toBeInTheDocument();
+
+    const tsplRow = screen.getByText("Rollo TSPL").closest("div.py-2\\.5") as HTMLElement;
+    expect(within(tsplRow).getByText("Die-Cut")).toBeInTheDocument();
+
+    for (const name of ["Zebra Raw", "CUPS PDF", "Zebra ZSB", "Local PDF"]) {
+      const row = screen.getByText(name).closest("div.py-2\\.5") as HTMLElement;
+      expect(within(row).queryByText("Die-Cut")).not.toBeInTheDocument();
+      expect(within(row).queryByText("Continuous")).not.toBeInTheDocument();
+    }
+
+    // Form shows Media type selector only for brother_ql_tcp and tspl_tcp
+    const driverSelect = screen.getByLabelText("Printer driver") as HTMLSelectElement;
+    expect(driverSelect.value).toBe("brother_ql_tcp");
+    expect(screen.getByLabelText("Media type")).toBeInTheDocument();
+
+    fireEvent.change(driverSelect, { target: { value: "tspl_tcp" } });
+    expect(screen.getByLabelText("Media type")).toBeInTheDocument();
+
+    for (const driver of ["raw_tcp_zpl", "ipp_zpl", "ipp_pdf", "browser_pdf"]) {
+      fireEvent.change(driverSelect, { target: { value: driver } });
+      expect(screen.queryByLabelText("Media type")).not.toBeInTheDocument();
+    }
+
+    // Switching from a continuous Brother preset to browser_pdf submits media_type: "die_cut"
+    fireEvent.change(driverSelect, { target: { value: "brother_ql_tcp" } });
+    fireEvent.change(screen.getByLabelText("Label size preset"), { target: { value: "dk2205" } });
+    expect((screen.getByLabelText("Media type") as HTMLSelectElement).value).toBe("continuous");
+
+    fireEvent.change(driverSelect, { target: { value: "browser_pdf" } });
+    expect(screen.queryByLabelText("Media type")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Printer name"), { target: { value: "New Browser PDF" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Printer" }));
+
+    await waitFor(() => {
+      expect(createdPrinters).toHaveLength(1);
+    });
+    expect(createdPrinters[0]).toMatchObject({
+      name: "New Browser PDF",
+      driver: "browser_pdf",
+      media_type: "die_cut",
+    });
+  });
 });

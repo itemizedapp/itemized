@@ -50,13 +50,19 @@ const LABEL_PRESETS: LabelPreset[] = [
 ];
 
 // Ordered by expected self-hosted network popularity, putting model first and Browser Print last.
-const DRIVER_OPTIONS: { value: PrinterDriver; label: string; defaultDPI: number; kind: "ipp" | "tcp" | "browser" }[] = [
-  { value: "brother_ql_tcp", label: "Brother QL — QL-720NW / 810W / 820NWB (TCP :9100)", defaultDPI: 300, kind: "tcp" },
-  { value: "ipp_pdf", label: "CUPS / AirPrint / IPP Everywhere (IPP PDF)", defaultDPI: 300, kind: "ipp" },
-  { value: "raw_tcp_zpl", label: "Zebra / ZPL Compatible (Raw TCP :9100)", defaultDPI: 203, kind: "tcp" },
-  { value: "ipp_zpl", label: "Zebra ZSB Series (IPP ZPL)", defaultDPI: 300, kind: "ipp" },
-  { value: "tspl_tcp", label: "Rollo / Munbyn / TSC / iDPRT (TSPL :9100)", defaultDPI: 203, kind: "tcp" },
-  { value: "browser_pdf", label: "Browser Print / PDF (Local Printer)", defaultDPI: 300, kind: "browser" },
+const DRIVER_OPTIONS: {
+  value: PrinterDriver;
+  label: string;
+  defaultDPI: number;
+  kind: "ipp" | "tcp" | "browser";
+  supportsMediaType: boolean;
+}[] = [
+  { value: "brother_ql_tcp", label: "Brother QL — QL-720NW / 810W / 820NWB (TCP :9100)", defaultDPI: 300, kind: "tcp", supportsMediaType: true },
+  { value: "ipp_pdf", label: "CUPS / AirPrint / IPP Everywhere (IPP PDF)", defaultDPI: 300, kind: "ipp", supportsMediaType: false },
+  { value: "raw_tcp_zpl", label: "Zebra / ZPL Compatible (Raw TCP :9100)", defaultDPI: 203, kind: "tcp", supportsMediaType: false },
+  { value: "ipp_zpl", label: "Zebra ZSB Series (IPP ZPL)", defaultDPI: 300, kind: "ipp", supportsMediaType: false },
+  { value: "tspl_tcp", label: "Rollo / Munbyn / TSC / iDPRT (TSPL :9100)", defaultDPI: 203, kind: "tcp", supportsMediaType: true },
+  { value: "browser_pdf", label: "Browser Print / PDF (Local Printer)", defaultDPI: 300, kind: "browser", supportsMediaType: false },
 ];
 
 const ANCHOR_POSITIONS: { value: AnchorPosition; label: string }[] = [
@@ -115,6 +121,10 @@ function driverLabel(driver: PrinterDriver): string {
 
 function defaultDPIForDriver(driver: PrinterDriver): number {
   return DRIVER_OPTIONS.find((d) => d.value === driver)?.defaultDPI ?? 300;
+}
+
+function driverSupportsMediaType(driver: PrinterDriver): boolean {
+  return DRIVER_OPTIONS.find((d) => d.value === driver)?.supportsMediaType ?? false;
 }
 
 function cellLabel(pos: AnchorPosition): string {
@@ -265,8 +275,12 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
       setPPreset("auto");
       return;
     }
+    const usesMediaType = driverSupportsMediaType(pr.driver);
     const matched = LABEL_PRESETS.find(
-      (p) => Math.abs(p.widthMM - w) < 0.2 && Math.abs(p.heightMM - h) < 0.2 && p.mediaType === mt
+      (p) =>
+        Math.abs(p.widthMM - w) < 0.2 &&
+        Math.abs(p.heightMM - h) < 0.2 &&
+        (!usesMediaType || p.mediaType === mt)
     );
     setPPreset(matched ? matched.id : "custom");
   };
@@ -413,6 +427,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
   };
 
   const kind = driverKind(pDriver);
+  const supportsMediaType = driverSupportsMediaType(pDriver);
   const displayWidth = pUnit === "in" ? Number((pWidthMM / 25.4).toFixed(2)) : Number(pWidthMM.toFixed(2));
   const displayHeight = pUnit === "in" ? Number((pHeightMM / 25.4).toFixed(2)) : Number(pHeightMM.toFixed(2));
   const minDim = pUnit === "in" ? 0.2 : 5;
@@ -449,7 +464,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               label_width_mm: pWidthMM,
               label_height_mm: pHeightMM,
               dpi: pDPI,
-              media_type: pMediaType,
+              media_type: supportsMediaType ? pMediaType : "die_cut",
               auto_detect_media: kind === "ipp" ? pAutoDetect : false,
             };
             try {
@@ -616,15 +631,17 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                 <option value={300}>300 DPI</option>
               </select>
 
-              <select
-                aria-label="Media type"
-                value={pMediaType}
-                onChange={(e) => setPMediaType(e.target.value as PrinterMediaType)}
-                className={`${INLINE_INPUT_CLASS} w-32`}
-              >
-                <option value="die_cut">Die-Cut</option>
-                <option value="continuous">Continuous</option>
-              </select>
+              {supportsMediaType && (
+                <select
+                  aria-label="Media type"
+                  value={pMediaType}
+                  onChange={(e) => setPMediaType(e.target.value as PrinterMediaType)}
+                  className={`${INLINE_INPUT_CLASS} w-32`}
+                >
+                  <option value="die_cut">Die-Cut</option>
+                  <option value="continuous">Continuous</option>
+                </select>
+              )}
             </div>
           </div>
 
@@ -665,8 +682,12 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   </span>
                   <span>·</span>
                   <span>{pr.dpi ?? defaultDPIForDriver(pr.driver)} DPI</span>
-                  <span>·</span>
-                  <span>{pr.media_type === "continuous" ? "Continuous" : "Die-Cut"}</span>
+                  {driverSupportsMediaType(pr.driver) && (
+                    <>
+                      <span>·</span>
+                      <span>{pr.media_type === "continuous" ? "Continuous" : "Die-Cut"}</span>
+                    </>
+                  )}
                 </div>
               </div>
               <div className="flex items-center gap-2">
