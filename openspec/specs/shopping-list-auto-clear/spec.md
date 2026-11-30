@@ -7,7 +7,7 @@ Ensures that purchasing items for a product automatically clears its manual shop
 ## Requirements
 
 ### Requirement: Clear manual shopping-list flag on purchase
-When one or more items are purchased or added for a product (via `POST /api/workflows/purchase` or `POST /api/items`), the system SHALL clear `manually_added_to_shopping_list` (`false`) on that product within the same transaction.
+When one or more items are purchased or added for a product via `POST /api/workflows/purchase`, `POST /api/items`, or Shopping Mode commit, the system SHALL clear `manually_added_to_shopping_list` (`false`) and delete that product's `shopping_list_pending` row within the same transaction.
 
 #### Scenario: Manually added product without minimum quantity leaves shopping list on purchase
 - **WHEN** a product has `manually_added_to_shopping_list = true` and `minimum_value = null`, and 1 item is purchased for that product
@@ -21,3 +21,15 @@ When one or more items are purchased or added for a product (via `POST /api/work
 #### Scenario: Manually added product meeting minimum quantity on purchase leaves shopping list
 - **WHEN** a product has `manually_added_to_shopping_list = true`, `minimum_value = 3`, and 1 item in stock, and 2 items are purchased (bringing stock to 3)
 - **THEN** `manually_added_to_shopping_list` becomes `false` and `on_shopping_list` becomes `false`
+
+#### Scenario: Direct item creation clears pending state atomically
+- **WHEN** a product has a pending row and an authenticated client successfully creates one or more units through `POST /api/items`
+- **THEN** the item insertion, manual-flag clear, and pending-row deletion commit together, leaving no stale checked-off quantity
+
+#### Scenario: Purchase workflow clears pending state atomically
+- **WHEN** a product has a pending row and an authenticated client successfully purchases one or more units through `POST /api/workflows/purchase`
+- **THEN** the item insertion, manual-flag clear, and pending-row deletion commit together, leaving no stale checked-off quantity
+
+#### Scenario: Shopping Mode commit clears pending state for every committed product
+- **WHEN** a shopping session commits one or more units for products that have pending rows
+- **THEN** each committed product's manual flag and pending row are cleared in the same transaction as its created items, including products appearing in multiple cart entries

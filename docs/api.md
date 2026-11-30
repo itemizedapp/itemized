@@ -63,6 +63,11 @@ GET /api/auth/me
 | `items.list` | `GET /api/items` is available. |
 | `summary.read` | `GET /api/summary` is available. |
 | `summary.next_item_id` | Summary products include `next_item_id`. |
+| `shopping_list.read` | `GET /api/shopping-list` is available. |
+| `shopping_list.check` | `PUT /api/shopping-list/{id}` can check or uncheck a product. |
+| `shopping_list.add` | `POST /api/shopping-list` can pin an existing product or create one by name. |
+| `shopping_list.remove` | `DELETE /api/shopping-list/{id}` clears manual and pending membership. |
+| `shopping_list.put_away` | `POST /api/shopping-list/{id}/put-away` converts pending purchases into inventory. |
 
 Look up the capability you need directly. A missing key or `false` value means the feature is unavailable, and integrations should degrade gracefully rather than infer support from `app_version`. Session cookies and Personal API Tokens both authenticate this endpoint; an unauthenticated request returns `401`.
 
@@ -218,6 +223,97 @@ POST /api/products/{{product_id}}/consume-next
 
 # expect-status: 200
 # expect-keys: item, previous
+```
+
+### Shopping list
+
+`GET /api/shopping-list` is the pending-aware shopping-list read model used by todo-style integrations. It returns `items` (always `[]` rather than `null`) for products that are manually pinned, low stock, or have a checked-off purchase. Each item embeds the normal product fields and adds `reason`, `needed_quantity`, `pending_quantity`, `pending_purchased_on_date`, and `checked`. The embedded `on_shopping_list` is recomputed from manual, stock, and pending state, so every listed item has `on_shopping_list: true`; single-item responses after a mutation can return `on_shopping_list: false`.
+
+Derivation uses the product's current `minimum_value`, `in_stock_count`, and manual flag:
+
+```text
+shortage       = minimum_value - in_stock_count   (when a minimum exists and stock is below it)
+base_need      = max(shortage, 1 when manually pinned, otherwise 0)
+needed_quantity = max(0, base_need - pending_quantity)
+checked         = pending_quantity > 0
+reason          = manual, else low_stock, else pending, else null
+```
+
+Items are ordered unchecked first, then by case-insensitive name, then by product ID. `reason` priority is `manual`, `low_stock`, `pending`, then `null`.
+
+| Endpoint | Behavior |
+| --- | --- |
+| `GET /api/shopping-list` | Returns the pending-aware `items` array. |
+| `PUT /api/shopping-list/{id}` | Requires boolean `checked`. `true` creates a pending row using the supplied quantity or `max(base_need, 1)` and the supplied date or today in UTC; repeating the request updates only supplied fields and never inflates quantity. `false` deletes pending state without changing the manual flag. Quantity is 1–500 and dates are exact `YYYY-MM-DD`; empty `purchased_on_date` values are rejected with `422`. |
+| `POST /api/shopping-list` | Accepts exactly one of `product_id` or a trimmed `name`. Existing IDs and case-insensitive exact name matches are pinned and return `200` with `created: false`; an existing name match ignores creation fields. A new name requires positive, existing `category_id` and `default_location_id`, creates a per-item-label manual product with an optional `minimum_value`, and returns `201` with `created: true`. |
+| `DELETE /api/shopping-list/{id}` | Atomically clears the manual flag and pending row and is idempotent. Returns `still_on_list` recomputed afterward with `reason` `"low_stock"` or `null`, so a low-stock product can survive removal. |
+| `POST /api/shopping-list/{id}/put-away` | Non-idempotent: creates real inventory items from pending state, then decrements or deletes it and clears the manual flag. Quantity defaults to all pending units and must be 1 through the authoritative pending quantity. Location defaults to the product location, purchase date to the pending date or today UTC, due date to the normal product calculation, and label mode to the product mode. Empty `due_on_date` means omitted. Returns `items`, `print_warnings`, `pdf_urls`, and `remaining_pending_quantity`. A product with no pending row returns `409 {"error":"no pending quantity to put away"}` without creating items. |
+
+Both unauthenticated reads and mutations return `401`; household members use the same session-cookie or Personal API Token authentication as other inventory endpoints. `GET /api/summary` keeps its existing product-level fields, counts, membership, and ordering without exposing pending or checked state, so existing blueprints continue to work. Todo-style clients should map the HACS entity `uid` to `id`, `summary` to `name`, completed `status` to `checked`, and `description` to `reason` plus `needed_quantity`.
+
+```http run
+POST /api/shopping-list
+Content-Type: application/json
+
+{"product_id": {{product_id}}}
+
+# expect-status: 200
+# expect-keys: item, created
+```
+
+```http run
+GET /api/shopping-list
+
+# expect-status: 200
+# expect-keys: items
+```
+
+```http run
+PUT /api/shopping-list/{{product_id}}
+Content-Type: application/json
+
+{"checked": true, "quantity": 2}
+
+# expect-status: 200
+# expect-keys: item
+```
+
+```http run
+POST /api/shopping-list/{{product_id}}/put-away
+Content-Type: application/json
+
+{"quantity": 1, "location_id": {{location_id}}, "label_print_mode": "none"}
+
+# expect-status: 200
+# expect-keys: items, print_warnings, pdf_urls, remaining_pending_quantity
+```
+
+```http run
+PUT /api/shopping-list/{{product_id}}
+Content-Type: application/json
+
+{"checked": false}
+
+# expect-status: 200
+# expect-keys: item
+```
+
+```http run
+POST /api/shopping-list
+Content-Type: application/json
+
+{"name": "API Oat Milk", "category_id": {{category_id}}, "default_location_id": {{location_id}}}
+
+# expect-status: 201
+# expect-keys: item, created
+# capture: shopping_product_id=item.id
+```
+
+```http run
+DELETE /api/shopping-list/{{shopping_product_id}}
+
+# expect-status: 200
+# expect-keys: ok, still_on_list, reason
 ```
 
 ### Scan and workflows

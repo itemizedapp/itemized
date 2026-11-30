@@ -21,9 +21,14 @@ func (s *Server) handleIntegrations(w http.ResponseWriter, _ *http.Request) {
 		APIVersion: apiVersion,
 		AppVersion: appVersion,
 		Capabilities: map[string]bool{
-			"items.list":           true,
-			"summary.read":         true,
-			"summary.next_item_id": true,
+			"items.list":             true,
+			"summary.read":           true,
+			"summary.next_item_id":   true,
+			"shopping_list.read":     true,
+			"shopping_list.check":    true,
+			"shopping_list.add":      true,
+			"shopping_list.remove":   true,
+			"shopping_list.put_away": true,
 		},
 	})
 }

@@ -394,6 +394,10 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		writeInternalError(w, "purchase clear shopping list", err)
 		return
 	}
+	if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_list_pending WHERE product_id = ?`, productID); err != nil {
+		writeInternalError(w, "purchase clear pending shopping list", err)
+		return
+	}
 
 	if err := tx.Commit(); err != nil {
 		writeInternalError(w, "purchase commit", err)

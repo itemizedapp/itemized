@@ -234,6 +234,116 @@ func TestMigration007UniversalLabelPrinting(t *testing.T) {
 	}
 }
 
+func TestShoppingListPendingMigration(t *testing.T) {
+	conn, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer conn.Close()
+
+	// Re-running migrations must remain safe after 009 has been applied.
+	if err := Migrate(conn); err != nil {
+		t.Fatalf("repeat Migrate failed: %v", err)
+	}
+
+	var name string
+	if err := conn.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='shopping_list_pending'`).Scan(&name); err != nil {
+		t.Fatalf("expected shopping_list_pending table: %v", err)
+	}
+
+	now := NowUTC()
+	res, err := conn.Exec(`INSERT INTO users (email, password_hash, role, created_at, updated_at) VALUES ('pending@example.com', 'hash', 'member', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	userID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Pending Category', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Pending Shelf', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`
+		INSERT INTO products (name, category_id, default_location_id, created_at, updated_at)
+		VALUES ('Pending Product', ?, ?, ?, ?)
+	`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert product: %v", err)
+	}
+	prodID, _ := res.LastInsertId()
+
+	if _, err := conn.Exec(`
+		INSERT INTO shopping_list_pending (product_id, quantity, purchased_on_date, created_by_user_id, created_at, updated_at)
+		VALUES (?, 2, '2026-11-30', ?, ?, ?)
+	`, prodID, userID, now, now); err != nil {
+		t.Fatalf("insert pending row: %v", err)
+	}
+
+	// One row per product.
+	if _, err := conn.Exec(`
+		INSERT INTO shopping_list_pending (product_id, quantity, created_at, updated_at)
+		VALUES (?, 1, ?, ?)
+	`, prodID, now, now); err == nil {
+		t.Fatalf("expected primary-key violation for a second pending row per product")
+	}
+
+	// Positive quantity enforcement (on a second, valid product so only the CHECK can fail).
+	res, err = conn.Exec(`
+		INSERT INTO products (name, category_id, default_location_id, created_at, updated_at)
+		VALUES ('Pending Product 2', ?, ?, ?, ?)
+	`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert second product: %v", err)
+	}
+	prod2ID, _ := res.LastInsertId()
+	if _, err := conn.Exec(`
+		INSERT INTO shopping_list_pending (product_id, quantity, created_at, updated_at)
+		VALUES (?, 0, ?, ?)
+	`, prod2ID, now, now); err == nil {
+		t.Fatalf("expected CHECK violation for non-positive pending quantity")
+	}
+	if _, err := conn.Exec(`UPDATE shopping_list_pending SET quantity = 0 WHERE product_id = ?`, prodID); err == nil {
+		t.Fatalf("expected CHECK violation when updating pending quantity to zero")
+	}
+
+	// Product deletion cascades to pending state.
+	if _, err := conn.Exec(`DELETE FROM products WHERE id = ?`, prodID); err != nil {
+		t.Fatalf("delete product: %v", err)
+	}
+	var pendingCount int
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM shopping_list_pending WHERE product_id = ?`, prodID).Scan(&pendingCount); err != nil {
+		t.Fatalf("count pending after product delete: %v", err)
+	}
+	if pendingCount != 0 {
+		t.Fatalf("expected pending row removed with product, got %d", pendingCount)
+	}
+
+	// User deletion keeps the pending row and nulls the creator.
+	if _, err := conn.Exec(`
+		INSERT INTO shopping_list_pending (product_id, quantity, created_by_user_id, created_at, updated_at)
+		VALUES (?, 1, ?, ?, ?)
+	`, prod2ID, userID, now, now); err != nil {
+		t.Fatalf("insert pending row for second product: %v", err)
+	}
+	if _, err := conn.Exec(`DELETE FROM users WHERE id = ?`, userID); err != nil {
+		t.Fatalf("delete user: %v", err)
+	}
+	var creator sql.NullInt64
+	if err := conn.QueryRow(`SELECT created_by_user_id FROM shopping_list_pending WHERE product_id = ?`, prod2ID).Scan(&creator); err != nil {
+		t.Fatalf("query pending creator after user delete: %v", err)
+	}
+	if creator.Valid {
+		t.Fatalf("expected created_by_user_id to be NULL after creator deletion, got %d", creator.Int64)
+	}
+}
+
 func TestShoppingModeMigration(t *testing.T) {
 	conn, err := Open(":memory:")
 	if err != nil {

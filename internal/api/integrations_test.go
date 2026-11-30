@@ -82,9 +82,14 @@ func TestIntegrationsDiscovery(t *testing.T) {
 			t.Fatalf("capabilities must be an object, got %T", payload["capabilities"])
 		}
 		wantCaps := map[string]bool{
-			"items.list":           true,
-			"summary.read":         true,
-			"summary.next_item_id": true,
+			"items.list":             true,
+			"summary.read":           true,
+			"summary.next_item_id":   true,
+			"shopping_list.read":     true,
+			"shopping_list.check":    true,
+			"shopping_list.add":      true,
+			"shopping_list.remove":   true,
+			"shopping_list.put_away": true,
 		}
 		if len(rawCaps) != len(wantCaps) {
 			t.Fatalf("capabilities = %v, want %v", rawCaps, wantCaps)

@@ -100,6 +100,13 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /api/summary", s.handleSummary)
 	authed.HandleFunc("GET /api/integrations", s.handleIntegrations)
 
+	// Shopping list (pending-aware check-off resource)
+	authed.HandleFunc("GET /api/shopping-list", s.handleListShoppingList)
+	authed.HandleFunc("POST /api/shopping-list", s.handleAddShoppingListProduct)
+	authed.HandleFunc("PUT /api/shopping-list/{id}", s.handleCheckShoppingListProduct)
+	authed.HandleFunc("DELETE /api/shopping-list/{id}", s.handleRemoveShoppingListProduct)
+	authed.HandleFunc("POST /api/shopping-list/{id}/put-away", s.handlePutAwayShoppingListProduct)
+
 	// Notifications (per-user)
 	authed.HandleFunc("GET /api/notifications/config", s.handleGetNotificationConfig)
 	authed.HandleFunc("GET /api/notifications/preferences", s.handleGetNotificationPreferences)

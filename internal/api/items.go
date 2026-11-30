@@ -389,21 +389,17 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 
 	now := db.NowUTC()
-	var createdIDs []int64
-	for i := 0; i < req.Quantity; i++ {
-		res, err := tx.ExecContext(r.Context(), `
-			INSERT INTO items (product_id, variant_id, location_id, purchased_on_date, due_on_date, notes, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`, p.ID, req.VariantID, locID, purchStr, dueStr, req.Notes, now, now)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "unable to create item")
-			return
-		}
-		id, _ := res.LastInsertId()
-		createdIDs = append(createdIDs, id)
+	createdIDs, err := s.insertItemsTx(r.Context(), tx, p.ID, req.VariantID, locID, purchStr, dueStr, req.Notes, req.Quantity, now)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "unable to create item")
+		return
 	}
 	if _, err := tx.ExecContext(r.Context(), `UPDATE products SET manually_added_to_shopping_list = 0, updated_at = ? WHERE id = ? AND manually_added_to_shopping_list != 0`, now, p.ID); err != nil {
 		writeInternalError(w, "create items clear shopping list", err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_list_pending WHERE product_id = ?`, p.ID); err != nil {
+		writeInternalError(w, "create items clear pending shopping list", err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -430,6 +426,22 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 		"print_warnings": warnings,
 		"pdf_urls":       pdfURLs,
 	})
+}
+
+func (s *Server) insertItemsTx(ctx context.Context, tx *sql.Tx, productID int64, variantID *int64, locationID *int64, purchasedOn string, dueOn *string, notes *string, quantity int, now string) ([]int64, error) {
+	ids := make([]int64, 0, quantity)
+	for i := 0; i < quantity; i++ {
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO items (product_id, variant_id, location_id, purchased_on_date, due_on_date, notes, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`, productID, variantID, locationID, purchasedOn, dueOn, notes, now, now)
+		if err != nil {
+			return nil, err
+		}
+		id, _ := res.LastInsertId()
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {

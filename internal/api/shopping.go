@@ -1539,6 +1539,10 @@ func (s *Server) handleCommitShoppingSession(w http.ResponseWriter, r *http.Requ
 				writeInternalError(w, "commit clear shopping list", err)
 				return
 			}
+			if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_list_pending WHERE product_id = ?`, pl.product.ID); err != nil {
+				writeInternalError(w, "commit clear pending shopping list", err)
+				return
+			}
 		}
 
 		batches = append(batches, createdBatch{
