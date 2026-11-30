@@ -1,0 +1,98 @@
+blueprint:
+  name: itemized shopping reminder
+  description: >-
+    Notify a person when they enter a store zone with items on the itemized
+    shopping list. Requires the itemized_rest_commands.yaml package and an
+    itemized_auth_header secret.
+  domain: automation
+  input:
+    person:
+      name: Person
+      description: The person whose zone entry should trigger the reminder.
+      selector:
+        entity:
+          domain: person
+    zone:
+      name: Store zone
+      description: The zone to watch for this person entering.
+      selector:
+        entity:
+          domain: zone
+    notify_action:
+      name: Notification action
+      description: >-
+        The full action shown in Developer Tools -> Actions, including the
+        notify. prefix, for example notify.mobile_app_your_phone.
+      selector:
+        text:
+    max_items:
+      name: Maximum items
+      description: Maximum number of shopping-list names to include.
+      default: 8
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box
+    base_url:
+      name: itemized base URL
+      description: >-
+        Reachable base URL for itemized, without a trailing slash. Do not use
+        an Ingress-only URL.
+      default: "http://homeassistant.local:8080"
+      selector:
+        text:
+
+variables:
+  person: !input person
+  zone: !input zone
+  notify_action: !input notify_action
+  max_items: !input max_items
+  base_url: !input base_url
+
+trigger:
+  - trigger: zone
+    entity_id: !input person
+    zone: !input zone
+    event: enter
+
+condition: []
+
+action:
+  - action: rest_command.itemized_get
+    data:
+      base_url: "{{ base_url }}"
+      path: /api/summary
+    response_variable: itemized_summary
+    continue_on_error: true
+  - condition: template
+    value_template: >-
+      {{ itemized_summary is defined
+         and itemized_summary.status is defined
+         and itemized_summary.status == 200 }}
+  - variables:
+      summary: >-
+        {% if itemized_summary.content is mapping %}
+        {{ itemized_summary.content }}
+        {% else %}
+        {{ itemized_summary.content | from_json(default={}) }}
+        {% endif %}
+  - condition: template
+    value_template: "{{ summary.counts.shopping_list | default(0) | int > 0 }}"
+  - variables:
+      shopping_names: >-
+        {{ summary.shopping_list_products | default([])
+           | map(attribute='name') | list }}
+      shown_names: "{{ shopping_names[:max_items | int] }}"
+      remaining_count: >-
+        {{ [shopping_names | length - (max_items | int), 0] | max }}
+  - action: "{{ notify_action }}"
+    data:
+      title: itemized shopping list
+      message: >-
+        {{ summary.counts.shopping_list }} item(s) on your list:
+        {{ shown_names | join('; ') }}{% if remaining_count > 0 %}; and
+        {{ remaining_count }} more{% endif %}
+      data:
+        url: "{{ base_url }}/shopping"
+        clickAction: "{{ base_url }}/shopping"

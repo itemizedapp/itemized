@@ -31,7 +31,7 @@ Tokens inherit your account's role (**Member** or **Admin**) and survive web log
 
 ## Home Assistant integration
 
-Itemized provides a dedicated `GET /api/summary` endpoint that returns stock, expiration, and shopping-list counts alongside lightweight product lists in a single JSON response. You can poll it with Home Assistant's built-in **REST** integration—no custom HACS component required.
+Itemized provides a dedicated `GET /api/summary` endpoint that returns stock, expiration, and shopping-list counts alongside lightweight product lists in a single JSON response. You can poll it with Home Assistant's built-in **REST** integration—no custom HACS component required. For actionable expiration alerts and a grocery-trip reminder, see [Home Assistant blueprints](home-assistant-blueprints.md).
 
 Add your token to Home Assistant's `secrets.yaml`:
 

@@ -49,6 +49,7 @@ Itemized is designed to make tracking everything in your pantry, fridge, freezer
 - **[Settings overview](docs/configure/settings.md)**: Navigate Personal and Admin Settings panels for Account, Preferences, Notifications, API Tokens, General, Users & SSO, AI, and Label Printing.
 - **[Push notifications](docs/configure/push-notifications.md)**: Enable daily PWA push digests for expiring items and your shopping list on iOS, Android, and desktop.
 - **[API tokens and Home Assistant](docs/configure/api-tokens-and-integrations.md)**: Create long-lived Personal API Tokens and connect itemized to Home Assistant, iOS Shortcuts, and custom scripts.
+- **[Home Assistant blueprints](docs/configure/home-assistant-blueprints.md)**: Import itemized automation blueprints for actionable expiration alerts and grocery-trip shopping reminders using the REST command package.
 
 ---
 

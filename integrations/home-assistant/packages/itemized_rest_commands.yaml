@@ -1,0 +1,42 @@
+# itemized REST commands for Home Assistant.
+#
+# Add `itemized_auth_header` to secrets.yaml, for example:
+#
+#   itemized_auth_header: "Bearer itm_your_token_here"
+#
+# Then include this file from configuration.yaml, for example:
+#
+#   homeassistant:
+#     packages: !include_dir_named integrations
+#
+# or copy this file into your existing packages directory.
+rest_command:
+  itemized_get:
+    url: "{{ base_url }}{{ path }}"
+    method: GET
+    headers:
+      Authorization: !secret itemized_auth_header
+      Accept: application/json
+    timeout: 15
+
+  itemized_post:
+    url: "{{ base_url }}{{ path }}"
+    method: POST
+    headers:
+      Authorization: !secret itemized_auth_header
+      Accept: application/json
+      Content-Type: application/json
+    content_type: application/json
+    payload: "{{ payload | default('{}') }}"
+    timeout: 15
+
+  itemized_patch:
+    url: "{{ base_url }}{{ path }}"
+    method: PATCH
+    headers:
+      Authorization: !secret itemized_auth_header
+      Accept: application/json
+      Content-Type: application/json
+    content_type: application/json
+    payload: "{{ payload | default('{}') }}"
+    timeout: 15

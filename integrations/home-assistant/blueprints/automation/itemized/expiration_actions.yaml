@@ -1,0 +1,273 @@
+blueprint:
+  name: itemized expiration actions
+  description: >-
+    Send one actionable notification per expiring itemized product, with
+    Consumed and Snooze buttons. Requires the itemized_rest_commands.yaml
+    package and an itemized_auth_header secret.
+  domain: automation
+  input:
+    notify_action:
+      name: Notification action
+      description: >-
+        The full action shown in Developer Tools -> Actions, including the
+        notify. prefix, for example notify.mobile_app_your_phone. This must be
+        a Companion App device action to show the Consumed and Snooze buttons.
+      selector:
+        text:
+    notify_time:
+      name: Notification time
+      description: Time of day to check itemized for expiring products.
+      default: "08:30:00"
+      selector:
+        time:
+    snooze_days:
+      name: Snooze days
+      description: Number of days to move the due date forward when Snooze is tapped.
+      default: 7
+      selector:
+        number:
+          min: 1
+          max: 60
+          mode: box
+          unit_of_measurement: days
+    max_notifications:
+      name: Maximum notifications
+      description: Maximum number of product notifications to send per run.
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box
+    base_url:
+      name: itemized base URL
+      description: >-
+        Reachable base URL for itemized, without a trailing slash. Do not use
+        an Ingress-only URL.
+      default: "http://homeassistant.local:8080"
+      selector:
+        text:
+
+variables:
+  notify_action: !input notify_action
+  notify_time: !input notify_time
+  snooze_days: !input snooze_days
+  max_notifications: !input max_notifications
+  base_url: !input base_url
+  today: "{{ now().date().isoformat() }}"
+  due_soon_end: "{{ (now().date() + timedelta(days=7)).isoformat() }}"
+
+trigger:
+  - platform: time
+    at: !input notify_time
+    id: schedule
+  - platform: event
+    event_type: mobile_app_notification_action
+    id: notification_action
+
+condition: []
+
+action:
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ (trigger.id | default('')) in ['', 'schedule'] }}
+        sequence:
+          - action: rest_command.itemized_get
+            data:
+              base_url: "{{ base_url }}"
+              path: /api/summary
+            response_variable: itemized_summary
+            continue_on_error: true
+          - condition: template
+            value_template: >-
+              {{ itemized_summary is defined
+                 and itemized_summary.status is defined
+                 and itemized_summary.status == 200 }}
+          - variables:
+              summary: >-
+                {% if itemized_summary.content is mapping %}
+                {{ itemized_summary.content }}
+                {% else %}
+                {{ itemized_summary.content | from_json(default={}) }}
+                {% endif %}
+          - action: rest_command.itemized_get
+            data:
+              base_url: "{{ base_url }}"
+              path: "/api/items?status=in_stock&due_before={{ today }}"
+            response_variable: itemized_overdue_items
+            continue_on_error: true
+          - action: rest_command.itemized_get
+            data:
+              base_url: "{{ base_url }}"
+              path: "/api/items?status=in_stock&due_after={{ today }}&due_before={{ due_soon_end }}"
+            response_variable: itemized_due_soon_items
+            continue_on_error: true
+          - variables:
+              overdue_items: >-
+                {% if itemized_overdue_items is defined
+                   and (itemized_overdue_items.status | default(0)) == 200 %}
+                {% set raw = itemized_overdue_items.content
+                   if itemized_overdue_items.content is mapping
+                   else (itemized_overdue_items.content | from_json(default={})) %}
+                {{ raw.get('items', [])
+                   | selectattr('due_on_date', 'lt', today) | list }}
+                {% else %}
+                []
+                {% endif %}
+              due_soon_items: >-
+                {% if itemized_due_soon_items is defined
+                   and (itemized_due_soon_items.status | default(0)) == 200 %}
+                {% set raw = itemized_due_soon_items.content
+                   if itemized_due_soon_items.content is mapping
+                   else (itemized_due_soon_items.content | from_json(default={})) %}
+                {{ raw.get('items', []) }}
+                {% else %}
+                []
+                {% endif %}
+          - variables:
+              candidates: >-
+                {% set ns = namespace(items=[]) %}
+                {% for product in summary.overdue_products | default([])
+                   | rejectattr('next_item_id', 'none') | list %}
+                {% set ns.items = ns.items + [dict(product, itemized_kind='overdue')] %}
+                {% endfor %}
+                {% for product in summary.due_soon_products | default([])
+                   | rejectattr('next_item_id', 'none') | list %}
+                {% set ns.items = ns.items + [dict(product, itemized_kind='due_soon')] %}
+                {% endfor %}
+                {{ ns.items[:max_notifications | int] }}
+          - repeat:
+              for_each: "{{ candidates }}"
+              sequence:
+                - variables:
+                    product: "{{ repeat.item }}"
+                - variables:
+                    product_items: >-
+                      {% if product.itemized_kind == 'overdue' %}
+                      {{ overdue_items
+                         | selectattr('product_id', 'eq', product.id | int)
+                         | list }}
+                      {% else %}
+                      {{ due_soon_items
+                         | selectattr('product_id', 'eq', product.id | int)
+                         | list }}
+                      {% endif %}
+                - variables:
+                    location_parts: >-
+                      {% set ns = namespace(parts=[]) %}
+                      {% for location, group in product_items | groupby('location_name') %}
+                      {% set label = location if location else 'unassigned location' %}
+                      {% set ns.parts = ns.parts + [group | length ~ ' '
+                         ~ product.itemized_kind.replace('_', ' ')
+                         ~ ' in ' ~ label] %}
+                      {% endfor %}
+                      {{ ns.parts | join(', ') }}
+                - variables:
+                    notification_message: >-
+                      {{ location_parts if location_parts
+                         else product.in_stock_count ~ ' in stock' }}
+                - action: "{{ notify_action }}"
+                  data:
+                    title: >-
+                      {{ ('Overdue: ' if product.itemized_kind == 'overdue' else '')
+                         ~ product.name }}
+                    message: "{{ notification_message }}"
+                    data:
+                      tag: "itemized-{{ product.id }}"
+                      group: itemized-expiration
+                      url: "{{ base_url }}/products/{{ product.id }}"
+                      clickAction: "{{ base_url }}/products/{{ product.id }}"
+                      actions:
+                        - action: "ITEMIZED_CONSUME_{{ product.id }}_{{ product.next_item_id }}"
+                          title: Consumed
+                        - action: "ITEMIZED_SNOOZE_{{ product.id }}_{{ product.next_item_id }}"
+                          title: "Snooze {{ snooze_days }}d"
+
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ (trigger.id | default('')) == 'notification_action' }}
+        sequence:
+          - variables:
+              itemized_action: "{{ trigger.event.data.action | default('') }}"
+              itemized_parts: "{{ itemized_action.split('_') }}"
+              itemized_verb: >-
+                {{ itemized_parts[1] if itemized_parts | length == 4 else '' }}
+              itemized_product: >-
+                {{ itemized_parts[2] if itemized_parts | length == 4
+                   and itemized_parts[2].isdigit() else '' }}
+              itemized_item: >-
+                {{ itemized_parts[3] if itemized_parts | length == 4
+                   and itemized_parts[3].isdigit() else '' }}
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: >-
+                      {{ itemized_verb in ['CONSUME', 'SNOOZE']
+                         and itemized_product != '' and itemized_item != '' }}
+                sequence:
+                  - action: rest_command.itemized_get
+                    data:
+                      base_url: "{{ base_url }}"
+                      path: "/api/items?status=in_stock&product_id={{ itemized_product }}&due_before={{ today }}"
+                    response_variable: itemized_product_overdue
+                    continue_on_error: true
+                  - variables:
+                      product_overdue: >-
+                        {% if itemized_product_overdue is defined
+                           and (itemized_product_overdue.status | default(0)) == 200 %}
+                        {% set raw = itemized_product_overdue.content
+                           if itemized_product_overdue.content is mapping
+                           else (itemized_product_overdue.content | from_json(default={})) %}
+                        {{ raw.get('items', [])
+                           | selectattr('due_on_date', 'lt', today) | list }}
+                        {% else %}
+                        []
+                        {% endif %}
+                  - variables:
+                      action_items: >-
+                        {{ product_overdue if product_overdue | length > 0
+                           else [{'id': itemized_item | int}] }}
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ itemized_verb == 'CONSUME' }}"
+                        sequence:
+                          - repeat:
+                              for_each: "{{ action_items }}"
+                              sequence:
+                                - action: rest_command.itemized_post
+                                  data:
+                                    base_url: "{{ base_url }}"
+                                    path: "/api/items/{{ repeat.item.id }}/consume"
+                                    payload: "{}"
+                                  continue_on_error: true
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ itemized_verb == 'SNOOZE' }}"
+                        sequence:
+                          - variables:
+                              snooze_due: >-
+                                {{ (now().date()
+                                   + timedelta(days=snooze_days | int)).isoformat() }}
+                          - repeat:
+                              for_each: "{{ action_items }}"
+                              sequence:
+                                - action: rest_command.itemized_patch
+                                  data:
+                                    base_url: "{{ base_url }}"
+                                    path: "/api/items/{{ repeat.item.id }}"
+                                    payload: >-
+                                      {{ {'due_on_date': snooze_due} | to_json }}
+                                  continue_on_error: true
+                  - action: "{{ notify_action }}"
+                    data:
+                      message: clear_notification
+                      data:
+                        tag: "itemized-{{ itemized_product }}"
+                    continue_on_error: true
+
+mode: queued
+max: 10
