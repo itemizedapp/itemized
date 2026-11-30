@@ -102,8 +102,11 @@ automation:
 Use the **Get Contents of URL** action in Apple Shortcuts with header `Authorization: Bearer itm_...` to:
 
 - Check what is expiring today via `GET /api/summary`.
+- List individual units with filters such as `GET /api/items?status=in_stock&due_after=2026-12-01&due_before=2026-12-07`.
 - Search your pantry by name or barcode via `GET /api/products?status=all&q=milk`.
 - Quick-consume the next-due unit of a product via `POST /api/products/{id}/consume-next`.
 - Pin a product to your shopping list via `POST /api/products/{id}/toggle-shopping-list`.
+
+`GET /api/integrations` reports `api_version`, `app_version`, and a `capabilities` object such as `items.list` and `summary.next_item_id`. Check those booleans instead of parsing versions; a missing or `false` capability means the feature is unavailable, so your automation can degrade gracefully. Summary products also include `next_item_id`, which points at the same soonest-due unit used for `next_due_on_date`, letting an action target one unit without a second lookup.
 
 See the [HTTP API reference](../api.md) for the complete list of verified endpoints.

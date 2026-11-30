@@ -87,6 +87,7 @@ type Product struct {
 	InStockCount                int      `json:"in_stock_count"`
 	NextDueOnDate               *string  `json:"next_due_on_date"`
 	NextLocationName            string   `json:"next_location_name,omitempty"`
+	NextItemID                  *int64   `json:"-"`
 	OnShoppingList              bool     `json:"on_shopping_list"`
 	LowStock                    bool     `json:"low_stock"`
 	LowStockAmount              *int     `json:"low_stock_amount"`
@@ -715,10 +716,11 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		count       int
 		nextDue     *string
 		nextLocName string
+		nextItemID  *int64
 	}
 	stats := make(map[int64]*stockStat)
 	statRows, err := s.DB.QueryContext(ctx, `
-		SELECT product_id, location_id, due_on_date
+		SELECT product_id, id, location_id, due_on_date
 		FROM items
 		WHERE consumed_on_date IS NULL
 		ORDER BY
@@ -732,15 +734,17 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	}
 	defer statRows.Close()
 	for statRows.Next() {
-		var pid int64
+		var pid, itemID int64
 		var locID sql.NullInt64
 		var due sql.NullString
-		if err := statRows.Scan(&pid, &locID, &due); err != nil {
+		if err := statRows.Scan(&pid, &itemID, &locID, &due); err != nil {
 			return nil, err
 		}
 		st, ok := stats[pid]
 		if !ok {
 			st = &stockStat{}
+			nextID := itemID
+			st.nextItemID = &nextID
 			if due.Valid && due.String != "" {
 				v := due.String
 				st.nextDue = &v
@@ -765,6 +769,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			p.InStockCount = st.count
 			p.NextDueOnDate = st.nextDue
 			p.NextLocationName = st.nextLocName
+			p.NextItemID = st.nextItemID
 		}
 		p.LowStock = domain.IsLowStock(p.InStockCount, p.MinimumValue)
 		p.LowStockAmount = domain.LowStockAmount(p.InStockCount, p.MinimumValue)

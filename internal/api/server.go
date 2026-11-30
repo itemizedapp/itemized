@@ -24,10 +24,10 @@ import (
 )
 
 const (
-	maxJSONBodyBytes    = 1 << 20 // 1 MiB
-	maxBatchQuantity    = 500
-	demoUPCRateLimit    = 5
-	demoUPCRateWindow   = time.Minute
+	maxJSONBodyBytes  = 1 << 20 // 1 MiB
+	maxBatchQuantity  = 500
+	demoUPCRateLimit  = 5
+	demoUPCRateWindow = time.Minute
 )
 
 type Server struct {
@@ -46,6 +46,7 @@ type Server struct {
 	DemoMode         bool
 	DemoManager      *demo.Manager
 	TrustProxy       bool
+	AppVersion       string
 }
 
 func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
@@ -64,6 +65,7 @@ func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
 		StaticFS:         staticFS,
 		LoginLimiter:     newLoginRateLimiter(defaultLoginRateLimit, defaultLoginRateWindow),
 		TrustProxy:       strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true"),
+		AppVersion:       "dev",
 	}
 }
 
@@ -96,6 +98,7 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("POST /api/auth/tokens", s.handleCreateAPIToken)
 	authed.HandleFunc("DELETE /api/auth/tokens/{id}", s.handleDeleteAPIToken)
 	authed.HandleFunc("GET /api/summary", s.handleSummary)
+	authed.HandleFunc("GET /api/integrations", s.handleIntegrations)
 
 	// Notifications (per-user)
 	authed.HandleFunc("GET /api/notifications/config", s.handleGetNotificationConfig)
@@ -157,6 +160,7 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("DELETE /api/barcodes/{id}", s.handleDeleteBarcode)
 
 	// Items
+	authed.HandleFunc("GET /api/items", s.handleListItems)
 	authed.HandleFunc("POST /api/items", s.handleCreateItems)
 	authed.HandleFunc("PATCH /api/items/{id}", s.handleUpdateItem)
 	authed.HandleFunc("DELETE /api/items/{id}", s.handleDeleteItem)

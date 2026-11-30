@@ -21,6 +21,7 @@ type SummaryProduct struct {
 	InStockCount                int     `json:"in_stock_count"`
 	NextDueOnDate               *string `json:"next_due_on_date"`
 	NextLocationName            string  `json:"next_location_name,omitempty"`
+	NextItemID                  *int64  `json:"next_item_id"`
 	LowStockAmount              *int    `json:"low_stock_amount"`
 	ManuallyAddedToShoppingList bool    `json:"manually_added_to_shopping_list"`
 }
@@ -32,6 +33,7 @@ func toSummaryProduct(p Product) SummaryProduct {
 		InStockCount:                p.InStockCount,
 		NextDueOnDate:               p.NextDueOnDate,
 		NextLocationName:            p.NextLocationName,
+		NextItemID:                  p.NextItemID,
 		LowStockAmount:              p.LowStockAmount,
 		ManuallyAddedToShoppingList: p.ManuallyAddedToShoppingList,
 	}

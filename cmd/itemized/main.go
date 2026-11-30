@@ -39,6 +39,9 @@ func main() {
 	}
 
 	srv := api.NewServer(conn, staticFS)
+	if v := web.AppVersion(); v != "" {
+		srv.AppVersion = v
+	}
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()

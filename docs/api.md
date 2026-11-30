@@ -6,6 +6,7 @@ entry_point: reference
 order: 1
 capabilities:
   - inventory-catalog
+  - integration-discovery
   - barcode-scanning
   - label-printing
   - user-auth
@@ -51,6 +52,25 @@ GET /api/auth/me
 
 # expect-status: 200
 # expect-keys: user
+```
+
+### Integration discovery
+
+`GET /api/integrations` lets integrations check compatibility without parsing application versions. It returns `api_version` (`"1"` for the current contract), `app_version` (the release version without a `v` prefix, or `"dev"` when unavailable), and a `capabilities` object mapping stable feature keys to booleans.
+
+| Capability | Meaning |
+| --- | --- |
+| `items.list` | `GET /api/items` is available. |
+| `summary.read` | `GET /api/summary` is available. |
+| `summary.next_item_id` | Summary products include `next_item_id`. |
+
+Look up the capability you need directly. A missing key or `false` value means the feature is unavailable, and integrations should degrade gracefully rather than infer support from `app_version`. Session cookies and Personal API Tokens both authenticate this endpoint; an unauthenticated request returns `401`.
+
+```http run
+GET /api/integrations
+
+# expect-status: 200
+# expect-keys: api_version, app_version, capabilities
 ```
 
 ### Invalid JSON input
@@ -127,6 +147,34 @@ Content-Type: application/json
 
 ### Items
 
+`GET /api/items` returns individual inventory units for authenticated clients. Each entry in `items` has:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | integer | Item ID. |
+| `product_id` | integer | Product ID. |
+| `product_name` | string | Product name. |
+| `location_id` | integer or null | Current location ID, or `null` when the unit has no location. |
+| `location_name` | string or null | Hierarchy-aware location path (for example `Kitchen > Fridge`), or `null` when the unit has no location. |
+| `status` | string | `in_stock` (consumption state only, including opened units) or `consumed`. |
+| `due_on_date` | `YYYY-MM-DD` or null | Date-only due date. Unset and blank values are `null`. |
+| `opened_on_date` | `YYYY-MM-DD` or null | Date-only open date. Unset values are `null`. |
+| `created_at` | string | RFC3339 timestamp recording when the unit was created. |
+
+Results are ordered by `due_on_date` ascending, with undated units last and remaining ties broken by `id` ascending. When no units match, the response is `{"items": []}` rather than `null`.
+
+Query parameters are all optional and combine with `AND`:
+
+| Parameter | Values | Behavior |
+| --- | --- | --- |
+| `status` | `in_stock` (default), `consumed`, `all` | Consumption filter. `in_stock` includes opened units. |
+| `product_id` | positive integer | Restrict to one product. |
+| `location_id` | positive integer | Restrict to one location. |
+| `due_after` | `YYYY-MM-DD` | Inclusive lower due-date bound. Excludes undated units. |
+| `due_before` | `YYYY-MM-DD` | Inclusive upper due-date bound. Excludes undated units. |
+
+Date bounds are exact calendar dates compared directly with the date-only `due_on_date` field; no client or server timezone is applied. For example, `due_after=2026-12-01&due_before=2026-12-07` includes units due on both `2026-12-01` and `2026-12-07`. This differs from `created_at`, which is an RFC3339 timestamp with a time component. A malformed filter, an unknown `status`, a non-positive ID, or a `due_after` later than `due_before` returns `400`; a request without valid authentication returns `401`.
+
 ```http run
 POST /api/items
 Content-Type: application/json
@@ -135,6 +183,34 @@ Content-Type: application/json
 
 # expect-status: 201
 # expect-keys: items
+```
+
+```http run
+GET /api/items
+
+# expect-status: 200
+# expect-keys: items
+```
+
+```http run
+GET /api/items?status=in_stock&product_id={{product_id}}&location_id={{location_id}}
+
+# expect-status: 200
+# expect-keys: items
+```
+
+```http run
+GET /api/items?due_after=2000-01-01&due_before=2999-12-31
+
+# expect-status: 200
+# expect-keys: items
+```
+
+```http run
+GET /api/items?status=bogus
+
+# expect-status: 400
+# expect-keys: error
 ```
 
 ```http run
@@ -214,6 +290,20 @@ DELETE /api/auth/tokens/{{api_token_id}}
 ```
 
 ### Inventory summary
+
+`GET /api/summary` returns counts plus the `due_soon_products`, `overdue_products`, and `shopping_list_products` arrays. Each summary product contains `id`, `name`, `in_stock_count`, `next_due_on_date`, `next_location_name`, `low_stock_amount`, `manually_added_to_shopping_list`, and the additive `next_item_id`.
+
+`next_item_id` is an integer item ID or JSON `null` and is present on every summary product. It identifies the same soonest-due unconsumed item used for `next_due_on_date` and `next_location_name`: undated items sort last and equal due dates break by lowest item ID. A product without unconsumed units, such as an out-of-stock shopping-list entry, returns `null`. All pre-existing summary keys, counts, array membership, ordering, and value types are unchanged; `next_item_id` is the only added key.
+
+```http run
+POST /api/items
+Content-Type: application/json
+
+{"product_id": {{product_id}}, "location_id": {{location_id}}, "quantity": 1, "label_print_mode": "none"}
+
+# expect-status: 201
+# expect-keys: items
+```
 
 ```http run
 GET /api/summary

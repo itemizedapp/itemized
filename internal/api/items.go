@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -166,6 +167,158 @@ func (s *Server) computeProductDueDate(ctx context.Context, product *Product, pu
 	}
 	due := domain.CalculatePurchaseDueDate(purchasedOn, product.DefaultDueDays, product.UseAverageForDueDate, offsets)
 	return domain.FormatDate(due)
+}
+
+// integrationItem is the read-only item projection exposed to integrations by
+// GET /api/items. It intentionally contains only the documented fields rather
+// than serializing the persistence-facing Item type.
+type integrationItem struct {
+	ID           int64   `json:"id"`
+	ProductID    int64   `json:"product_id"`
+	ProductName  string  `json:"product_name"`
+	LocationID   *int64  `json:"location_id"`
+	LocationName *string `json:"location_name"`
+	Status       string  `json:"status"`
+	DueOnDate    *string `json:"due_on_date"`
+	OpenedOnDate *string `json:"opened_on_date"`
+	CreatedAt    string  `json:"created_at"`
+}
+
+// normalizeDatePtr maps NULL and blank date-only values to JSON null.
+func normalizeDatePtr(v *string) *string {
+	if v == nil || *v == "" {
+		return nil
+	}
+	return v
+}
+
+// parsePositiveQueryInt parses an optional positive integer query filter,
+// returning (0, false, nil) when the parameter is absent.
+func parsePositiveQueryInt(raw string) (int64, bool, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v <= 0 {
+		return 0, false, errors.New("invalid positive integer")
+	}
+	return v, true, nil
+}
+
+func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+
+	status := strings.TrimSpace(q.Get("status"))
+	if status == "" {
+		status = "in_stock"
+	}
+	switch status {
+	case "in_stock", "consumed", "all":
+	default:
+		writeError(w, http.StatusBadRequest, "invalid status")
+		return
+	}
+
+	productID, hasProduct, err := parsePositiveQueryInt(q.Get("product_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid product_id")
+		return
+	}
+	locationID, hasLocation, err := parsePositiveQueryInt(q.Get("location_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid location_id")
+		return
+	}
+
+	dueAfter := strings.TrimSpace(q.Get("due_after"))
+	if dueAfter != "" {
+		if _, err := domain.ParseDate(dueAfter); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid due_after")
+			return
+		}
+	}
+	dueBefore := strings.TrimSpace(q.Get("due_before"))
+	if dueBefore != "" {
+		if _, err := domain.ParseDate(dueBefore); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid due_before")
+			return
+		}
+	}
+	if dueAfter != "" && dueBefore != "" && dueAfter > dueBefore {
+		writeError(w, http.StatusBadRequest, "due_after must not be after due_before")
+		return
+	}
+
+	var wheres []string
+	var args []any
+	switch status {
+	case "in_stock":
+		wheres = append(wheres, `i.consumed_on_date IS NULL`)
+	case "consumed":
+		wheres = append(wheres, `i.consumed_on_date IS NOT NULL`)
+	}
+	if hasProduct {
+		wheres = append(wheres, `i.product_id = ?`)
+		args = append(args, productID)
+	}
+	if hasLocation {
+		wheres = append(wheres, `i.location_id = ?`)
+		args = append(args, locationID)
+	}
+	if dueAfter != "" {
+		wheres = append(wheres, `i.due_on_date IS NOT NULL AND i.due_on_date != '' AND i.due_on_date >= ?`)
+		args = append(args, dueAfter)
+	}
+	if dueBefore != "" {
+		wheres = append(wheres, `i.due_on_date IS NOT NULL AND i.due_on_date != '' AND i.due_on_date <= ?`)
+		args = append(args, dueBefore)
+	}
+
+	query := `
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
+		       i.location_id, i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
+		       i.created_at, i.updated_at
+		FROM items i
+		JOIN products p ON p.id = i.product_id
+		LEFT JOIN variants v ON v.id = i.variant_id
+	`
+	if len(wheres) > 0 {
+		query += " WHERE " + strings.Join(wheres, " AND ")
+	}
+	query += ` ORDER BY CASE WHEN i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, i.due_on_date ASC, i.id ASC`
+
+	items, err := s.queryItems(r.Context(), query, args...)
+	if err != nil {
+		writeInternalError(w, "list items", err)
+		return
+	}
+
+	out := make([]integrationItem, 0, len(items))
+	for _, it := range items {
+		itemStatus := "in_stock"
+		if it.ConsumedOnDate != nil {
+			itemStatus = "consumed"
+		}
+		var locationName *string
+		if it.LocationID != nil {
+			name := it.LocationName
+			locationName = &name
+		}
+		out = append(out, integrationItem{
+			ID:           it.ID,
+			ProductID:    it.ProductID,
+			ProductName:  it.ProductName,
+			LocationID:   it.LocationID,
+			LocationName: locationName,
+			Status:       itemStatus,
+			DueOnDate:    normalizeDatePtr(it.DueOnDate),
+			OpenedOnDate: normalizeDatePtr(it.OpenedOnDate),
+			CreatedAt:    it.CreatedAt,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
 func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
