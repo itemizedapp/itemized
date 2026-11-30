@@ -22,6 +22,14 @@ const PUBLIC_DOCS_BASE = `${SITE_ORIGIN}/docs`;
 
 export function detectDocsVersion(root: string): string {
   if (process.env.DOCS_VERSION) return process.env.DOCS_VERSION;
+  const changelogPath = path.join(root, "CHANGELOG.md");
+  if (fs.existsSync(changelogPath)) {
+    const changelog = fs.readFileSync(changelogPath, "utf8");
+    const match = changelog.match(
+      /^###?\s+\[?v?(\d+\.\d+\.\d+)\]?(?:\([^)]*\))?(?:\s|$)/m
+    );
+    if (match) return `v${match[1]}`;
+  }
   try {
     const tag = execSync("git describe --tags --abbrev=0", {
       cwd: root,
@@ -536,8 +544,8 @@ function buildTocHtml(doc: ParsedDoc): string {
   if (items.length === 0) return "";
   return `<div class="toc-title">On this page</div>
   <ul>${items
-    .map((h) => `<li class="depth-${h.depth}"><a href="#${escapeHtml(h.id)}">${escapeHtml(h.text)}</a></li>`)
-    .join("")}</ul>`;
+      .map((h) => `<li class="depth-${h.depth}"><a href="#${escapeHtml(h.id)}">${escapeHtml(h.text)}</a></li>`)
+      .join("")}</ul>`;
 }
 
 export interface BuildResult {
@@ -647,7 +655,7 @@ export interface HelpTaskEntry {
   external: boolean;
 }
 
-export const HELP_VERSION = ${JSON.stringify(version)}; // x-release-please-version
+export const HELP_VERSION = ${JSON.stringify(version)};
 export const HELP_DOCS_BASE_URL = ${JSON.stringify(PUBLIC_DOCS_BASE)};
 export const HELP_TASK_ENTRIES: HelpTaskEntry[] = ${JSON.stringify(taskEntries, null, 2)};
 export const HELP_SCREEN_MAP: Record<string, string> = ${JSON.stringify(screenMap, null, 2)};

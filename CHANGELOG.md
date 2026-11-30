@@ -1,5 +1,24 @@
 # Changelog
 
+All notable changes to itemized are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
+
+## [1.2.5] - 2026-11-30
+
+This is a maintenance release to update our release process.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+
+### Changed
+
+- **Streamlined release packaging.** Switched release notes and container tagging to curated changelogs with automated pre-release verification.
+
 ## [1.2.4](https://github.com/itemizedapp/itemized/compare/v1.2.3...v1.2.4) (2026-11-29)
 
 
@@ -195,3 +214,6 @@
 ### Features
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
+
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.2.5...HEAD
+[1.2.5]: https://github.com/itemizedapp/itemized/compare/v1.2.4...v1.2.5
