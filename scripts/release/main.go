@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -748,7 +749,17 @@ func bumpJSONFile(path, newVersion string, targets [][]string) error {
 
 	out := append([]byte(nil), data...)
 	for _, sp := range ordered {
-		next := make([]byte, 0, len(out)-(sp.end-sp.start)+len(quoted))
+		if sp.start < 0 || sp.end < sp.start || sp.end > len(out) {
+			return fmt.Errorf("%s: invalid JSON span [%d:%d]", path, sp.start, sp.end)
+		}
+		removed := sp.end - sp.start
+		baseLen := len(out) - removed
+		if len(quoted) > math.MaxInt-baseLen {
+			return fmt.Errorf("%s: updated JSON content too large", path)
+		}
+		newCap := baseLen + len(quoted)
+
+		next := make([]byte, 0, newCap)
 		next = append(next, out[:sp.start]...)
 		next = append(next, quoted...)
 		next = append(next, out[sp.end:]...)
