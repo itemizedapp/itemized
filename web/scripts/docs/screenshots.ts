@@ -140,7 +140,47 @@ async function main() {
 
       await snap("/", "inventory.png");
       await snap("/?status=due_soon", "due-soon.png");
-      await snap("/?status=shopping_list", "shopping-list.png");
+
+      // Stage one checked-off item so the Shopping List screenshot shows the
+      // Ready to put away queue. Use the page's authenticated request context.
+      let checkedOffId: number | null = null;
+      try {
+        const slRes = await page.request.get(`${baseUrl}/api/shopping-list`);
+        const slJson = (await slRes.json()) as {
+          items: Array<{ id: number; pending_quantity: number; checked?: boolean }>;
+        };
+        const candidate = slJson.items?.find(
+          (item) => item.pending_quantity === 0 && item.checked !== true
+        );
+        if (candidate) {
+          const putRes = await page.request.put(`${baseUrl}/api/shopping-list/${candidate.id}`, {
+            data: { checked: true },
+          });
+          if (putRes.ok()) {
+            checkedOffId = candidate.id;
+          } else {
+            console.warn(
+              `Shopping List staging failed for product ${candidate.id}: ${putRes.status()} ${await putRes.text()}`
+            );
+          }
+        } else {
+          console.warn("Shopping List staging: no unchecked candidate found");
+        }
+      } catch {
+        // Capture the normal list if the demo data cannot be staged.
+      }
+
+      try {
+        await snap("/?status=shopping_list", "shopping-list.png");
+      } finally {
+        if (checkedOffId != null) {
+          await page.request
+            .put(`${baseUrl}/api/shopping-list/${checkedOffId}`, {
+              data: { checked: false },
+            })
+            .catch(() => {});
+        }
+      }
 
       // Shopping Mode (create a store layout, start a session, stage one item, capture shopping + transfer views)
       const catsRes = await fetch(`${baseUrl}/api/categories`);

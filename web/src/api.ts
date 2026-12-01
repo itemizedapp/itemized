@@ -282,6 +282,39 @@ export interface StoreLayout {
   updated_at: string;
 }
 
+export interface ShoppingListItem extends Product {
+  reason: "manual" | "low_stock" | "pending" | null;
+  needed_quantity: number;
+  pending_quantity: number;
+  pending_purchased_on_date: string | null;
+  checked: boolean;
+}
+
+export interface ShoppingListResponse {
+  items: ShoppingListItem[];
+}
+
+export interface ShoppingListMutationResponse {
+  item: ShoppingListItem;
+}
+
+export interface ShoppingListAddResponse extends ShoppingListMutationResponse {
+  created: boolean;
+}
+
+export interface ShoppingListDeleteResponse {
+  ok: boolean;
+  still_on_list: boolean;
+  reason: "low_stock" | null;
+}
+
+export interface ShoppingListPutAwayResponse {
+  items: Item[];
+  print_warnings?: string[];
+  pdf_urls?: string[];
+  remaining_pending_quantity: number;
+}
+
 export interface ShoppingListItemView {
   product_id: number;
   name: string;
@@ -425,6 +458,7 @@ export function invalidateInventoryQueries(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: ["product"] });
   void qc.invalidateQueries({ queryKey: ["quick-search"] });
   void qc.invalidateQueries({ queryKey: ["location"] });
+  void qc.invalidateQueries({ queryKey: ["shopping-list"] });
 }
 
 export function usePrintersEnabled(): boolean {

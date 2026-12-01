@@ -4,8 +4,14 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProductsPage } from "./ProductsPage";
 import { ProductDetailPage } from "./ProductDetailPage";
+import { openPDFForPrint } from "../api";
 import { ScannerControlContext } from "../components/Layout";
 import { clearSavedScrollPositions } from "../scrollRestore";
+
+vi.mock("../api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api")>();
+  return { ...actual, openPDFForPrint: vi.fn(async () => {}) };
+});
 
 const MOCK_PRODUCTS = [
   {
@@ -37,6 +43,106 @@ const MOCK_PRODUCTS = [
     low_stock_amount: null,
     due_soon: false,
     overdue: false,
+  },
+];
+
+const SHOPPING_LIST_ITEMS = [
+  {
+    ...MOCK_PRODUCTS[0],
+    id: 1,
+    name: "Test Bagel",
+    category_id: 2,
+    category_name: "Bakery",
+    default_location_id: 10,
+    default_location_name: "Pantry",
+    next_location_name: "Pantry",
+    in_stock_count: 2,
+    on_shopping_list: true,
+    low_stock: false,
+    low_stock_amount: null,
+    reason: "manual",
+    needed_quantity: 1,
+    pending_quantity: 0,
+    pending_purchased_on_date: null,
+    checked: false,
+  },
+  {
+    ...MOCK_PRODUCTS[0],
+    id: 2,
+    name: "Eggs",
+    category_id: 1,
+    category_name: "Dairy",
+    default_location_id: 11,
+    default_location_name: "Fridge",
+    next_location_name: "Fridge",
+    in_stock_count: 1,
+    minimum_value: 3,
+    on_shopping_list: true,
+    low_stock: true,
+    low_stock_amount: 2,
+    reason: "low_stock",
+    needed_quantity: 2,
+    pending_quantity: 0,
+    pending_purchased_on_date: null,
+    checked: false,
+  },
+  {
+    ...MOCK_PRODUCTS[0],
+    id: 3,
+    name: "Milk",
+    category_id: 1,
+    category_name: "Dairy",
+    default_location_id: 11,
+    default_location_name: "Fridge",
+    next_location_name: "Fridge",
+    in_stock_count: 2,
+    on_shopping_list: true,
+    low_stock: false,
+    low_stock_amount: null,
+    reason: "manual",
+    needed_quantity: 0,
+    pending_quantity: 2,
+    pending_purchased_on_date: "2026-11-29",
+    checked: true,
+  },
+  {
+    ...MOCK_PRODUCTS[0],
+    id: 4,
+    name: "Bagels",
+    category_id: 2,
+    category_name: "Bakery",
+    default_location_id: 10,
+    default_location_name: "Pantry",
+    next_location_name: "Pantry",
+    in_stock_count: 0,
+    on_shopping_list: true,
+    low_stock: false,
+    low_stock_amount: null,
+    reason: "pending",
+    needed_quantity: 0,
+    pending_quantity: 1,
+    pending_purchased_on_date: "2026-11-28",
+    checked: true,
+  },
+  {
+    ...MOCK_PRODUCTS[0],
+    id: 5,
+    name: "Butter",
+    category_id: 1,
+    category_name: "Dairy",
+    default_location_id: 11,
+    default_location_name: "Fridge",
+    next_location_name: "Fridge",
+    in_stock_count: 1,
+    minimum_value: 3,
+    on_shopping_list: true,
+    low_stock: true,
+    low_stock_amount: 2,
+    reason: "low_stock",
+    needed_quantity: 2,
+    pending_quantity: 1,
+    pending_purchased_on_date: "2026-11-27",
+    checked: true,
   },
 ];
 
@@ -94,6 +200,130 @@ function renderProductsPage(initialEntry = "/?status=in_stock") {
       </MemoryRouter>
     </QueryClientProvider>
   );
+}
+
+const SHOPPING_LIST_CATEGORIES = [
+  { id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy" },
+  { id: 2, name: "Bakery", parent_id: null, hierarchy_name: "Bakery" },
+  { id: 3, name: "Bread", parent_id: 2, hierarchy_name: "Bakery > Bread" },
+];
+
+const SHOPPING_LIST_LOCATIONS = [
+  { id: 10, name: "Pantry", parent_id: null, hierarchy_name: "Pantry", is_freezer: false },
+  { id: 11, name: "Fridge", parent_id: null, hierarchy_name: "Fridge", is_freezer: false },
+  { id: 12, name: "Freezer", parent_id: null, hierarchy_name: "Freezer", is_freezer: true },
+];
+
+interface ShoppingListFetchOptions {
+  items?: typeof SHOPPING_LIST_ITEMS;
+  printersEnabled?: boolean;
+  putAwayStatus?: number;
+  putAwayResponse?: Record<string, unknown>;
+  deleteStillOnList?: boolean;
+}
+
+function createShoppingListFetch(options: ShoppingListFetchOptions = {}) {
+  let items = (options.items ?? SHOPPING_LIST_ITEMS).map((item) => ({ ...item }));
+  const calls: Array<{ url: string; method: string; body: unknown }> = [];
+
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ url, method, body });
+
+    if (url === "/api/auth/status") {
+      return json({
+        initialized: true,
+        llm_enabled: false,
+        printers_enabled: options.printersEnabled ?? false,
+        user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+      });
+    }
+    if (url === "/api/categories") return json({ categories: SHOPPING_LIST_CATEGORIES });
+    if (url === "/api/locations") return json({ locations: SHOPPING_LIST_LOCATIONS });
+    if (url === "/api/shopping/sessions/active") return json({ sessions: [] });
+    if (url === "/api/shopping-list" && method === "GET") return json({ items });
+
+    const putAwayMatch = url.match(/^\/api\/shopping-list\/(\d+)\/put-away$/);
+    if (putAwayMatch && method === "POST") {
+      if (options.putAwayStatus && options.putAwayStatus !== 200) {
+        return json({ error: "no pending quantity to put away" }, options.putAwayStatus);
+      }
+      const id = Number(putAwayMatch[1]);
+      const response =
+        options.putAwayResponse ?? {
+          items: [{ id: 900 }],
+          remaining_pending_quantity: 0,
+          print_warnings: [],
+          pdf_urls: [],
+        };
+      const remaining = Number(response.remaining_pending_quantity ?? 0);
+      if (remaining === 0) {
+        items = items.filter((item) => item.id !== id);
+      } else {
+        items = items.map((item) =>
+          item.id === id ? { ...item, pending_quantity: remaining } : item
+        );
+      }
+      return json(response);
+    }
+
+    const itemMatch = url.match(/^\/api\/shopping-list\/(\d+)$/);
+    if (itemMatch) {
+      const id = Number(itemMatch[1]);
+      const existing = items.find((item) => item.id === id);
+      if (!existing) return json({ error: "not found" }, 404);
+      if (method === "DELETE") {
+        if (options.deleteStillOnList) {
+          return json({ ok: true, still_on_list: true, reason: "low_stock" });
+        }
+        items = items.filter((item) => item.id !== id);
+        return json({ ok: true, still_on_list: false, reason: null });
+      }
+      if (method === "PUT") {
+        if (body?.checked === false) {
+          if (existing.reason === "pending") {
+            items = items.filter((item) => item.id !== id);
+            return json({
+              item: { ...existing, checked: false, pending_quantity: 0, on_shopping_list: false },
+            });
+          }
+          const updated = {
+            ...existing,
+            checked: false,
+            pending_quantity: 0,
+            needed_quantity: existing.low_stock
+              ? Math.max(1, existing.low_stock_amount ?? 1)
+              : 1,
+            on_shopping_list: true,
+          };
+          items = items.map((item) => (item.id === id ? updated : item));
+          return json({ item: updated });
+        }
+        const pendingQuantity = Number(body?.quantity ?? Math.max(1, existing.needed_quantity));
+        const updated = {
+          ...existing,
+          checked: true,
+          pending_quantity: pendingQuantity,
+          pending_purchased_on_date: existing.pending_purchased_on_date || "2026-11-30",
+          needed_quantity: Math.max(0, existing.needed_quantity - pendingQuantity),
+        };
+        items = items.map((item) => (item.id === id ? updated : item));
+        return json({ item: updated });
+      }
+    }
+
+    return json({});
+  });
+
+  return { fetchMock, calls, getItems: () => items };
 }
 
 describe("ProductsPage responsive index toolbar", () => {
@@ -921,6 +1151,9 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
+        if (url === "/api/shopping-list") {
+          return new Response(JSON.stringify({ items: SHOPPING_LIST_ITEMS }), { status: 200 });
+        }
         if (url.startsWith("/api/products?")) {
           return new Response(JSON.stringify({ products: MOCK_PRODUCTS, status_counts: { all: 1 } }), { status: 200 });
         }
@@ -998,6 +1231,9 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
         if (url === "/api/shopping/sessions/active") {
           return new Response(JSON.stringify({ sessions: activeSessions }), { status: 200 });
         }
+        if (url === "/api/shopping-list") {
+          return new Response(JSON.stringify({ items: SHOPPING_LIST_ITEMS }), { status: 200 });
+        }
         return new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 });
       })
     );
@@ -1013,5 +1249,274 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     renderProductsPage("/?status=shopping_list");
     const resumeLink = await screen.findByRole("link", { name: /Resume Shopping/i });
     expect(resumeLink).toHaveAttribute("href", "/shopping/99");
+  });
+
+  it("loads the shopping list from the dedicated API and splits active and pending items", async () => {
+    const { fetchMock, calls } = createShoppingListFetch();
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderProductsPage("/?status=shopping_list");
+
+    const table = await screen.findByTestId("products-table");
+    expect(within(table).getByText("Test Bagel")).toBeInTheDocument();
+    expect(within(table).getByText("Eggs")).toBeInTheDocument();
+    expect(within(table).queryByText("Milk")).not.toBeInTheDocument();
+
+    const eggsRow = within(table).getByText("Eggs").closest("tr");
+    expect(eggsRow).not.toBeNull();
+    expect(within(eggsRow!).getByText("Low stock")).toBeInTheDocument();
+    expect(within(eggsRow!).queryByRole("button", { name: /Remove/i })).not.toBeInTheDocument();
+
+    const bagelRow = within(table).getByText("Test Bagel").closest("tr");
+    expect(within(bagelRow!).getByRole("button", { name: /Remove/i })).toBeInTheDocument();
+
+    const pending = screen.getByTestId("shopping-pending-section");
+    expect(within(pending).getByText("Milk")).toBeInTheDocument();
+    expect(within(pending).getByText("Bagels")).toBeInTheDocument();
+    expect(within(pending).getByText("Butter")).toBeInTheDocument();
+    expect(within(pending).getByText("Still need 2")).toBeInTheDocument();
+    expect(within(pending).queryByText("Still need 0")).not.toBeInTheDocument();
+
+    expect(screen.queryByLabelText("Select all products")).not.toBeInTheDocument();
+    expect(calls.some((call) => call.url === "/api/shopping-list")).toBe(true);
+    expect(
+      calls.some((call) => call.url.startsWith("/api/products?status=shopping_list"))
+    ).toBe(false);
+    expect(calls.some((call) => call.url === "/api/store-layouts")).toBe(false);
+  });
+
+  it("checks off an active item and moves it into Ready to put away without duplicating it", async () => {
+    const { fetchMock, calls } = createShoppingListFetch();
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderProductsPage("/?status=shopping_list");
+
+    const table = await screen.findByTestId("products-table");
+    const bagelRow = within(table).getByText("Test Bagel").closest("tr");
+    fireEvent.click(within(bagelRow!).getByRole("checkbox", { name: "Mark Test Bagel as bought" }));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.url === "/api/shopping-list/1" &&
+            call.method === "PUT" &&
+            (call.body as { checked?: boolean }).checked === true
+        )
+      ).toBe(true);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("shopping-pending-section")).toHaveTextContent("Test Bagel")
+    );
+    expect(within(table).queryByText("Test Bagel")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Test Bagel")).toHaveLength(1);
+    expect(screen.queryByText("Still need 0")).not.toBeInTheDocument();
+  });
+
+  it("undoes a manual check-off and removes a pending-only item with a notice", async () => {
+    const { fetchMock, calls } = createShoppingListFetch();
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderProductsPage("/?status=shopping_list");
+
+    await screen.findByTestId("shopping-pending-section");
+    const milkRow = screen.getByTestId("shopping-pending-3");
+    fireEvent.click(within(milkRow).getByRole("button", { name: /Undo/i }));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.url === "/api/shopping-list/3" &&
+            call.method === "PUT" &&
+            (call.body as { checked?: boolean }).checked === false
+        )
+      ).toBe(true);
+    });
+    await waitFor(() =>
+      expect(within(screen.getByTestId("products-table")).getByText("Milk")).toBeInTheDocument()
+    );
+
+    const bagelsRow = screen.getByTestId("shopping-pending-4");
+    fireEvent.click(within(bagelsRow).getByRole("button", { name: /Undo/i }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("Removed from the list because it is no longer needed.")
+      ).toBeInTheDocument()
+    );
+    expect(screen.queryByTestId("shopping-pending-4")).not.toBeInTheDocument();
+  });
+
+  it("saves a corrected pending quantity once instead of per keystroke", async () => {
+    const { fetchMock, calls } = createShoppingListFetch();
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderProductsPage("/?status=shopping_list");
+
+    const milkRow = await screen.findByTestId("shopping-pending-3");
+    const input = within(milkRow).getByLabelText("Pending quantity for Milk");
+    fireEvent.change(input, { target: { value: "3" } });
+    fireEvent.click(within(milkRow).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(
+        calls.filter(
+          (call) =>
+            call.url === "/api/shopping-list/3" &&
+            call.method === "PUT" &&
+            (call.body as { quantity?: number; checked?: boolean }).checked === true &&
+            (call.body as { quantity?: number }).quantity === 3
+        )
+      ).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("shopping-pending-3")).toHaveTextContent("Pending 3");
+      expect(
+        (within(screen.getByTestId("shopping-pending-3")).getByLabelText(
+          "Pending quantity for Milk"
+        ) as HTMLInputElement).value
+      ).toBe("3");
+    });
+  });
+
+  it("removes manual items but hides Remove for low-stock items and reports still-on-list", async () => {
+    const { fetchMock, calls } = createShoppingListFetch({ deleteStillOnList: true });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderProductsPage("/?status=shopping_list");
+
+    const table = await screen.findByTestId("products-table");
+    const bagelRow = within(table).getByText("Test Bagel").closest("tr");
+    fireEvent.click(within(bagelRow!).getByRole("button", { name: /Remove/i }));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) => call.url === "/api/shopping-list/1" && call.method === "DELETE"
+        )
+      ).toBe(true);
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("Still on the list because stock is below its minimum.")
+      ).toBeInTheDocument()
+    );
+  });
+
+  it("puts an item away with the page-level warning and PDF handling when printers are disabled", async () => {
+    const pdfSpy = vi.mocked(openPDFForPrint);
+    pdfSpy.mockClear();
+    const { fetchMock, calls } = createShoppingListFetch({
+      printersEnabled: false,
+      putAwayResponse: {
+        items: [{ id: 900 }],
+        remaining_pending_quantity: 1,
+        print_warnings: ["Printer offline"],
+        pdf_urls: ["/api/labels/pdf/1"],
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderProductsPage("/?status=shopping_list");
+
+    const milkRow = await screen.findByTestId("shopping-pending-3");
+    fireEvent.click(within(milkRow).getByRole("button", { name: /Put away/i }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Put away Milk" });
+    expect(within(dialog).queryByText("Label Mode")).not.toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByDisplayValue("2"), { target: { value: "1" } });
+    fireEvent.change(
+      within(dialog).getByPlaceholderText("e.g., Opened, split into containers"),
+      { target: { value: "freezer bag" } }
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Put away" }));
+
+    await waitFor(() => {
+      const call = calls.find(
+        (candidate) =>
+          candidate.url === "/api/shopping-list/3/put-away" && candidate.method === "POST"
+      );
+      expect(call).toBeDefined();
+      expect(call!.body).toEqual(
+        expect.objectContaining({
+          quantity: 1,
+          location_id: 11,
+          purchased_on_date: "2026-11-29",
+          notes: "freezer bag",
+          label_print_mode: "per_item",
+        })
+      );
+    });
+    expect(pdfSpy).toHaveBeenCalledWith("/api/labels/pdf/1");
+    await waitFor(() => expect(screen.getByText("Printer offline")).toBeInTheDocument());
+    expect(screen.getByText("Put away 1 item; 1 still pending.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    const pendingMilk = await screen.findByTestId("shopping-pending-3");
+    expect(
+      (
+        within(pendingMilk).getByLabelText(
+          "Pending quantity for Milk"
+        ) as HTMLInputElement
+      ).value
+    ).toBe("1");
+  });
+
+  it("refreshes and shows a non-blocking notice on a put-away 409", async () => {
+    const { fetchMock, calls } = createShoppingListFetch({ putAwayStatus: 409 });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderProductsPage("/?status=shopping_list");
+
+    const milkRow = await screen.findByTestId("shopping-pending-3");
+    fireEvent.click(within(milkRow).getByRole("button", { name: /Put away/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Put away Milk" });
+    const before = calls.filter(
+      (call) => call.url === "/api/shopping-list" && call.method === "GET"
+    ).length;
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Put away" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          "This item was already put away on another device. The list has been refreshed."
+        )
+      ).toBeInTheDocument()
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => {
+      const after = calls.filter(
+        (call) => call.url === "/api/shopping-list" && call.method === "GET"
+      ).length;
+      expect(after).toBeGreaterThan(before);
+    });
+  });
+
+  it("renders the three distinct shopping-list empty states", async () => {
+    const empty = createShoppingListFetch({ items: [] });
+    vi.stubGlobal("fetch", empty.fetchMock);
+    const emptyRender = renderProductsPage("/?status=shopping_list");
+    expect(await screen.findByText("Shopping list is empty.")).toBeInTheDocument();
+    expect(screen.queryByTestId("onboarding-card")).not.toBeInTheDocument();
+    emptyRender.unmount();
+
+    const filtered = createShoppingListFetch();
+    vi.stubGlobal("fetch", filtered.fetchMock);
+    const first = renderProductsPage("/?status=shopping_list&q=does-not-exist");
+    expect(await screen.findByText("No items match your filters.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(screen.getByTestId("products-table")).toBeInTheDocument());
+    first.unmount();
+
+    const allChecked = createShoppingListFetch({
+      items: SHOPPING_LIST_ITEMS.filter((item) => item.checked),
+    });
+    vi.stubGlobal("fetch", allChecked.fetchMock);
+    renderProductsPage("/?status=shopping_list");
+    expect(await screen.findByText("Nothing left to buy")).toBeInTheDocument();
+    expect(screen.getByTestId("shopping-pending-section")).toBeInTheDocument();
   });
 });

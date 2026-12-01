@@ -61,22 +61,22 @@ The navigation sidebar SHALL provide status views (`In Stock`, `Shopping List`, 
 - **THEN** the product list filters to in-stock products in that location (and its descendants) while keeping the `In Stock` status active
 
 ### Requirement: Products list, sorting, and quick search
-The Products view SHALL display matching products with stock counts, next-due item location when in stock, next due date, and shopping-list/overdue indicators in a compact desktop table with desktop-only selection checkboxes, bulk deletion, bulk product merging (when at least two products are selected), and bulk LLM name reclassification (when at least one product is selected and an LLM provider is configured), and a single-column mobile card layout; provide responsive filter (synced to URL query parameters along with sort), clear-filters, and create controls alongside desktop table column-header sorting across all six data columns (`Product`, `Category`, `Location`, `Stock`, `Next Due`, `Shopping List`) and a mobile-only sort dropdown (hidden on desktop viewports `>= 768px`) whose options appear in the exact order of the table columns; preserve the originating list route, active filters, sort order, and scroll position when navigating to `/products/:id` and returning back; and expose fuzzy search via desktop Quick Search and a dedicated mobile `/search` page whose search input box matches the dimensions and styling of the Inventory filter input box and preserves results and scroll position when navigating back without exposing product merge or reclassification controls.
+The Products view SHALL display matching products with stock counts, next-due item location when in stock, next due date, and shopping-list/overdue indicators in a compact desktop table with desktop-only selection checkboxes, bulk deletion, bulk product merging (when at least two products are selected), and bulk LLM name reclassification (when at least one product is selected and an LLM provider is configured) for inventory list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location views), while `/?status=shopping_list` uses the dedicated Shopping List view defined below; and a single-column mobile card layout; provide responsive filter (synced to URL query parameters along with sort), clear-filters, and create controls alongside desktop table column-header sorting across all six data columns (`Product`, `Category`, `Location`, `Stock`, `Next Due`, `Shopping List`) and a mobile-only sort dropdown (hidden on desktop viewports `>= 768px`) whose options appear in the exact order of the table columns; preserve the originating list route, active filters, sort order, and scroll position when navigating to `/products/:id` and returning back; and expose fuzzy search via desktop Quick Search and a dedicated mobile `/search` page whose search input box matches the dimensions and styling of the Inventory filter input box and preserves results and scroll position when navigating back without exposing product merge or reclassification controls.
 
 #### Scenario: Desktop viewports display inventory list pages as a compact table
-- **WHEN** a user views an inventory list page (`In Stock`, `Shopping List`, `Due Soon`, `Overdue`, `All Items`, or a filtered category/location view) on a desktop viewport (`>= 768px`)
+- **WHEN** a user views an inventory list page (`In Stock`, `Due Soon`, `Overdue`, `All Items`, or a filtered category/location view) on a desktop viewport (`>= 768px`)
 - **THEN** matching products are rendered in a semantic HTML table with a leading selection checkbox column (including a select-all header checkbox) followed by columns for Product, Category, Location, Stock, Next Due, and Shopping List (showing overdue, due-soon, and shopping-list badges where applicable) instead of a multi-column card grid, and activating a product link or non-checkbox portion of a row navigates to `/products/:id`
 
 #### Scenario: Mobile viewports retain the single-column card view
-- **WHEN** a user views an inventory list page on a mobile viewport (`< 768px`)
+- **WHEN** a user views an inventory list page (`In Stock`, `Due Soon`, `Overdue`, `All Items`, or a filtered category/location view) on a mobile viewport (`< 768px`)
 - **THEN** the desktop table and bulk actions bar are hidden and matching products render in the single-column card layout without selection checkboxes, displaying product name, stock count, category, next-due item location, due-date status, and shopping-list indicator
 
 #### Scenario: Selecting products and bulk deleting from the desktop table
-- **WHEN** a user on a desktop viewport selects one or more products using row checkboxes or the header select-all checkbox
+- **WHEN** a user on a desktop viewport selects one or more products using row checkboxes or the header select-all checkbox in an inventory list view
 - **THEN** toggling checkboxes updates the selection without navigating to `/products/:id`, a desktop-only floating bulk actions bar remains visible while scrolling showing the selected count and a `Delete` action, confirming deletion removes the selected products via `DELETE /api/products/{id}`, clears the selection, and refreshes the product list and sidebar counts (while canceling leaves products unchanged), and changing active filters, status, or search clears the current selection
 
 #### Scenario: Merge bulk action appears only when at least two products are selected on desktop
-- **WHEN** a user on a desktop viewport selects 1 product in the inventory list table
+- **WHEN** a user on a desktop viewport selects 1 product in an inventory list table
 - **THEN** the floating bulk actions bar displays `Delete` and does not display `Merge`
 - **AND** when the user selects a second product (2 or more selected), a `Merge` action appears alongside `Delete` in the floating bulk actions bar
 
@@ -85,7 +85,7 @@ The Products view SHALL display matching products with stock counts, next-due it
 - **THEN** the application sends `POST /api/products/merge` with the selected `target_product_id` and remaining `source_product_ids`, closes the modal, clears the selection, and refreshes the product list and sidebar counts (while canceling or dismissing the modal leaves products unchanged, and API errors are displayed inside the modal without losing the user's selection)
 
 #### Scenario: Reclassify bulk action appears on desktop when LLM is configured
-- **WHEN** a user on a desktop viewport selects one or more products in the inventory list table while an LLM provider is configured
+- **WHEN** a user on a desktop viewport selects one or more products in an inventory list table while an LLM provider is configured
 - **THEN** a `Reclassify` action appears in the floating bulk actions bar alongside `Delete` (and `Merge` when 2+ products are selected)
 - **AND** when no LLM provider is configured, the `Reclassify` action is hidden
 
@@ -101,6 +101,7 @@ The Products view SHALL display matching products with stock counts, next-due it
 #### Scenario: Sorting inventory list via desktop table column headers
 - **WHEN** a user views an inventory list page on a desktop viewport and clicks the `Product`, `Category`, `Location`, `Stock`, `Next Due`, or `Shopping List` column header button
 - **THEN** the product list sort order updates to `name`, `category`, `location`, `stock`, `due_date`, or `shopping_list` respectively, fetches `/api/products` with that `sort` parameter, stays synchronized with the shared sort state, and indicates the active sort column
+- **AND** on the dedicated Shopping List view the same column controls update the client-side sort order over `GET /api/shopping-list` as defined in that view's requirement
 
 #### Scenario: Desktop viewports hide toolbar sort dropdown controls
 - **WHEN** a user views an inventory list page on a desktop viewport (`>= 768px`) where the desktop table is displayed
@@ -569,3 +570,70 @@ The Reclassify Products modal SHALL request name suggestions in small chunks (5 
 #### Scenario: Retrying failed rows preserves existing suggestions
 - **WHEN** the Reclassify Products modal finishes loading with one or more rows in an error state and the user activates `Retry Failed`
 - **THEN** the modal re-requests `POST /api/products/reclassify/suggest` only for the failed product IDs (in chunks of 5), updates those rows in place with any newly returned suggestions (auto-checking changed rows that succeed), and leaves previously succeeded rows and user edits intact
+
+### Requirement: Layout-less Shopping List view
+The `/?status=shopping_list` view SHALL read `GET /api/shopping-list` as its only data source and present unchecked items as the active to-buy list and checked items in a "Ready to put away" queue. It SHALL support checking items off, undoing a check-off, correcting a pending quantity, putting purchases away with partial quantity, and removing manual items without requiring a store layout.
+
+#### Scenario: Shopping List loads from the shopping-list API
+- **WHEN** a user opens `/?status=shopping_list`
+- **THEN** the page fetches `GET /api/shopping-list` instead of `/api/products?status=shopping_list`, renders only items whose `checked` value is `false` in the active list, and renders checked items only in the "Ready to put away" section so no item appears twice
+
+#### Scenario: URL filters and sorting apply client-side
+- **WHEN** a user applies `q`, `category_id`, `location_id`, or `sort` on the Shopping List
+- **THEN** the same URL parameters remain populated, filtering matches product name, category name, and default location name while including category and location descendants, and sorting supports `name`, `category`, `location`, `stock`, `due_date`, and `shopping_list` with the last ordering unchecked items before checked items, then needed quantity descending, then name
+
+#### Scenario: Checking off an item records the full needed quantity
+- **WHEN** a user clicks the check-off control for an unchecked item
+- **THEN** the page sends `PUT /api/shopping-list/{id}` with `{"checked": true}` without navigating away, disables the control while saving, refreshes inventory queries, and the item moves from the active list to "Ready to put away" with its pending quantity and purchase date
+
+#### Scenario: Low-stock item checked off with default quantity moves to Ready to put away
+- **WHEN** a low-stock item with a needed quantity is checked off without an explicit quantity
+- **THEN** the response pending quantity is the item's needed quantity, the item leaves the active list, and it appears in "Ready to put away" with that pending quantity
+
+#### Scenario: Repeated check-off is idempotent
+- **WHEN** a user checks off an item that already has a pending row
+- **THEN** the page does not create a duplicate pending row, does not render the item twice, and the existing pending quantity is preserved unless the request includes a correction
+
+#### Scenario: Correcting a pending quantity
+- **WHEN** a user changes the quantity editor on a "Ready to put away" row and saves it
+- **THEN** the page sends `PUT /api/shopping-list/{id}` with `{"checked": true, "quantity": n}`, updates the pending quantity, and does not send a request for every keystroke
+
+#### Scenario: Undo returns an item or removes a no-longer-needed item
+- **WHEN** a user clicks Undo on a "Ready to put away" row
+- **THEN** the page sends `PUT /api/shopping-list/{id}` with `{"checked": false}` and refreshes inventory queries; a manual or low-stock item returns to the active list, while a pending-only item whose response has `on_shopping_list: false` disappears and the page shows a short "No longer needed" notice
+
+#### Scenario: Putting away a partial or full pending quantity
+- **WHEN** a user opens the Put-Away dialog and submits a quantity no greater than the pending quantity
+- **THEN** the page sends `POST /api/shopping-list/{id}/put-away` with the selected quantity, location, purchased date, due date, notes, and label print mode, closes the dialog, refreshes inventory queries, and reports how many items were put away and how many remain pending
+
+#### Scenario: Put-away due date follows the product and freezer selection
+- **WHEN** the user changes the put-away location or purchased date before editing the due date
+- **THEN** the due date recomputes from the selected location's freezer status and the product's calculated, default, and freezer due-day values, the dialog shows a snowflake hint for freezer locations, and user edits to the due date are preserved
+
+#### Scenario: Put-away reports printer warnings and PDFs
+- **WHEN** a put-away response includes `print_warnings` or `pdf_urls`
+- **THEN** the page shows an amber warning notice for each warning and opens each PDF for printing regardless of whether the printer-enabled UI flag is true, while the label mode control is hidden and the product's label print mode is still sent when printers are disabled
+
+#### Scenario: Put-away conflict refreshes without duplicate items
+- **WHEN** the put-away request fails with HTTP `409`
+- **THEN** the page closes the dialog, refreshes the shopping list and inventory queries, and shows a non-blocking notice that the item was already put away elsewhere, without a stack trace or duplicate row
+
+#### Scenario: Removing manual items but not low-stock items
+- **WHEN** a user views a manual item without low stock
+- **THEN** the page shows a Remove control that sends `DELETE /api/shopping-list/{id}`, refreshes inventory queries, and shows a notice when the response reports the item is still on the list; low-stock items hide Remove and show a "Low stock" badge instead
+
+#### Scenario: Shopping List empty states are distinct
+- **WHEN** the shopping-list response has no items
+- **THEN** the page shows "Shopping list is empty."; when items exist but no item matches the active filters it shows "No items match your filters." with a Clear filters action; and when filtered items exist but all are checked it shows "Nothing left to buy" while still rendering the "Ready to put away" section
+
+#### Scenario: Shopping List works without store layouts
+- **WHEN** no store layouts are configured
+- **THEN** checking off, undoing, and putting away items still works, and the Shopping List does not require starting a Shopping Mode session
+
+#### Scenario: Shopping Mode behavior is unchanged
+- **WHEN** a user opens `/shopping` or `/shopping/:id`
+- **THEN** the store-layout list, session join, cart, commit, and transfer behavior remain unchanged, and the new Shopping List pending queue refreshes through the existing inventory query invalidation
+
+#### Scenario: Navigating to a product preserves the Shopping List view
+- **WHEN** a user opens a product from the Shopping List and returns
+- **THEN** the page restores the same `status`, `category_id`, `location_id`, `q`, and `sort` URL parameters and the prior scroll position

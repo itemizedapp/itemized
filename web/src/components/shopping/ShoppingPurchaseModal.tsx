@@ -35,6 +35,7 @@ import {
 import { ModalBackdrop } from "../ModalBackdrop";
 import { NumberInput, OptionalNumberInput } from "../NumberInput";
 import { classifyUpcProduct, formatUpcHint, lookupUpcBarcode } from "../../utils/upcLookup";
+import { addDaysISO, computeDefaultDueISO, todayISO } from "../../utils/dueDate";
 
 export type ShoppingPurchaseTarget =
   | {
@@ -80,37 +81,6 @@ interface SelectedProductMeta {
   calculatedDueDays: number | null;
   defaultDueDaysOnFreeze: number | null;
   defaultLabelPrintMode: "none" | "single" | "per_item";
-}
-
-function addDaysISO(baseISO: string, days: number): string {
-  const parts = baseISO.split("-").map(Number);
-  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
-  return dt.toISOString().slice(0, 10);
-}
-
-function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function computeDefaultDueISO(
-  purchasedOn: string,
-  goingToFreezer: boolean,
-  defaultDueDays: number | null,
-  calculatedDueDays: number | null,
-  freezeDays: number | null
-): string {
-  if (!purchasedOn) return "";
-  if (goingToFreezer && freezeDays != null && freezeDays > 0) {
-    return addDaysISO(purchasedOn, freezeDays);
-  }
-  const days =
-    calculatedDueDays != null && calculatedDueDays > 0
-      ? calculatedDueDays
-      : defaultDueDays != null && defaultDueDays > 0
-      ? defaultDueDays
-      : null;
-  if (days == null) return "";
-  return addDaysISO(purchasedOn, days);
 }
 
 function productToMeta(p: Product, locations: Location[]): SelectedProductMeta {
