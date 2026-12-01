@@ -1,0 +1,1 @@
+- **Read-only product-name resolution.** Resolve spoken or typed product names into ranked candidates with ambiguity metadata for Home Assistant Assist and iOS Shortcuts via `GET /api/resolve?q=...`.

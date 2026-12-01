@@ -68,6 +68,7 @@ GET /api/auth/me
 | `shopping_list.add` | `POST /api/shopping-list` can pin an existing product or create one by name. |
 | `shopping_list.remove` | `DELETE /api/shopping-list/{id}` clears manual and pending membership. |
 | `shopping_list.put_away` | `POST /api/shopping-list/{id}/put-away` converts pending purchases into inventory. |
+| `products.resolve` | `GET /api/resolve` resolves a product name into ranked candidates. |
 
 Look up the capability you need directly. A missing key or `false` value means the feature is unavailable, and integrations should degrade gracefully rather than infer support from `app_version`. Session cookies and Personal API Tokens both authenticate this endpoint; an unauthenticated request returns `401`.
 
@@ -148,6 +149,46 @@ Content-Type: application/json
 
 # expect-status: 201
 # expect-keys: barcode
+```
+
+### Product name resolution
+
+`GET /api/resolve?q=...` turns a spoken or typed product name into ranked, current-product candidates in a single read-only request. It never consumes items, changes stock counts, edits shopping-list flags, or prints labels. Matching uses the same normalized tiers as product search: `exact`, `prefix`, `whole_word`, `substring`, then `fuzzy`.
+
+Candidates are ordered by tier descending, then trigram similarity descending, then case-insensitive name ascending, then `product_id` ascending. Each candidate includes `product_id`, `name`, `match_type`, `in_stock_count`, `next_item_id`, `next_due_on_date`, `on_shopping_list`, `manually_added_to_shopping_list`, `low_stock`, `low_stock_amount`, `minimum_value`, `category_id`, `category_name`, `default_location_id`, and `default_location_name`. The category and default-location IDs and names are always present; names may be empty strings but are never `null`.
+
+`exact_match` is `true` only when the top candidate is an exact match. `ambiguous` is `true` when the top two candidates share the top match tier, and it is computed before `limit` is applied, so `limit=1` can still report ambiguity. Treat `ambiguous` as an advisory signal and require `match_type == "exact"` before destructive actions.
+
+`next_item_id` and `next_due_on_date` use the same soonest-due unconsumed item as `GET /api/summary`: due date ascending, undated units last, lowest item ID on ties. Matching considers product names only—not variants, aliases, category names, or location names. Numeric input is a product name, not a barcode; use `POST /api/scan/resolve` for barcode and QR resolution.
+
+`limit` defaults to 10 and accepts 1 through 50. A missing or blank `q`, a punctuation-only `q`, or an invalid `limit` returns `400` with an `error` field. Requests without valid authentication return `401`. A query with no matches returns `200` with `candidates: []`, `exact_match: false`, and `ambiguous: false`.
+
+```http run
+GET /api/resolve?q=crackers
+
+# expect-status: 200
+# expect-keys: query, exact_match, ambiguous, candidates
+```
+
+```http run
+GET /api/resolve?q=zzzzzzzz
+
+# expect-status: 200
+# expect-keys: query, exact_match, ambiguous, candidates
+```
+
+```http run
+GET /api/resolve?q=milk&limit=0
+
+# expect-status: 400
+# expect-keys: error
+```
+
+```http run unauthenticated
+GET /api/resolve?q=milk
+
+# expect-status: 401
+# expect-keys: error
 ```
 
 ### Items

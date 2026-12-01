@@ -104,6 +104,7 @@ Use the **Get Contents of URL** action in Apple Shortcuts with header `Authoriza
 - Check what is expiring today via `GET /api/summary`.
 - List individual units with filters such as `GET /api/items?status=in_stock&due_after=2026-12-01&due_before=2026-12-07`.
 - Search your pantry by name or barcode via `GET /api/products?status=all&q=milk`.
+- Resolve a spoken or typed product name to ranked candidates via `GET /api/resolve?q=milk`.
 - Quick-consume the next-due unit of a product via `POST /api/products/{id}/consume-next`.
 - Pin a product to your shopping list via `POST /api/products/{id}/toggle-shopping-list`.
 

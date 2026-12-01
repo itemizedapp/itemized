@@ -7,11 +7,11 @@ Provides authenticated integration clients with stable API version and feature-d
 ## Requirements
 
 ### Requirement: Integration version and capability discovery
-The system SHALL provide `GET /api/integrations`, returning string fields `api_version` and `app_version` plus a `capabilities` object that maps stable feature keys to booleans. API version `1` SHALL advertise `items.list`, `summary.read`, `summary.next_item_id`, `shopping_list.read`, `shopping_list.check`, `shopping_list.add`, `shopping_list.remove`, and `shopping_list.put_away` as `true`. The application version SHALL use the release version without a `v` prefix, or `"dev"` when unavailable.
+The system SHALL provide `GET /api/integrations`, returning string fields `api_version` and `app_version` plus a `capabilities` object that maps stable feature keys to booleans. API version `1` SHALL advertise `items.list`, `summary.read`, `summary.next_item_id`, `shopping_list.read`, `shopping_list.check`, `shopping_list.add`, `shopping_list.remove`, `shopping_list.put_away`, and `products.resolve` as `true`. The application version SHALL use the release version without a `v` prefix, or `"dev"` when unavailable.
 
 #### Scenario: Personal API Token client discovers supported features
 - **WHEN** a client with a valid `itm_...` Personal API Token requests `GET /api/integrations`
-- **THEN** the system returns HTTP 200 with `api_version` equal to `"1"`, `app_version` equal to the release-managed application package version without a `v` prefix (or `"dev"` when unavailable), and `capabilities.items.list`, `capabilities.summary.read`, `capabilities.summary.next_item_id`, `capabilities.shopping_list.read`, `capabilities.shopping_list.check`, `capabilities.shopping_list.add`, `capabilities.shopping_list.remove`, and `capabilities.shopping_list.put_away` equal to `true`
+- **THEN** the system returns HTTP 200 with `api_version` equal to `"1"`, `app_version` equal to the release-managed application package version without a `v` prefix (or `"dev"` when unavailable), and `capabilities.items.list`, `capabilities.summary.read`, `capabilities.summary.next_item_id`, `capabilities.shopping_list.read`, `capabilities.shopping_list.check`, `capabilities.shopping_list.add`, `capabilities.shopping_list.remove`, `capabilities.shopping_list.put_away`, and `capabilities.products.resolve` equal to `true`
 
 #### Scenario: Browser session uses the same discovery contract
 - **WHEN** an authenticated member or administrator requests `GET /api/integrations` with a valid session cookie

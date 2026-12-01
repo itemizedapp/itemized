@@ -98,6 +98,7 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("POST /api/auth/tokens", s.handleCreateAPIToken)
 	authed.HandleFunc("DELETE /api/auth/tokens/{id}", s.handleDeleteAPIToken)
 	authed.HandleFunc("GET /api/summary", s.handleSummary)
+	authed.HandleFunc("GET /api/resolve", s.handleResolveProductName)
 	authed.HandleFunc("GET /api/integrations", s.handleIntegrations)
 
 	// Shopping list (pending-aware check-off resource)
