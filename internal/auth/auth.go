@@ -707,15 +707,18 @@ func RequireAdmin(next http.Handler) http.Handler {
 	})
 }
 
-func SetSessionCookie(w http.ResponseWriter, r *http.Request, rawToken string, ttl time.Duration) {
+func SetSessionCookie(w http.ResponseWriter, r *http.Request, rawToken string, ttl time.Duration, path string) {
 	if ttl <= 0 {
 		ttl = DefaultSessionTTL
+	}
+	if path == "" {
+		path = "/"
 	}
 	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
 		Value:    rawToken,
-		Path:     "/",
+		Path:     path,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secure,
@@ -723,12 +726,15 @@ func SetSessionCookie(w http.ResponseWriter, r *http.Request, rawToken string, t
 	})
 }
 
-func ClearSessionCookie(w http.ResponseWriter, r *http.Request) {
+func ClearSessionCookie(w http.ResponseWriter, r *http.Request, path string) {
+	if path == "" {
+		path = "/"
+	}
 	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
 		Value:    "",
-		Path:     "/",
+		Path:     path,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secure,

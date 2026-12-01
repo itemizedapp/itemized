@@ -6,6 +6,7 @@ entry_point: configure
 order: 1
 capabilities:
   - label-printing
+  - subpath-ingress
 screens:
   - settings/printers
   - settings/label-templates

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { BookOpen, ExternalLink, X } from "lucide-react";
 import type { HelpPage } from "../generated/help";
+import { withBaseInHTML, withoutBase } from "../basePath";
 
 interface HelpBundle {
   HELP_VERSION: string;
@@ -60,9 +61,10 @@ export const ContextualHelpDrawer: React.FC<ContextualHelpDrawerProps> = ({
     const anchor = (e.target as HTMLElement).closest("a");
     if (!anchor) return;
     const href = anchor.getAttribute("href") || "";
-    if (href.startsWith("/help/")) {
+    const logical = withoutBase(href);
+    if (logical.startsWith("/help/")) {
       e.preventDefault();
-      const nextSlug = href.slice("/help/".length).split("#")[0];
+      const nextSlug = logical.slice("/help/".length).split("#")[0];
       if (nextSlug) onNavigateSlug(nextSlug);
     } else if (/^https?:\/\//i.test(href)) {
       anchor.setAttribute("target", "_blank");
@@ -113,7 +115,7 @@ export const ContextualHelpDrawer: React.FC<ContextualHelpDrawerProps> = ({
             <p className="text-xs text-slate-600 dark:text-slate-300">{page.summary}</p>
             <div
               onClick={handleContentClick}
-              dangerouslySetInnerHTML={{ __html: page.html }}
+              dangerouslySetInnerHTML={{ __html: withBaseInHTML(page.html) }}
             />
           </article>
         )}

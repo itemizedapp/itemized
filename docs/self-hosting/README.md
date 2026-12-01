@@ -6,6 +6,7 @@ entry_point: self-host
 order: 1
 capabilities:
   - self-hosted-deployment
+  - subpath-ingress
 screens: []
 ---
 
@@ -72,6 +73,39 @@ labels:
   - "traefik.http.routers.itemized.tls.certresolver=letsencrypt"
   - "traefik.http.services.itemized.loadbalancer.server.port=8080"
 ```
+
+### Subpath and Home Assistant Ingress
+
+itemized serves the same binary and image at the origin root (the default), beneath a stable public subpath, or behind Home Assistant Ingress. The embedded SPA is never rebuilt per deployment.
+
+**Static public subpath**
+
+Set `BASE_PATH=/itemized` and `BASE_URL=https://home.example.com/itemized`. The reverse proxy may either preserve `/itemized` when forwarding or strip it; both request shapes are supported. For example:
+
+```nginx
+location /itemized/ {
+    # Trailing slash on proxy_pass strips the /itemized prefix.
+    proxy_pass http://127.0.0.1:8080/;
+    # Use proxy_pass http://127.0.0.1:8080; to preserve the prefix instead.
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+- `BASE_URL` must include the public subpath (for example `https://home.example.com/itemized`). Printed QR labels and the OIDC `RedirectURL` use this durable value.
+- Requests for `/itemized` without a trailing slash receive a non-permanent redirect to `/itemized/`.
+- `GET /up` always works unprefixed. External monitoring may also use `/itemized/up` when the proxy exposes only the subpath.
+
+**Home Assistant Ingress**
+
+Set `TRUST_INGRESS_HEADER=true` to trust Home Assistant's `X-Ingress-Path` header, which supplies the per-request `/api/hassio_ingress/<token>` prefix. Home Assistant usually strips that prefix before forwarding, and both stripped and preserved shapes work.
+
+> **Warning**: only trust `X-Ingress-Path` when itemized is reachable exclusively through a proxy you control. A trusted header controls generated links and cookie paths; a malformed value is rejected with HTTP 400.
+
+- Keep a stable direct `BASE_URL` (for example `https://home.example.com/itemized`) for printed labels. Never use an ingress URL as `BASE_URL`, because tokens change and printed labels would stop resolving.
+- Continue to use normal itemized login. The session cookie uses the resolved prefix as its `Path`. When Home Assistant issues a new ingress token, the exact-path cookie no longer matches and you must sign in again; a stable direct URL avoids this.
+- OIDC is not guaranteed through dynamic ingress prefixes because per-session callback URLs cannot satisfy fixed identity-provider redirect registration. Use local itemized login under Home Assistant, or a stable direct subpath for OIDC.
 
 ## 4. Backups and restore drill
 

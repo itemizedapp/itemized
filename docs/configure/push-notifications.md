@@ -6,6 +6,7 @@ entry_point: configure
 order: 5
 capabilities:
   - push-notifications
+  - subpath-ingress
 screens:
   - settings/notifications
 ---

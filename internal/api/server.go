@@ -6,15 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"itemized/internal/auth"
+	"itemized/internal/basepath"
 	"itemized/internal/db"
 	"itemized/internal/demo"
 	"itemized/internal/llm"
@@ -31,22 +34,24 @@ const (
 )
 
 type Server struct {
-	DB               *sql.DB
-	Auth             *auth.Service
-	OIDC             *auth.OIDCManager
-	Printer          *printer.Service
-	UPC              *upc.Client
-	LLM              *llm.Classifier
-	NotifyStore      *notify.Store
-	NotifyDispatcher *notify.Dispatcher
-	ShoppingBroker   *ShoppingBroker
-	StaticFS         fs.FS
-	LoginLimiter     *loginRateLimiter
-	DemoUPCLimiter   *loginRateLimiter
-	DemoMode         bool
-	DemoManager      *demo.Manager
-	TrustProxy       bool
-	AppVersion       string
+	DB                 *sql.DB
+	Auth               *auth.Service
+	OIDC               *auth.OIDCManager
+	Printer            *printer.Service
+	UPC                *upc.Client
+	LLM                *llm.Classifier
+	NotifyStore        *notify.Store
+	NotifyDispatcher   *notify.Dispatcher
+	ShoppingBroker     *ShoppingBroker
+	StaticFS           fs.FS
+	LoginLimiter       *loginRateLimiter
+	DemoUPCLimiter     *loginRateLimiter
+	DemoMode           bool
+	DemoManager        *demo.Manager
+	TrustProxy         bool
+	BasePath           string
+	TrustIngressHeader bool
+	AppVersion         string
 }
 
 func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
@@ -65,6 +70,7 @@ func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
 		StaticFS:         staticFS,
 		LoginLimiter:     newLoginRateLimiter(defaultLoginRateLimit, defaultLoginRateWindow),
 		TrustProxy:       strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true"),
+		BasePath:         "/",
 		AppVersion:       "dev",
 	}
 }
@@ -230,10 +236,10 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	if s.DemoMode && s.DemoManager != nil {
-		return s.demoResetMiddleware(mux)
+		return basepath.Middleware(s.demoResetMiddleware(mux), s.BasePath, s.TrustIngressHeader)
 	}
 
-	return mux
+	return basepath.Middleware(mux, s.BasePath, s.TrustIngressHeader)
 }
 
 func (s *Server) demoResetMiddleware(next http.Handler) http.Handler {
@@ -268,6 +274,8 @@ func (s *Server) requireAuthMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+var shellRefPattern = regexp.MustCompile(`(?i)(<(?:script|link)\b[^>]*?\b(?:src|href)=")\./([^"]*)(")`)
+
 func (s *Server) spaHandler() http.Handler {
 	fileServer := http.FileServer(http.FS(s.StaticFS))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -291,8 +299,34 @@ func (s *Server) spaHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		shell := s.transformSPAShell(string(indexBytes), basepath.BasePathFromContext(r.Context()))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(indexBytes)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Vary", "X-Ingress-Path")
+		_, _ = w.Write([]byte(shell))
+	})
+}
+
+// transformSPAShell injects the resolved base path into the SPA shell and
+// rewrites relative entry and public asset references to absolute URLs beneath
+// that prefix, without adding a <base> element.
+func (s *Server) transformSPAShell(index, base string) string {
+	meta := `<meta name="itemized-base-path" content="` + html.EscapeString(base) + `">`
+
+	if idx := strings.Index(strings.ToLower(index), "<head"); idx >= 0 {
+		if end := strings.Index(index[idx:], ">"); end >= 0 {
+			insertAt := idx + end + 1
+			index = index[:insertAt] + "\n    " + meta + index[insertAt:]
+		} else {
+			index = meta + index
+		}
+	} else {
+		index = meta + index
+	}
+
+	return shellRefPattern.ReplaceAllStringFunc(index, func(match string) string {
+		parts := shellRefPattern.FindStringSubmatch(match)
+		return parts[1] + basepath.Join(base, "/"+parts[2]) + parts[3]
 	})
 }
 
@@ -368,7 +402,11 @@ func (s *Server) baseURL(ctx context.Context, r *http.Request) string {
 		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 			scheme = "https"
 		}
-		return scheme + "://" + r.Host
+		base := scheme + "://" + r.Host
+		if s.BasePath != "" && s.BasePath != "/" {
+			base += s.BasePath
+		}
+		return base
 	}
 	return "http://localhost:8080"
 }
@@ -501,7 +539,7 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "setup create session", err)
 		return
 	}
-	auth.SetSessionCookie(w, r, raw, auth.DefaultSessionTTL)
+	auth.SetSessionCookie(w, r, raw, auth.DefaultSessionTTL, basepath.CookiePath(r.Context()))
 	writeJSON(w, http.StatusCreated, map[string]any{"user": user})
 }
 
@@ -557,7 +595,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if kind == auth.SessionKindBearer {
 		resp["token"] = raw
 	} else {
-		auth.SetSessionCookie(w, r, raw, auth.DefaultSessionTTL)
+		auth.SetSessionCookie(w, r, raw, auth.DefaultSessionTTL, basepath.CookiePath(r.Context()))
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -570,7 +608,7 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	if tok := auth.ExtractToken(r); tok != "" {
 		_ = s.Auth.RevokeToken(r.Context(), tok)
 	}
-	auth.ClearSessionCookie(w, r)
+	auth.ClearSessionCookie(w, r, basepath.CookiePath(r.Context()))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -624,8 +662,8 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"user": user, "token": raw})
 		return
 	}
-	auth.SetSessionCookie(w, r, raw, auth.DefaultSessionTTL)
-	http.Redirect(w, r, auth.SanitizeNextPath(res.Next), http.StatusFound)
+	auth.SetSessionCookie(w, r, raw, auth.DefaultSessionTTL, basepath.CookiePath(r.Context()))
+	http.Redirect(w, r, basepath.Join(basepath.BasePathFromContext(r.Context()), auth.SanitizeNextPath(res.Next)), http.StatusFound)
 }
 
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {

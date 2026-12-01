@@ -28,6 +28,7 @@ import {
   TextAlign,
 } from "../../api";
 import { useHelp } from "../HelpContext";
+import { withBase } from "../../basePath";
 import { CARD_CLASS, INLINE_INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps } from "./styles";
 
 interface LabelPreset {
@@ -333,7 +334,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
     let createdUrl: string | null = null;
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch("/api/label-templates/preview", {
+        const res = await fetch(withBase("/api/label-templates/preview"), {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },

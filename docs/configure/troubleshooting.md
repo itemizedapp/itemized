@@ -29,7 +29,15 @@ Set **Base URL** in **Settings → Instance Configuration** (or `BASE_URL` in yo
 
 ## OIDC callback fails
 
-Ensure your identity provider's allowed Redirect URI matches `<BASE_URL>/api/auth/oidc/callback` exactly, and that `BASE_URL` matches the public HTTPS URL you visit in the browser.
+Ensure your identity provider's allowed Redirect URI matches `<BASE_URL>/api/auth/oidc/callback` exactly, and that `BASE_URL` matches the public HTTPS URL you visit in the browser. When using `BASE_PATH`, include the subpath in `BASE_URL`.
+
+## Assets or links break behind a subpath
+
+Set `BASE_PATH` to the public prefix (for example `/itemized`) and include that same subpath in `BASE_URL`. Configure the reverse proxy to preserve or strip the prefix; both are supported. If a proxy preserves it, external health checks can use `/<prefix>/up`. See [Subpath and Home Assistant Ingress](../self-hosting/README.md#subpath-and-home-assistant-ingress).
+
+## Signed out behind Home Assistant Ingress
+
+Home Assistant issues a new `/api/hassio_ingress/<token>` prefix for each session, and the itemized session cookie is scoped to the current prefix. Sign in again when the token changes, and use a stable direct URL for printed labels rather than an ingress URL.
 
 ## Container cannot write to `/data/itemized.db`
 

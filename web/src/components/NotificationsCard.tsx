@@ -9,6 +9,7 @@ import {
   NotificationTarget,
 } from "../api";
 import { useHelp } from "./HelpContext";
+import { withBase } from "../basePath";
 import { LEARN_MORE_CLASS } from "./settings/styles";
 
 interface NotificationsCardProps {
@@ -137,7 +138,7 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({ demoMode =
     let cancelled = false;
     (async () => {
       try {
-        const registration = await navigator.serviceWorker.getRegistration("/");
+        const registration = await navigator.serviceWorker.getRegistration(withBase("/"));
         const subscription = await registration?.pushManager?.getSubscription();
         if (!subscription?.endpoint) {
           if (!cancelled) setLocalEndpointHash(null);
@@ -176,7 +177,8 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({ demoMode =
       }
 
       const registration =
-        (await navigator.serviceWorker.getRegistration("/")) || (await navigator.serviceWorker.register("/sw.js"));
+        (await navigator.serviceWorker.getRegistration(withBase("/"))) ||
+        (await navigator.serviceWorker.register(withBase("/sw.js"), { scope: withBase("/") }));
       await navigator.serviceWorker.ready;
 
       let subscription = await registration.pushManager.getSubscription();

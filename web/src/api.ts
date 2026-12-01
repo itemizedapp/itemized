@@ -1,4 +1,5 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
+import { withBase } from "./basePath";
 
 export type ThemePreference = "system" | "light" | "dark";
 
@@ -430,7 +431,7 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetch(withBase(path), {
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
@@ -470,7 +471,7 @@ export function usePrintersEnabled(): boolean {
 }
 
 export async function openPDFForPrint(url: string, init?: RequestInit): Promise<void> {
-  const res = await fetch(url, { credentials: "include", ...init });
+  const res = await fetch(withBase(url), { credentials: "include", ...init });
   if (!res.ok) {
     const text = await res.text().catch(() => res.statusText);
     throw new Error(text || "Failed to render label PDF");

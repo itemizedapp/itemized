@@ -8,6 +8,7 @@ import {
   HELP_VERSION,
   HelpPage as HelpPageData,
 } from "../generated/help";
+import { withBaseInHTML, withoutBase } from "../basePath";
 
 const ENTRY_LABELS: Record<string, string> = {
   "get-started": "Get started",
@@ -72,9 +73,10 @@ export const HelpPage: React.FC = () => {
     const anchor = (e.target as HTMLElement).closest("a");
     if (!anchor) return;
     const href = anchor.getAttribute("href") || "";
-    if (href.startsWith("/help/")) {
+    const logical = withoutBase(href);
+    if (logical.startsWith("/help/")) {
       e.preventDefault();
-      navigate(href);
+      navigate(logical);
     } else if (/^https?:\/\//i.test(href)) {
       anchor.setAttribute("target", "_blank");
       anchor.setAttribute("rel", "noopener noreferrer");
@@ -115,7 +117,7 @@ export const HelpPage: React.FC = () => {
             <div
               className="help-prose mt-5 space-y-4 text-sm leading-relaxed text-slate-800 dark:text-slate-200"
               onClick={handleArticleClick}
-              dangerouslySetInnerHTML={{ __html: activePage.html }}
+              dangerouslySetInnerHTML={{ __html: withBaseInHTML(activePage.html) }}
             />
           </article>
         </div>

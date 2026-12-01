@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { KeyRound } from "lucide-react";
 import { apiFetch, User } from "../api";
+import { withBase } from "../basePath";
 import { BrandLogo } from "../components/BrandLogo";
 
 interface AuthPageProps {
@@ -22,15 +24,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const location = useLocation();
 
   const forceOidc = initialized && oidcEnabled && oidcForce;
   const oidcLoginHref = (() => {
-    const pathname = typeof window !== "undefined" ? window.location.pathname : "/";
-    const search = typeof window !== "undefined" ? window.location.search : "";
-    if (!pathname || pathname === "/" || pathname === "/login") {
-      return "/api/auth/oidc/login";
+    const endpoint = withBase("/api/auth/oidc/login");
+    const current = `${location.pathname}${location.search}`;
+    if (!location.pathname || current === "/") {
+      return endpoint;
     }
-    return `/api/auth/oidc/login?next=${encodeURIComponent(`${pathname}${search}`)}`;
+    return `${endpoint}?next=${encodeURIComponent(current)}`;
   })();
 
   useEffect(() => {

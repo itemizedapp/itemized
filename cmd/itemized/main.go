@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"itemized/internal/api"
+	"itemized/internal/basepath"
 	"itemized/internal/db"
 	"itemized/internal/demo"
 	"itemized/internal/notify"
@@ -42,6 +43,13 @@ func main() {
 	if v := web.AppVersion(); v != "" {
 		srv.AppVersion = v
 	}
+
+	basePath, err := basepath.Normalize(os.Getenv("BASE_PATH"))
+	if err != nil {
+		log.Fatalf("invalid BASE_PATH %q: %v", os.Getenv("BASE_PATH"), err)
+	}
+	srv.BasePath = basePath
+	srv.TrustIngressHeader = strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_INGRESS_HEADER")), "true")
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()

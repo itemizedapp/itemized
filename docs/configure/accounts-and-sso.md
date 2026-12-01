@@ -6,6 +6,7 @@ entry_point: configure
 order: 3
 capabilities:
   - user-auth
+  - subpath-ingress
 screens:
   - settings/account
   - settings/oidc
@@ -37,6 +38,8 @@ Members can browse, scan, and manage inventory, categories, and locations; only 
 ## Connecting OIDC SSO
 
 Under **Settings → Users & SSO → OIDC Single Sign-On (Optional)**, enter your identity provider's **Issuer URL**, **Client ID**, and **Client Secret** (works with Authentik, Authelia, Pocket ID, Keycloak, and other Authorization Code + PKCE providers). Set your provider's redirect URI to `<BASE_URL>/api/auth/oidc/callback`.
+
+When itemized runs beneath a static subpath, `BASE_URL` must include that subpath (for example `https://home.example.com/itemized`) so the registered redirect URI matches the public URL. OIDC is not guaranteed behind Home Assistant's dynamic Ingress prefixes because each session receives a different callback URL; use local itemized login there, or expose a stable direct subpath for OIDC.
 
 Once Issuer URL and Client ID are set, you can optionally enable:
 

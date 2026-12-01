@@ -99,7 +99,7 @@ Each `Printer` record SHALL store `label_width_mm`, `label_height_mm`, `dpi`, `m
 - **THEN** the server rejects the request with HTTP 422 Unprocessable Entity
 
 ### Requirement: Client-side single-label PDF printing
-The system SHALL support a `browser_pdf` printer driver that requires no network endpoint and renders exact-size PDFs (one label per page) on demand for authenticated users (`admin` and `member`). Manual prints, bulk reprints, Purchase / Quick Add workflows, and Open or freeze/thaw Transfer due-date reprints SHALL open a consolidated single- or multi-page PDF when a `browser_pdf` printer is enabled, and Settings Test Print SHALL open a test label PDF.
+The system SHALL support a `browser_pdf` printer driver that requires no network endpoint and renders exact-size PDFs (one label per page) on demand for authenticated users (`admin` and `member`). Manual prints, bulk reprints, Purchase / Quick Add workflows, and Open or freeze/thaw Transfer due-date reprints SHALL open a consolidated single- or multi-page PDF when a `browser_pdf` printer is enabled, and Settings Test Print SHALL open a test label PDF. Server-returned `pdf_urls` SHALL remain logical app-relative API paths, and the browser SHALL resolve them under the current deployment prefix.
 
 #### Scenario: Manual print with a browser_pdf printer enabled
 - **WHEN** a `browser_pdf` printer is enabled and an authenticated user clicks "Print Label" on an item, product, or location
@@ -126,12 +126,20 @@ The system SHALL support a `browser_pdf` printer driver that requires no network
 - **WHEN** both a LAN printer (e.g., `ipp_zpl`) and a `browser_pdf` printer are enabled and a user triggers a manual Print Label, bulk reprint, or Purchase action
 - **THEN** the LAN printer receives the server-side print job(s) and the browser opens the PDF for the `browser_pdf` printer
 
+#### Scenario: PDF URLs are resolved under the deployment prefix
+- **WHEN** the server returns `pdf_urls` while the app runs at `/itemized` or a trusted ingress prefix
+- **THEN** each `pdf_urls` value remains a logical `/api/labels/...` path and the browser fetches it under the current deployment prefix exactly once, leaving blob preview and print URLs untouched
+
 ### Requirement: Label print mode enforcement
-When items are created in Purchase or Quick Add mode, the system SHALL respect `label_print_mode` (`none`, `single`, or `per_item`), encoding `<base_url>/go/{i,p,l}/<id>` in QR payloads, printing to enabled network printers, and returning consolidated `pdf_urls` for enabled `browser_pdf` printers. For `per_item` products, opening or transferring an item that changes `due_on_date` SHALL print an updated `item` label to network printers and return `pdf_urls` for `browser_pdf` printers.
+When items are created in Purchase or Quick Add mode, the system SHALL respect `label_print_mode` (`none`, `single`, or `per_item`), encoding a stable durable `<BASE_URL>/go/{i,p,l}/<id>` in QR payloads and never encoding a request-local ingress prefix, printing to enabled network printers, and returning consolidated logical `pdf_urls` for enabled `browser_pdf` printers. For `per_item` products, opening or transferring an item that changes `due_on_date` SHALL print an updated `item` label to network printers and return `pdf_urls` for `browser_pdf` printers.
 
 #### Scenario: Per-item batch print
 - **WHEN** 3 items are purchased with `label_print_mode=per_item` and an active network printer is configured
 - **THEN** the server sends 3 `item` label jobs, each encoding its own integer item ID in `/go/i/<id>`
+
+#### Scenario: QR payloads use stable BASE_URL and exclude ingress tokens
+- **WHEN** a trusted `X-Ingress-Path` header is present and a stable `BASE_URL` such as `https://home.example.com/itemized` is configured while any product, item, or location label is generated, previewed, or test-printed
+- **THEN** every QR payload uses `https://home.example.com/itemized/go/{i,p,l}/<id>` and contains no ingress prefix or token
 
 #### Scenario: Auto-reprint on Open when due date changes
 - **WHEN** an item belonging to a `per_item` product is opened and `default_due_days_on_open` shortens its `due_on_date`

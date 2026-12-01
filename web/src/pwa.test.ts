@@ -38,11 +38,18 @@ describe("iOS PWA full-screen configuration and input auto-zoom prevention", () 
     expect(doc.querySelector("title")?.textContent).toBe("itemized");
 
     const appleIcon = doc.querySelector('link[rel="apple-touch-icon"]');
-    expect(appleIcon?.getAttribute("href")).toBe("/apple-touch-icon.png");
+    expect(appleIcon?.getAttribute("href")).toBe("./apple-touch-icon.png");
     expect(appleIcon?.getAttribute("sizes")).toBe("180x180");
 
+    const svgIcon = doc.querySelector('link[rel="icon"][type="image/svg+xml"]');
+    expect(svgIcon?.getAttribute("href")).toBe("./favicon.svg");
+
+    const pngIcon = doc.querySelector('link[rel="icon"][type="image/png"]');
+    expect(pngIcon?.getAttribute("href")).toBe("./favicon-32x32.png");
+    expect(pngIcon?.getAttribute("sizes")).toBe("32x32");
+
     const manifest = doc.querySelector('link[rel="manifest"]');
-    expect(manifest?.getAttribute("href")).toBe("/manifest.json");
+    expect(manifest?.getAttribute("href")).toBe("./manifest.json");
 
     const bodyClass = doc.body.getAttribute("class") ?? "";
     expect(bodyClass).toContain("bg-white");

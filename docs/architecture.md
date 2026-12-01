@@ -6,6 +6,7 @@ entry_point: under-the-hood
 order: 1
 capabilities:
   - self-hosted-deployment
+  - subpath-ingress
 screens: []
 ---
 
@@ -17,6 +18,7 @@ Itemized compiles into a single Go binary (`cmd/itemized`) that embeds the built
 | --- | --- | --- |
 | `internal/api` | HTTP router, JSON API handlers, rate limiting, and embedded SPA static file server | None |
 | `internal/auth` | Password hashing, session cookies, admin middleware, and OIDC (Auth Code + PKCE) client | None |
+| `internal/basepath` | Deployment base-path parsing, validation, request context, and prefix-stripping middleware | None |
 | `internal/db` | SQLite connection setup (`WAL`, foreign keys) and embedded SQL schema migrations | `internal/db/migrations` |
 | `internal/demo` | Public demo mode seed data and hourly wall-clock database reset manager | None |
 | `internal/docsverify` | Automated Go drift tests verifying environment variables, API docs, and package maps | None |

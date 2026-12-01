@@ -2,6 +2,7 @@ import React, { Suspense, useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, AuthStatus } from "./api";
+import { appBasePath } from "./basePath";
 import { HelpProvider } from "./components/HelpContext";
 import { Layout } from "./components/Layout";
 import { ThemeProvider, useTheme } from "./components/ThemeContext";
@@ -98,7 +99,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
 export const App: React.FC = () => (
   <QueryClientProvider client={queryClient}>
     <ThemeProvider>
-      <BrowserRouter>
+      <BrowserRouter basename={appBasePath === "/" ? undefined : appBasePath}>
         <HelpProvider>
           <AppRoutes />
         </HelpProvider>
