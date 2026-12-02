@@ -5,9 +5,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-This release streamlines the bulk action bar and quick actions based on the user's current context. It also adds support for an upcoming HomeAssistant integration. Finally, we have added a feature to allow users to stage purchases directly from the shopping list.
-
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
+
+## [1.3.0] - 2026-12-02
+
+This release unifies list actions across desktop and mobile with consistent multi-select checkboxes, context-aware inline Quick Actions (`Consume` and `Mark Bought`), a `More`-grouped bulk action bar, and a mobile bottom dock takeover. It also introduces layout-less Shopping List check-off and `"Ready to put away"` staging, alongside reverse-proxy subpath and Home Assistant Ingress deployment support. For automations and integrations, 1.3.0 adds Home Assistant blueprints plus new shopping-list, item-listing, product-name resolution, and integration-discovery API endpoints.
+
+### Upgrade notes
+
+- **Automatic SQLite Migration 009.** Adds the `shopping_list_pending` table automatically on startup; existing shopping-list and summary behavior is unchanged until check-off is used.
+- **Optional `BASE_PATH` and `TRUST_INGRESS_HEADER` environment variables.** Defaults are `/` and `false`, so existing root-path (`/`) installations need no changes. Static-subpath operators should set `BASE_URL` to the public URL including the subpath and may configure their proxy to preserve or strip the prefix; Home Assistant Ingress operators should enable `TRUST_INGRESS_HEADER` only behind a trusted proxy and keep a stable direct `BASE_URL` for printed labels.
+- **Optional Home Assistant blueprints.** To use the new automation blueprints, copy `integrations/home-assistant/packages/itemized_rest_commands.yaml` into your Home Assistant packages directory, add `itemized_auth_header` to `secrets.yaml`, and import the blueprints through My Home Assistant.
+
+### Added
+
+- **Shopping List check-off and put-away.** Check items off directly on the Shopping List, review a "Ready to put away" queue, and put purchases away with a chosen location, due date, notes, and label mode — no store layout required.
+- **Subpath and Home Assistant Ingress deployments.** Run the same image at `/`, beneath a static public subpath such as `/itemized`, or behind Home Assistant Ingress with a dynamic prefix — assets, routing, cookies, redirects, the PWA, and printed labels stay correct without a rebuild.
+- **Home Assistant blueprints.** Import automation blueprints for actionable expiration alerts with Consumed and Snooze buttons, plus a grocery-trip reminder that lists your shopping list when you enter a store zone.
+- **Shopping-list check-off and put-away API.** Check products off or back on from Home Assistant or other API clients, then put purchased units away later into real inventory with explicit location, dates, notes, and labels.
+- **Read-only product-name resolution.** Resolve spoken or typed product names into ranked candidates with ambiguity metadata for Home Assistant Assist and iOS Shortcuts via `GET /api/resolve?q=...`.
+- **API item reads and integration discovery.** Filter individual inventory units with `GET /api/items`, target the next-due unit through `next_item_id` in `GET /api/summary`, and let integrations detect supported features with `GET /api/integrations`.
+
+### Changed
+
+- **Unified list actions and mobile bulk bar.** Checkboxes across every inventory list and the Shopping List now consistently select items for bulk actions (`Mark Bought`, `Consume`, `Add to Shopping List`, `Remove from List`, `Merge`, `Reclassify`, and `Delete Product`), with one-tap `Consume` and `Mark Bought` inline Quick Actions, a `More` overflow menu, and a mobile bottom navigation dock takeover during selection.
 
 ## [1.2.5] - 2026-11-30
 
@@ -217,5 +238,6 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.2.5...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/itemizedapp/itemized/compare/v1.2.5...v1.3.0
 [1.2.5]: https://github.com/itemizedapp/itemized/compare/v1.2.4...v1.2.5
