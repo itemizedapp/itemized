@@ -1,1 +1,0 @@
-- **Shopping List check-off and put-away.** Check items off directly on the Shopping List, review a "Ready to put away" queue, and put purchases away with a chosen location, due date, notes, and label mode — no store layout required.

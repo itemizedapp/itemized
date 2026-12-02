@@ -1,2 +1,0 @@
-- **Home Assistant blueprints.** Import automation blueprints for actionable expiration alerts with Consumed and Snooze buttons, plus a grocery-trip reminder that lists your shopping list when you enter a store zone.
-  Upgrade note: Copy `integrations/home-assistant/packages/itemized_rest_commands.yaml` into your Home Assistant packages directory, add `itemized_auth_header` to `secrets.yaml`, and import the blueprints through My Home Assistant.

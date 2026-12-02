@@ -1,1 +1,0 @@
-- **API item reads and integration discovery.** Filter individual inventory units with `GET /api/items`, target the next-due unit through `next_item_id` in `GET /api/summary`, and let integrations detect supported features with `GET /api/integrations`.
