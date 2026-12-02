@@ -30,7 +30,7 @@ You can also configure these via environment variables (`LLM_PROVIDER`, `LLM_MOD
 
 When an LLM provider is configured:
 
-1. Select one or more products in the desktop inventory table.
-2. Click **Reclassify** in the floating bulk actions bar.
+1. Select one or more products on any desktop or mobile list view.
+2. Open **More** in the bulk actions bar and click **Reclassify**.
 3. Review the suggested standardized names in the **Reclassify Products** modal. Edit any target name, uncheck rows you want to skip, and check live **Rename** or **Merge** badges.
 4. Confirm to apply all selected changes in one batch.

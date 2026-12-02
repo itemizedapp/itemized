@@ -19,7 +19,7 @@ Set a **Minimum Stock** count on any product (for example, `2` for milk or `4` f
 
 ## Checking items off
 
-Tick the checkbox beside an item when you buy it. This marks the full needed amount as bought and moves the item into **Ready to put away**. Checking off works without a store layout, so it is useful for quick trips, Home Assistant grocery alerts, or a household that has not set up Shopping Mode.
+Click the **Mark Bought** quick-action button beside an item when you buy it (when **Quick Actions** are enabled), or select one or more items via their checkboxes and click **Mark Bought** in the bulk action bar. This marks the full needed amount as bought and moves the selected items into **Ready to put away**. Checking off works without a store layout, so it is useful for quick trips, Home Assistant grocery alerts, or a household that has not set up Shopping Mode.
 
 If you bought a different amount, open the **Ready to put away** section and change the quantity there. Press **Save** to correct the pending amount without creating a second entry. **Undo** returns a manual or low-stock item to the to-buy list; an item that is no longer needed disappears from the list.
 
@@ -35,13 +35,13 @@ If the same item was already put away on another device, the list refreshes and 
 
 **Shopping Mode** (`/shopping`) keeps its store-layout shopping list, cart, batch checkout, and Transfer Mode. It is the best fit for a full grocery trip through a known store layout.
 
-The **Shopping List** check-off is the lighter path: one item at a time, no cart, and no store layout required. Both paths add items to your inventory and clear them from the shopping list, so use whichever matches the trip rather than running both for the same purchase.
+The **Shopping List** check-off is the lighter path: one item or batch at a time, no cart, and no store layout required. Both paths add items to your inventory and clear them from the shopping list, so use whichever matches the trip rather than running both for the same purchase.
 
 ## Adding or removing items manually
 
-Even if a product has no minimum stock set (or is still above its minimum), you can toggle it onto the Shopping List with one click from its product detail page or inventory actions.
+Even if a product has no minimum stock set (or is still above its minimum), you can toggle it onto the Shopping List with one click from its product detail page or select products on any inventory list and choose **Add to Shopping List** from **More** in the bulk action bar.
 
-On the Shopping List, manual items show a **Remove** action. Low-stock items show a **Low stock** badge instead and remain until stock meets the minimum or you change the minimum.
+On the Shopping List, select one or more manual items and click **Remove from List** in the bulk action bar (or in **More** on mobile) to remove them without deleting the product. Low-stock items show a **Low stock** badge instead and remain until stock meets the minimum or you change the minimum.
 
 ## Automatic clearing on restock
 

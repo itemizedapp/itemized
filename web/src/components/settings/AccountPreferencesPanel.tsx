@@ -224,7 +224,7 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">Quick Actions</h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Show one-tap Consume buttons on the inventory list. Disable if you scan printed item labels to mark specific units.
+              Show one-tap Consume and Mark Bought buttons on list views. Disable if you scan printed item labels to mark specific units.
             </p>
           </div>
           <div

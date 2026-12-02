@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingBag, ShoppingCart, Sparkles, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingBag, ShoppingCart, Sparkles, X } from "lucide-react";
 import { apiFetch, AuthStatus, Category, invalidateInventoryQueries, Item, Location, openPDFForPrint, Product, ShoppingListItem, ShoppingListDeleteResponse, ShoppingListMutationResponse, ShoppingListPutAwayResponse, ShoppingListResponse, ShoppingSessionSummary } from "../api";
 import { useHelp } from "../components/HelpContext";
 import { useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
+import { BulkBusyAction, ProductsBulkBar } from "../components/ProductsBulkBar";
 import { ShoppingListPendingSection } from "../components/shopping/ShoppingListPendingSection";
 import { ShoppingPutAwayModal } from "../components/shopping/ShoppingPutAwayModal";
 import { restoreMainScrollPosition, saveMainScrollPosition } from "../scrollRestore";
@@ -52,8 +53,10 @@ export const ProductsPage: React.FC = () => {
   const [starterError, setStarterError] = useState<string | null>(null);
   const [consumingIds, setConsumingIds] = useState<number[]>([]);
   const [quickConsumeError, setQuickConsumeError] = useState<string | null>(null);
-  const [undoToast, setUndoToast] = useState<{ itemId: number; message: string; undoing?: boolean } | null>(null);
+  const [undoToast, setUndoToast] = useState<{ itemIds: number[]; message: string; undoing?: boolean } | null>(null);
   const undoTimerRef = useRef<number | null>(null);
+  const [statusToast, setStatusToast] = useState<{ message: string; linkTo?: string; linkLabel?: string } | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
   const status = searchParams.get("status") || "in_stock";
   const isShoppingList = status === "shopping_list";
   const categoryId = searchParams.get("category_id") || "";
@@ -88,7 +91,7 @@ export const ProductsPage: React.FC = () => {
     setSearchParams(next, { replace: true });
   };
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkAction, setBulkAction] = useState<BulkBusyAction>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [shoppingError, setShoppingError] = useState<string | null>(null);
   const [shoppingNotice, setShoppingNotice] = useState<string | null>(null);
@@ -200,6 +203,9 @@ export const ProductsPage: React.FC = () => {
       if (undoTimerRef.current) {
         window.clearTimeout(undoTimerRef.current);
       }
+      if (statusTimerRef.current) {
+        window.clearTimeout(statusTimerRef.current);
+      }
     };
   }, []);
 
@@ -209,6 +215,38 @@ export const ProductsPage: React.FC = () => {
       undoTimerRef.current = null;
     }
     setUndoToast(null);
+  };
+
+  const dismissStatusToast = () => {
+    if (statusTimerRef.current) {
+      window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    setStatusToast(null);
+  };
+
+  const showUndoToast = (itemIds: number[], message: string) => {
+    dismissStatusToast();
+    if (undoTimerRef.current) {
+      window.clearTimeout(undoTimerRef.current);
+    }
+    setUndoToast({ itemIds, message });
+    undoTimerRef.current = window.setTimeout(() => {
+      setUndoToast(null);
+      undoTimerRef.current = null;
+    }, 8000);
+  };
+
+  const showStatusToast = (message: string, linkTo?: string, linkLabel?: string) => {
+    dismissUndoToast();
+    if (statusTimerRef.current) {
+      window.clearTimeout(statusTimerRef.current);
+    }
+    setStatusToast({ message, linkTo, linkLabel });
+    statusTimerRef.current = window.setTimeout(() => {
+      setStatusToast(null);
+      statusTimerRef.current = null;
+    }, 8000);
   };
 
   const handleQuickConsume = async (product: Product) => {
@@ -223,17 +261,7 @@ export const ProductsPage: React.FC = () => {
       void qc.invalidateQueries({ queryKey: ["product", String(product.id)] });
       const label = res.item?.product_name || product.name;
       const locSuffix = res.item?.location_name ? ` from ${res.item.location_name}` : "";
-      if (undoTimerRef.current) {
-        window.clearTimeout(undoTimerRef.current);
-      }
-      setUndoToast({
-        itemId: res.item.id,
-        message: `Consumed 1 ${label}${locSuffix}`,
-      });
-      undoTimerRef.current = window.setTimeout(() => {
-        setUndoToast(null);
-        undoTimerRef.current = null;
-      }, 8000);
+      showUndoToast([res.item.id], `Consumed 1 ${label}${locSuffix}`);
     } catch (err) {
       setQuickConsumeError(err instanceof Error ? err.message : "Failed to consume item");
     } finally {
@@ -243,17 +271,30 @@ export const ProductsPage: React.FC = () => {
 
   const handleUndoConsume = async () => {
     if (!undoToast || undoToast.undoing) return;
-    const itemId = undoToast.itemId;
+    const itemIds = undoToast.itemIds;
     setUndoToast((prev) => (prev ? { ...prev, undoing: true } : null));
     setQuickConsumeError(null);
     try {
-      await apiFetch(`/api/items/${itemId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ consumed_on_date: null }),
-      });
+      const results = await Promise.allSettled(
+        itemIds.map((itemId) =>
+          apiFetch(`/api/items/${itemId}`, {
+            method: "PATCH",
+            body: JSON.stringify({ consumed_on_date: null }),
+          })
+        )
+      );
       void invalidateInventoryQueries(qc);
       void qc.invalidateQueries({ queryKey: ["product"] });
-      dismissUndoToast();
+      const failed = results.filter((r) => r.status === "rejected");
+      if (failed.length > 0) {
+        const firstErr = failed[0] as PromiseRejectedResult;
+        setUndoToast((prev) => (prev ? { ...prev, undoing: false } : null));
+        setQuickConsumeError(
+          firstErr.reason instanceof Error ? firstErr.reason.message : "Failed to undo consume"
+        );
+      } else {
+        dismissUndoToast();
+      }
     } catch (err) {
       setUndoToast((prev) => (prev ? { ...prev, undoing: false } : null));
       setQuickConsumeError(err instanceof Error ? err.message : "Failed to undo consume");
@@ -331,17 +372,36 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
-  const visibleIdSet = new Set(products.map((p) => p.id));
+  const visibleItems: Product[] = isShoppingList ? activeShoppingItems : products;
+  const visibleIdSet = new Set(visibleItems.map((p) => p.id));
   const activeSelectedIds = selectedIds.filter((id) => visibleIdSet.has(id));
-  const activeSelectedProducts = products.filter((p) => activeSelectedIds.includes(p.id));
-  const allSelected = products.length > 0 && activeSelectedIds.length === products.length;
+  const activeSelectedProducts = visibleItems.filter((p) => activeSelectedIds.includes(p.id));
+  const allSelected = visibleItems.length > 0 && activeSelectedIds.length === visibleItems.length;
   const someSelected = activeSelectedIds.length > 0 && !allSelected;
+
+  const isRemovableManual = (p: Product): boolean =>
+    Boolean(
+      (p.manually_added_to_shopping_list ||
+        (isShoppingList && (p as ShoppingListItem).reason === "manual")) &&
+        !p.low_stock
+    );
+
+  const inStockSelectedCount = activeSelectedProducts.filter((p) => p.in_stock_count > 0).length;
+  const removableManualCount = activeSelectedProducts.filter(isRemovableManual).length;
+  const addableToListCount = activeSelectedProducts.filter(
+    (p) => !p.manually_added_to_shopping_list
+  ).length;
+  const effectiveBusyAction: BulkBusyAction = merging
+    ? "merge"
+    : reclassifyApplying
+    ? "reclassify"
+    : bulkAction;
 
   useEffect(() => {
     if (selectAllRef.current) {
       selectAllRef.current.indeterminate = someSelected;
     }
-  }, [someSelected]);
+  }, [someSelected, isShoppingList, visibleItems.length]);
 
   const clearFilters = () => {
     const next = new URLSearchParams({ status });
@@ -412,25 +472,6 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
-  const handleRemoveShoppingItem = async (item: ShoppingListItem) => {
-    markShoppingBusy(item.id, true);
-    setShoppingError(null);
-    setShoppingNotice(null);
-    try {
-      const res = await apiFetch<ShoppingListDeleteResponse>(`/api/shopping-list/${item.id}`, {
-        method: "DELETE",
-      });
-      invalidateInventoryQueries(qc);
-      if (res.still_on_list) {
-        setShoppingNotice("Still on the list because stock is below its minimum.");
-      }
-    } catch (err) {
-      setShoppingError(err instanceof Error ? err.message : "Unable to remove this item.");
-    } finally {
-      markShoppingBusy(item.id, false);
-    }
-  };
-
   const handlePutAwaySaved = (res: ShoppingListPutAwayResponse) => {
     setPutAwayItem(null);
     invalidateInventoryQueries(qc);
@@ -467,7 +508,193 @@ export const ProductsPage: React.FC = () => {
     if (allSelected) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(products.map((p) => p.id));
+      setSelectedIds(visibleItems.map((p) => p.id));
+    }
+  };
+
+  const handleBulkConsume = async () => {
+    const targets = activeSelectedProducts.filter((p) => p.in_stock_count > 0);
+    if (targets.length === 0) return;
+    setBulkAction("consume");
+    setBulkError(null);
+    try {
+      const results = await Promise.allSettled(
+        targets.map((p) =>
+          apiFetch<{ item: Item; previous: Item }>(`/api/products/${p.id}/consume-next`, {
+            method: "POST",
+          })
+        )
+      );
+      const consumedItems: Item[] = [];
+      const failedIds: number[] = [];
+      results.forEach((res, idx) => {
+        if (res.status === "fulfilled" && res.value?.item) {
+          consumedItems.push(res.value.item);
+        } else {
+          failedIds.push(targets[idx].id);
+        }
+      });
+      setSelectedIds(failedIds);
+      if (failedIds.length > 0) {
+        setBulkError(`Failed to consume ${failedIds.length} of ${targets.length} product(s).`);
+      }
+      if (consumedItems.length > 0) {
+        if (consumedItems.length === 1) {
+          const item = consumedItems[0];
+          const label = item.product_name || targets[0].name;
+          const locSuffix = item.location_name ? ` from ${item.location_name}` : "";
+          showUndoToast([item.id], `Consumed 1 ${label}${locSuffix}`);
+        } else {
+          showUndoToast(
+            consumedItems.map((item) => item.id),
+            `Consumed ${consumedItems.length} items`
+          );
+        }
+      }
+      invalidateInventoryQueries(qc);
+      void qc.invalidateQueries({ queryKey: ["product"] });
+    } finally {
+      setBulkAction(null);
+    }
+  };
+
+  const handleBulkMarkBought = async () => {
+    const idsToMark = [...activeSelectedIds];
+    if (idsToMark.length === 0) return;
+    setBulkAction("mark_bought");
+    setBulkError(null);
+    setShoppingError(null);
+    setShoppingNotice(null);
+    try {
+      const results = await Promise.allSettled(
+        idsToMark.map((id) =>
+          apiFetch<ShoppingListMutationResponse>(`/api/shopping-list/${id}`, {
+            method: "PUT",
+            body: JSON.stringify({ checked: true }),
+          })
+        )
+      );
+      const failedIds: number[] = [];
+      let succeededCount = 0;
+      results.forEach((res, idx) => {
+        if (res.status === "fulfilled") {
+          succeededCount += 1;
+        } else {
+          failedIds.push(idsToMark[idx]);
+        }
+      });
+      setSelectedIds(failedIds);
+      if (failedIds.length > 0) {
+        setBulkError(`Failed to mark ${failedIds.length} of ${idsToMark.length} item(s) bought.`);
+      }
+      if (!isShoppingList && succeededCount > 0) {
+        showStatusToast(
+          `Marked ${succeededCount} item${succeededCount === 1 ? "" : "s"} bought — ready to put away`,
+          "/?status=shopping_list",
+          "View"
+        );
+      }
+      invalidateInventoryQueries(qc);
+    } finally {
+      setBulkAction(null);
+    }
+  };
+
+  const handleBulkAddToShoppingList = async () => {
+    const targets = activeSelectedProducts.filter((p) => !p.manually_added_to_shopping_list);
+    if (targets.length === 0) return;
+    setBulkAction("add_to_list");
+    setBulkError(null);
+    try {
+      const results = await Promise.allSettled(
+        targets.map((p) =>
+          apiFetch("/api/shopping-list", {
+            method: "POST",
+            body: JSON.stringify({ product_id: p.id }),
+          })
+        )
+      );
+      const failedIds: number[] = [];
+      let succeededCount = 0;
+      results.forEach((res, idx) => {
+        if (res.status === "fulfilled") {
+          succeededCount += 1;
+        } else {
+          failedIds.push(targets[idx].id);
+        }
+      });
+      setSelectedIds(failedIds);
+      if (failedIds.length > 0) {
+        setBulkError(`Failed to add ${failedIds.length} of ${targets.length} item(s) to Shopping List.`);
+      }
+      if (succeededCount > 0) {
+        showStatusToast(
+          `Added ${succeededCount} item${succeededCount === 1 ? "" : "s"} to Shopping List`,
+          isShoppingList ? undefined : "/?status=shopping_list",
+          isShoppingList ? undefined : "View"
+        );
+      }
+      invalidateInventoryQueries(qc);
+    } finally {
+      setBulkAction(null);
+    }
+  };
+
+  const handleBulkRemoveFromList = async () => {
+    const targets = activeSelectedProducts.filter(isRemovableManual);
+    if (targets.length === 0) return;
+    const skippedLowStockCount = activeSelectedProducts.length - targets.length;
+    setBulkAction("remove_from_list");
+    setBulkError(null);
+    setShoppingError(null);
+    setShoppingNotice(null);
+    try {
+      const results = await Promise.allSettled(
+        targets.map((p) =>
+          apiFetch<ShoppingListDeleteResponse>(`/api/shopping-list/${p.id}`, {
+            method: "DELETE",
+          })
+        )
+      );
+      const failedIds: number[] = [];
+      let removedCount = 0;
+      let stillOnListCount = 0;
+      results.forEach((res, idx) => {
+        if (res.status === "fulfilled") {
+          if (res.value?.still_on_list) {
+            stillOnListCount += 1;
+          } else {
+            removedCount += 1;
+          }
+        } else {
+          failedIds.push(targets[idx].id);
+        }
+      });
+      setSelectedIds(failedIds);
+      if (failedIds.length > 0) {
+        setBulkError(`Failed to remove ${failedIds.length} of ${targets.length} item(s) from Shopping List.`);
+      }
+      const keptCount = stillOnListCount + skippedLowStockCount;
+      let notice: string | null = null;
+      if (stillOnListCount === 1 && targets.length === 1 && skippedLowStockCount === 0) {
+        notice = "Still on the list because stock is below its minimum.";
+      } else if (keptCount > 0 && removedCount > 0) {
+        notice = `Removed ${removedCount} manual item${removedCount === 1 ? "" : "s"}; ${keptCount} low-stock item${keptCount === 1 ? "" : "s"} stayed on the list.`;
+      } else if (keptCount > 0 && removedCount === 0) {
+        notice = "Selected low-stock items stayed on the list.";
+      } else if (!isShoppingList && removedCount > 0) {
+        notice = `Removed ${removedCount} item${removedCount === 1 ? "" : "s"} from Shopping List.`;
+      }
+      if (notice) {
+        if (isShoppingList) {
+          setShoppingNotice(notice);
+        } else {
+          showStatusToast(notice);
+        }
+      }
+      invalidateInventoryQueries(qc);
+    } finally {
+      setBulkAction(null);
     }
   };
 
@@ -478,7 +705,7 @@ export const ProductsPage: React.FC = () => {
     if (!window.confirm(`Delete ${count} selected product${count === 1 ? "" : "s"} and all ${count === 1 ? "its" : "their"} items?`)) {
       return;
     }
-    setBulkDeleting(true);
+    setBulkAction("delete");
     setBulkError(null);
     try {
       const results = await Promise.allSettled(
@@ -496,7 +723,7 @@ export const ProductsPage: React.FC = () => {
       }
       invalidateInventoryQueries(qc);
     } finally {
-      setBulkDeleting(false);
+      setBulkAction(null);
     }
   };
 
@@ -866,6 +1093,14 @@ export const ProductsPage: React.FC = () => {
     navigate(`/products/${productId}`, { state: { from: currentListUrl } });
   };
 
+  const handleCardClick = (e: React.MouseEvent<HTMLDivElement>, productId: number) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("a, button, input, label")) return;
+    saveMainScrollPosition(currentListUrl);
+    navigate(`/products/${productId}`, { state: { from: currentListUrl } });
+  };
+
   return (
     <div className="space-y-4">
       <div data-testid="products-toolbar" className="@container">
@@ -987,7 +1222,7 @@ export const ProductsPage: React.FC = () => {
       {bulkError && (
         <div
           role="alert"
-          className="hidden rounded-xl border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-4 py-2.5 text-sm text-rose-800 dark:text-rose-200 md:block"
+          className="rounded-xl border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-4 py-2.5 text-sm text-rose-800 dark:text-rose-200"
         >
           {bulkError}
         </div>
@@ -1064,68 +1299,76 @@ export const ProductsPage: React.FC = () => {
             ) : (
               <>
                 <div data-testid="products-card-list" className="grid grid-cols-1 gap-3 md:hidden">
-                  {activeShoppingItems.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/70"
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <Link
-                            to={`/products/${item.id}`}
-                            state={{ from: currentListUrl }}
-                            onClick={() => saveMainScrollPosition(currentListUrl)}
-                            className="font-semibold text-slate-900 hover:text-indigo-700 dark:text-white dark:hover:text-indigo-300"
-                          >
-                            {item.name}
-                          </Link>
-                          <input
-                            type="checkbox"
-                            checked={false}
-                            disabled={shoppingBusyIds.includes(item.id)}
-                            aria-label={`Mark ${item.name} as bought`}
-                            onChange={() => void handleCheckShoppingItem(item)}
-                            className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 dark:border-slate-600 dark:bg-slate-950"
-                          />
+                  {activeShoppingItems.map((item) => {
+                    const checked = activeSelectedIds.includes(item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={(event) => handleCardClick(event, item.id)}
+                        className={`group flex cursor-pointer flex-col justify-between rounded-2xl border p-4 transition ${
+                          checked
+                            ? "border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-500/10"
+                            : "border-slate-200 bg-white hover:border-indigo-500/60 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:bg-slate-900"
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <Link
+                              to={`/products/${item.id}`}
+                              state={{ from: currentListUrl }}
+                              onClick={() => saveMainScrollPosition(currentListUrl)}
+                              className="font-semibold text-slate-900 group-hover:text-indigo-700 dark:text-white dark:group-hover:text-indigo-300"
+                            >
+                              {item.name}
+                            </Link>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              aria-label={`Select ${item.name}`}
+                              onChange={() => toggleSelectProduct(item.id)}
+                              className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
+                            />
+                          </div>
+                          <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                            {item.category_name}
+                            {item.default_location_name ? <> &bull; {item.default_location_name}</> : null}
+                          </div>
                         </div>
-                        <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                          {item.category_name}
-                          {item.default_location_name ? <> &bull; {item.default_location_name}</> : null}
-                        </div>
-                      </div>
 
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                            {item.in_stock_count} in stock
-                          </span>
-                          <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                            Need {item.needed_quantity}
-                          </span>
-                          {item.low_stock ? (
-                            <span className="rounded-md bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
-                              Low stock
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                              {item.in_stock_count} in stock
                             </span>
-                          ) : item.reason === "manual" ? (
-                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                              Manual
+                            <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                              Need {item.needed_quantity}
                             </span>
-                          ) : null}
+                            {item.low_stock ? (
+                              <span className="rounded-md bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+                                Low stock
+                              </span>
+                            ) : item.reason === "manual" ? (
+                              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                Manual
+                              </span>
+                            ) : null}
+                          </div>
+                          {quickActionsEnabled && (
+                            <button
+                              type="button"
+                              disabled={shoppingBusyIds.includes(item.id)}
+                              aria-label={`Mark ${item.name} as bought`}
+                              onClick={() => void handleCheckShoppingItem(item)}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-500/60 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-200"
+                            >
+                              <Check className="h-3 w-3" />
+                              <span>Mark Bought</span>
+                            </button>
+                          )}
                         </div>
-                        {item.reason === "manual" && !item.low_stock && (
-                          <button
-                            type="button"
-                            disabled={shoppingBusyIds.includes(item.id)}
-                            onClick={() => void handleRemoveShoppingItem(item)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-rose-500/20 dark:hover:text-rose-200"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            Remove
-                          </button>
-                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <div
@@ -1135,7 +1378,16 @@ export const ProductsPage: React.FC = () => {
                   <table className="w-full text-left text-sm">
                     <thead className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-600 dark:border-slate-800 dark:text-slate-400">
                       <tr>
-                        <th className="w-10 whitespace-nowrap py-2.5 pl-4 pr-2 font-semibold" />
+                        <th className="w-10 whitespace-nowrap py-2.5 pl-4 pr-2 font-semibold">
+                          <input
+                            ref={selectAllRef}
+                            type="checkbox"
+                            aria-label="Select all products"
+                            checked={allSelected}
+                            onChange={toggleSelectAll}
+                            className="cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
+                          />
+                        </th>
                         <th aria-sort={sort === "name" ? "ascending" : undefined} className="py-2.5 pr-3 font-semibold">
                           <button
                             type="button"
@@ -1196,7 +1448,7 @@ export const ProductsPage: React.FC = () => {
                             <ArrowUpDown className="h-3.5 w-3.5" />
                           </button>
                         </th>
-                        <th aria-sort={sort === "shopping_list" ? "descending" : undefined} className="whitespace-nowrap py-2.5 pr-3 font-semibold">
+                        <th aria-sort={sort === "shopping_list" ? "descending" : undefined} className="whitespace-nowrap py-2.5 pr-4 font-semibold">
                           <button
                             type="button"
                             onClick={() => setSort("shopping_list")}
@@ -1208,93 +1460,100 @@ export const ProductsPage: React.FC = () => {
                             <ArrowUpDown className="h-3.5 w-3.5" />
                           </button>
                         </th>
-                        <th className="w-24 whitespace-nowrap py-2.5 pr-4 text-right font-semibold">
-                          <span className="sr-only">Actions</span>
-                        </th>
+                        {quickActionsEnabled && (
+                          <th className="w-28 whitespace-nowrap py-2.5 pr-4 text-right font-semibold">
+                            <span className="sr-only">Actions</span>
+                          </th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
-                      {activeShoppingItems.map((item) => (
-                        <tr
-                          key={item.id}
-                          onClick={(event) => handleRowClick(event, item.id)}
-                          className="group cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                        >
-                          <td className="w-10 whitespace-nowrap py-2.5 pl-4 pr-2" onClick={(event) => event.stopPropagation()}>
-                            <input
-                              type="checkbox"
-                              checked={false}
-                              disabled={shoppingBusyIds.includes(item.id)}
-                              aria-label={`Mark ${item.name} as bought`}
-                              onChange={() => void handleCheckShoppingItem(item)}
-                              className="cursor-pointer rounded border-slate-300 dark:border-slate-600 dark:bg-slate-950"
-                            />
-                          </td>
-                          <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white">
-                            <Link
-                              to={`/products/${item.id}`}
-                              state={{ from: currentListUrl }}
-                              onClick={() => saveMainScrollPosition(currentListUrl)}
-                              className="text-slate-900 transition group-hover:text-indigo-700 dark:text-white dark:group-hover:text-indigo-300"
-                            >
-                              {item.name}
-                            </Link>
-                          </td>
-                          <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-300">{item.category_name}</td>
-                          <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-400">
-                            {item.default_location_name || <span className="text-slate-500">—</span>}
-                          </td>
-                          <td className="whitespace-nowrap py-2.5 pr-3 text-right">
-                            <span className="inline-block rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                              {item.in_stock_count}
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap py-2.5 pr-3">
-                            {item.overdue ? (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
-                                <AlertTriangle className="h-3 w-3" /> Overdue ({item.next_due_on_date})
-                              </span>
-                            ) : item.due_soon ? (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
-                                <Clock className="h-3 w-3" /> Due {item.next_due_on_date}
-                              </span>
-                            ) : item.next_due_on_date ? (
-                              <span className="text-xs text-slate-600 dark:text-slate-400">{item.next_due_on_date}</span>
-                            ) : (
-                              <span className="text-slate-500">—</span>
-                            )}
-                          </td>
-                          <td className="whitespace-nowrap py-2.5 pr-3">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                                Need {item.needed_quantity}
-                              </span>
-                              {item.low_stock ? (
-                                <span className="rounded-md bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
-                                  Low stock
-                                </span>
-                              ) : item.reason === "manual" ? (
-                                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                                  Manual
-                                </span>
-                              ) : null}
-                            </div>
-                          </td>
-                          <td className="whitespace-nowrap py-2.5 pr-4 text-right" onClick={(event) => event.stopPropagation()}>
-                            {item.reason === "manual" && !item.low_stock ? (
-                              <button
-                                type="button"
-                                disabled={shoppingBusyIds.includes(item.id)}
-                                onClick={() => void handleRemoveShoppingItem(item)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-rose-500/20 dark:hover:text-rose-200"
+                      {activeShoppingItems.map((item) => {
+                        const checked = activeSelectedIds.includes(item.id);
+                        return (
+                          <tr
+                            key={item.id}
+                            onClick={(event) => handleRowClick(event, item.id)}
+                            className={`group cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
+                              checked ? "bg-indigo-50/70 dark:bg-indigo-500/10" : ""
+                            }`}
+                          >
+                            <td className="w-10 whitespace-nowrap py-2.5 pl-4 pr-2" onClick={(event) => event.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                aria-label={`Select ${item.name}`}
+                                onChange={() => toggleSelectProduct(item.id)}
+                                className="cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
+                              />
+                            </td>
+                            <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white">
+                              <Link
+                                to={`/products/${item.id}`}
+                                state={{ from: currentListUrl }}
+                                onClick={() => saveMainScrollPosition(currentListUrl)}
+                                className="text-slate-900 transition group-hover:text-indigo-700 dark:text-white dark:group-hover:text-indigo-300"
                               >
-                                <Trash2 className="h-3 w-3" />
-                                Remove
-                              </button>
-                            ) : null}
-                          </td>
-                        </tr>
-                      ))}
+                                {item.name}
+                              </Link>
+                            </td>
+                            <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-300">{item.category_name}</td>
+                            <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-400">
+                              {item.default_location_name || <span className="text-slate-500">—</span>}
+                            </td>
+                            <td className="whitespace-nowrap py-2.5 pr-3 text-right">
+                              <span className="inline-block rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                                {item.in_stock_count}
+                              </span>
+                            </td>
+                            <td className="whitespace-nowrap py-2.5 pr-3">
+                              {item.overdue ? (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+                                  <AlertTriangle className="h-3 w-3" /> Overdue ({item.next_due_on_date})
+                                </span>
+                              ) : item.due_soon ? (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                                  <Clock className="h-3 w-3" /> Due {item.next_due_on_date}
+                                </span>
+                              ) : item.next_due_on_date ? (
+                                <span className="text-xs text-slate-600 dark:text-slate-400">{item.next_due_on_date}</span>
+                              ) : (
+                                <span className="text-slate-500">—</span>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap py-2.5 pr-4">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                  Need {item.needed_quantity}
+                                </span>
+                                {item.low_stock ? (
+                                  <span className="rounded-md bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+                                    Low stock
+                                  </span>
+                                ) : item.reason === "manual" ? (
+                                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                    Manual
+                                  </span>
+                                ) : null}
+                              </div>
+                            </td>
+                            {quickActionsEnabled && (
+                              <td className="whitespace-nowrap py-2.5 pr-4 text-right" onClick={(event) => event.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  disabled={shoppingBusyIds.includes(item.id)}
+                                  aria-label={`Mark ${item.name} as bought`}
+                                  onClick={() => void handleCheckShoppingItem(item)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-500/60 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-200"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  <span>Mark Bought</span>
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1416,70 +1675,85 @@ export const ProductsPage: React.FC = () => {
         )
       ) : (
         <>
-          {/* Mobile single-column card list (no selection checkboxes) */}
+          {/* Mobile single-column card list with selection checkboxes */}
           <div data-testid="products-card-list" className="grid grid-cols-1 gap-3 md:hidden">
-            {products.map((p) => (
-              <Link
-                key={p.id}
-                to={`/products/${p.id}`}
-                state={{ from: currentListUrl }}
-                onClick={() => saveMainScrollPosition(currentListUrl)}
-                className="group flex flex-col justify-between rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-4 transition hover:border-indigo-500/60 hover:bg-slate-100 dark:hover:bg-slate-900"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="font-semibold text-slate-900 dark:text-white group-hover:text-indigo-700 dark:group-hover:text-indigo-300">{p.name}</h2>
-                    <span className="shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                      {p.in_stock_count} in stock
-                    </span>
+            {products.map((p) => {
+              const checked = activeSelectedIds.includes(p.id);
+              return (
+                <div
+                  key={p.id}
+                  onClick={(e) => handleCardClick(e, p.id)}
+                  className={`group flex cursor-pointer flex-col justify-between rounded-2xl border p-4 transition ${
+                    checked
+                      ? "border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-500/10"
+                      : "border-slate-200 bg-white hover:border-indigo-500/60 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:bg-slate-900"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <Link
+                        to={`/products/${p.id}`}
+                        state={{ from: currentListUrl }}
+                        onClick={() => saveMainScrollPosition(currentListUrl)}
+                        className="font-semibold text-slate-900 group-hover:text-indigo-700 dark:text-white dark:group-hover:text-indigo-300"
+                      >
+                        {p.name}
+                      </Link>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        aria-label={`Select ${p.name}`}
+                        onChange={() => toggleSelectProduct(p.id)}
+                        className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
+                      />
+                    </div>
+                    <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                      {p.category_name}
+                      {p.next_location_name ? <> &bull; {p.next_location_name}</> : null}
+                    </div>
                   </div>
-                  <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                    {p.category_name}
-                    {p.next_location_name ? <> &bull; {p.next_location_name}</> : null}
-                  </div>
-                </div>
 
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {p.overdue && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 dark:bg-rose-500/15 px-2 py-0.5 text-xs font-medium text-rose-700 dark:text-rose-300">
-                        <AlertTriangle className="h-3 w-3" /> Overdue ({p.next_due_on_date})
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                        {p.in_stock_count} in stock
                       </span>
-                    )}
-                    {!p.overdue && p.due_soon && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300">
-                        <Clock className="h-3 w-3" /> Due {p.next_due_on_date}
-                      </span>
-                    )}
-                    {!p.overdue && !p.due_soon && p.next_due_on_date && (
-                      <span className="text-xs text-slate-500">Next due: {p.next_due_on_date}</span>
-                    )}
-                    {p.on_shopping_list && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                        <ShoppingCart className="h-3 w-3" />
-                        {p.low_stock_amount ? `Need ${p.low_stock_amount}` : "Shopping List"}
-                      </span>
+                      {p.overdue && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 dark:bg-rose-500/15 px-2 py-0.5 text-xs font-medium text-rose-700 dark:text-rose-300">
+                          <AlertTriangle className="h-3 w-3" /> Overdue ({p.next_due_on_date})
+                        </span>
+                      )}
+                      {!p.overdue && p.due_soon && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+                          <Clock className="h-3 w-3" /> Due {p.next_due_on_date}
+                        </span>
+                      )}
+                      {!p.overdue && !p.due_soon && p.next_due_on_date && (
+                        <span className="text-xs text-slate-500">Next due: {p.next_due_on_date}</span>
+                      )}
+                      {p.on_shopping_list && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                          <ShoppingCart className="h-3 w-3" />
+                          {p.low_stock_amount ? `Need ${p.low_stock_amount}` : "Shopping List"}
+                        </span>
+                      )}
+                    </div>
+                    {quickActionsEnabled && p.in_stock_count > 0 && (
+                      <button
+                        type="button"
+                        disabled={consumingIds.includes(p.id)}
+                        aria-label={`Quick consume ${p.name}`}
+                        onClick={() => void handleQuickConsume(p)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500/60 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span>Consume</span>
+                      </button>
                     )}
                   </div>
-                  {quickActionsEnabled && p.in_stock_count > 0 && (
-                    <button
-                      type="button"
-                      disabled={consumingIds.includes(p.id)}
-                      aria-label={`Quick consume ${p.name}`}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        void handleQuickConsume(p);
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500/60 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200"
-                    >
-                      <Check className="h-3 w-3" />
-                      <span>Consume</span>
-                    </button>
-                  )}
                 </div>
-              </Link>
-            ))}
+              );
+            })}
           </div>
 
           {/* Desktop compact table view with selection checkboxes */}
@@ -1689,48 +1963,31 @@ export const ProductsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+        </>
+      )}
 
-          {activeSelectedIds.length > 0 && (
-            <div
-              data-testid="products-bulk-bar"
-              className="sticky bottom-4 z-20 mx-auto hidden w-fit items-center gap-3 rounded-xl border border-indigo-200 dark:border-indigo-500/40 bg-white/95 dark:bg-slate-900/95 px-4 py-2.5 text-xs shadow-2xl backdrop-blur md:flex"
-            >
-              <span className="font-semibold text-indigo-800 dark:text-indigo-200">{activeSelectedIds.length} selected:</span>
-              {llmEnabled && (
-                <button
-                  type="button"
-                  disabled={bulkDeleting || merging || reclassifyApplying}
-                  onClick={() => void openReclassifyModal()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-600 px-2.5 font-medium text-white hover:bg-amber-500 disabled:opacity-50"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Reclassify
-                </button>
-              )}
-              {activeSelectedIds.length >= 2 && (
-                <button
-                  type="button"
-                  disabled={bulkDeleting || merging || reclassifyApplying}
-                  onClick={openMergeModal}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 font-medium text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
-                >
-                  <GitMerge className="h-3.5 w-3.5" />
-                  Merge
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={bulkDeleting || merging || reclassifyApplying}
-                onClick={() => void handleBulkDelete()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-600 px-2.5 font-medium text-white hover:bg-rose-500 disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {bulkDeleting ? "Deleting..." : "Delete"}
-              </button>
-            </div>
-          )}
+      <ProductsBulkBar
+        selectedCount={activeSelectedIds.length}
+        totalVisibleCount={visibleItems.length}
+        allSelected={allSelected}
+        isShoppingList={isShoppingList}
+        inStockSelectedCount={inStockSelectedCount}
+        removableManualCount={removableManualCount}
+        addableToListCount={addableToListCount}
+        llmEnabled={llmEnabled}
+        busyAction={effectiveBusyAction}
+        onClearSelection={() => setSelectedIds([])}
+        onToggleSelectAll={toggleSelectAll}
+        onConsume={() => void handleBulkConsume()}
+        onMarkBought={() => void handleBulkMarkBought()}
+        onAddToList={() => void handleBulkAddToShoppingList()}
+        onRemoveFromList={() => void handleBulkRemoveFromList()}
+        onMerge={openMergeModal}
+        onReclassify={() => void openReclassifyModal()}
+        onDelete={() => void handleBulkDelete()}
+      />
 
-          {mergeModalOpen && activeSelectedProducts.length >= 2 && (
+      {mergeModalOpen && activeSelectedProducts.length >= 2 && (
             <ModalBackdrop
               onClose={closeMergeModal}
               ariaLabel="Merge Products"
@@ -2046,8 +2303,6 @@ export const ProductsPage: React.FC = () => {
               </div>
             </ModalBackdrop>
           )}
-        </>
-      )}
 
       {putAwayItem && (
         <ShoppingPutAwayModal
@@ -2097,6 +2352,35 @@ export const ProductsPage: React.FC = () => {
               type="button"
               aria-label="Dismiss toast"
               onClick={dismissUndoToast}
+              className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {statusToast && (
+        <div
+          role="status"
+          data-testid="bulk-status-toast"
+          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 lg:bottom-6"
+        >
+          <span className="truncate font-medium">{statusToast.message}</span>
+          <div className="flex shrink-0 items-center gap-2">
+            {statusToast.linkTo && statusToast.linkLabel && (
+              <Link
+                to={statusToast.linkTo}
+                onClick={dismissStatusToast}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
+              >
+                {statusToast.linkLabel}
+              </Link>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss status toast"
+              onClick={dismissStatusToast}
               className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
             >
               <X className="h-3.5 w-3.5" />

@@ -513,7 +513,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
       <nav
         aria-label="Mobile navigation"
         className={`fixed inset-x-0 bottom-0 z-40 grid h-[calc(4rem+env(safe-area-inset-bottom))] ${
-          mobileDock ? "grid-cols-2" : "grid-cols-3"
+          mobileDock ? "grid-cols-1" : "grid-cols-3"
         } border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden`}
       >
         {mobileDock ? (

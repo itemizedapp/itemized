@@ -396,7 +396,7 @@ export const ShoppingPage: React.FC = () => {
 
     if (session.phase === "shopping") {
       setMobileDock(
-        <>
+        <div className="grid h-full w-full grid-cols-2">
           <button
             type="button"
             onClick={() => setPurchaseTarget({ kind: "scan_or_search" })}
@@ -420,11 +420,11 @@ export const ShoppingPage: React.FC = () => {
                 : "Finish Shopping"}
             </span>
           </button>
-        </>
+        </div>
       );
     } else {
       setMobileDock(
-        <>
+        <div className="grid h-full w-full grid-cols-2">
           <button
             type="button"
             onClick={() => setBarcodeModalMode("transfer_location")}
@@ -443,7 +443,7 @@ export const ShoppingPage: React.FC = () => {
             <CheckCircle2 className="h-5 w-5" />
             <span>{completing ? "Finishing..." : "Done"}</span>
           </button>
-        </>
+        </div>
       );
     }
 

@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProductsPage } from "./ProductsPage";
 import { ProductDetailPage } from "./ProductDetailPage";
 import { openPDFForPrint } from "../api";
-import { ScannerControlContext } from "../components/Layout";
+import { Layout, ScannerControlContext } from "../components/Layout";
 import { clearSavedScrollPositions } from "../scrollRestore";
 
 vi.mock("../api", async (importOriginal) => {
@@ -453,7 +453,7 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders a desktop table (hidden md:block) with columns and badges and a checkbox-free mobile card list (md:hidden)", async () => {
+  it("renders a desktop table (hidden md:block) with columns and badges and a mobile card list (md:hidden) with top-right selection checkboxes", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -464,7 +464,15 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
 
     expect(tableContainer).toHaveClass("hidden", "md:block");
     expect(cardContainer).toHaveClass("md:hidden");
-    expect(within(cardContainer).queryAllByRole("checkbox")).toHaveLength(0);
+    expect(within(cardContainer).getAllByRole("checkbox")).toHaveLength(3);
+    const milkCardCheckbox = within(cardContainer).getByRole("checkbox", { name: "Select Milk" });
+    expect(milkCardCheckbox).not.toBeChecked();
+    expect(within(cardContainer).getByText("2 in stock")).toBeInTheDocument();
+
+    // Tapping a mobile card checkbox selects without navigating
+    fireEvent.click(milkCardCheckbox);
+    expect(milkCardCheckbox).toBeChecked();
+    expect(screen.queryByTestId("product-detail-route")).not.toBeInTheDocument();
 
     const table = within(tableContainer).getByRole("table");
     const rows = within(table).getAllByRole("row");
@@ -473,7 +481,7 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
 
     // Row 1: Milk (Overdue + Need 3)
     const milkRow = rows[1];
-    expect(within(milkRow).getByRole("checkbox", { name: "Select Milk" })).toBeInTheDocument();
+    expect(within(milkRow).getByRole("checkbox", { name: "Select Milk" })).toBeChecked();
     expect(within(milkRow).getByRole("link", { name: "Milk" })).toHaveAttribute("href", "/products/1");
     expect(within(milkRow).getByText("Dairy")).toBeInTheDocument();
     expect(within(milkRow).getByText("Fridge")).toBeInTheDocument();
@@ -491,6 +499,10 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     expect(within(riceRow).getByText("—")).toBeInTheDocument();
     expect(within(riceRow).getByText("2027-01-15")).toBeInTheDocument();
     expect(within(riceRow).getByText("Shopping List")).toBeInTheDocument();
+
+    // Tapping non-interactive area of mobile card navigates to /products/:id
+    fireEvent.click(within(cardContainer).getAllByText(/Dairy/)[0]);
+    expect(await screen.findByTestId("product-detail-route")).toBeInTheDocument();
   });
 
   it("navigates to product detail when clicking a table row, but not when clicking a checkbox", async () => {
@@ -604,12 +616,13 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     fireEvent.click(selectAll);
 
     const bulkBar = screen.getByTestId("products-bulk-bar");
-    expect(bulkBar).toHaveClass("sticky", "bottom-4", "z-20", "hidden", "md:flex");
+    expect(bulkBar).toHaveClass("sticky", "bottom-4", "z-20", "hidden", "lg:flex");
     expect(within(bulkBar).getByText("3 selected:")).toBeInTheDocument();
 
     // Canceling confirmation makes no DELETE requests
     confirmSpy.mockReturnValueOnce(false);
-    fireEvent.click(within(bulkBar).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
+    fireEvent.click(within(bulkBar).getByRole("menuitem", { name: "Delete Product" }));
     expect(confirmSpy).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(0);
 
@@ -618,7 +631,8 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     expect(within(bulkBar).getByText("2 selected:")).toBeInTheDocument();
 
     confirmSpy.mockReturnValueOnce(true);
-    fireEvent.click(within(bulkBar).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
+    fireEvent.click(within(bulkBar).getByRole("menuitem", { name: "Delete Product" }));
 
     await waitFor(() => {
       const deleteUrls = fetchMock.mock.calls
@@ -660,15 +674,18 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
 
     const tableContainer = await screen.findByTestId("products-table");
 
-    // Selecting 1 product shows Delete but NOT Merge
+    // Selecting 1 product shows Delete Product in More, NOT Merge
     fireEvent.click(within(tableContainer).getByRole("checkbox", { name: "Select Milk" }));
     const bulkBar = screen.getByTestId("products-bulk-bar");
-    expect(within(bulkBar).getByRole("button", { name: "Delete" })).toBeInTheDocument();
-    expect(within(bulkBar).queryByRole("button", { name: "Merge" })).not.toBeInTheDocument();
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
+    expect(within(bulkBar).getByRole("menuitem", { name: "Delete Product" })).toBeInTheDocument();
+    expect(within(bulkBar).queryByRole("menuitem", { name: "Merge" })).not.toBeInTheDocument();
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
 
-    // Selecting a 2nd product reveals Merge
+    // Selecting a 2nd product reveals Merge in More
     fireEvent.click(within(tableContainer).getByRole("checkbox", { name: "Select Yogurt" }));
-    const mergeBtn = within(bulkBar).getByRole("button", { name: "Merge" });
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
+    const mergeBtn = within(bulkBar).getByRole("menuitem", { name: "Merge" });
     expect(mergeBtn).toBeInTheDocument();
 
     // Opening modal lists selected products and dismisses on backdrop click
@@ -683,13 +700,15 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     expect(screen.queryByRole("dialog", { name: "Merge Products" })).not.toBeInTheDocument();
 
     // Reopen and dismiss via Escape
-    fireEvent.click(mergeBtn);
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
+    fireEvent.click(within(bulkBar).getByRole("menuitem", { name: "Merge" }));
     expect(screen.getByRole("dialog", { name: "Merge Products" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Merge Products" })).not.toBeInTheDocument();
 
     // Reopen, choose Yogurt as destination, test API error keeps modal & selection open
-    fireEvent.click(mergeBtn);
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
+    fireEvent.click(within(bulkBar).getByRole("menuitem", { name: "Merge" }));
     const openDialog = screen.getByRole("dialog", { name: "Merge Products" });
     fireEvent.click(within(openDialog).getByRole("radio", { name: /Yogurt/ }));
 
@@ -833,7 +852,8 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     fireEvent.click(within(tableContainer).getByRole("checkbox", { name: "Select Rice, Basmati" }));
 
     const bulkBar = screen.getByTestId("products-bulk-bar");
-    const reclassifyBtn = await within(bulkBar).findByRole("button", { name: "Reclassify" });
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
+    const reclassifyBtn = await within(bulkBar).findByRole("menuitem", { name: "Reclassify" });
     fireEvent.click(reclassifyBtn);
 
     const dialog = screen.getByRole("dialog", { name: "Reclassify Products" });
@@ -1003,9 +1023,11 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
       </QueryClientProvider>
     );
 
-    await waitFor(() => expect(screen.getByTestId("products-table")).toBeInTheDocument());
-    fireEvent.click(screen.getByLabelText("Select Milk"));
-    fireEvent.click(screen.getByRole("button", { name: /^Delete$/i }));
+    const table = await screen.findByTestId("products-table");
+    fireEvent.click(within(table).getByLabelText("Select Milk"));
+    const bulkBar = screen.getByTestId("products-bulk-bar");
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
+    fireEvent.click(within(bulkBar).getByRole("menuitem", { name: "Delete Product" }));
 
     await waitFor(() => {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["products"] });
@@ -1266,9 +1288,11 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     expect(eggsRow).not.toBeNull();
     expect(within(eggsRow!).getByText("Low stock")).toBeInTheDocument();
     expect(within(eggsRow!).queryByRole("button", { name: /Remove/i })).not.toBeInTheDocument();
+    expect(within(eggsRow!).getByRole("button", { name: "Mark Eggs as bought" })).toBeInTheDocument();
 
     const bagelRow = within(table).getByText("Test Bagel").closest("tr");
-    expect(within(bagelRow!).getByRole("button", { name: /Remove/i })).toBeInTheDocument();
+    expect(within(bagelRow!).queryByRole("button", { name: /Remove/i })).not.toBeInTheDocument();
+    expect(within(bagelRow!).getByRole("button", { name: "Mark Test Bagel as bought" })).toBeInTheDocument();
 
     const pending = screen.getByTestId("shopping-pending-section");
     expect(within(pending).getByText("Milk")).toBeInTheDocument();
@@ -1277,7 +1301,7 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     expect(within(pending).getByText("Still need 2")).toBeInTheDocument();
     expect(within(pending).queryByText("Still need 0")).not.toBeInTheDocument();
 
-    expect(screen.queryByLabelText("Select all products")).not.toBeInTheDocument();
+    expect(within(table).getByLabelText("Select all products")).toBeInTheDocument();
     expect(calls.some((call) => call.url === "/api/shopping-list")).toBe(true);
     expect(
       calls.some((call) => call.url.startsWith("/api/products?status=shopping_list"))
@@ -1285,7 +1309,7 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     expect(calls.some((call) => call.url === "/api/store-layouts")).toBe(false);
   });
 
-  it("checks off an active item and moves it into Ready to put away without duplicating it", async () => {
+  it("selects shopping list items via checkboxes without mutating and marks bought via inline quick action", async () => {
     const { fetchMock, calls } = createShoppingListFetch();
     vi.stubGlobal("fetch", fetchMock);
 
@@ -1293,7 +1317,16 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
 
     const table = await screen.findByTestId("products-table");
     const bagelRow = within(table).getByText("Test Bagel").closest("tr");
-    fireEvent.click(within(bagelRow!).getByRole("checkbox", { name: "Mark Test Bagel as bought" }));
+    const checkbox = within(bagelRow!).getByRole("checkbox", { name: "Select Test Bagel" });
+
+    // Checking the box selects without calling PUT /api/shopping-list/1
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(screen.getByTestId("products-bulk-bar")).toBeInTheDocument();
+    expect(calls.some((call) => call.url === "/api/shopping-list/1" && call.method === "PUT")).toBe(false);
+
+    // Inline Mark Bought moves item to Ready to put away without duplicating it
+    fireEvent.click(within(bagelRow!).getByRole("button", { name: "Mark Test Bagel as bought" }));
 
     await waitFor(() => {
       expect(
@@ -1380,15 +1413,23 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     });
   });
 
-  it("removes manual items but hides Remove for low-stock items and reports still-on-list", async () => {
+  it("removes manual items via the bulk bar, omits Remove for low-stock-only selections, and reports still-on-list", async () => {
     const { fetchMock, calls } = createShoppingListFetch({ deleteStillOnList: true });
     vi.stubGlobal("fetch", fetchMock);
 
     renderProductsPage("/?status=shopping_list");
 
     const table = await screen.findByTestId("products-table");
-    const bagelRow = within(table).getByText("Test Bagel").closest("tr");
-    fireEvent.click(within(bagelRow!).getByRole("button", { name: /Remove/i }));
+
+    // Selecting only low-stock Eggs does not offer Remove from List
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Eggs" }));
+    const bulkBar = screen.getByTestId("products-bulk-bar");
+    expect(within(bulkBar).queryByRole("button", { name: "Remove from List" })).not.toBeInTheDocument();
+
+    // Unselect Eggs and select manual Test Bagel -> Remove from List appears and works
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Eggs" }));
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Test Bagel" }));
+    fireEvent.click(within(screen.getByTestId("products-bulk-bar")).getByRole("button", { name: "Remove from List" }));
 
     await waitFor(() => {
       expect(
@@ -1518,5 +1559,302 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     renderProductsPage("/?status=shopping_list");
     expect(await screen.findByText("Nothing left to buy")).toBeInTheDocument();
     expect(screen.getByTestId("shopping-pending-section")).toBeInTheDocument();
+  });
+
+  it("hides inline Mark Bought on Shopping List when quick_actions_enabled is false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: false },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/shopping-list") {
+          return new Response(JSON.stringify({ items: SHOPPING_LIST_ITEMS }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [], sessions: [] }), { status: 200 });
+      })
+    );
+
+    renderProductsPage("/?status=shopping_list");
+    await screen.findByTestId("products-table");
+    expect(screen.queryByRole("button", { name: /Mark .* as bought/i })).not.toBeInTheDocument();
+  });
+
+  it("supports bulk Mark Bought on inventory lists with a View toast and on Shopping List", async () => {
+    const putCalls: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 });
+        }
+        if (url.startsWith("/api/shopping-list/") && init?.method === "PUT") {
+          putCalls.push({ url, body: JSON.parse(String(init.body)) });
+          return new Response(JSON.stringify({ item: { ...SHOPPING_LIST_ITEMS[0], checked: true } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [], items: [], sessions: [] }), { status: 200 });
+      })
+    );
+
+    renderProductsPage("/?status=in_stock");
+
+    const table = await screen.findByTestId("products-table");
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Milk" }));
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Yogurt" }));
+
+    const bulkBar = screen.getByTestId("products-bulk-bar");
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "Mark Bought" }));
+
+    await waitFor(() => {
+      expect(putCalls).toEqual([
+        { url: "/api/shopping-list/1", body: { checked: true } },
+        { url: "/api/shopping-list/2", body: { checked: true } },
+      ]);
+    });
+
+    const toast = await screen.findByTestId("bulk-status-toast");
+    expect(toast).toHaveTextContent("Marked 2 items bought — ready to put away");
+    expect(within(toast).getByRole("link", { name: "View" })).toHaveAttribute(
+      "href",
+      "/?status=shopping_list"
+    );
+    await waitFor(() => expect(screen.queryByTestId("products-bulk-bar")).not.toBeInTheDocument());
+  });
+
+  it("supports bulk Consume with multi-item Undo toast and retains failed IDs on partial error", async () => {
+    const undoCalls: Array<{ url: string; body: unknown }> = [];
+    let failSecond = true;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 });
+        }
+        if (url === "/api/products/1/consume-next" && init?.method === "POST") {
+          return new Response(
+            JSON.stringify({ item: { id: 101, product_id: 1, product_name: "Milk", location_name: "Fridge" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/2/consume-next" && init?.method === "POST") {
+          if (failSecond) {
+            return new Response(JSON.stringify({ error: "consume failed" }), { status: 500 });
+          }
+          return new Response(
+            JSON.stringify({ item: { id: 102, product_id: 2, product_name: "Yogurt", location_name: "Fridge" } }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/items/") && init?.method === "PATCH") {
+          undoCalls.push({ url, body: JSON.parse(String(init.body)) });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [] }), { status: 200 });
+      })
+    );
+
+    renderProductsPage("/?status=in_stock");
+    const table = await screen.findByTestId("products-table");
+
+    // Partial failure keeps only failed product ID selected and surfaces alert
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Milk" }));
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Yogurt" }));
+    fireEvent.click(within(screen.getByTestId("products-bulk-bar")).getByRole("button", { name: "Consume" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("Failed to consume 1 of 2 product(s).");
+    });
+    expect(within(table).getByRole("checkbox", { name: "Select Milk" })).not.toBeChecked();
+    expect(within(table).getByRole("checkbox", { name: "Select Yogurt" })).toBeChecked();
+
+    // Retry with both succeeding and verify batch Undo restores both items
+    failSecond = false;
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Milk" }));
+    fireEvent.click(within(screen.getByTestId("products-bulk-bar")).getByRole("button", { name: "Consume" }));
+
+    const toast = await screen.findByTestId("quick-consume-toast");
+    expect(toast).toHaveTextContent("Consumed 2 items");
+    fireEvent.click(within(toast).getByRole("button", { name: /Undo/i }));
+
+    await waitFor(() => {
+      expect(undoCalls).toEqual([
+        { url: "/api/items/101", body: { consumed_on_date: null } },
+        { url: "/api/items/102", body: { consumed_on_date: null } },
+      ]);
+    });
+  });
+
+  it("supports bulk Add to Shopping List and mixed manual + low-stock Remove from List notice", async () => {
+    const addCalls: Array<{ body: unknown }> = [];
+    const deleteCalls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 });
+        }
+        if (url === "/api/shopping-list" && init?.method === "POST") {
+          addCalls.push({ body: JSON.parse(String(init.body)) });
+          return new Response(JSON.stringify({ item: SHOPPING_LIST_ITEMS[0], created: false }), { status: 200 });
+        }
+        if (url === "/api/shopping-list" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ items: SHOPPING_LIST_ITEMS }), { status: 200 });
+        }
+        if (url.startsWith("/api/shopping-list/") && init?.method === "DELETE") {
+          deleteCalls.push(url);
+          return new Response(JSON.stringify({ ok: true, still_on_list: false, reason: null }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [], sessions: [] }), { status: 200 });
+      })
+    );
+
+    // 1. Add to Shopping List from inventory view
+    const invRender = renderProductsPage("/?status=in_stock");
+    const invTable = await screen.findByTestId("products-table");
+    fireEvent.click(within(invTable).getByRole("checkbox", { name: "Select Yogurt" }));
+    const bulkBar = screen.getByTestId("products-bulk-bar");
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
+    fireEvent.click(within(bulkBar).getByRole("menuitem", { name: "Add to Shopping List" }));
+
+    await waitFor(() => {
+      expect(addCalls).toEqual([{ body: { product_id: 2 } }]);
+    });
+    expect(await screen.findByTestId("bulk-status-toast")).toHaveTextContent("Added 1 item to Shopping List");
+    invRender.unmount();
+
+    // 2. Mixed manual + low-stock Remove from List on Shopping List
+    renderProductsPage("/?status=shopping_list");
+    const shopTable = await screen.findByTestId("products-table");
+    fireEvent.click(within(shopTable).getByRole("checkbox", { name: "Select all products" }));
+    fireEvent.click(within(screen.getByTestId("products-bulk-bar")).getByRole("button", { name: "Remove from List" }));
+
+    await waitFor(() => {
+      expect(deleteCalls).toEqual(["/api/shopping-list/1"]);
+    });
+    expect(
+      await screen.findByText("Removed 1 manual item; 1 low-stock item stayed on the list.")
+    ).toBeInTheDocument();
+  });
+
+  it("takes over the mobile bottom dock during selection, promotes Mark Bought when 0 in stock, and restores dock on clear", async () => {
+    const outOfStockProducts = [
+      { ...RICH_MOCK_PRODUCTS[0], id: 10, name: "Oat Milk", in_stock_count: 0 },
+      { ...RICH_MOCK_PRODUCTS[1], id: 11, name: "Butter", in_stock_count: 2 },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(
+            JSON.stringify({ products: outOfStockProducts, status_counts: { all: 2 } }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [], sessions: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/?status=all"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.c", role: "member", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Inventory"
+          >
+            <Routes>
+              <Route path="/" element={<ProductsPage />} />
+            </Routes>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const cardList = await screen.findByTestId("products-card-list");
+    const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
+    expect(within(mobileNav).getByRole("link", { name: /Inventory/i })).toBeInTheDocument();
+
+    // Selecting out-of-stock Oat Milk takes over dock and promotes Mark Bought
+    fireEvent.click(within(cardList).getByRole("checkbox", { name: "Select Oat Milk" }));
+    const dock = screen.getByTestId("products-mobile-bulk-dock");
+    expect(within(dock).getByText("1 selected")).toBeInTheDocument();
+    expect(within(dock).getByRole("button", { name: "Mark Bought" })).toBeInTheDocument();
+    expect(within(mobileNav).queryByRole("link", { name: /Inventory/i })).not.toBeInTheDocument();
+
+    // Open More sheet, select all (2 items) -> dock switches primary CTA to Consume
+    fireEvent.click(within(dock).getByRole("button", { name: "More bulk actions" }));
+    const sheet = screen.getByTestId("bulk-mobile-sheet");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Select all (2)" }));
+    expect(within(screen.getByTestId("products-mobile-bulk-dock")).getByText("2 selected")).toBeInTheDocument();
+    expect(within(screen.getByTestId("products-mobile-bulk-dock")).getByRole("button", { name: "Consume" })).toBeInTheDocument();
+
+    // Escape closes the sheet without clearing selection
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("bulk-mobile-sheet")).not.toBeInTheDocument();
+    expect(screen.getByTestId("products-mobile-bulk-dock")).toBeInTheDocument();
+
+    // Clear selection restores the default mobile navigation dock
+    fireEvent.click(within(screen.getByTestId("products-mobile-bulk-dock")).getByRole("button", { name: "Clear selection" }));
+    expect(screen.queryByTestId("products-mobile-bulk-dock")).not.toBeInTheDocument();
+    expect(within(mobileNav).getByRole("link", { name: /Inventory/i })).toBeInTheDocument();
   });
 });

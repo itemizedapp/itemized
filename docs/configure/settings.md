@@ -16,7 +16,7 @@ Open **Settings** by clicking your email address in the bottom-left sidebar foot
 
 ## Personal panels (all users)
 
-- **Account & Preferences** (`/settings`): Update your email address and password, choose your **Appearance** theme (**System**, **Light**, or **Dark**), and toggle one-tap **Quick Actions** on inventory lists. See [Household accounts and OIDC SSO](accounts-and-sso.md).
+- **Account & Preferences** (`/settings`): Update your email address and password, choose your **Appearance** theme (**System**, **Light**, or **Dark**), and toggle one-tap **Quick Actions** (**Consume** on inventory lists and **Mark Bought** on the Shopping List). See [Household accounts and OIDC SSO](accounts-and-sso.md).
 - **Notifications** (`/settings?tab=notifications`): Enroll browsers and mobile PWAs for Web Push, send test alerts, and schedule daily **Expiring & Overdue** and **Shopping List** digests. See [Push notifications](push-notifications.md).
 - **API Tokens** (`/settings?tab=api-tokens`): Create and revoke long-lived Personal API Tokens for Home Assistant, iOS Shortcuts, and scripts. See [API tokens and Home Assistant](api-tokens-and-integrations.md).
 

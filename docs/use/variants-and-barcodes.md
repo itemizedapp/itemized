@@ -26,8 +26,8 @@ You can also assign or change the variant on existing in-stock items using the b
 
 If you accidentally created two products for the same item (for example, *Black Beans* and *Beans, Black*):
 
-1. On the desktop inventory table, select the checkboxes for two or more products.
-2. Click **Merge** in the floating bulk actions bar to open the **Merge Products** dialog.
+1. On any desktop or mobile list view, select the checkboxes for two or more products.
+2. Open **More** in the bulk actions bar and click **Merge** to open the **Merge Products** dialog.
 3. Choose the target product to keep and confirm.
 
 Itemized moves all items, variants, and barcodes from the merged products into the target product without losing purchase history.

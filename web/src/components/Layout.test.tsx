@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Layout } from "./Layout";
+import { Layout, useMobileDock } from "./Layout";
 
 const LocationEcho = () => {
   const loc = useLocation();
@@ -520,5 +520,61 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     const quickSearchBtn = screen.getByRole("button", { name: /Quick Search/i });
     expect(scanBtn.compareDocumentPosition(shoppingLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(shoppingLink.compareDocumentPosition(quickSearchBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("uses grid-cols-1 for custom mobileDock content and restores grid-cols-3 when cleared", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/categories") return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        return new Response(JSON.stringify({ status_counts: {} }), { status: 200 });
+      })
+    );
+
+    const DockHarness = () => {
+      const { setMobileDock } = useMobileDock();
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => setMobileDock(<div data-testid="custom-dock">Custom Dock</div>)}
+          >
+            Take over dock
+          </button>
+          <button type="button" onClick={() => setMobileDock(null)}>
+            Restore dock
+          </button>
+        </div>
+      );
+    };
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "member", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Inventory"
+          >
+            <DockHarness />
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
+    expect(mobileNav).toHaveClass("grid-cols-3");
+    expect(screen.getByRole("link", { name: /Inventory/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Take over dock" }));
+    expect(mobileNav).toHaveClass("grid-cols-1");
+    expect(mobileNav).not.toHaveClass("grid-cols-2");
+    expect(screen.getByTestId("custom-dock")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore dock" }));
+    expect(mobileNav).toHaveClass("grid-cols-3");
+    expect(screen.queryByTestId("custom-dock")).not.toBeInTheDocument();
   });
 });

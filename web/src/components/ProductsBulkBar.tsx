@@ -1,0 +1,589 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Check,
+  CheckSquare,
+  GitMerge,
+  ListMinus,
+  ListPlus,
+  Loader2,
+  MoreHorizontal,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useMobileDock } from "./Layout";
+
+export type BulkBusyAction =
+  | "consume"
+  | "mark_bought"
+  | "add_to_list"
+  | "remove_from_list"
+  | "delete"
+  | "merge"
+  | "reclassify"
+  | null;
+
+export interface ProductsBulkBarProps {
+  selectedCount: number;
+  totalVisibleCount: number;
+  allSelected: boolean;
+  isShoppingList: boolean;
+  inStockSelectedCount: number;
+  removableManualCount: number;
+  addableToListCount: number;
+  llmEnabled: boolean;
+  busyAction: BulkBusyAction;
+  onClearSelection: () => void;
+  onToggleSelectAll: () => void;
+  onConsume: () => void;
+  onMarkBought: () => void;
+  onAddToList: () => void;
+  onRemoveFromList: () => void;
+  onMerge: () => void;
+  onReclassify: () => void;
+  onDelete: () => void;
+}
+
+export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
+  selectedCount,
+  totalVisibleCount,
+  allSelected,
+  isShoppingList,
+  inStockSelectedCount,
+  removableManualCount,
+  addableToListCount,
+  llmEnabled,
+  busyAction,
+  onClearSelection,
+  onToggleSelectAll,
+  onConsume,
+  onMarkBought,
+  onAddToList,
+  onRemoveFromList,
+  onMerge,
+  onReclassify,
+  onDelete,
+}) => {
+  const { setMobileDock } = useMobileDock();
+  const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const desktopMoreRef = useRef<HTMLDivElement>(null);
+  const onClearSelectionRef = useRef(onClearSelection);
+  const onConsumeRef = useRef(onConsume);
+  const onMarkBoughtRef = useRef(onMarkBought);
+  onClearSelectionRef.current = onClearSelection;
+  onConsumeRef.current = onConsume;
+  onMarkBoughtRef.current = onMarkBought;
+
+  const busy = busyAction !== null;
+  const canConsume = inStockSelectedCount > 0;
+  const canAddToList = !isShoppingList && addableToListCount > 0;
+  const canRemoveFromList = removableManualCount > 0;
+  const canMerge = selectedCount >= 2;
+  const canReclassify = llmEnabled;
+
+  // Determine the single primary CTA for the mobile dock.
+  const mobilePrimaryKind: "consume" | "mark_bought" = isShoppingList
+    ? "mark_bought"
+    : canConsume
+    ? "consume"
+    : "mark_bought";
+
+  useEffect(() => {
+    if (selectedCount === 0) {
+      setDesktopMoreOpen(false);
+      setMobileSheetOpen(false);
+    }
+  }, [selectedCount]);
+
+  // Close desktop More popover on outside click or Escape.
+  useEffect(() => {
+    if (!desktopMoreOpen) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (desktopMoreRef.current && !desktopMoreRef.current.contains(e.target as Node)) {
+        setDesktopMoreOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setDesktopMoreOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [desktopMoreOpen]);
+
+  // Close mobile upward action sheet on Escape.
+  useEffect(() => {
+    if (!mobileSheetOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setMobileSheetOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [mobileSheetOpen]);
+
+  // Take over the mobile/tablet bottom navigation dock when items are selected.
+  useEffect(() => {
+    if (selectedCount === 0) {
+      setMobileDock(null);
+      return;
+    }
+
+    const primaryIsConsume = mobilePrimaryKind === "consume";
+    const primaryBusy =
+      (primaryIsConsume && busyAction === "consume") ||
+      (!primaryIsConsume && busyAction === "mark_bought");
+
+    setMobileDock(
+      <div
+        data-testid="products-mobile-bulk-dock"
+        className="grid h-full w-full grid-cols-[auto_1fr_auto] items-stretch"
+      >
+        <button
+          type="button"
+          disabled={busy}
+          aria-label="Clear selection"
+          onClick={() => onClearSelectionRef.current()}
+          className="flex items-center justify-center gap-1.5 border-r border-slate-200 px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
+        >
+          <X className="h-4 w-4 shrink-0" />
+          <span>{selectedCount} selected</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => (primaryIsConsume ? onConsumeRef.current() : onMarkBoughtRef.current())}
+          className={`flex items-center justify-center gap-1.5 px-3 text-sm font-semibold text-white disabled:opacity-50 ${
+            primaryIsConsume
+              ? "bg-indigo-600 active:bg-indigo-700"
+              : "bg-emerald-600 active:bg-emerald-700"
+          }`}
+        >
+          {primaryBusy ? (
+            <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+          ) : primaryIsConsume ? (
+            <Check className="h-4 w-4 shrink-0" />
+          ) : (
+            <ShoppingBag className="h-4 w-4 shrink-0" />
+          )}
+          <span className="truncate">
+            {primaryIsConsume
+              ? busyAction === "consume"
+                ? "Consuming..."
+                : "Consume"
+              : busyAction === "mark_bought"
+              ? "Marking..."
+              : "Mark Bought"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={busy}
+          aria-label="More bulk actions"
+          aria-expanded={mobileSheetOpen}
+          onClick={() => setMobileSheetOpen((open) => !open)}
+          className="flex items-center justify-center gap-1 border-l border-slate-200 px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
+        >
+          <MoreHorizontal className="h-4 w-4 shrink-0" />
+          <span>More</span>
+        </button>
+      </div>
+    );
+
+    return () => setMobileDock(null);
+  }, [
+    selectedCount,
+    mobilePrimaryKind,
+    busy,
+    busyAction,
+    mobileSheetOpen,
+    setMobileDock,
+  ]);
+
+  if (selectedCount === 0) return null;
+
+  const hasDesktopSecondaryItems =
+    (isShoppingList && canConsume) ||
+    canAddToList ||
+    (!isShoppingList && canRemoveFromList) ||
+    canMerge ||
+    canReclassify;
+
+  const menuItemClass =
+    "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-800";
+  const sheetItemClass =
+    "flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-800";
+
+  return (
+    <>
+      {/* Desktop sticky floating bulk bar (>= 1024px) */}
+      <div
+        data-testid="products-bulk-bar"
+        className="sticky bottom-4 z-20 mx-auto hidden w-fit items-center gap-2 rounded-xl border border-indigo-200 bg-white/95 px-3 py-2 text-xs shadow-2xl backdrop-blur dark:border-indigo-500/40 dark:bg-slate-900/95 lg:flex"
+      >
+        <button
+          type="button"
+          disabled={busy}
+          aria-label="Clear selection"
+          title="Clear selection"
+          onClick={onClearSelection}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+        >
+          <X className="h-4 w-4" />
+        </button>
+        <span className="pr-1 font-semibold text-indigo-800 dark:text-indigo-200">
+          {selectedCount} selected:
+        </span>
+
+        {isShoppingList ? (
+          <>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onMarkBought}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {busyAction === "mark_bought" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ShoppingBag className="h-3.5 w-3.5" />
+              )}
+              {busyAction === "mark_bought" ? "Marking..." : "Mark Bought"}
+            </button>
+            {canRemoveFromList && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onRemoveFromList}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                {busyAction === "remove_from_list" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ListMinus className="h-3.5 w-3.5" />
+                )}
+                {busyAction === "remove_from_list" ? "Removing..." : "Remove from List"}
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            {canConsume && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onConsume}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 font-medium text-white hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
+              >
+                {busyAction === "consume" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" />
+                )}
+                {busyAction === "consume" ? "Consuming..." : "Consume"}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onMarkBought}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {busyAction === "mark_bought" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ShoppingBag className="h-3.5 w-3.5" />
+              )}
+              {busyAction === "mark_bought" ? "Marking..." : "Mark Bought"}
+            </button>
+          </>
+        )}
+
+        <div ref={desktopMoreRef} className="relative">
+          <button
+            type="button"
+            disabled={busy}
+            aria-haspopup="menu"
+            aria-expanded={desktopMoreOpen}
+            onClick={() => setDesktopMoreOpen((open) => !open)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-2.5 font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+            <span>More</span>
+          </button>
+
+          {desktopMoreOpen && (
+            <div
+              role="menu"
+              data-testid="bulk-more-menu"
+              aria-label="More bulk actions"
+              className="absolute bottom-full right-0 mb-2 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+            >
+              {isShoppingList && canConsume && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => {
+                    setDesktopMoreOpen(false);
+                    onConsume();
+                  }}
+                  className={menuItemClass}
+                >
+                  <Check className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>Consume ({inStockSelectedCount} in stock)</span>
+                </button>
+              )}
+
+              {canAddToList && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => {
+                    setDesktopMoreOpen(false);
+                    onAddToList();
+                  }}
+                  className={menuItemClass}
+                >
+                  <ListPlus className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>Add to Shopping List</span>
+                </button>
+              )}
+
+              {!isShoppingList && canRemoveFromList && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => {
+                    setDesktopMoreOpen(false);
+                    onRemoveFromList();
+                  }}
+                  className={menuItemClass}
+                >
+                  <ListMinus className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
+                  <span>Remove from List</span>
+                </button>
+              )}
+
+              {canMerge && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => {
+                    setDesktopMoreOpen(false);
+                    onMerge();
+                  }}
+                  className={menuItemClass}
+                >
+                  <GitMerge className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>Merge</span>
+                </button>
+              )}
+
+              {canReclassify && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => {
+                    setDesktopMoreOpen(false);
+                    onReclassify();
+                  }}
+                  className={menuItemClass}
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                  <span>Reclassify</span>
+                </button>
+              )}
+
+              {hasDesktopSecondaryItems && (
+                <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onClick={() => {
+                  setDesktopMoreOpen(false);
+                  onDelete();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-500/15"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{busyAction === "delete" ? "Deleting..." : "Delete Product"}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Mobile & tablet upward More action sheet (< 1024px) */}
+      {mobileSheetOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileSheetOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Bulk actions"
+            data-testid="bulk-mobile-sheet"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-t-2xl border-t border-slate-200 bg-white pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+              <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                Actions for {selectedCount} selected item{selectedCount === 1 ? "" : "s"}
+              </span>
+              <button
+                type="button"
+                aria-label="Close bulk actions"
+                onClick={() => setMobileSheetOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1 p-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  onToggleSelectAll();
+                }}
+                className={sheetItemClass}
+              >
+                <CheckSquare className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                <span>{allSelected ? "Deselect all" : `Select all (${totalVisibleCount})`}</span>
+              </button>
+
+              <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+
+              {mobilePrimaryKind === "consume" && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setMobileSheetOpen(false);
+                    onMarkBought();
+                  }}
+                  className={sheetItemClass}
+                >
+                  <ShoppingBag className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>Mark Bought</span>
+                </button>
+              )}
+
+              {mobilePrimaryKind === "mark_bought" && canConsume && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setMobileSheetOpen(false);
+                    onConsume();
+                  }}
+                  className={sheetItemClass}
+                >
+                  <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                  <span>Consume ({inStockSelectedCount} in stock)</span>
+                </button>
+              )}
+
+              {canAddToList && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setMobileSheetOpen(false);
+                    onAddToList();
+                  }}
+                  className={sheetItemClass}
+                >
+                  <ListPlus className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                  <span>Add to Shopping List</span>
+                </button>
+              )}
+
+              {canRemoveFromList && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setMobileSheetOpen(false);
+                    onRemoveFromList();
+                  }}
+                  className={sheetItemClass}
+                >
+                  <ListMinus className="h-4 w-4 text-slate-600 dark:text-slate-400" />
+                  <span>Remove from List</span>
+                </button>
+              )}
+
+              {canMerge && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setMobileSheetOpen(false);
+                    onMerge();
+                  }}
+                  className={sheetItemClass}
+                >
+                  <GitMerge className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                  <span>Merge</span>
+                </button>
+              )}
+
+              {canReclassify && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setMobileSheetOpen(false);
+                    onReclassify();
+                  }}
+                  className={sheetItemClass}
+                >
+                  <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                  <span>Reclassify</span>
+                </button>
+              )}
+
+              <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setMobileSheetOpen(false);
+                  onDelete();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-500/15"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>{busyAction === "delete" ? "Deleting..." : "Delete Product"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
