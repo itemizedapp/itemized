@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+This release streamlines the bulk action bar and quick actions based on the user's current context. It also adds support for an upcoming HomeAssistant integration. Finally, we have added a feature to allow users to stage purchases directly from the shopping list.
+
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
 ## [1.2.5] - 2026-11-30
