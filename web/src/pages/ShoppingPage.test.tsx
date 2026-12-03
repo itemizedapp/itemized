@@ -295,7 +295,7 @@ describe("ShoppingPage unified workspace", () => {
           updated_at: "",
         },
       ],
-      counts: { to_buy: 1, in_cart: 2, needs_details: 1, put_away: 0 },
+      counts: { to_buy: 1, in_cart: 1, needs_details: 1, put_away: 0 },
     });
 
     let commitCalled = 0;
@@ -570,7 +570,7 @@ describe("ShoppingPage unified workspace", () => {
           notes: null,
         },
       ],
-      counts: { to_buy: 0, in_cart: 4, needs_details: 1, put_away: 1 },
+      counts: { to_buy: 0, in_cart: 3, needs_details: 1, put_away: 1 },
     });
 
     let clearedCart = false;
@@ -963,5 +963,237 @@ describe("ShoppingPage unified workspace", () => {
 
     // After moving one of the two children, only 1 item remains so it promotes cleanly to a single card
     expect(await screen.findByRole("checkbox", { name: "Select Sparkling Water" })).toBeInTheDocument();
+  });
+
+  it("displays cart entry count (not unit sum) in the List mobile bottom dock matching the top In Cart header", async () => {
+    const singleMultiUnitState = makeShoppingState({
+      groups: [
+        {
+          category_id: 1,
+          category_name: "Dairy",
+          unordered: false,
+          items: [
+            {
+              product_id: 5,
+              name: "Supplement, Iron",
+              category_id: 1,
+              category_name: "Dairy",
+              default_location_id: 10,
+              default_location_name: "Fridge",
+              default_location_is_freezer: false,
+              in_stock_count: 0,
+              minimum_value: 1,
+              manually_added_to_shopping_list: false,
+              reason: "low_stock",
+              needed_quantity: 1,
+              in_cart_quantity: 2,
+              captured: true,
+              default_due_days: 7,
+              calculated_due_days: null,
+              default_due_days_on_freeze: null,
+              label_print_mode: "per_item",
+            },
+            {
+              product_id: 6,
+              name: "Beef, Ground",
+              category_id: 1,
+              category_name: "Dairy",
+              default_location_id: 10,
+              default_location_name: "Fridge",
+              default_location_is_freezer: false,
+              in_stock_count: 3,
+              minimum_value: 4,
+              manually_added_to_shopping_list: false,
+              reason: "low_stock",
+              needed_quantity: 1,
+              in_cart_quantity: 0,
+              captured: false,
+              default_due_days: 7,
+              calculated_due_days: null,
+              default_due_days_on_freeze: null,
+              label_print_mode: "per_item",
+            },
+            {
+              product_id: 7,
+              name: "Beans, Black",
+              category_id: 1,
+              category_name: "Dairy",
+              default_location_id: 10,
+              default_location_name: "Fridge",
+              default_location_is_freezer: false,
+              in_stock_count: 4,
+              minimum_value: 5,
+              manually_added_to_shopping_list: false,
+              reason: "low_stock",
+              needed_quantity: 1,
+              in_cart_quantity: 0,
+              captured: false,
+              default_due_days: 7,
+              calculated_due_days: null,
+              default_due_days_on_freeze: null,
+              label_print_mode: "per_item",
+            },
+          ],
+        },
+      ],
+      cart_items: [
+        {
+          id: 91,
+          product_id: 5,
+          product_name: "Supplement, Iron",
+          category_name: "Dairy",
+          variant_id: null,
+          variant_name: "Default",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 2,
+          purchased_on_date: "2026-12-02",
+          due_on_date: "2026-12-09",
+          effective_due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      counts: { to_buy: 2, in_cart: 1, needs_details: 0, put_away: 0 },
+    });
+
+    const mixedMultiUnitState = makeShoppingState({
+      cart_items: [
+        {
+          id: 92,
+          product_id: 5,
+          product_name: "Whole Milk",
+          category_name: "Dairy",
+          variant_id: null,
+          variant_name: "Default",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 2,
+          purchased_on_date: "2026-12-02",
+          due_on_date: null,
+          effective_due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: false,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+        {
+          id: 93,
+          product_id: 6,
+          product_name: "Eggs",
+          category_name: "Dairy",
+          variant_id: null,
+          variant_name: "Large",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 21,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 3,
+          purchased_on_date: "2026-12-02",
+          due_on_date: "2026-12-23",
+          effective_due_on_date: "2026-12-23",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+        {
+          id: 94,
+          product_id: 7,
+          product_name: "Sourdough",
+          category_name: "Bakery",
+          variant_id: null,
+          variant_name: "Default",
+          default_location_id: 10,
+          default_location_name: "Pantry",
+          default_location_is_freezer: false,
+          default_due_days: 5,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: "2026-12-02",
+          due_on_date: "2026-12-07",
+          effective_due_on_date: "2026-12-07",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      counts: { to_buy: 1, in_cart: 3, needs_details: 1, put_away: 0 },
+    });
+
+    let activeState = singleMultiUnitState;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url === "/api/shopping") return jsonResponse({ shopping: activeState });
+        return jsonResponse({ status_counts: {} });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/shopping"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "member", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Shopping"
+          >
+            <ShoppingPage />
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("Supplement, Iron")).toBeInTheDocument();
+    expect(screen.getByText("2 in cart")).toBeInTheDocument();
+    expect(screen.getByTestId("tab-in-cart-badge")).toHaveTextContent("1");
+    expect(screen.getByTestId("active-shopping-badge")).toHaveTextContent("3");
+
+    const dock = screen.getByTestId("shopping-mobile-dock");
+    const inCartDockBtn = within(dock).getByRole("button", { name: /In Cart/i });
+    expect(inCartDockBtn).toHaveTextContent("In Cart (1)");
+    expect(inCartDockBtn.className).toContain("bg-emerald-600");
+
+    // Mixed Needs Details (qty=2) + 2 Ready entries (qty=3, qty=1): bottom dock shows 3 entries, not 6 units
+    activeState = mixedMultiUnitState;
+    await qc.invalidateQueries({ queryKey: ["shopping"] });
+
+    await waitFor(() =>
+      expect(within(screen.getByTestId("shopping-mobile-dock")).getByRole("button", { name: /In Cart/i })).toHaveTextContent("In Cart (3)")
+    );
+    const splitBadge = screen.getByTestId("tab-cart-split-badge");
+    expect(within(splitBadge).getByTestId("tab-needs-details-badge")).toHaveTextContent("1");
+    expect(within(splitBadge).getByTestId("tab-in-cart-badge")).toHaveTextContent("2");
   });
 });

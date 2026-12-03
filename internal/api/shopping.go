@@ -464,11 +464,9 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 		return nil, err
 	}
 	inCartByProduct := make(map[int64]int)
-	inCartUnits := 0
 	needsDetailsCount := 0
 	for _, ci := range cartItems {
 		inCartByProduct[ci.ProductID] += ci.Quantity
-		inCartUnits += ci.Quantity
 		if !ci.DetailsConfirmed {
 			needsDetailsCount++
 		}
@@ -659,7 +657,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 		PutAwayItems:   putAwayItems,
 		Counts: ShoppingCounts{
 			ToBuy:        toBuyCount,
-			InCart:       inCartUnits,
+			InCart:       len(cartItems),
 			NeedsDetails: needsDetailsCount,
 			PutAway:      len(putAwayItems),
 		},

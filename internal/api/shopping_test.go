@@ -392,12 +392,12 @@ func TestShoppingFullLifecycleAutoMergeCommitPrintAndPutAway(t *testing.T) {
 	if len(drv.jobs) != 0 {
 		t.Fatalf("expected 0 print jobs while in cart, got %d", len(drv.jobs))
 	}
-	if cartResp.Shopping.Counts.InCart != 3 || cartResp.Shopping.Counts.NeedsDetails != 1 {
-		t.Fatalf("expected total 3 chicken (1 confirmed + 2 unreviewed), got counts=%+v", cartResp.Shopping.Counts)
+	if cartResp.Shopping.Counts.InCart != 2 || cartResp.Shopping.Counts.NeedsDetails != 1 {
+		t.Fatalf("expected 2 cart entries (1 confirmed + 1 unreviewed) and 1 needs_details, got counts=%+v", cartResp.Shopping.Counts)
 	}
-	// Unreviewed entry must float to index 0; confirmed entry is index 1.
-	if cartResp.Shopping.CartItems[0].DetailsConfirmed || cartResp.Shopping.CartItems[0].Quantity != 2 {
-		t.Fatalf("expected unreviewed qty=2 first, got %+v", cartResp.Shopping.CartItems[0])
+	// Unreviewed entry must float to index 0; confirmed entry is index 1, totaling 3 units.
+	if cartResp.Shopping.CartItems[0].DetailsConfirmed || cartResp.Shopping.CartItems[0].Quantity != 2 || cartResp.Shopping.CartItems[1].Quantity != 1 {
+		t.Fatalf("expected unreviewed qty=2 first and confirmed qty=1 second, got %+v", cartResp.Shopping.CartItems)
 	}
 
 	// Confirm the remaining 2 unreviewed chicken by scanning 2 units -> replaces unreviewed row!
@@ -411,8 +411,11 @@ func TestShoppingFullLifecycleAutoMergeCommitPrintAndPutAway(t *testing.T) {
 		t.Fatalf("auto-merge replace failed: %d %s", rec.Code, rec.Body.String())
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &cartResp)
-	if cartResp.Shopping.Counts.NeedsDetails != 0 || cartResp.Shopping.Counts.InCart != 3 {
-		t.Fatalf("expected 0 needs_details and 3 in_cart after full auto-merge, got %+v", cartResp.Shopping.Counts)
+	if cartResp.Shopping.Counts.NeedsDetails != 0 || cartResp.Shopping.Counts.InCart != 2 {
+		t.Fatalf("expected 0 needs_details and 2 in_cart entries after full auto-merge, got %+v", cartResp.Shopping.Counts)
+	}
+	if len(cartResp.Shopping.CartItems) != 2 || cartResp.Shopping.CartItems[0].Quantity+cartResp.Shopping.CartItems[1].Quantity != 3 {
+		t.Fatalf("expected 2 confirmed cart entries totaling 3 units, got %+v", cartResp.Shopping.CartItems)
 	}
 	// Delete the first confirmed entry so total chicken is 2, matching the rest of the lifecycle check.
 	rec = doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/shopping/cart/%d", cartResp.Shopping.CartItems[0].ID), nil, adminToken)

@@ -320,6 +320,7 @@ export const ShoppingPage: React.FC = () => {
     () => cartItems.filter((item) => item.details_confirmed),
     [cartItems]
   );
+  const inCartCount = cartItems.length;
 
   // Keep selected Put Away IDs pruned when put_away_items changes without auto-checking items.
   useEffect(() => {
@@ -690,13 +691,13 @@ export const ShoppingPage: React.FC = () => {
             type="button"
             onClick={() => setActiveTabRef.current("cart")}
             className={`flex flex-col items-center justify-center gap-0.5 px-2 text-xs transition ${
-              counts.in_cart > 0
+              inCartCount > 0
                 ? "bg-emerald-600 font-semibold text-white active:bg-emerald-700"
                 : "text-slate-500 active:bg-slate-100 dark:text-slate-400 dark:active:bg-slate-800"
             }`}
           >
             <ShoppingCart className="h-5 w-5" />
-            <span>In Cart ({counts.in_cart})</span>
+            <span>In Cart ({inCartCount})</span>
           </button>
         </div>
       );
@@ -718,7 +719,7 @@ export const ShoppingPage: React.FC = () => {
           </button>
           <button
             type="button"
-            disabled={committing || counts.in_cart === 0}
+            disabled={committing || inCartCount === 0}
             onClick={() => handleFinishAndPrintRef.current()}
             className="flex flex-col items-center justify-center gap-0.5 bg-emerald-600 px-2 text-xs font-semibold text-white transition active:bg-emerald-700 disabled:opacity-40"
           >
@@ -769,7 +770,7 @@ export const ShoppingPage: React.FC = () => {
     activeTab,
     committing,
     completingPutAway,
-    counts.in_cart,
+    inCartCount,
     putAwayItems.length,
     printersEnabled,
     selectedPutAwayIds.length,
