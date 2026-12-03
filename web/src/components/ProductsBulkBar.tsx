@@ -28,7 +28,6 @@ export interface ProductsBulkBarProps {
   selectedCount: number;
   totalVisibleCount: number;
   allSelected: boolean;
-  isShoppingList: boolean;
   inStockSelectedCount: number;
   removableManualCount: number;
   addableToListCount: number;
@@ -49,7 +48,6 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   selectedCount,
   totalVisibleCount,
   allSelected,
-  isShoppingList,
   inStockSelectedCount,
   removableManualCount,
   addableToListCount,
@@ -78,15 +76,13 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
 
   const busy = busyAction !== null;
   const canConsume = inStockSelectedCount > 0;
-  const canAddToList = !isShoppingList && addableToListCount > 0;
+  const canAddToList = addableToListCount > 0;
   const canRemoveFromList = removableManualCount > 0;
   const canMerge = selectedCount >= 2;
   const canReclassify = llmEnabled;
 
   // Determine the single primary CTA for the mobile dock.
-  const mobilePrimaryKind: "consume" | "mark_bought" = isShoppingList
-    ? "mark_bought"
-    : canConsume
+  const mobilePrimaryKind: "consume" | "mark_bought" = canConsume
     ? "consume"
     : "mark_bought";
 
@@ -183,8 +179,8 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
                 ? "Consuming..."
                 : "Consume"
               : busyAction === "mark_bought"
-              ? "Marking..."
-              : "Mark Bought"}
+              ? "Adding..."
+              : "Add to Cart"}
           </span>
         </button>
 
@@ -215,9 +211,8 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   if (selectedCount === 0) return null;
 
   const hasDesktopSecondaryItems =
-    (isShoppingList && canConsume) ||
     canAddToList ||
-    (!isShoppingList && canRemoveFromList) ||
+    canRemoveFromList ||
     canMerge ||
     canReclassify;
 
@@ -247,69 +242,34 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
           {selectedCount} selected:
         </span>
 
-        {isShoppingList ? (
-          <>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onMarkBought}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-            >
-              {busyAction === "mark_bought" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <ShoppingBag className="h-3.5 w-3.5" />
-              )}
-              {busyAction === "mark_bought" ? "Marking..." : "Mark Bought"}
-            </button>
-            {canRemoveFromList && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onRemoveFromList}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                {busyAction === "remove_from_list" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ListMinus className="h-3.5 w-3.5" />
-                )}
-                {busyAction === "remove_from_list" ? "Removing..." : "Remove from List"}
-              </button>
+        {canConsume && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onConsume}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 font-medium text-white hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
+          >
+            {busyAction === "consume" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Check className="h-3.5 w-3.5" />
             )}
-          </>
-        ) : (
-          <>
-            {canConsume && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onConsume}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 font-medium text-white hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
-              >
-                {busyAction === "consume" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Check className="h-3.5 w-3.5" />
-                )}
-                {busyAction === "consume" ? "Consuming..." : "Consume"}
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onMarkBought}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-            >
-              {busyAction === "mark_bought" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <ShoppingBag className="h-3.5 w-3.5" />
-              )}
-              {busyAction === "mark_bought" ? "Marking..." : "Mark Bought"}
-            </button>
-          </>
+            {busyAction === "consume" ? "Consuming..." : "Consume"}
+          </button>
         )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onMarkBought}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+        >
+          {busyAction === "mark_bought" ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <ShoppingBag className="h-3.5 w-3.5" />
+          )}
+          {busyAction === "mark_bought" ? "Adding..." : "Add to Cart"}
+        </button>
 
         <div ref={desktopMoreRef} className="relative">
           <button
@@ -331,22 +291,6 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
               aria-label="More bulk actions"
               className="absolute bottom-full right-0 mb-2 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
             >
-              {isShoppingList && canConsume && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={busy}
-                  onClick={() => {
-                    setDesktopMoreOpen(false);
-                    onConsume();
-                  }}
-                  className={menuItemClass}
-                >
-                  <Check className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                  <span>Consume ({inStockSelectedCount} in stock)</span>
-                </button>
-              )}
-
               {canAddToList && (
                 <button
                   type="button"
@@ -363,7 +307,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
                 </button>
               )}
 
-              {!isShoppingList && canRemoveFromList && (
+              {canRemoveFromList && (
                 <button
                   type="button"
                   role="menuitem"
@@ -487,7 +431,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
                   className={sheetItemClass}
                 >
                   <ShoppingBag className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>Mark Bought</span>
+                  <span>Add to Cart</span>
                 </button>
               )}
 

@@ -263,22 +263,10 @@ export interface StoreLayoutCategoryRule {
   excluded: boolean;
 }
 
-export interface ShoppingSessionSummary {
-  id: number;
-  store_layout_id: number;
-  store_layout_name: string;
-  phase: "shopping" | "transferring" | "completed" | "cancelled";
-  cart_count: number;
-  untransferred_count: number;
-  created_at: string;
-  updated_at: string;
-}
-
 export interface StoreLayout {
   id: number;
   name: string;
   categories: StoreLayoutCategoryRule[];
-  active_session?: ShoppingSessionSummary;
   created_at: string;
   updated_at: string;
 }
@@ -327,6 +315,7 @@ export interface ShoppingListItemView {
   in_stock_count: number;
   minimum_value: number | null;
   manually_added_to_shopping_list: boolean;
+  reason: "manual" | "low_stock" | null;
   needed_quantity: number;
   in_cart_quantity: number;
   captured: boolean;
@@ -352,7 +341,6 @@ export interface ShoppingDismissedItem {
 
 export interface ShoppingCartItem {
   id: number;
-  session_id: number;
   product_id: number;
   product_name: string;
   category_name: string;
@@ -361,6 +349,9 @@ export interface ShoppingCartItem {
   default_location_id: number;
   default_location_name: string;
   default_location_is_freezer: boolean;
+  default_due_days: number | null;
+  calculated_due_days: number | null;
+  default_due_days_on_freeze: number | null;
   quantity: number;
   purchased_on_date: string | null;
   due_on_date: string | null;
@@ -368,12 +359,13 @@ export interface ShoppingCartItem {
   going_to_freezer: boolean;
   notes: string | null;
   label_print_mode: "none" | "single" | "per_item";
+  details_confirmed: boolean;
   added_by_user_id: number | null;
   created_at: string;
   updated_at: string;
 }
 
-export interface ShoppingTransferItem {
+export interface ShoppingPutAwayItem {
   item_id: number;
   product_id: number;
   product_name: string;
@@ -389,33 +381,34 @@ export interface ShoppingTransferItem {
   notes: string | null;
 }
 
-export interface ShoppingSessionDetail {
-  id: number;
-  store_layout_id: number;
-  store_layout_name: string;
-  phase: "shopping" | "transferring" | "completed" | "cancelled";
-  committed_at: string | null;
-  completed_at: string | null;
-  created_at: string;
-  updated_at: string;
+export interface ShoppingCounts {
+  to_buy: number;
+  in_cart: number;
+  needs_details: number;
+  put_away: number;
+}
+
+export interface ShoppingState {
+  store_layout: StoreLayout | null;
   groups: ShoppingCategoryGroup[];
   dismissed_items: ShoppingDismissedItem[];
   cart_items: ShoppingCartItem[];
-  transfer_items: ShoppingTransferItem[];
+  put_away_items: ShoppingPutAwayItem[];
+  counts: ShoppingCounts;
 }
 
 export interface ShoppingCommitResponse {
-  session: ShoppingSessionDetail;
+  shopping: ShoppingState;
   committed_items: Item[];
+  created_count: number;
   print_warnings?: string[];
   pdf_urls?: string[];
 }
 
 export interface ShoppingTransferResponse {
-  session: ShoppingSessionDetail;
+  shopping: ShoppingState;
   transferred: number;
   remaining: number;
-  completed: boolean;
   print_warnings?: string[];
   pdf_urls?: string[];
 }
@@ -460,6 +453,7 @@ export function invalidateInventoryQueries(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: ["quick-search"] });
   void qc.invalidateQueries({ queryKey: ["location"] });
   void qc.invalidateQueries({ queryKey: ["shopping-list"] });
+  void qc.invalidateQueries({ queryKey: ["shopping"] });
 }
 
 export function usePrintersEnabled(): boolean {

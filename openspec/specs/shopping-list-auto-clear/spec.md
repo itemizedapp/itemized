@@ -7,7 +7,7 @@ Ensures that purchasing items for a product automatically clears its manual shop
 ## Requirements
 
 ### Requirement: Clear manual shopping-list flag on purchase
-When one or more items are purchased or added for a product via `POST /api/workflows/purchase`, `POST /api/items`, or Shopping Mode commit, the system SHALL clear `manually_added_to_shopping_list` (`false`) and delete that product's `shopping_list_pending` row within the same transaction.
+When one or more items are purchased or added for a product via `POST /api/workflows/purchase`, `POST /api/items`, or unified Shopping cart commit (`POST /api/shopping/cart/commit`), the system SHALL clear `manually_added_to_shopping_list` (`false`) and delete that product's `shopping_cart_items` rows within the same transaction, and SHALL broadcast an update on `/api/shopping/events`.
 
 #### Scenario: Manually added product without minimum quantity leaves shopping list on purchase
 - **WHEN** a product has `manually_added_to_shopping_list = true` and `minimum_value = null`, and 1 item is purchased for that product
@@ -23,13 +23,13 @@ When one or more items are purchased or added for a product via `POST /api/workf
 - **THEN** `manually_added_to_shopping_list` becomes `false` and `on_shopping_list` becomes `false`
 
 #### Scenario: Direct item creation clears pending state atomically
-- **WHEN** a product has a pending row and an authenticated client successfully creates one or more units through `POST /api/items`
-- **THEN** the item insertion, manual-flag clear, and pending-row deletion commit together, leaving no stale checked-off quantity
+- **WHEN** a product has `shopping_cart_items` row(s) and an authenticated client successfully creates one or more units through `POST /api/items`
+- **THEN** the item insertion, manual-flag clear, and `shopping_cart_items` deletion commit together, leaving no stale cart quantity
 
 #### Scenario: Purchase workflow clears pending state atomically
-- **WHEN** a product has a pending row and an authenticated client successfully purchases one or more units through `POST /api/workflows/purchase`
-- **THEN** the item insertion, manual-flag clear, and pending-row deletion commit together, leaving no stale checked-off quantity
+- **WHEN** a product has `shopping_cart_items` row(s) and an authenticated client successfully purchases one or more units through `POST /api/workflows/purchase`
+- **THEN** the item insertion, manual-flag clear, and `shopping_cart_items` deletion commit together, leaving no stale cart quantity
 
 #### Scenario: Shopping Mode commit clears pending state for every committed product
-- **WHEN** a shopping session commits one or more units for products that have pending rows
-- **THEN** each committed product's manual flag and pending row are cleared in the same transaction as its created items, including products appearing in multiple cart entries
+- **WHEN** `POST /api/shopping/cart/commit` commits one or more units for products in `shopping_cart_items`
+- **THEN** each committed product's manual flag and `shopping_cart_items` rows are cleared in the same transaction as its created items, including products appearing in multiple cart entries

@@ -321,8 +321,8 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
                 <button
                   type="button"
                   onClick={handleDelete}
-                  disabled={deleting || Boolean(layout.active_session)}
-                  title={layout.active_session ? "Finish or cancel the active trip before deleting this layout" : "Delete layout"}
+                  disabled={deleting}
+                  title="Delete layout"
                   className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-40 dark:border-rose-500/30 dark:text-rose-300 dark:hover:bg-rose-500/10"
                 >
                   <Trash2 className="h-3.5 w-3.5" />

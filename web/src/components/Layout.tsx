@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -20,17 +20,21 @@ import {
   Snowflake,
   X,
 } from "lucide-react";
-import { apiFetch, Category, Location, Product, ShoppingSessionSummary, User } from "../api";
+import { apiFetch, Category, Location, Product, ShoppingState, User } from "../api";
 import { BrandLogo } from "./BrandLogo";
 import { useHelp } from "./HelpContext";
 import { buildHierarchyTree, flattenHierarchyTree } from "./HierarchySelect";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { ScanMode, ScannerDrawer } from "./ScannerDrawer";
+import { PurchaseDestination } from "./shopping/PurchaseItemForm";
 import { screenIdForPathname } from "../screens";
 import { KEYBOARD_SHORTCUTS } from "../shortcuts";
 
 interface ScannerControlContextValue {
-  openScanner: (mode?: ScanMode) => void;
+  openScanner: (
+    mode?: ScanMode,
+    options?: { purchaseDestination?: PurchaseDestination }
+  ) => void;
 }
 
 export const ScannerControlContext = createContext<ScannerControlContextValue>({
@@ -101,13 +105,27 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
   const [treeTab, setTreeTab] = useState<"locations" | "categories">("locations");
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerRequestedMode, setScannerRequestedMode] = useState<ScanMode | undefined>(undefined);
+  const [scannerPurchaseDest, setScannerPurchaseDest] = useState<PurchaseDestination | undefined>(undefined);
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileDock, setMobileDock] = useState<React.ReactNode | null>(null);
 
-  const openScanner = (mode?: ScanMode) => {
-    setScannerRequestedMode(mode);
-    setScannerOpen(true);
-  };
+  const openScanner = useCallback(
+    (
+      mode?: ScanMode,
+      options?: { purchaseDestination?: PurchaseDestination }
+    ) => {
+      setScannerRequestedMode(mode);
+      setScannerPurchaseDest(options?.purchaseDestination);
+      setScannerOpen(true);
+    },
+    []
+  );
+
+  const scannerControlValue = useMemo(
+    () => ({ openScanner }),
+    [openScanner]
+  );
+  const mobileDockValue = useMemo(() => ({ setMobileDock }), []);
   const [searchQuery, setSearchQuery] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -147,9 +165,9 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
     queryKey: ["products", "counts"],
     queryFn: () => apiFetch<{ status_counts: Record<string, number> }>("/api/products?status=in_stock"),
   });
-  const { data: activeShoppingData } = useQuery({
-    queryKey: ["shopping-active-sessions"],
-    queryFn: () => apiFetch<{ sessions: ShoppingSessionSummary[] }>("/api/shopping/sessions/active"),
+  const { data: shoppingNavData } = useQuery({
+    queryKey: ["shopping"],
+    queryFn: () => apiFetch<{ shopping: ShoppingState }>("/api/shopping"),
   });
   const { data: quickSearchData } = useQuery({
     queryKey: ["quick-search", searchQuery],
@@ -160,7 +178,9 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
   const categories = catData?.categories || [];
   const locations = locData?.locations || [];
   const counts = countsData?.status_counts || {};
-  const activeShoppingCount = (activeShoppingData?.sessions || []).length;
+  const shoppingCounts = shoppingNavData?.shopping?.counts;
+  const activeShoppingCount =
+    (shoppingCounts?.to_buy || 0) + (shoppingCounts?.in_cart || 0);
   const activeStatus = searchParams.get("status") || "in_stock";
   const activeCatId = searchParams.get("category_id");
   const activeLocId = searchParams.get("location_id");
@@ -243,7 +263,6 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
         <div className="space-y-1">
           {[
             { id: "in_stock", label: "In Stock", icon: LayoutGrid },
-            { id: "shopping_list", label: "Shopping List", icon: ShoppingCart, badge: counts.shopping_list },
             { id: "due_soon", label: "Due Soon", icon: Clock, badge: counts.due_soon },
             { id: "overdue", label: "Overdue", icon: AlertTriangle, badge: counts.overdue },
             { id: "all", label: "All Items", icon: Box },
@@ -278,7 +297,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
         <div className="space-y-1 border-t border-slate-200 pt-3 dark:border-slate-800">
           <button
             type="button"
-            onClick={() => setScannerOpen(true)}
+            onClick={() => openScanner()}
             className="hidden w-full items-center gap-2.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 lg:flex"
           >
             <ScanBarcode className="h-4 w-4" /> Scan / Action
@@ -293,8 +312,8 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             }`}
           >
             <span className="flex items-center gap-2.5">
-              <ShoppingBag className="h-4 w-4" />
-              Shopping Mode
+              <ShoppingCart className="h-4 w-4" />
+              Shopping
             </span>
             {activeShoppingCount > 0 ? (
               <span
@@ -501,8 +520,8 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             splitPane ? "md:overflow-hidden md:p-0 lg:pb-0" : "[scrollbar-gutter:stable]"
           }`}
         >
-          <ScannerControlContext.Provider value={{ openScanner }}>
-            <MobileDockContext.Provider value={{ setMobileDock }}>
+          <ScannerControlContext.Provider value={scannerControlValue}>
+            <MobileDockContext.Provider value={mobileDockValue}>
               {children}
             </MobileDockContext.Provider>
           </ScannerControlContext.Provider>
@@ -556,9 +575,16 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
       <ScannerDrawer
         open={scannerOpen}
         requestedMode={scannerRequestedMode}
+        defaultPurchaseDestination={
+          scannerPurchaseDest ??
+          (loc.pathname === "/shopping" || loc.pathname.startsWith("/shopping/")
+            ? "cart"
+            : "immediate")
+        }
         onClose={() => {
           setScannerOpen(false);
           setScannerRequestedMode(undefined);
+          setScannerPurchaseDest(undefined);
         }}
         categories={categories}
         locations={locations}

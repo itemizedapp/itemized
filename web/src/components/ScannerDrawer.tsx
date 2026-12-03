@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronRight, HelpCircle, Loader2, RotateCcw, ScanBarcode, Sparkles, X } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, HelpCircle, Loader2, RotateCcw, ScanBarcode, Sparkles, X } from "lucide-react";
 import {
   apiFetch,
   Category,
@@ -11,21 +11,24 @@ import {
   PrintLabelResponse,
   Product,
   ScanResolution,
+  ShoppingState,
   usePrintersEnabled,
+  Variant,
 } from "../api";
 import { BarcodeScanner, isMobileDevice } from "./BarcodeScanner";
 import { useHelp } from "./HelpContext";
 import { HierarchyCreateInput, HierarchySelect } from "./HierarchySelect";
 import { ModalBackdrop } from "./ModalBackdrop";
-import { NumberInput, OptionalNumberInput } from "./NumberInput";
+import { NumberInput } from "./NumberInput";
 import {
   EMPTY_MEASUREMENT,
   MeasurementDraft,
-  MeasurementFields,
   measurementFromLLM,
   measurementToPayload,
   measurementToVariantWorkflowPayload,
 } from "./MeasurementFields";
+import { PurchaseDestination, PurchaseItemForm } from "./shopping/PurchaseItemForm";
+import { computeDefaultDueISO, localTodayISO } from "../utils/dueDate";
 import { classifyUpcProduct, formatUpcHint, lookupUpcBarcode } from "../utils/upcLookup";
 
 export type ScanMode = "purchase" | "consume" | "open" | "transfer" | "inventory";
@@ -34,6 +37,7 @@ interface ScannerDrawerProps {
   open: boolean;
   initialMode?: ScanMode;
   requestedMode?: ScanMode;
+  defaultPurchaseDestination?: PurchaseDestination;
   onClose: () => void;
   categories: Category[];
   locations: Location[];
@@ -85,34 +89,29 @@ function writeSavedScanMode(mode: ScanMode): void {
   }
 }
 
-function computeDefaultDueDateStr(p: Product): string {
-  const days = p.use_average_for_due_date
-    ? (p.calculated_due_days ?? p.default_due_days)
-    : p.default_due_days;
-  if (days == null || days <= 0) return "";
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
 export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   open,
   initialMode,
   requestedMode,
+  defaultPurchaseDestination = "immediate",
   onClose,
   categories,
   locations,
 }) => {
   const [mode, setMode] = useState<ScanMode>(() => requestedMode ?? readSavedScanMode() ?? initialMode ?? "purchase");
+  const [purchaseDestination, setPurchaseDestination] = useState<PurchaseDestination>(defaultPurchaseDestination);
 
   useEffect(() => {
     if (open && requestedMode) {
       setMode(requestedMode);
     }
   }, [open, requestedMode]);
+
+  useEffect(() => {
+    if (open) {
+      setPurchaseDestination(defaultPurchaseDestination);
+    }
+  }, [open, defaultPurchaseDestination]);
 
   const handleModeChange = (next: ScanMode) => {
     setMode(next);
@@ -125,6 +124,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
     <ScannerDrawerContent
       mode={mode}
       onModeChange={handleModeChange}
+      purchaseDestination={purchaseDestination}
+      onPurchaseDestinationChange={setPurchaseDestination}
       onClose={onClose}
       categories={categories}
       locations={locations}
@@ -135,6 +136,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
 interface ScannerDrawerContentProps {
   mode: ScanMode;
   onModeChange: (mode: ScanMode) => void;
+  purchaseDestination: PurchaseDestination;
+  onPurchaseDestinationChange: (dest: PurchaseDestination) => void;
   onClose: () => void;
   categories: Category[];
   locations: Location[];
@@ -143,6 +146,8 @@ interface ScannerDrawerContentProps {
 const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   mode,
   onModeChange,
+  purchaseDestination,
+  onPurchaseDestinationChange,
   onClose,
   categories,
   locations,
@@ -211,8 +216,13 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [showVariantSection, setShowVariantSection] = useState(false);
   const [purchaseQty, setPurchaseQty] = useState(1);
   const [purchaseLocId, setPurchaseLocId] = useState<number>(0);
+  const [purchasedOn, setPurchasedOn] = useState(() => localTodayISO());
   const [purchaseDueDate, setPurchaseDueDate] = useState("");
-  const [purchasePrintMode, setPurchasePrintMode] = useState("per_item");
+  const [dueManuallyEdited, setDueManuallyEdited] = useState(false);
+  const [goingToFreezer, setGoingToFreezer] = useState(false);
+  const [notes, setNotes] = useState("");
+  const [purchasePrintMode, setPurchasePrintMode] = useState<"none" | "single" | "per_item">("per_item");
+  const [submittingPurchase, setSubmittingPurchase] = useState(false);
   const [purchaseSearchHits, setPurchaseSearchHits] = useState<Product[]>([]);
   const [purchaseExistingQuery, setPurchaseExistingQuery] = useState("");
   const [llmMatchedProduct, setLlmMatchedProduct] = useState<Product | null>(null);
@@ -228,6 +238,27 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const userEditedCatRef = useRef(false);
   const userEditedProdMeasRef = useRef(false);
   const userEditedVarMeasRef = useRef(false);
+
+  const { data: shoppingQueryData } = useQuery({
+    queryKey: ["shopping"],
+    queryFn: () => apiFetch<{ shopping: ShoppingState }>("/api/shopping"),
+    enabled: mode === "purchase" && purchaseDestination === "cart",
+  });
+
+  const { data: purchaseProductDetail } = useQuery({
+    queryKey: ["product", purchaseProduct?.id],
+    queryFn: () => apiFetch<{ product: Product; variants: Variant[] }>(`/api/products/${purchaseProduct?.id}`),
+    enabled: mode === "purchase" && Boolean(purchaseProduct && !creatingNew),
+  });
+  const purchaseProductVariants = purchaseProductDetail?.variants || [];
+
+  const unreviewedCartQtyForProduct = useMemo(() => {
+    if (!purchaseProduct || creatingNew) return 0;
+    const items = shoppingQueryData?.shopping?.cart_items || [];
+    return items
+      .filter((ci) => ci.product_id === purchaseProduct.id && !ci.details_confirmed)
+      .reduce((sum, ci) => sum + ci.quantity, 0);
+  }, [shoppingQueryData?.shopping?.cart_items, purchaseProduct, creatingNew]);
 
   // Consume / Open / Transfer item selection state
   const [actionSearchHits, setActionSearchHits] = useState<Product[]>([]);
@@ -332,6 +363,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setNewProdLocId(0);
     setPurchaseLocId(0);
     setPurchaseQty(1);
+    setPurchasedOn(localTodayISO());
+    setPurchaseDueDate("");
+    setDueManuallyEdited(false);
+    setGoingToFreezer(false);
+    setNotes("");
     setPurchaseBarcodeQty(1);
     setSecondBarcodeQty(1);
     setVariantId(null);
@@ -346,7 +382,6 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setLookupPhase("idle");
     setNewProdDueDays("");
     setNewProdUseAvg(true);
-    setPurchaseDueDate("");
     setNewProdMeasurement(EMPTY_MEASUREMENT);
     setVariantMeasurement(EMPTY_MEASUREMENT);
     setVariantName("");
@@ -419,6 +454,91 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     }
   };
 
+  // Keep Due Date synced to purchasedOn + freezer state until manually edited.
+  useEffect(() => {
+    if (mode !== "purchase" || dueManuallyEdited) return;
+    if (purchaseProduct && !creatingNew) {
+      const locFreezer = Boolean(
+        effectiveLocations.find((l) => l.id === purchaseLocId)?.is_freezer
+      );
+      const isFreezer =
+        purchaseDestination === "cart" ? goingToFreezer : locFreezer;
+      setPurchaseDueDate(
+        computeDefaultDueISO(
+          purchasedOn,
+          isFreezer,
+          purchaseProduct.default_due_days ?? null,
+          purchaseProduct.calculated_due_days ?? null,
+          purchaseProduct.default_due_days_on_freeze ?? null
+        )
+      );
+    }
+  }, [
+    mode,
+    purchaseProduct,
+    creatingNew,
+    purchasedOn,
+    goingToFreezer,
+    purchaseLocId,
+    purchaseDestination,
+    effectiveLocations,
+    dueManuallyEdited,
+  ]);
+
+  const unreviewedQtyForProductId = (pid: number): number => {
+    const items = shoppingQueryData?.shopping?.cart_items || [];
+    return items
+      .filter((ci) => ci.product_id === pid && !ci.details_confirmed)
+      .reduce((sum, ci) => sum + ci.quantity, 0);
+  };
+
+  const applyPurchaseProduct = (
+    p: Product,
+    opts?: {
+      variantId?: number | null;
+      variantName?: string;
+      barcode?: string;
+      suggestedQty?: number;
+      preserveScannedBarcode?: boolean;
+      expandVariantSection?: boolean;
+    }
+  ) => {
+    const today = localTodayISO();
+    const loc = effectiveLocations.find((l) => l.id === p.default_location_id);
+    const defaultFreezer = Boolean(loc?.is_freezer);
+    const unreviewedQty = purchaseDestination === "cart" ? unreviewedQtyForProductId(p.id) : 0;
+    const baseQty = opts?.suggestedQty && opts.suggestedQty > 0 ? opts.suggestedQty : 1;
+
+    setPurchaseProduct(p);
+    setCreatingNew(false);
+    setLlmMatchedProduct(null);
+    setLiveSimilarProducts([]);
+    setPurchaseLocId(p.default_location_id);
+    setGoingToFreezer(defaultFreezer);
+    setPurchasedOn(today);
+    setDueManuallyEdited(false);
+    setPurchaseDueDate(
+      computeDefaultDueISO(
+        today,
+        defaultFreezer,
+        p.default_due_days ?? null,
+        p.calculated_due_days ?? null,
+        p.default_due_days_on_freeze ?? null
+      )
+    );
+    setPurchasePrintMode(p.label_print_mode);
+    setPurchaseQty(Math.max(baseQty, unreviewedQty));
+    if (!opts?.preserveScannedBarcode) {
+      setVariantId(opts?.variantId ?? null);
+      setVariantName(opts?.variantName ?? "");
+      setPurchaseBarcode(opts?.barcode ?? "");
+      setPurchaseBarcodeQty(opts?.suggestedQty ?? 1);
+      setSecondBarcode("");
+      setSecondBarcodeQty(1);
+    }
+    setShowVariantSection(Boolean(opts?.expandVariantSection));
+  };
+
   const handlePurchaseScan = async (raw: string, res: ScanResolution) => {
     if (res.kind === "barcode") {
       lookupSeqRef.current += 1;
@@ -427,21 +547,12 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setClassifyWarning(null);
       setPurchaseSearchHits([]);
       setPurchaseExistingQuery("");
-      setLlmMatchedProduct(null);
-      setLiveSimilarProducts([]);
-      setPurchaseProduct(res.product);
-      setCreatingNew(false);
-      setVariantId(res.variant_id);
-      setVariantName(res.variant_name);
-      setPurchaseBarcode(res.barcode.barcode);
-      setPurchaseBarcodeQty(res.barcode.default_quantity || 1);
-      setSecondBarcode("");
-      setSecondBarcodeQty(1);
-      setPurchaseQty(res.barcode.default_quantity || 1);
-      setPurchaseLocId(res.product.default_location_id);
-      setPurchaseDueDate(computeDefaultDueDateStr(res.product));
-      setPurchasePrintMode(res.product.label_print_mode);
-      setShowVariantSection(false);
+      applyPurchaseProduct(res.product, {
+        variantId: res.variant_id,
+        variantName: res.variant_name,
+        barcode: res.barcode.barcode,
+        suggestedQty: res.barcode.default_quantity || 1,
+      });
       setStatusMsg(`Matched ${res.product.name} (${res.variant_name})`);
       return;
     }
@@ -452,22 +563,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setClassifyWarning(null);
       setPurchaseSearchHits([]);
       setPurchaseExistingQuery("");
-      setLlmMatchedProduct(null);
-      setLiveSimilarProducts([]);
-      const p = res.product;
-      setPurchaseProduct(p);
-      setCreatingNew(false);
-      setVariantId(null);
-      setVariantName("");
-      setPurchaseBarcode("");
-      setPurchaseBarcodeQty(1);
-      setSecondBarcode("");
-      setSecondBarcodeQty(1);
-      setPurchaseQty(1);
-      setPurchaseLocId(p.default_location_id);
-      setPurchaseDueDate(computeDefaultDueDateStr(p));
-      setPurchasePrintMode(p.label_print_mode);
-      setStatusMsg(`Selected ${p.name}`);
+      applyPurchaseProduct(res.product);
+      setStatusMsg(`Selected ${res.product.name}`);
       return;
     }
 
@@ -490,7 +587,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setNewProdName("");
       setNewProdDueDays("");
       setNewProdUseAvg(true);
+      setPurchasedOn(localTodayISO());
       setPurchaseDueDate("");
+      setDueManuallyEdited(false);
+      setGoingToFreezer(false);
+      setNotes("");
       setVariantName("");
       setNewProdMeasurement(EMPTY_MEASUREMENT);
       setVariantMeasurement(EMPTY_MEASUREMENT);
@@ -558,12 +659,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             if (clsRes.matched_product && clsRes.classification?.matched_product_id) {
               matchedExisting = true;
               const mp = clsRes.matched_product;
+              applyPurchaseProduct(mp, { preserveScannedBarcode: true, expandVariantSection: true });
               setLlmMatchedProduct(mp);
-              setPurchaseProduct(mp);
-              setCreatingNew(false);
-              setPurchaseLocId(mp.default_location_id);
-              setPurchaseDueDate(computeDefaultDueDateStr(mp));
-              setPurchasePrintMode(mp.label_print_mode);
             }
           } catch (err) {
             if (lookupSeqRef.current === seq) {
@@ -613,7 +710,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setSecondBarcodeQty(1);
     setPurchaseQty(1);
     setPurchaseLocId(0);
+    setPurchasedOn(localTodayISO());
     setPurchaseDueDate("");
+    setDueManuallyEdited(false);
+    setGoingToFreezer(false);
+    setNotes("");
     setPurchasePrintMode("per_item");
     setShowVariantSection(false);
     setNewProdName("");
@@ -634,9 +735,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
 
   const submitPurchase = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingPurchase) return;
     setErrorMsg(null);
     const missingCat = creatingNew && !newProdCatId;
-    const missingLoc = !purchaseLocId;
+    const effectiveNewLocId = newProdLocId || purchaseLocId;
+    const missingLoc =
+      purchaseDestination === "immediate"
+        ? !purchaseLocId
+        : creatingNew && !effectiveNewLocId;
     if (missingCat && missingLoc) {
       setErrorMsg("Please select a category and location.");
       return;
@@ -649,8 +755,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setErrorMsg("Please select a location.");
       return;
     }
+    setSubmittingPurchase(true);
     try {
-      const payload: Record<string, unknown> = {
+      const commonPayload: Record<string, unknown> = {
         variant_id: variantId,
         variant_name: variantName || undefined,
         ...(variantId == null ? measurementToVariantWorkflowPayload(variantMeasurement) : {}),
@@ -658,37 +765,61 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         barcode_quantity: purchaseBarcodeQty,
         second_barcode: secondBarcode || undefined,
         second_barcode_quantity: secondBarcodeQty,
-        location_id: purchaseLocId || undefined,
+        purchased_on_date: purchasedOn || undefined,
         due_on_date: purchaseDueDate || undefined,
         quantity: purchaseQty,
+        notes: notes.trim() || undefined,
         label_print_mode: purchasePrintMode,
       };
       if (purchaseProduct && !creatingNew) {
-        payload.product_id = purchaseProduct.id;
+        commonPayload.product_id = purchaseProduct.id;
       } else {
-        payload.new_product = {
+        commonPayload.new_product = {
           name: newProdName,
           category_id: newProdCatId,
-          default_location_id: newProdLocId || purchaseLocId,
+          default_location_id: effectiveNewLocId,
           default_due_days: newProdUseAvg ? null : newProdDueDays ? Number(newProdDueDays) : null,
           use_average_for_due_date: newProdUseAvg,
           label_print_mode: purchasePrintMode,
           ...measurementToPayload(newProdMeasurement),
         };
       }
-      const res = await apiFetch<{ product: Product; items: Item[]; print_warnings?: string[]; pdf_urls?: string[] }>("/api/workflows/purchase", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      for (const pdfUrl of res.pdf_urls || []) {
-        await openPDFForPrint(pdfUrl);
+
+      if (purchaseDestination === "cart") {
+        const res = await apiFetch<{ cart_item_id: number; shopping: ShoppingState }>("/api/shopping/cart", {
+          method: "POST",
+          body: JSON.stringify({
+            ...commonPayload,
+            going_to_freezer: goingToFreezer,
+            details_confirmed: true,
+          }),
+        });
+        qc.setQueryData(["shopping"], { shopping: res.shopping });
+        const labelName = purchaseProduct && !creatingNew ? purchaseProduct.name : newProdName;
+        const addedQty = purchaseQty;
+        resetSubState();
+        setStatusMsg(`Added ${addedQty} × ${labelName} to cart.`);
+        invalidateInventory();
+      } else {
+        const res = await apiFetch<{ product: Product; items: Item[]; print_warnings?: string[]; pdf_urls?: string[] }>("/api/workflows/purchase", {
+          method: "POST",
+          body: JSON.stringify({
+            ...commonPayload,
+            location_id: purchaseLocId || undefined,
+          }),
+        });
+        for (const pdfUrl of res.pdf_urls || []) {
+          await openPDFForPrint(pdfUrl);
+        }
+        const warn = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
+        resetSubState();
+        setStatusMsg(`Added ${res.items.length} × ${res.product.name}${warn}`);
+        invalidateInventory();
       }
-      const warn = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
-      resetSubState();
-      setStatusMsg(`Added ${res.items.length} × ${res.product.name}${warn}`);
-      invalidateInventory();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Purchase failed");
+    } finally {
+      setSubmittingPurchase(false);
     }
   };
 
@@ -1095,7 +1226,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     }
   };
 
-  const purchaseMissingRequired = (creatingNew && !newProdCatId) || !purchaseLocId;
+  const effectiveNewLocId = newProdLocId || purchaseLocId;
+  const purchaseMissingRequired =
+    submittingPurchase ||
+    (creatingNew && !newProdCatId) ||
+    (purchaseDestination === "immediate" ? !purchaseLocId : creatingNew && !effectiveNewLocId);
 
   const hasPurchaseContent =
     lookupPhase !== "idle" ||
@@ -1142,6 +1277,40 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
               </button>
             ))}
           </div>
+          {mode === "purchase" && (
+            <div
+              role="radiogroup"
+              aria-label="Purchase destination"
+              className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={purchaseDestination === "cart"}
+                onClick={() => onPurchaseDestinationChange("cart")}
+                className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                  purchaseDestination === "cart"
+                    ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                Add to Cart
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={purchaseDestination === "immediate"}
+                onClick={() => onPurchaseDestinationChange("immediate")}
+                className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                  purchaseDestination === "immediate"
+                    ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                Put Away Immediately
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Body */}
@@ -1243,6 +1412,15 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                 </div>
               )}
 
+              {purchaseDestination === "cart" && unreviewedCartQtyForProduct > 0 && purchaseProduct && !creatingNew && (
+                <div
+                  data-testid="unreviewed-cart-match-banner"
+                  className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+                >
+                  Matching <strong className="font-semibold">{purchaseProduct.name}</strong> in cart ({unreviewedCartQtyForProduct} needing details) — submitting will enrich and replace instead of duplicating.
+                </div>
+              )}
+
               {purchaseSearchHits.length > 0 && !purchaseProduct && (
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">Matching Products</div>
@@ -1251,12 +1429,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                       key={p.id}
                       type="button"
                       onClick={() => {
-                        setPurchaseProduct(p);
-                        setCreatingNew(false);
-                        setLlmMatchedProduct(null);
-                        setPurchaseLocId(p.default_location_id);
-                        setPurchaseDueDate(computeDefaultDueDateStr(p));
-                        setPurchasePrintMode(p.label_print_mode);
+                        applyPurchaseProduct(p, {
+                          preserveScannedBarcode: Boolean(purchaseBarcode),
+                          expandVariantSection: Boolean(purchaseBarcode),
+                        });
                       }}
                       className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-left text-sm hover:border-indigo-500"
                     >
@@ -1268,274 +1444,118 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
               )}
 
               {(purchaseProduct || creatingNew) && (
-                <form onSubmit={submitPurchase} className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                      {creatingNew ? "Create Product & Add Items" : `Confirm & Add: ${purchaseProduct?.name}`}
-                    </h3>
-                    {creatingNew && purchaseSearchHits.length > 0 && (
-                      <span className="text-xs text-slate-600 dark:text-slate-400">Or pick a match above</span>
-                    )}
-                  </div>
-
-                  {creatingNew && (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div className="space-y-1">
-                        <input
-                          required
-                          value={newProdName}
-                          onChange={(e) => {
-                            userEditedNameRef.current = true;
-                            setNewProdName(e.target.value);
-                          }}
-                          placeholder="Product name"
-                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
-                        />
-                        {liveSimilarProducts.length > 0 && (
-                          <div
-                            data-testid="scanner-similar-products"
-                            className="space-y-1 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-2"
-                          >
-                            <div className="text-[11px] font-medium text-amber-900 dark:text-amber-200">Similar existing products</div>
-                            {liveSimilarProducts.map((p) => (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  setPurchaseProduct(p);
-                                  setCreatingNew(false);
-                                  setLlmMatchedProduct(null);
-                                  setLiveSimilarProducts([]);
-                                  setPurchaseLocId(p.default_location_id);
-                                  setPurchaseDueDate(computeDefaultDueDateStr(p));
-                                  setPurchasePrintMode(p.label_print_mode);
-                                }}
-                                className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs text-slate-900 dark:text-slate-100 hover:bg-amber-100 dark:hover:bg-amber-500/20"
-                              >
-                                <span className="font-medium">{p.name}</span>
-                                <span className="text-[11px] text-amber-900 dark:text-amber-200">Use existing</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      <HierarchySelect
-                        items={effectiveCategories}
-                        value={newProdCatId || null}
-                        onChange={(v) => {
-                          userEditedCatRef.current = true;
-                          setNewProdCatId(v || 0);
-                        }}
-                        placeholder="Select category"
-                        ariaLabel="New product category"
-                        onCreate={handleCreateCategory}
-                        createEntityLabel="category"
-                      />
-                      <OptionalNumberInput
-                        disabled={newProdUseAvg}
-                        value={newProdUseAvg ? "" : newProdDueDays}
-                        onChange={setNewProdDueDays}
-                        placeholder={newProdUseAvg ? "Due days (auto rolling avg)" : "Default due days (optional)"}
-                        className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                      />
-                      <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-                        <input
-                          type="checkbox"
-                          checked={newProdUseAvg}
-                          onChange={(e) => setNewProdUseAvg(e.target.checked)}
-                        />
-                        Use rolling average for due date
-                      </label>
-                      <div className="sm:col-span-2">
-                        <MeasurementFields
-                          value={newProdMeasurement}
-                          onChange={(next) => {
-                            userEditedProdMeasRef.current = true;
-                            setNewProdMeasurement(next);
-                          }}
-                          label="Product Measurement (Optional)"
-                          ariaPrefix="Product measurement"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className={`grid grid-cols-2 gap-3 ${printersEnabled ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
-                    <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-                      Quantity
-                      <NumberInput
-                        min={1}
-                        required
-                        value={purchaseQty}
-                        onChange={setPurchaseQty}
-                        className="mt-1 h-10 w-full min-w-0 max-w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm text-slate-900 dark:text-white"
-                      />
-                    </label>
-                    <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-                      <div className="mb-1">Location</div>
-                      <HierarchySelect
-                        items={effectiveLocations}
-                        value={purchaseLocId || null}
-                        onChange={(v) => {
-                          setPurchaseLocId(v || 0);
-                          setNewProdLocId(v || 0);
-                        }}
-                        placeholder="Select location"
-                        ariaLabel="Purchase location"
-                        onCreate={handleCreateLocation}
-                        createEntityLabel="location"
-                        showFreezerOption
-                      />
-                    </div>
-                    <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-                      Due Date
-                      <input
-                        type="date"
-                        value={purchaseDueDate}
-                        onChange={(e) => setPurchaseDueDate(e.target.value)}
-                        className="mt-1 block h-10 w-full min-w-0 max-w-full appearance-none rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm text-slate-900 dark:text-white"
-                      />
-                    </label>
-                    {printersEnabled && (
-                      <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-                        Label Mode
-                        <select
-                          value={purchasePrintMode}
-                          onChange={(e) => setPurchasePrintMode(e.target.value)}
-                          className="mt-1 h-10 w-full min-w-0 max-w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm text-slate-900 dark:text-white"
-                        >
-                          <option value="per_item">Per Item</option>
-                          <option value="single">Single Label</option>
-                          <option value="none">No Label</option>
-                        </select>
-                      </label>
-                    )}
-                  </div>
-
-                  {/* Expandable Variant & Pack Details */}
-                  <div className="border-t border-slate-200 dark:border-slate-800 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowVariantSection((v) => !v)}
-                      className="flex items-center gap-1 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300"
-                    >
-                      {showVariantSection ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                      Variant &amp; Barcode Details
-                    </button>
-                    {showVariantSection && (
-                      <div className="mt-2 space-y-2">
-                        {scanTarget && (
-                          <div className="flex items-center justify-between rounded-lg border border-indigo-200 dark:border-indigo-500/40 bg-indigo-50 dark:bg-indigo-500/15 px-2.5 py-1.5 text-xs text-indigo-800 dark:text-indigo-200">
-                            <span>
-                              Ready to scan into {scanTarget === "primary_barcode" ? "primary barcode" : "second barcode"}...
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setScanTarget(null)}
-                              className="font-semibold text-indigo-700 dark:text-indigo-300 hover:text-slate-900 dark:hover:text-white"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        )}
-                        <input
-                          value={variantName}
-                          onChange={(e) => setVariantName(e.target.value)}
-                          placeholder="Variant name (e.g. 16 oz)"
-                          aria-label="Variant name"
-                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm text-slate-900 dark:text-white"
-                        />
-                        <div className="flex items-center gap-2" data-testid="primary-barcode-row">
-                          <div className="relative flex flex-1 items-center">
-                            <input
-                              value={purchaseBarcode}
-                              onChange={(e) => setPurchaseBarcode(e.target.value)}
-                              placeholder="Primary barcode"
-                              aria-label="Primary barcode"
-                              className={`w-full rounded-lg border bg-white dark:bg-slate-950 py-1.5 pl-3 pr-9 text-sm text-slate-900 dark:text-white ${
-                                scanTarget === "primary_barcode" ? "border-indigo-500 ring-1 ring-indigo-500" : "border-slate-300 dark:border-slate-700"
-                              }`}
-                            />
-                            <button
-                              type="button"
-                              aria-label="Scan primary barcode"
-                              title="Scan primary barcode"
-                              onClick={() => setScanTarget((cur) => (cur === "primary_barcode" ? null : "primary_barcode"))}
-                              className={`absolute right-1.5 rounded p-1 ${
-                                scanTarget === "primary_barcode"
-                                  ? "bg-indigo-600 text-white"
-                                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-300"
-                              }`}
-                            >
-                              <ScanBarcode className="h-4 w-4" />
-                            </button>
-                          </div>
-                          <NumberInput
-                            min={1}
-                            value={purchaseBarcodeQty}
-                            onChange={setPurchaseBarcodeQty}
-                            placeholder="Qty"
-                            aria-label="Primary pack quantity"
-                            title="Primary pack quantity"
-                            className="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-center text-sm text-slate-900 dark:text-white"
-                          />
-                        </div>
-                        <div className="flex items-center gap-2" data-testid="second-barcode-row">
-                          <div className="relative flex flex-1 items-center">
-                            <input
-                              value={secondBarcode}
-                              onChange={(e) => setSecondBarcode(e.target.value)}
-                              placeholder="Second barcode (optional)"
-                              aria-label="Second barcode"
-                              className={`w-full rounded-lg border bg-white dark:bg-slate-950 py-1.5 pl-3 pr-9 text-sm text-slate-900 dark:text-white ${
-                                scanTarget === "second_barcode" ? "border-indigo-500 ring-1 ring-indigo-500" : "border-slate-300 dark:border-slate-700"
-                              }`}
-                            />
-                            <button
-                              type="button"
-                              aria-label="Scan second barcode"
-                              title="Scan second barcode"
-                              onClick={() => setScanTarget((cur) => (cur === "second_barcode" ? null : "second_barcode"))}
-                              className={`absolute right-1.5 rounded p-1 ${
-                                scanTarget === "second_barcode"
-                                  ? "bg-indigo-600 text-white"
-                                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-300"
-                              }`}
-                            >
-                              <ScanBarcode className="h-4 w-4" />
-                            </button>
-                          </div>
-                          <NumberInput
-                            min={1}
-                            value={secondBarcodeQty}
-                            onChange={setSecondBarcodeQty}
-                            placeholder="Qty"
-                            aria-label="Second pack quantity"
-                            title="Second pack quantity"
-                            className="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-center text-sm text-slate-900 dark:text-white"
-                          />
-                        </div>
-                        <MeasurementFields
-                          value={variantMeasurement}
-                          onChange={(next) => {
-                            userEditedVarMeasRef.current = true;
-                            setVariantMeasurement(next);
-                          }}
-                          label="Variant Measurement (Optional)"
-                          ariaPrefix="Variant measurement"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={purchaseMissingRequired}
-                    className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Confirm &amp; Add ({purchaseQty})
-                  </button>
-                </form>
+                <PurchaseItemForm
+                  heading={
+                    creatingNew
+                      ? purchaseDestination === "cart"
+                        ? "Create Product & Add to Cart"
+                        : "Create Product & Add Items"
+                      : `Confirm & Add: ${purchaseProduct?.name}`
+                  }
+                  headerRight={
+                    creatingNew && purchaseSearchHits.length > 0 ? (
+                      <span className="text-xs text-slate-600 dark:text-slate-400">
+                        Or pick a match above
+                      </span>
+                    ) : undefined
+                  }
+                  destination={purchaseDestination}
+                  creatingNew={creatingNew}
+                  onSubmit={submitPurchase}
+                  printersEnabled={printersEnabled}
+                  categories={effectiveCategories}
+                  locations={effectiveLocations}
+                  onCreateCategory={handleCreateCategory}
+                  onCreateLocation={handleCreateLocation}
+                  newProdName={newProdName}
+                  onNewProdNameChange={(val) => {
+                    userEditedNameRef.current = true;
+                    setNewProdName(val);
+                  }}
+                  liveSimilarProducts={liveSimilarProducts}
+                  onPickSimilarProduct={(p) => {
+                    applyPurchaseProduct(p, {
+                      preserveScannedBarcode: Boolean(purchaseBarcode),
+                      expandVariantSection: Boolean(purchaseBarcode),
+                    });
+                  }}
+                  newProdCatId={newProdCatId}
+                  onNewProdCatIdChange={(id) => {
+                    userEditedCatRef.current = true;
+                    setNewProdCatId(id);
+                  }}
+                  newProdLocId={newProdLocId}
+                  onNewProdLocIdChange={(id) => {
+                    setNewProdLocId(id);
+                    setPurchaseLocId(id);
+                    const loc = effectiveLocations.find((l) => l.id === id);
+                    if (loc) setGoingToFreezer(loc.is_freezer);
+                  }}
+                  newProdDueDays={newProdDueDays}
+                  onNewProdDueDaysChange={setNewProdDueDays}
+                  newProdUseAvg={newProdUseAvg}
+                  onNewProdUseAvgChange={setNewProdUseAvg}
+                  newProdMeasurement={newProdMeasurement}
+                  onNewProdMeasurementChange={(next) => {
+                    userEditedProdMeasRef.current = true;
+                    setNewProdMeasurement(next);
+                  }}
+                  quantity={purchaseQty}
+                  onQuantityChange={setPurchaseQty}
+                  purchasedOn={purchasedOn}
+                  onPurchasedOnChange={setPurchasedOn}
+                  dueOn={purchaseDueDate}
+                  onDueOnChange={(val) => {
+                    setPurchaseDueDate(val);
+                    setDueManuallyEdited(true);
+                  }}
+                  labelPrintMode={purchasePrintMode}
+                  onLabelPrintModeChange={setPurchasePrintMode}
+                  goingToFreezer={goingToFreezer}
+                  onGoingToFreezerChange={setGoingToFreezer}
+                  defaultDueDaysOnFreeze={purchaseProduct?.default_due_days_on_freeze}
+                  purchaseLocId={purchaseLocId}
+                  onPurchaseLocIdChange={(id) => {
+                    setPurchaseLocId(id);
+                    setNewProdLocId(id);
+                    const loc = effectiveLocations.find((l) => l.id === id);
+                    if (loc) setGoingToFreezer(loc.is_freezer);
+                  }}
+                  notes={notes}
+                  onNotesChange={setNotes}
+                  variants={purchaseProductVariants}
+                  variantId={variantId}
+                  onVariantIdChange={setVariantId}
+                  showVariantSection={showVariantSection}
+                  onToggleVariantSection={() => setShowVariantSection((v) => !v)}
+                  variantName={variantName}
+                  onVariantNameChange={setVariantName}
+                  primaryBarcode={purchaseBarcode}
+                  onPrimaryBarcodeChange={setPurchaseBarcode}
+                  primaryBarcodeQty={purchaseBarcodeQty}
+                  onPrimaryBarcodeQtyChange={setPurchaseBarcodeQty}
+                  secondBarcode={secondBarcode}
+                  onSecondBarcodeChange={setSecondBarcode}
+                  secondBarcodeQty={secondBarcodeQty}
+                  onSecondBarcodeQtyChange={setSecondBarcodeQty}
+                  variantMeasurement={variantMeasurement}
+                  onVariantMeasurementChange={(next) => {
+                    userEditedVarMeasRef.current = true;
+                    setVariantMeasurement(next);
+                  }}
+                  scanTarget={scanTarget}
+                  onToggleScanTarget={setScanTarget}
+                  submitLabel={
+                    purchaseDestination === "cart"
+                      ? submittingPurchase
+                        ? "Adding..."
+                        : `Add to Cart (${purchaseQty})`
+                      : submittingPurchase
+                      ? "Adding..."
+                      : `Confirm & Add (${purchaseQty})`
+                  }
+                  submitDisabled={purchaseMissingRequired}
+                />
               )}
             </div>
           )}

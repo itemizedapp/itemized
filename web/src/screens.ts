@@ -9,8 +9,7 @@ export const APP_SCREENS: AppScreen[] = [
   // App routes (must match App.tsx)
   { id: "inventory", kind: "route", label: "Inventory", routePath: "/" },
   { id: "search", kind: "route", label: "Search", routePath: "/search" },
-  { id: "shopping", kind: "route", label: "Shopping Mode", routePath: "/shopping" },
-  { id: "shopping-session", kind: "route", label: "Shopping Session", routePath: "/shopping/:id" },
+  { id: "shopping", kind: "route", label: "Shopping", routePath: "/shopping" },
   { id: "product-new", kind: "route", label: "New Product", routePath: "/products/new" },
   { id: "product-detail", kind: "route", label: "Product Detail", routePath: "/products/:id" },
   { id: "product-edit", kind: "route", label: "Edit Product", routePath: "/products/:id/edit" },
@@ -44,8 +43,7 @@ export const APP_SCREEN_IDS = APP_SCREENS.map((s) => s.id);
 export function screenIdForPathname(pathname: string): string {
   if (pathname === "/") return "inventory";
   if (pathname === "/search") return "search";
-  if (pathname === "/shopping") return "shopping";
-  if (/^\/shopping\/[^/]+$/.test(pathname)) return "shopping-session";
+  if (pathname === "/shopping" || pathname.startsWith("/shopping/")) return "shopping";
   if (pathname === "/products/new") return "product-new";
   if (/^\/products\/[^/]+\/edit$/.test(pathname)) return "product-edit";
   if (/^\/products\/[^/]+$/.test(pathname)) return "product-detail";

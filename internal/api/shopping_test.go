@@ -67,7 +67,6 @@ func setupShoppingTestEnv(t *testing.T) (*Server, http.Handler, string, string) 
 func TestShoppingStoreLayoutsAndHierarchy(t *testing.T) {
 	_, h, adminToken, memberToken := setupShoppingTestEnv(t)
 
-	// Seed categories: Dairy -> Cheese, Produce, Bakery, UnorderedCat
 	createCat := func(name string, parentID *int64) int64 {
 		body := map[string]any{"name": name}
 		if parentID != nil {
@@ -88,7 +87,6 @@ func TestShoppingStoreLayoutsAndHierarchy(t *testing.T) {
 	produceID := createCat("Produce", nil)
 	bakeryID := createCat("Bakery", nil)
 
-	// Seed location
 	rec := doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Fridge"}, adminToken)
 	var locOut struct {
 		Location struct{ ID int64 } `json:"location"`
@@ -117,12 +115,11 @@ func TestShoppingStoreLayoutsAndHierarchy(t *testing.T) {
 	// Create a new category AFTER saving layout.
 	newCatID := createCat("Snacks", nil)
 
-	// Seed products on shopping list in each category.
 	createShoppingProd := func(name string, catID int64) int64 {
 		rec := doReq(t, h, http.MethodPost, "/api/products", map[string]any{
-			"name":                           name,
-			"category_id":                    catID,
-			"default_location_id":            fridgeID,
+			"name":                            name,
+			"category_id":                     catID,
+			"default_location_id":             fridgeID,
 			"manually_added_to_shopping_list": true,
 		}, adminToken)
 		if rec.Code != http.StatusCreated {
@@ -139,89 +136,80 @@ func TestShoppingStoreLayoutsAndHierarchy(t *testing.T) {
 	createShoppingProd("Sourdough", bakeryID)
 	createShoppingProd("Pretzels", newCatID)
 
-	// Admin starts session on member's shared layout.
-	rec = doReq(t, h, http.MethodPost, "/api/shopping/sessions", map[string]any{
-		"store_layout_id": layoutID,
-	}, adminToken)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("start session failed: %d %s", rec.Code, rec.Body.String())
-	}
-	var startResp struct {
-		Joined  bool                  `json:"joined"`
-		Session ShoppingSessionDetail `json:"session"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &startResp)
-	if startResp.Joined {
-		t.Fatalf("expected joined=false for new session")
-	}
-
-	// Verify groups: Bakery -> Produce -> Snacks (unordered); Cheese excluded via Dairy parent.
-	if len(startResp.Session.Groups) != 3 {
-		t.Fatalf("expected 3 groups (Bakery, Produce, Snacks), got %d: %+v", len(startResp.Session.Groups), startResp.Session.Groups)
-	}
-	if startResp.Session.Groups[0].CategoryID != bakeryID ||
-		startResp.Session.Groups[1].CategoryID != produceID ||
-		startResp.Session.Groups[2].CategoryID != newCatID || !startResp.Session.Groups[2].Unordered {
-		t.Fatalf("unexpected group order: %+v", startResp.Session.Groups)
-	}
-
-	// Deleting layout with active session must fail with 409.
-	rec = doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/store-layouts/%d", layoutID), nil, adminToken)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("expected 409 deleting layout with active session, got %d", rec.Code)
-	}
-
-	// Member auto-joins the same active session.
-	rec = doReq(t, h, http.MethodPost, "/api/shopping/sessions", map[string]any{
-		"store_layout_id": layoutID,
-	}, memberToken)
+	// Zero-setup All view includes all 4 categories sorted alphabetically.
+	rec = doReq(t, h, http.MethodGet, "/api/shopping", nil, adminToken)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("member auto-join expected 200, got %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("GET /api/shopping failed: %d %s", rec.Code, rec.Body.String())
 	}
-	var joinResp struct {
-		Joined  bool                  `json:"joined"`
-		Session ShoppingSessionDetail `json:"session"`
+	var allResp struct {
+		Shopping ShoppingState `json:"shopping"`
 	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &joinResp)
-	if !joinResp.Joined || joinResp.Session.ID != startResp.Session.ID {
-		t.Fatalf("expected member to join session %d, got joined=%v id=%d", startResp.Session.ID, joinResp.Joined, joinResp.Session.ID)
+	_ = json.Unmarshal(rec.Body.Bytes(), &allResp)
+	if allResp.Shopping.StoreLayout != nil || len(allResp.Shopping.Groups) != 4 || allResp.Shopping.Counts.ToBuy != 4 {
+		t.Fatalf("expected All view with 4 groups and 4 to_buy, got layout=%v groups=%d to_buy=%d",
+			allResp.Shopping.StoreLayout, len(allResp.Shopping.Groups), allResp.Shopping.Counts.ToBuy)
 	}
 
-	// Cancel session, then delete layout should succeed.
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/cancel", startResp.Session.ID), nil, memberToken)
+	// Layout view orders Bakery -> Produce -> Snacks (unordered); Cheese excluded via Dairy parent.
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/shopping?store_layout_id=%d", layoutID), nil, memberToken)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("cancel session expected 200, got %d", rec.Code)
+		t.Fatalf("GET /api/shopping with layout failed: %d %s", rec.Code, rec.Body.String())
 	}
+	var layoutViewResp struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &layoutViewResp)
+	if layoutViewResp.Shopping.StoreLayout == nil || layoutViewResp.Shopping.StoreLayout.ID != layoutID {
+		t.Fatalf("expected active store layout %d, got %+v", layoutID, layoutViewResp.Shopping.StoreLayout)
+	}
+	if len(layoutViewResp.Shopping.Groups) != 3 {
+		t.Fatalf("expected 3 groups (Bakery, Produce, Snacks), got %d: %+v", len(layoutViewResp.Shopping.Groups), layoutViewResp.Shopping.Groups)
+	}
+	if layoutViewResp.Shopping.Groups[0].CategoryID != bakeryID ||
+		layoutViewResp.Shopping.Groups[1].CategoryID != produceID ||
+		layoutViewResp.Shopping.Groups[2].CategoryID != newCatID || !layoutViewResp.Shopping.Groups[2].Unordered {
+		t.Fatalf("unexpected group order: %+v", layoutViewResp.Shopping.Groups)
+	}
+
+	// Deleting a store layout succeeds immediately without session lock, and ?store_layout_id=<deleted> falls back to All.
 	rec = doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/store-layouts/%d", layoutID), nil, memberToken)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("delete layout after cancel expected 200, got %d", rec.Code)
+		t.Fatalf("delete layout expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/shopping?store_layout_id=%d", layoutID), nil, adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/shopping after layout delete expected 200 fallback, got %d", rec.Code)
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &allResp)
+	if allResp.Shopping.StoreLayout != nil || len(allResp.Shopping.Groups) != 4 {
+		t.Fatalf("expected fallback to All view after layout delete, got layout=%v groups=%d",
+			allResp.Shopping.StoreLayout, len(allResp.Shopping.Groups))
 	}
 }
 
 func TestShoppingSSESync(t *testing.T) {
 	_, h, adminToken, memberToken := setupShoppingTestEnv(t)
 
-	// Seed layout + session
-	rec := doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Trader Joe's"}, adminToken)
-	var lr struct {
-		StoreLayout StoreLayout `json:"store_layout"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &lr)
-
-	rec = doReq(t, h, http.MethodPost, "/api/shopping/sessions", map[string]any{"store_layout_id": lr.StoreLayout.ID}, adminToken)
-	var sr struct {
-		Session ShoppingSessionDetail `json:"session"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &sr)
-	sessionID := sr.Session.ID
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Dairy"}, adminToken)
+	var catOut struct{ Category struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Fridge"}, adminToken)
+	var locOut struct{ Location struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locOut)
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name":                "Milk",
+		"category_id":         catOut.Category.ID,
+		"default_location_id": locOut.Location.ID,
+	}, adminToken)
+	var prodOut struct{ Product Product }
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodOut)
 
 	ts := httptest.NewServer(h)
 	defer ts.Close()
 
-	// Subscribe two SSE clients.
 	subscribe := func(token string) (*http.Response, context.CancelFunc) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/shopping/sessions/%d/events", ts.URL, sessionID), nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/shopping/events", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -246,18 +234,11 @@ func TestShoppingSSESync(t *testing.T) {
 	r1 := bufio.NewReader(resp1.Body)
 	r2 := bufio.NewReader(resp2.Body)
 
-	// Read initial ": connected" comment from both streams.
 	if line, err := r1.ReadString('\n'); err != nil || !strings.HasPrefix(line, ": connected") {
 		t.Fatalf("client 1 expected connected comment, got %q (err=%v)", line, err)
 	}
 	if line, err := r2.ReadString('\n'); err != nil || !strings.HasPrefix(line, ": connected") {
 		t.Fatalf("client 2 expected connected comment, got %q (err=%v)", line, err)
-	}
-
-	// Trigger a session close via cancel -> both subscribers must receive event: session_closed.
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/cancel", sessionID), nil, adminToken)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("cancel failed: %d", rec.Code)
 	}
 
 	readEvent := func(br *bufio.Reader) string {
@@ -272,15 +253,34 @@ func TestShoppingSSESync(t *testing.T) {
 		}
 	}
 
-	if ev := readEvent(r1); ev != "session_closed" {
-		t.Fatalf("client 1 expected session_closed, got %q", ev)
+	// Cart mutation broadcasts cart_updated to both subscribers.
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
+		"product_id": prodOut.Product.ID,
+		"quantity":   1,
+	}, adminToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("add cart failed: %d %s", rec.Code, rec.Body.String())
 	}
-	if ev := readEvent(r2); ev != "session_closed" {
-		t.Fatalf("client 2 expected session_closed, got %q", ev)
+	if ev := readEvent(r1); ev != "cart_updated" {
+		t.Fatalf("client 1 expected cart_updated, got %q", ev)
+	}
+	if ev := readEvent(r2); ev != "cart_updated" {
+		t.Fatalf("client 2 expected cart_updated, got %q", ev)
+	}
+
+	// Home Assistant check-off on /api/shopping-list also broadcasts over /api/shopping/events.
+	rec = doReq(t, h, http.MethodPut, fmt.Sprintf("/api/shopping-list/%d", prodOut.Product.ID), map[string]any{
+		"checked": true,
+	}, memberToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("shopping-list check failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if ev := readEvent(r1); ev != "shopping_updated" {
+		t.Fatalf("client 1 expected shopping_updated, got %q", ev)
 	}
 }
 
-func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
+func TestShoppingFullLifecycleAutoMergeCommitPrintAndPutAway(t *testing.T) {
 	srv, h, adminToken, memberToken := setupShoppingTestEnv(t)
 
 	// Register fake IPP printer + browser_pdf printer.
@@ -300,7 +300,7 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 		t.Fatalf("create browser_pdf printer: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Seed category and locations (Fridge, Pantry, Chest Freezer).
+	// Seed category and locations (Fridge, Chest Freezer).
 	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Meat"}, adminToken)
 	var catOut struct{ Category struct{ ID int64 } }
 	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
@@ -317,15 +317,15 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 
 	// Product 1: Chicken (default Fridge, default_due_days=7, freeze=365, min=3, manual=true, per_item)
 	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
-		"name":                           "Chicken Breast",
-		"category_id":                    catID,
-		"default_location_id":            fridgeID,
-		"default_due_days":               7,
-		"default_due_days_on_freeze":     365,
-		"default_due_days_on_thaw":       3,
-		"minimum_value":                  3,
+		"name":                            "Chicken Breast",
+		"category_id":                     catID,
+		"default_location_id":             fridgeID,
+		"default_due_days":                7,
+		"default_due_days_on_freeze":      365,
+		"default_due_days_on_thaw":        3,
+		"minimum_value":                   3,
 		"manually_added_to_shopping_list": true,
-		"label_print_mode":               "per_item",
+		"label_print_mode":                "per_item",
 	}, adminToken)
 	var p1Out struct{ Product Product }
 	_ = json.Unmarshal(rec.Body.Bytes(), &p1Out)
@@ -333,52 +333,49 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 
 	// Product 2: Frozen Peas (default Chest Freezer, default_due_days=14, freeze=180, thaw=4, single label)
 	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
-		"name":                           "Frozen Peas",
-		"category_id":                    catID,
-		"default_location_id":            freezerID,
-		"default_due_days":               14,
-		"default_due_days_on_freeze":     180,
-		"default_due_days_on_thaw":       4,
+		"name":                            "Frozen Peas",
+		"category_id":                     catID,
+		"default_location_id":             freezerID,
+		"default_due_days":                14,
+		"default_due_days_on_freeze":      180,
+		"default_due_days_on_thaw":        4,
 		"manually_added_to_shopping_list": true,
-		"label_print_mode":               "single",
+		"label_print_mode":                "single",
 	}, adminToken)
 	var p2Out struct{ Product Product }
 	_ = json.Unmarshal(rec.Body.Bytes(), &p2Out)
 	peasID := p2Out.Product.ID
 
-	// Create layout & start session
-	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Grocery"}, adminToken)
-	var lr struct{ StoreLayout StoreLayout `json:"store_layout"` }
-	_ = json.Unmarshal(rec.Body.Bytes(), &lr)
-
-	rec = doReq(t, h, http.MethodPost, "/api/shopping/sessions", map[string]any{"store_layout_id": lr.StoreLayout.ID}, adminToken)
-	var sr struct{ Session ShoppingSessionDetail `json:"session"` }
-	_ = json.Unmarshal(rec.Body.Bytes(), &sr)
-	sid := sr.Session.ID
-
-	// Dismiss Peas, verify it moves to dismissed_items without clearing product's manual flag.
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/dismiss", sid), map[string]any{"product_id": peasID}, memberToken)
+	// Dismiss Peas ("Hide for now"), verify it moves to dismissed_items without clearing product's manual flag.
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/dismiss", map[string]any{"product_id": peasID}, memberToken)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("dismiss failed: %d", rec.Code)
 	}
-	var disResp struct{ Session ShoppingSessionDetail `json:"session"` }
+	var disResp struct{ Shopping ShoppingState `json:"shopping"` }
 	_ = json.Unmarshal(rec.Body.Bytes(), &disResp)
-	if len(disResp.Session.DismissedItems) != 1 || disResp.Session.DismissedItems[0].ProductID != peasID {
-		t.Fatalf("expected peas dismissed, got %+v", disResp.Session.DismissedItems)
+	if len(disResp.Shopping.DismissedItems) != 1 || disResp.Shopping.DismissedItems[0].ProductID != peasID {
+		t.Fatalf("expected peas dismissed, got %+v", disResp.Shopping.DismissedItems)
 	}
 	// Undismiss Peas
-	rec = doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/shopping/sessions/%d/dismiss/%d", sid, peasID), nil, memberToken)
+	rec = doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/shopping/dismiss/%d", peasID), nil, memberToken)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("undismiss failed: %d", rec.Code)
 	}
 
-	// Stage Chicken: qty=1 first -> check partial progress 1/3.
-	// Enter a 10-day due date, set going_to_freezer=true -> must override to +365 days!
+	// Quick-add Chicken (qty=3, details_confirmed=false via /api/shopping-list).
+	rec = doReq(t, h, http.MethodPut, fmt.Sprintf("/api/shopping-list/%d", chickenID), map[string]any{
+		"checked": true,
+	}, memberToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("quick check chicken failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Scan 1 unit of Chicken with details_confirmed=true -> auto-merges by decrementing unreviewed 3 -> 2!
 	today := todayUTC()
 	entered10 := today.AddDate(0, 0, 10).Format(domain.DateLayout)
 	expected365 := today.AddDate(0, 0, 365).Format(domain.DateLayout)
 
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/cart", sid), map[string]any{
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
 		"product_id":       chickenID,
 		"quantity":         1,
 		"due_on_date":      entered10,
@@ -388,40 +385,49 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 		t.Fatalf("stage chicken failed: %d %s", rec.Code, rec.Body.String())
 	}
 	var cartResp struct {
-		CartItemID int64                 `json:"cart_item_id"`
-		Session    ShoppingSessionDetail `json:"session"`
+		CartItemID int64         `json:"cart_item_id"`
+		Shopping   ShoppingState `json:"shopping"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &cartResp)
-	// Verify no real items exist yet and no labels printed yet.
 	if len(drv.jobs) != 0 {
-		t.Fatalf("expected 0 print jobs while staged, got %d", len(drv.jobs))
+		t.Fatalf("expected 0 print jobs while in cart, got %d", len(drv.jobs))
 	}
-	if len(cartResp.Session.Groups) != 1 {
-		t.Fatalf("expected 1 group")
+	if cartResp.Shopping.Counts.InCart != 3 || cartResp.Shopping.Counts.NeedsDetails != 1 {
+		t.Fatalf("expected total 3 chicken (1 confirmed + 2 unreviewed), got counts=%+v", cartResp.Shopping.Counts)
 	}
-	for _, it := range cartResp.Session.Groups[0].Items {
-		if it.ProductID == chickenID {
-			if it.InCartQuantity != 1 || it.NeededQuantity != 3 || it.Captured {
-				t.Fatalf("expected chicken 1/3 not captured, got %d/%d captured=%v", it.InCartQuantity, it.NeededQuantity, it.Captured)
-			}
-		}
-	}
-	// Update staged chicken quantity to 2 and verify effective due date is +365.
-	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/shopping/sessions/%d/cart/%d", sid, cartResp.CartItemID), map[string]any{
-		"quantity": 2,
-	}, adminToken)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("update cart item failed: %d %s", rec.Code, rec.Body.String())
-	}
-	var updResp struct{ Session ShoppingSessionDetail `json:"session"` }
-	_ = json.Unmarshal(rec.Body.Bytes(), &updResp)
-	if updResp.Session.CartItems[0].EffectiveDueOnDate == nil || *updResp.Session.CartItems[0].EffectiveDueOnDate != expected365 {
-		t.Fatalf("expected effective due %s, got %v", expected365, updResp.Session.CartItems[0].EffectiveDueOnDate)
+	// Unreviewed entry must float to index 0; confirmed entry is index 1.
+	if cartResp.Shopping.CartItems[0].DetailsConfirmed || cartResp.Shopping.CartItems[0].Quantity != 2 {
+		t.Fatalf("expected unreviewed qty=2 first, got %+v", cartResp.Shopping.CartItems[0])
 	}
 
-	// Stage Frozen Peas with going_to_freezer=false (overriding freezer default!) -> should keep non-freezer due (+14d).
+	// Confirm the remaining 2 unreviewed chicken by scanning 2 units -> replaces unreviewed row!
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
+		"product_id":       chickenID,
+		"quantity":         2,
+		"due_on_date":      entered10,
+		"going_to_freezer": true,
+	}, adminToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("auto-merge replace failed: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &cartResp)
+	if cartResp.Shopping.Counts.NeedsDetails != 0 || cartResp.Shopping.Counts.InCart != 3 {
+		t.Fatalf("expected 0 needs_details and 3 in_cart after full auto-merge, got %+v", cartResp.Shopping.Counts)
+	}
+	// Delete the first confirmed entry so total chicken is 2, matching the rest of the lifecycle check.
+	rec = doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/shopping/cart/%d", cartResp.Shopping.CartItems[0].ID), nil, adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete cart item failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var updResp struct{ Shopping ShoppingState `json:"shopping"` }
+	_ = json.Unmarshal(rec.Body.Bytes(), &updResp)
+	if updResp.Shopping.CartItems[0].EffectiveDueOnDate == nil || *updResp.Shopping.CartItems[0].EffectiveDueOnDate != expected365 {
+		t.Fatalf("expected effective due %s, got %v", expected365, updResp.Shopping.CartItems[0].EffectiveDueOnDate)
+	}
+
+	// Stage Frozen Peas with going_to_freezer=false (overriding freezer default!) -> keeps non-freezer due (+14d).
 	expectedPeas14 := today.AddDate(0, 0, 14).Format(domain.DateLayout)
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/cart", sid), map[string]any{
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
 		"product_id":       peasID,
 		"quantity":         1,
 		"going_to_freezer": false,
@@ -431,7 +437,7 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 	}
 
 	// Stage an unknown barcode as a brand-new product -> creates catalog product immediately, stages item.
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/cart", sid), map[string]any{
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
 		"new_product": map[string]any{
 			"name":                "Artisan Salami",
 			"category_id":         catID,
@@ -445,22 +451,26 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 		t.Fatalf("stage new product failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Commit session!
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/commit", sid), nil, adminToken)
+	// Also dismiss a product before commit to confirm commit clears dismissals.
+	_ = doReq(t, h, http.MethodPost, "/api/shopping/dismiss", map[string]any{"product_id": chickenID}, adminToken)
+
+	// Commit cart!
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart/commit", nil, adminToken)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("commit failed: %d %s", rec.Code, rec.Body.String())
 	}
 	var commitResp struct {
-		Session        ShoppingSessionDetail `json:"session"`
-		CommittedItems []Item                `json:"committed_items"`
-		PDFURLs        []string              `json:"pdf_urls"`
+		Shopping       ShoppingState `json:"shopping"`
+		CommittedItems []Item        `json:"committed_items"`
+		PDFURLs        []string      `json:"pdf_urls"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &commitResp)
-	if commitResp.Session.Phase != "transferring" {
-		t.Fatalf("expected transferring phase, got %s", commitResp.Session.Phase)
-	}
 	if len(commitResp.CommittedItems) != 4 { // 2 chicken + 1 peas + 1 salami
 		t.Fatalf("expected 4 committed items, got %d", len(commitResp.CommittedItems))
+	}
+	if len(commitResp.Shopping.CartItems) != 0 || len(commitResp.Shopping.DismissedItems) != 0 || len(commitResp.Shopping.PutAwayItems) != 4 {
+		t.Fatalf("expected empty cart/dismissals and 4 put_away items, got cart=%d dismissed=%d put_away=%d",
+			len(commitResp.Shopping.CartItems), len(commitResp.Shopping.DismissedItems), len(commitResp.Shopping.PutAwayItems))
 	}
 	// 2 per_item labels for chicken + 1 single product label for peas = 3 network jobs, 1 consolidated batch PDF URL.
 	if len(drv.jobs) != 3 {
@@ -469,16 +479,15 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 	if len(commitResp.PDFURLs) != 1 || !strings.Contains(commitResp.PDFURLs[0], "entries=") {
 		t.Fatalf("expected 1 consolidated mixed batch pdf_url, got %+v", commitResp.PDFURLs)
 	}
-	// Fetch the consolidated batch PDF to verify it renders cleanly.
 	pdfRec := doReq(t, h, http.MethodGet, commitResp.PDFURLs[0], nil, adminToken)
 	if pdfRec.Code != http.StatusOK || !strings.HasPrefix(pdfRec.Body.String(), "%PDF-") {
 		t.Fatalf("expected valid PDF from batch URL, got %d", pdfRec.Code)
 	}
 
-	// Duplicate commit must return 409 Conflict.
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/commit", sid), nil, memberToken)
+	// Duplicate/empty commit must return 409 Conflict.
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart/commit", nil, memberToken)
 	if rec.Code != http.StatusConflict {
-		t.Fatalf("expected 409 on duplicate commit, got %d", rec.Code)
+		t.Fatalf("expected 409 on empty/duplicate commit, got %d", rec.Code)
 	}
 
 	// Verify manually_added_to_shopping_list was cleared on chicken & peas.
@@ -509,7 +518,7 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 
 	// Transfer Chicken (going_to_freezer=true) to Chest Freezer -> NO reprint!
 	jobsBefore := len(drv.jobs)
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/transfer", sid), map[string]any{
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/put-away/transfer", map[string]any{
 		"item_ids":    chickenItemIDs,
 		"location_id": freezerID,
 	}, adminToken)
@@ -521,7 +530,7 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 	}
 
 	// Transfer Frozen Peas (default=freezer, going_to_freezer=false) to Fridge -> must NOT apply thaw due date and must NOT reprint!
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/transfer", sid), map[string]any{
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/put-away/transfer", map[string]any{
 		"item_ids":    []int64{peasItemID},
 		"location_id": fridgeID,
 	}, memberToken)
@@ -536,87 +545,83 @@ func TestShoppingFullLifecycleCommitPrintAndTransfer(t *testing.T) {
 		t.Fatalf("expected NO reprint for peas, got %d new jobs", len(drv.jobs)-jobsBefore)
 	}
 
-	// Transfer last remaining item (Salami) -> session must auto-complete!
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/transfer", sid), map[string]any{
-		"item_ids":    []int64{salamiItemID},
-		"location_id": fridgeID,
-	}, adminToken)
+	// Click Done with Salami still remaining -> clears put_away queue while keeping Salami in default location!
+	_ = salamiItemID
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/put-away/done", nil, adminToken)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("transfer salami failed: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("put-away done failed: %d %s", rec.Code, rec.Body.String())
 	}
-	var finalTransfer struct {
-		Remaining int                   `json:"remaining"`
-		Completed bool                  `json:"completed"`
-		Session   ShoppingSessionDetail `json:"session"`
+	var doneResp struct{ Shopping ShoppingState `json:"shopping"` }
+	_ = json.Unmarshal(rec.Body.Bytes(), &doneResp)
+	if doneResp.Shopping.Counts.PutAway != 0 {
+		t.Fatalf("expected 0 put_away items after Done, got %d", doneResp.Shopping.Counts.PutAway)
 	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &finalTransfer)
-	if finalTransfer.Remaining != 0 || !finalTransfer.Completed || finalTransfer.Session.Phase != "completed" {
-		t.Fatalf("expected auto-completion, got %+v", finalTransfer)
+	salamiAfter, _ := srv.getItemByID(context.Background(), salamiItemID)
+	if salamiAfter == nil || salamiAfter.LocationID == nil || *salamiAfter.LocationID != fridgeID {
+		t.Fatalf("expected salami to stay in default location %d, got %+v", fridgeID, salamiAfter)
 	}
 }
 
-func TestShoppingRejoinWithRollingAverageProducts(t *testing.T) {
-	_, h, adminToken, _ := setupShoppingTestEnv(t)
+func TestShoppingClearCartAndEnrichWithScan(t *testing.T) {
+	srv, h, adminToken, _ := setupShoppingTestEnv(t)
 
-	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Produce"}, adminToken)
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, adminToken)
 	var catOut struct{ Category struct{ ID int64 } }
 	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
-
-	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Fridge"}, adminToken)
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Shelf"}, adminToken)
 	var locOut struct{ Location struct{ ID int64 } }
 	_ = json.Unmarshal(rec.Body.Bytes(), &locOut)
 
-	// Product with use_average_for_due_date = true on shopping list AND staged in cart.
 	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
-		"name":                            "Bananas",
-		"category_id":                     catOut.Category.ID,
-		"default_location_id":             locOut.Location.ID,
-		"default_due_days":                5,
-		"use_average_for_due_date":        true,
-		"manually_added_to_shopping_list": true,
+		"name":                "Oats",
+		"category_id":         catOut.Category.ID,
+		"default_location_id": locOut.Location.ID,
 	}, adminToken)
 	var pOut struct{ Product Product }
 	_ = json.Unmarshal(rec.Body.Bytes(), &pOut)
 
-	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Publix"}, adminToken)
-	var lr struct{ StoreLayout StoreLayout `json:"store_layout"` }
-	_ = json.Unmarshal(rec.Body.Bytes(), &lr)
-
-	// Start session and stage 2 units of the rolling-average product.
-	rec = doReq(t, h, http.MethodPost, "/api/shopping/sessions", map[string]any{"store_layout_id": lr.StoreLayout.ID}, adminToken)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("start session failed: %d %s", rec.Code, rec.Body.String())
+	// Quick add unreviewed item.
+	rec = doReq(t, h, http.MethodPut, fmt.Sprintf("/api/shopping-list/%d", pOut.Product.ID), map[string]any{"checked": true}, adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check failed: %d", rec.Code)
 	}
-	var sr struct{ Session ShoppingSessionDetail `json:"session"` }
-	_ = json.Unmarshal(rec.Body.Bytes(), &sr)
+	rec = doReq(t, h, http.MethodGet, "/api/shopping", nil, adminToken)
+	var stateResp struct{ Shopping ShoppingState `json:"shopping"` }
+	_ = json.Unmarshal(rec.Body.Bytes(), &stateResp)
+	if len(stateResp.Shopping.CartItems) != 1 || stateResp.Shopping.CartItems[0].DetailsConfirmed {
+		t.Fatalf("expected 1 unreviewed cart item, got %+v", stateResp.Shopping.CartItems)
+	}
+	cartID := stateResp.Shopping.CartItems[0].ID
 
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/cart", sr.Session.ID), map[string]any{
-		"product_id": pOut.Product.ID,
-		"quantity":   2,
+	// Enrich via PATCH with variant + barcode + details_confirmed=true.
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/shopping/cart/%d", cartID), map[string]any{
+		"variant_name":      "32 oz",
+		"barcode":           "099887766554",
+		"barcode_quantity":  1,
+		"quantity":          2,
+		"details_confirmed": true,
 	}, adminToken)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("stage item failed: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("enrich patch failed: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &stateResp)
+	if !stateResp.Shopping.CartItems[0].DetailsConfirmed || stateResp.Shopping.CartItems[0].VariantName != "32 oz" || stateResp.Shopping.CartItems[0].Quantity != 2 {
+		t.Fatalf("expected enriched cart item, got %+v", stateResp.Shopping.CartItems[0])
+	}
+	var barcodeCount int
+	_ = srv.DB.QueryRow(`SELECT COUNT(1) FROM barcodes WHERE barcode = '099887766554'`).Scan(&barcodeCount)
+	if barcodeCount != 1 {
+		t.Fatalf("expected barcode saved during enrichment, got %d", barcodeCount)
 	}
 
-	// Rejoin active session with a bounded context timeout — must not deadlock on single SQLite conn.
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	req := httptest.NewRequest(http.MethodPost, "/api/shopping/sessions", strings.NewReader(fmt.Sprintf(`{"store_layout_id":%d}`, lr.StoreLayout.ID)))
-	req = req.WithContext(ctx)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+adminToken)
-	rejoinRec := httptest.NewRecorder()
-	h.ServeHTTP(rejoinRec, req)
-	if rejoinRec.Code != http.StatusOK {
-		t.Fatalf("rejoin session expected 200, got %d: %s", rejoinRec.Code, rejoinRec.Body.String())
+	// Clear Cart discards cart without creating inventory.
+	rec = doReq(t, h, http.MethodDelete, "/api/shopping/cart", nil, adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear cart failed: %d %s", rec.Code, rec.Body.String())
 	}
-	var rejoinResp struct {
-		Joined  bool                  `json:"joined"`
-		Session ShoppingSessionDetail `json:"session"`
-	}
-	_ = json.Unmarshal(rejoinRec.Body.Bytes(), &rejoinResp)
-	if !rejoinResp.Joined || len(rejoinResp.Session.CartItems) != 1 || rejoinResp.Session.CartItems[0].Quantity != 2 {
-		t.Fatalf("unexpected rejoin response: %+v", rejoinResp)
+	_ = json.Unmarshal(rec.Body.Bytes(), &stateResp)
+	if len(stateResp.Shopping.CartItems) != 0 {
+		t.Fatalf("expected empty cart after clear, got %d", len(stateResp.Shopping.CartItems))
 	}
 }
 
@@ -669,23 +674,14 @@ func TestShoppingCommitSingleMediaReadyAndDetachedContext(t *testing.T) {
 	var pOut struct{ Product Product }
 	_ = json.Unmarshal(rec.Body.Bytes(), &pOut)
 
-	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Trader Joe's"}, adminToken)
-	var lr struct{ StoreLayout StoreLayout `json:"store_layout"` }
-	_ = json.Unmarshal(rec.Body.Bytes(), &lr)
-
-	rec = doReq(t, h, http.MethodPost, "/api/shopping/sessions", map[string]any{"store_layout_id": lr.StoreLayout.ID}, adminToken)
-	var sr struct{ Session ShoppingSessionDetail `json:"session"` }
-	_ = json.Unmarshal(rec.Body.Bytes(), &sr)
-
-	// Stage 3 units -> commit will print 3 item labels.
-	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/cart", sr.Session.ID), map[string]any{
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
 		"product_id": pOut.Product.ID, "quantity": 3,
 	}, adminToken)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("stage failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/shopping/sessions/%d/commit", sr.Session.ID), nil).WithContext(reqCtx)
+	req := httptest.NewRequest(http.MethodPost, "/api/shopping/cart/commit", nil).WithContext(reqCtx)
 	req.Header.Set("Authorization", "Bearer "+adminToken)
 	commitRec := httptest.NewRecorder()
 	h.ServeHTTP(commitRec, req)

@@ -120,10 +120,10 @@ func (e *shoppingListTestEnv) seedPending(t *testing.T, productID int64, quantit
 		purchasedArg = purchased
 	}
 	if _, err := e.conn.Exec(`
-		INSERT INTO shopping_list_pending (product_id, quantity, purchased_on_date, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO shopping_cart_items (product_id, quantity, purchased_on_date, details_confirmed, created_at, updated_at)
+		VALUES (?, ?, ?, 0, ?, ?)
 	`, productID, quantity, purchasedArg, now, now); err != nil {
-		t.Fatalf("seed pending row for product %d: %v", productID, err)
+		t.Fatalf("seed cart row for product %d: %v", productID, err)
 	}
 }
 
@@ -232,7 +232,7 @@ func TestShoppingListDerivedState(t *testing.T) {
 	}
 
 	// A pending quantity larger than the base need clamps needed quantity at zero.
-	if _, err := e.conn.Exec(`UPDATE shopping_list_pending SET quantity = 10 WHERE product_id = ?`, low.ID); err != nil {
+	if _, err := e.conn.Exec(`UPDATE shopping_cart_items SET quantity = 10 WHERE product_id = ?`, low.ID); err != nil {
 		t.Fatalf("update pending quantity: %v", err)
 	}
 	items = e.getItems(t)
@@ -402,7 +402,7 @@ func TestShoppingListCheckOffAndUncheck(t *testing.T) {
 		}
 	}
 	var pendingCount int
-	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_list_pending WHERE product_id = ?`, manual.ID).Scan(&pendingCount)
+	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items WHERE product_id = ?`, manual.ID).Scan(&pendingCount)
 	if pendingCount != 0 {
 		t.Fatalf("invalid uncheck/check requests must not create pending state, got %d", pendingCount)
 	}
@@ -438,7 +438,7 @@ func TestShoppingListAddAndRemove(t *testing.T) {
 		t.Fatalf("add by id must not duplicate products, got %d", productCount)
 	}
 	var pendingCount int
-	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_list_pending WHERE product_id = ?`, existing.ID).Scan(&pendingCount)
+	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items WHERE product_id = ?`, existing.ID).Scan(&pendingCount)
 	if pendingCount != 0 {
 		t.Fatalf("add must not create pending state, got %d", pendingCount)
 	}
@@ -606,7 +606,7 @@ func TestShoppingListPutAway(t *testing.T) {
 		t.Fatalf("expected explicit notes, got %+v", it.Notes)
 	}
 	var pendingQty int
-	_ = e.conn.QueryRow(`SELECT quantity FROM shopping_list_pending WHERE product_id = ?`, product.ID).Scan(&pendingQty)
+	_ = e.conn.QueryRow(`SELECT COALESCE(SUM(quantity), 0) FROM shopping_cart_items WHERE product_id = ?`, product.ID).Scan(&pendingQty)
 	if pendingQty != 1 {
 		t.Fatalf("expected pending remainder 1, got %d", pendingQty)
 	}
@@ -637,7 +637,7 @@ func TestShoppingListPutAway(t *testing.T) {
 		t.Fatalf("expected one item label print from per_item mode, got %d", len(fake.jobs))
 	}
 	var pendingCount int
-	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_list_pending WHERE product_id = ?`, product.ID).Scan(&pendingCount)
+	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items WHERE product_id = ?`, product.ID).Scan(&pendingCount)
 	if pendingCount != 0 {
 		t.Fatalf("expected pending row deleted after full put-away, got %d", pendingCount)
 	}
@@ -693,7 +693,7 @@ func TestShoppingListPutAwayValidation(t *testing.T) {
 		}
 	}
 	var pendingQty, itemCount int
-	_ = e.conn.QueryRow(`SELECT quantity FROM shopping_list_pending WHERE product_id = ?`, product.ID).Scan(&pendingQty)
+	_ = e.conn.QueryRow(`SELECT COALESCE(SUM(quantity), 0) FROM shopping_cart_items WHERE product_id = ?`, product.ID).Scan(&pendingQty)
 	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM items WHERE product_id = ?`, product.ID).Scan(&itemCount)
 	if pendingQty != 2 || itemCount != 0 {
 		t.Fatalf("invalid put-away must not mutate state, pending=%d items=%d", pendingQty, itemCount)
@@ -794,7 +794,7 @@ func TestShoppingListPutAwayLabelModes(t *testing.T) {
 		t.Fatalf("expected committed item with print warning, got %+v", warnResp)
 	}
 	var remaining int
-	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_list_pending WHERE product_id = ?`, failProduct.ID).Scan(&remaining)
+	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items WHERE product_id = ?`, failProduct.ID).Scan(&remaining)
 	if remaining != 0 {
 		t.Fatalf("printer warning must not roll back pending state, got %d", remaining)
 	}
@@ -806,7 +806,7 @@ func TestShoppingListPendingClearedOnPurchasePaths(t *testing.T) {
 	pendingCount := func(t *testing.T, productID int64) int {
 		t.Helper()
 		var n int
-		_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_list_pending WHERE product_id = ?`, productID).Scan(&n)
+		_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items WHERE product_id = ?`, productID).Scan(&n)
 		return n
 	}
 	manualFlag := func(t *testing.T, productID int64) int {
@@ -844,43 +844,21 @@ func TestShoppingListPendingClearedOnPurchasePaths(t *testing.T) {
 		t.Fatalf("expected workflow purchase to clear pending and manual flags")
 	}
 
-	// Shopping Mode commit clears pending once per product even with repeated cart entries.
+	// Unified Shopping cart commit clears pending/unreviewed & manual once per product even with repeated cart entries.
 	shopping := e.createProduct(t, map[string]any{"name": "Shopping Mode Purchase"})
 	e.seedPending(t, shopping.ID, 2, "2026-11-20")
 	e.setManual(t, shopping.ID, true)
-	rec = doReq(t, e.h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Pending Layout"}, e.tok)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("create store layout expected 201, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var layoutResp struct {
-		StoreLayout struct {
-			ID int64 `json:"id"`
-		} `json:"store_layout"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &layoutResp)
-	rec = doReq(t, e.h, http.MethodPost, "/api/shopping/sessions", map[string]any{
-		"store_layout_id": layoutResp.StoreLayout.ID,
-	}, e.tok)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("start shopping session expected 201, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var sessionResp struct {
-		Session struct {
-			ID int64 `json:"id"`
-		} `json:"session"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &sessionResp)
 	for i := 0; i < 2; i++ {
-		rec = doReq(t, e.h, http.MethodPost, "/api/shopping/sessions/"+itoa(sessionResp.Session.ID)+"/cart", map[string]any{
+		rec = doReq(t, e.h, http.MethodPost, "/api/shopping/cart", map[string]any{
 			"product_id": shopping.ID, "quantity": 1, "label_print_mode": "none",
 		}, e.tok)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("add cart item %d expected 201, got %d: %s", i, rec.Code, rec.Body.String())
 		}
 	}
-	rec = doReq(t, e.h, http.MethodPost, "/api/shopping/sessions/"+itoa(sessionResp.Session.ID)+"/commit", nil, e.tok)
+	rec = doReq(t, e.h, http.MethodPost, "/api/shopping/cart/commit", nil, e.tok)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("commit shopping session expected 200, got %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("commit shopping cart expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 	var commitResp struct {
 		CommittedItems []Item `json:"committed_items"`
@@ -918,7 +896,7 @@ func TestShoppingListAuthAndSummaryRegression(t *testing.T) {
 		}
 	}
 	var pendingCount, itemCount, manual int
-	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_list_pending WHERE product_id = ?`, product.ID).Scan(&pendingCount)
+	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items WHERE product_id = ?`, product.ID).Scan(&pendingCount)
 	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM items WHERE product_id = ?`, product.ID).Scan(&itemCount)
 	_ = e.conn.QueryRow(`SELECT manually_added_to_shopping_list FROM products WHERE id = ?`, product.ID).Scan(&manual)
 	if pendingCount != 0 || itemCount != 0 || manual != 0 {

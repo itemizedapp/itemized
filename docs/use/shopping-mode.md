@@ -1,6 +1,6 @@
 ---
-title: Shopping mode and store layouts
-summary: Shop together with shared store layouts, staged cart scanning, deferred batch label printing, and put-away transfers.
+title: Shopping workspace and store layouts
+summary: Organize your shopping list by store aisles, stage purchases into In Cart, batch-print labels, and Put Away groceries.
 audience: user
 entry_point: use
 order: 6
@@ -8,39 +8,41 @@ capabilities:
   - shopping-mode
 screens:
   - shopping
-  - shopping-session
 ---
 
-![Shopping Mode showing a store-layout-ordered shopping list with cart progress](../assets/shopping-mode.png)
+![Shopping workspace showing the In Cart tab with Needs details enrichment and ready items](../assets/shopping-mode.png)
 
-Itemized combines your shopping list, barcode purchasing, label printing, and storage put-away into a single synced **Shopping Mode** workflow.
+Itemized brings your shopping list, barcode purchasing, label printing, and pantry placement into one synced **Shopping** workspace at `/shopping` with three tabs: **List**, **In Cart**, and **Put Away**.
 
 ## Shared store layouts
 
-Any household member can create or edit shared **Store Layouts** from **Shopping Mode** in the sidebar or via **Start Shopping** on the Shopping List view. Each layout defines:
+Any household member can create or edit shared **Store Layouts** using the **Store** selector (`All Stores` or a saved store) and **New Store** / **Edit Store** controls—no separate shopping sessions needed. Each layout defines:
 
 - **Category order** matching the aisles of that store.
 - **Excluded categories** you prefer to buy elsewhere (excluding a parent category automatically hides its subcategories).
 - **Automatic visibility for new categories**, which appear at the bottom under **Unordered** so nothing is silently hidden.
 
-## Synced household trips
+## Real-time household sync
 
-Selecting a store layout starts a new trip or automatically joins an active trip for that store—no session codes needed. All connected devices stay in sync in real time as household members dismiss items, add purchases to the cart, or put groceries away.
+All household devices share the same live **List**, **In Cart**, and **Put Away** state over Server-Sent Events (`GET /api/shopping/events`), so multiple people can shop together and see changes immediately.
 
-## Shopping with a staged cart
+## Shopping from List to In Cart
 
-While shopping, items are grouped by your store layout order:
+On the **List** tab:
 
-- **Progress tracking** shows how many units are already in the cart compared to your needed minimum stock (for example, `1 / 3 in cart`).
-- **Dismiss** hides an item for the current trip without removing it from your underlying Shopping List; open **Dismissed for this trip** at the bottom to restore it anytime.
-- **Scan Item** or tap any row to stage a purchase in the cart without committing inventory or printing labels yet. Unknown barcodes can create a new catalog product on the spot.
-- **Going to freezer** defaults to checked for freezer-default products and can be toggled upfront so freeze due dates are computed before labels print.
-- Use the **Cart** tab to edit or remove staged items, or **Cancel Trip** to discard an uncommitted session cleanly.
+- Tap **Add to Cart** for instant 1-tap staging (`Needs details`), or **Details** to set quantity, freezer status, variant, and expiration upfront.
+- Tap **Hide for now** to tuck an item into the collapsible **Hidden for now** section for the current trip without removing it from your underlying Shopping List.
+- On mobile, the bottom dock highlights **Scan to Cart** (opening **Scan / Action** defaulted to **Add to Cart**) and an **In Cart** shortcut.
 
-## Checkout, batch printing, and transfer mode
+On the **In Cart** tab:
 
-![Shopping Mode Transfer Mode listing items to put away with target location controls at the bottom](../assets/shopping-mode-transfer.png)
+- Unreviewed check-offs float to the top under **Needs Details** with **Review** and **Scan** actions.
+- Confirmed items appear under **Ready** with their variant, effective expiration date, **Freezer** badge (applying `default_due_days_on_freeze` before labels print), and +/- quantity controls.
 
-When you tap **Finish Shopping & Print** (or **Finish Shopping** when no label printer is enabled), itemized commits all staged items to inventory, clears manual shopping-list flags, prints labels in one batch (or opens a single consolidated PDF), and transitions into **Transfer Mode**.
+## Finish & Print and Put Away
 
-In **Transfer Mode**, check one or more items and either **Scan Location**, choose a location from the picker, or tap **Confirm Default**. Transferred items clear from the list, and Shopping Mode exits automatically once all items are placed—or anytime you tap **Done**.
+![Put Away tab listing newly committed inventory items with Set Location and Done controls](../assets/shopping-mode-transfer.png)
+
+When you tap **Finish & Print** (or **Finish Shopping** when no label printer is enabled), itemized prompts if any items still have **Needs Details**, offering a guided **Review items (N)** step-through queue (`Skip`, `Save & Next`, `Save & Finish & Print`) or **Use defaults & Print anyway**. Committing creates inventory items, clears manual list flags, prints labels in one batch (or opens a consolidated PDF), and moves you to **Put Away**.
+
+On **Put Away**, items stay in their default locations automatically unless you move them: check items you want to place somewhere else and tap **Set Location** to either scan a location QR label or choose a destination from the hierarchy, reprint tags with **Reprint Labels**, or tap **Done** to finish and return to **List**.

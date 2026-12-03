@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,58 +26,12 @@ type StoreLayoutCategoryRule struct {
 	Excluded   bool  `json:"excluded"`
 }
 
-type ShoppingSessionSummary struct {
-	ID                 int64  `json:"id"`
-	StoreLayoutID      int64  `json:"store_layout_id"`
-	StoreLayoutName    string `json:"store_layout_name"`
-	Phase              string `json:"phase"`
-	CartCount          int    `json:"cart_count"`
-	UntransferredCount int    `json:"untransferred_count"`
-	CreatedAt          string `json:"created_at"`
-	UpdatedAt          string `json:"updated_at"`
-}
-
 type StoreLayout struct {
-	ID            int64                     `json:"id"`
-	Name          string                    `json:"name"`
-	Categories    []StoreLayoutCategoryRule `json:"categories"`
-	ActiveSession *ShoppingSessionSummary   `json:"active_session,omitempty"`
-	CreatedAt     string                    `json:"created_at"`
-	UpdatedAt     string                    `json:"updated_at"`
-}
-
-func (s *Server) listActiveSessionSummaries(ctx context.Context) ([]ShoppingSessionSummary, map[int64]ShoppingSessionSummary, error) {
-	rows, err := s.DB.QueryContext(ctx, `
-		SELECT ss.id, ss.store_layout_id, sl.name, ss.phase, ss.created_at, ss.updated_at,
-		       COALESCE((SELECT SUM(quantity) FROM shopping_cart_items WHERE session_id = ss.id), 0) AS cart_count,
-		       COALESCE((SELECT COUNT(1) FROM shopping_session_committed_items WHERE session_id = ss.id AND transferred_at IS NULL), 0) AS untransferred_count
-		FROM shopping_sessions ss
-		JOIN store_layouts sl ON sl.id = ss.store_layout_id
-		WHERE ss.phase IN ('shopping', 'transferring')
-		ORDER BY ss.updated_at DESC, ss.id DESC
-	`)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-
-	var list []ShoppingSessionSummary
-	byLayout := make(map[int64]ShoppingSessionSummary)
-	for rows.Next() {
-		var sum ShoppingSessionSummary
-		if err := rows.Scan(
-			&sum.ID, &sum.StoreLayoutID, &sum.StoreLayoutName, &sum.Phase,
-			&sum.CreatedAt, &sum.UpdatedAt, &sum.CartCount, &sum.UntransferredCount,
-		); err != nil {
-			return nil, nil, err
-		}
-		list = append(list, sum)
-		byLayout[sum.StoreLayoutID] = sum
-	}
-	if list == nil {
-		list = []ShoppingSessionSummary{}
-	}
-	return list, byLayout, rows.Err()
+	ID         int64                     `json:"id"`
+	Name       string                    `json:"name"`
+	Categories []StoreLayoutCategoryRule `json:"categories"`
+	CreatedAt  string                    `json:"created_at"`
+	UpdatedAt  string                    `json:"updated_at"`
 }
 
 func (s *Server) loadStoreLayoutRules(ctx context.Context, layoutID int64) ([]StoreLayoutCategoryRule, error) {
@@ -119,13 +74,6 @@ func (s *Server) getStoreLayoutByID(ctx context.Context, id int64) (*StoreLayout
 		return nil, err
 	}
 	sl.Categories = rules
-	_, byLayout, err := s.listActiveSessionSummaries(ctx)
-	if err == nil {
-		if active, ok := byLayout[sl.ID]; ok {
-			copyActive := active
-			sl.ActiveSession = &copyActive
-		}
-	}
 	return &sl, nil
 }
 
@@ -151,7 +99,6 @@ func (s *Server) handleListStoreLayouts(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	_, byLayout, _ := s.listActiveSessionSummaries(r.Context())
 	for i := range layouts {
 		rules, err := s.loadStoreLayoutRules(r.Context(), layouts[i].ID)
 		if err != nil {
@@ -159,10 +106,6 @@ func (s *Server) handleListStoreLayouts(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		layouts[i].Categories = rules
-		if active, ok := byLayout[layouts[i].ID]; ok {
-			copyActive := active
-			layouts[i].ActiveSession = &copyActive
-		}
 	}
 	if layouts == nil {
 		layouts = []StoreLayout{}
@@ -229,6 +172,7 @@ func (s *Server) handleCreateStoreLayout(w http.ResponseWriter, r *http.Request)
 		writeInternalError(w, "create store layout commit", err)
 		return
 	}
+	s.ShoppingBroker.Publish("store_layouts_updated")
 	sl, _ := s.getStoreLayoutByID(r.Context(), id)
 	writeJSON(w, http.StatusCreated, map[string]any{"store_layout": sl})
 }
@@ -292,10 +236,8 @@ func (s *Server) handleUpdateStoreLayout(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	s.ShoppingBroker.Publish("store_layouts_updated")
 	sl, _ := s.getStoreLayoutByID(r.Context(), id)
-	if sl != nil && sl.ActiveSession != nil {
-		s.ShoppingBroker.Publish(sl.ActiveSession.ID, "session_updated", sl.ActiveSession.Phase)
-	}
 	writeJSON(w, http.StatusOK, map[string]any{"store_layout": sl})
 }
 
@@ -303,18 +245,6 @@ func (s *Server) handleDeleteStoreLayout(w http.ResponseWriter, r *http.Request)
 	id, err := parseIDParam(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid store layout id")
-		return
-	}
-	var activeCount int
-	if err := s.DB.QueryRowContext(r.Context(), `
-		SELECT COUNT(1) FROM shopping_sessions
-		WHERE store_layout_id = ? AND phase IN ('shopping', 'transferring')
-	`, id).Scan(&activeCount); err != nil {
-		writeInternalError(w, "delete store layout check active", err)
-		return
-	}
-	if activeCount > 0 {
-		writeError(w, http.StatusConflict, "cannot delete a store layout while a shopping session is active")
 		return
 	}
 
@@ -327,6 +257,7 @@ func (s *Server) handleDeleteStoreLayout(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "store layout not found")
 		return
 	}
+	s.ShoppingBroker.Publish("store_layouts_updated")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -354,7 +285,7 @@ func replaceStoreLayoutCategories(ctx context.Context, tx *sql.Tx, layoutID int6
 	return nil
 }
 
-// --- Shopping Sessions ---
+// --- Unified Household Shopping State ---
 
 type ShoppingListItemView struct {
 	ProductID                   int64   `json:"product_id"`
@@ -367,6 +298,7 @@ type ShoppingListItemView struct {
 	InStockCount                int     `json:"in_stock_count"`
 	MinimumValue                *int    `json:"minimum_value"`
 	ManuallyAddedToShoppingList bool    `json:"manually_added_to_shopping_list"`
+	Reason                      *string `json:"reason"`
 	NeededQuantity              int     `json:"needed_quantity"`
 	InCartQuantity              int     `json:"in_cart_quantity"`
 	Captured                    bool    `json:"captured"`
@@ -377,10 +309,10 @@ type ShoppingListItemView struct {
 }
 
 type ShoppingCategoryGroup struct {
-	CategoryID    int64                  `json:"category_id"`
-	CategoryName  string                 `json:"category_name"`
-	Unordered     bool                   `json:"unordered"`
-	Items         []ShoppingListItemView `json:"items"`
+	CategoryID   int64                  `json:"category_id"`
+	CategoryName string                 `json:"category_name"`
+	Unordered    bool                   `json:"unordered"`
+	Items        []ShoppingListItemView `json:"items"`
 }
 
 type ShoppingDismissedItem struct {
@@ -392,7 +324,6 @@ type ShoppingDismissedItem struct {
 
 type ShoppingCartItem struct {
 	ID                       int64   `json:"id"`
-	SessionID                int64   `json:"session_id"`
 	ProductID                int64   `json:"product_id"`
 	ProductName              string  `json:"product_name"`
 	CategoryName             string  `json:"category_name"`
@@ -401,6 +332,9 @@ type ShoppingCartItem struct {
 	DefaultLocationID        int64   `json:"default_location_id"`
 	DefaultLocationName      string  `json:"default_location_name"`
 	DefaultLocationIsFreezer bool    `json:"default_location_is_freezer"`
+	DefaultDueDays           *int    `json:"default_due_days"`
+	CalculatedDueDays        *int    `json:"calculated_due_days"`
+	DefaultDueDaysOnFreeze   *int    `json:"default_due_days_on_freeze"`
 	Quantity                 int     `json:"quantity"`
 	PurchasedOnDate          *string `json:"purchased_on_date"`
 	DueOnDate                *string `json:"due_on_date"`
@@ -408,12 +342,13 @@ type ShoppingCartItem struct {
 	GoingToFreezer           bool    `json:"going_to_freezer"`
 	Notes                    *string `json:"notes"`
 	LabelPrintMode           string  `json:"label_print_mode"`
+	DetailsConfirmed         bool    `json:"details_confirmed"`
 	AddedByUserID            *int64  `json:"added_by_user_id"`
 	CreatedAt                string  `json:"created_at"`
 	UpdatedAt                string  `json:"updated_at"`
 }
 
-type ShoppingTransferItem struct {
+type ShoppingPutAwayItem struct {
 	ItemID                   int64   `json:"item_id"`
 	ProductID                int64   `json:"product_id"`
 	ProductName              string  `json:"product_name"`
@@ -429,144 +364,44 @@ type ShoppingTransferItem struct {
 	Notes                    *string `json:"notes"`
 }
 
-type ShoppingSessionDetail struct {
-	ID              int64                   `json:"id"`
-	StoreLayoutID   int64                   `json:"store_layout_id"`
-	StoreLayoutName string                  `json:"store_layout_name"`
-	Phase           string                  `json:"phase"`
-	CommittedAt     *string                 `json:"committed_at"`
-	CompletedAt     *string                 `json:"completed_at"`
-	CreatedAt       string                  `json:"created_at"`
-	UpdatedAt       string                  `json:"updated_at"`
-	Groups          []ShoppingCategoryGroup `json:"groups"`
-	DismissedItems  []ShoppingDismissedItem `json:"dismissed_items"`
-	CartItems       []ShoppingCartItem      `json:"cart_items"`
-	TransferItems   []ShoppingTransferItem  `json:"transfer_items"`
+type ShoppingCounts struct {
+	ToBuy        int `json:"to_buy"`
+	InCart       int `json:"in_cart"`
+	NeedsDetails int `json:"needs_details"`
+	PutAway      int `json:"put_away"`
 }
 
-func (s *Server) handleListActiveShoppingSessions(w http.ResponseWriter, r *http.Request) {
-	list, _, err := s.listActiveSessionSummaries(r.Context())
-	if err != nil {
-		writeInternalError(w, "list active shopping sessions", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": list})
+type ShoppingState struct {
+	StoreLayout    *StoreLayout            `json:"store_layout"`
+	Groups         []ShoppingCategoryGroup `json:"groups"`
+	DismissedItems []ShoppingDismissedItem `json:"dismissed_items"`
+	CartItems      []ShoppingCartItem      `json:"cart_items"`
+	PutAwayItems   []ShoppingPutAwayItem   `json:"put_away_items"`
+	Counts         ShoppingCounts          `json:"counts"`
 }
 
-func (s *Server) handleStartOrJoinShoppingSession(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		StoreLayoutID int64 `json:"store_layout_id"`
+func parseOptionalStoreLayoutID(r *http.Request) *int64 {
+	raw := strings.TrimSpace(r.URL.Query().Get("store_layout_id"))
+	if raw == "" {
+		return nil
 	}
-	if !decodeJSON(w, r, &req) {
-		return
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return nil
 	}
-	if req.StoreLayoutID <= 0 {
-		writeError(w, http.StatusUnprocessableEntity, "store_layout_id is required")
-		return
-	}
-
-	if _, err := s.getStoreLayoutByID(r.Context(), req.StoreLayoutID); errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "store layout not found")
-		return
-	} else if err != nil {
-		writeInternalError(w, "start session load layout", err)
-		return
-	}
-
-	// Auto-join active session if one already exists for this layout.
-	var existingID int64
-	err := s.DB.QueryRowContext(r.Context(), `
-		SELECT id FROM shopping_sessions
-		WHERE store_layout_id = ? AND phase IN ('shopping', 'transferring')
-		LIMIT 1
-	`, req.StoreLayoutID).Scan(&existingID)
-	if err == nil {
-		detail, err := s.loadShoppingSessionDetail(r.Context(), existingID)
-		if err != nil {
-			writeInternalError(w, "join session load", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"session": detail, "joined": true})
-		return
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		writeInternalError(w, "start session check existing", err)
-		return
-	}
-
-	var userID *int64
-	if u := auth.UserFromContext(r.Context()); u != nil {
-		userID = &u.ID
-	}
-	now := db.NowUTC()
-	res, err := s.DB.ExecContext(r.Context(), `
-		INSERT INTO shopping_sessions (store_layout_id, phase, started_by_user_id, created_at, updated_at)
-		VALUES (?, 'shopping', ?, ?, ?)
-	`, req.StoreLayoutID, userID, now, now)
-	if err != nil {
-		// Handle concurrent creation race by joining the newly created active session.
-		if err2 := s.DB.QueryRowContext(r.Context(), `
-			SELECT id FROM shopping_sessions
-			WHERE store_layout_id = ? AND phase IN ('shopping', 'transferring')
-			LIMIT 1
-		`, req.StoreLayoutID).Scan(&existingID); err2 == nil {
-			detail, err3 := s.loadShoppingSessionDetail(r.Context(), existingID)
-			if err3 != nil {
-				writeInternalError(w, "join raced session load", err3)
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"session": detail, "joined": true})
-			return
-		}
-		writeInternalError(w, "create shopping session", err)
-		return
-	}
-
-	newID, _ := res.LastInsertId()
-	detail, err := s.loadShoppingSessionDetail(r.Context(), newID)
-	if err != nil {
-		writeInternalError(w, "load new shopping session", err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"session": detail, "joined": false})
+	return &id
 }
 
-func (s *Server) handleGetShoppingSession(w http.ResponseWriter, r *http.Request) {
-	id, err := parseIDParam(r, "id")
+func (s *Server) handleGetShopping(w http.ResponseWriter, r *http.Request) {
+	state, err := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session id")
+		writeInternalError(w, "load shopping state", err)
 		return
 	}
-	detail, err := s.loadShoppingSessionDetail(r.Context(), id)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "shopping session not found")
-		return
-	}
-	if err != nil {
-		writeInternalError(w, "get shopping session", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"session": detail})
+	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
 }
 
-func (s *Server) loadShoppingSessionDetail(ctx context.Context, sessionID int64) (*ShoppingSessionDetail, error) {
-	var detail ShoppingSessionDetail
-	var committedAt, completedAt sql.NullString
-	err := s.DB.QueryRowContext(ctx, `
-		SELECT ss.id, ss.store_layout_id, sl.name, ss.phase, ss.committed_at, ss.completed_at, ss.created_at, ss.updated_at
-		FROM shopping_sessions ss
-		JOIN store_layouts sl ON sl.id = ss.store_layout_id
-		WHERE ss.id = ?
-	`, sessionID).Scan(
-		&detail.ID, &detail.StoreLayoutID, &detail.StoreLayoutName, &detail.Phase,
-		&committedAt, &completedAt, &detail.CreatedAt, &detail.UpdatedAt,
-	)
-	if err != nil {
-		return nil, err
-	}
-	detail.CommittedAt = nullStrPtr(committedAt)
-	detail.CompletedAt = nullStrPtr(completedAt)
-
+func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*ShoppingState, error) {
 	cats, catMap, err := s.listAllCategories(ctx)
 	if err != nil {
 		return nil, err
@@ -575,33 +410,39 @@ func (s *Server) loadShoppingSessionDetail(ctx context.Context, sessionID int64)
 	if err != nil {
 		return nil, err
 	}
-	layoutRules, err := s.loadStoreLayoutRules(ctx, detail.StoreLayoutID)
-	if err != nil {
-		return nil, err
+
+	var activeLayout *StoreLayout
+	var resolvedCats map[int64]domain.ResolvedLayoutCategory
+	if storeLayoutID != nil && *storeLayoutID > 0 {
+		sl, err := s.getStoreLayoutByID(ctx, *storeLayoutID)
+		if err == nil {
+			activeLayout = sl
+			nodes := make([]domain.LayoutCategoryNode, 0, len(cats))
+			for _, c := range cats {
+				nodes = append(nodes, domain.LayoutCategoryNode{
+					ID:            c.ID,
+					ParentID:      c.ParentID,
+					Name:          c.Name,
+					HierarchyName: c.HierarchyName,
+				})
+			}
+			domainRules := make([]domain.StoreLayoutRule, 0, len(sl.Categories))
+			for _, r := range sl.Categories {
+				domainRules = append(domainRules, domain.StoreLayoutRule{
+					CategoryID: r.CategoryID,
+					SortOrder:  r.SortOrder,
+					Excluded:   r.Excluded,
+				})
+			}
+			resolvedCats = domain.ResolveStoreLayoutCategories(nodes, domainRules)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
 	}
 
-	nodes := make([]domain.LayoutCategoryNode, 0, len(cats))
-	for _, c := range cats {
-		nodes = append(nodes, domain.LayoutCategoryNode{
-			ID:            c.ID,
-			ParentID:      c.ParentID,
-			Name:          c.Name,
-			HierarchyName: c.HierarchyName,
-		})
-	}
-	domainRules := make([]domain.StoreLayoutRule, 0, len(layoutRules))
-	for _, r := range layoutRules {
-		domainRules = append(domainRules, domain.StoreLayoutRule{
-			CategoryID: r.CategoryID,
-			SortOrder:  r.SortOrder,
-			Excluded:   r.Excluded,
-		})
-	}
-	resolvedCats := domain.ResolveStoreLayoutCategories(nodes, domainRules)
-
-	// Load dismissed product IDs for this session.
+	// Load dismissed product IDs.
 	dismissedSet := make(map[int64]bool)
-	dRows, err := s.DB.QueryContext(ctx, `SELECT product_id FROM shopping_session_dismissals WHERE session_id = ?`, sessionID)
+	dRows, err := s.DB.QueryContext(ctx, `SELECT product_id FROM shopping_dismissals`)
 	if err != nil {
 		return nil, err
 	}
@@ -617,18 +458,23 @@ func (s *Server) loadShoppingSessionDetail(ctx context.Context, sessionID int64)
 	}
 	dRows.Close()
 
-	// Load staged cart items and accumulate per-product cart quantities.
-	cartItems, err := s.loadShoppingCartItems(ctx, sessionID, catMap, locMap)
+	// Load cart items ordered unreviewed-first, then oldest-first.
+	cartItems, err := s.loadShoppingCartItems(ctx, catMap, locMap)
 	if err != nil {
 		return nil, err
 	}
-	detail.CartItems = cartItems
 	inCartByProduct := make(map[int64]int)
+	inCartUnits := 0
+	needsDetailsCount := 0
 	for _, ci := range cartItems {
 		inCartByProduct[ci.ProductID] += ci.Quantity
+		inCartUnits += ci.Quantity
+		if !ci.DetailsConfirmed {
+			needsDetailsCount++
+		}
 	}
 
-	// Load all products on shopping list (or dismissed in this session).
+	// Load all products on shopping list.
 	pRows, err := s.DB.QueryContext(ctx, `
 		SELECT p.id, p.name, p.category_id, p.default_location_id,
 		       p.default_due_days, p.default_due_days_on_freeze, p.use_average_for_due_date,
@@ -645,12 +491,12 @@ func (s *Server) loadShoppingSessionDetail(ctx context.Context, sessionID int64)
 	defer pRows.Close()
 
 	type scannedProductRow struct {
-		pid, catID, defLocID   int64
-		name, printMode        string
-		defDue, freezeDue      *int
-		minVal                 *int
-		useAvg, isManual       bool
-		inStock                int
+		pid, catID, defLocID int64
+		name, printMode      string
+		defDue, freezeDue    *int
+		minVal               *int
+		useAvg, isManual     bool
+		inStock              int
 	}
 	var productRows []scannedProductRow
 	for pRows.Next() {
@@ -680,6 +526,7 @@ func (s *Server) loadShoppingSessionDetail(ctx context.Context, sessionID int64)
 
 	groupMap := make(map[int64]*ShoppingCategoryGroup)
 	var dismissedList []ShoppingDismissedItem
+	toBuyCount := 0
 
 	for _, r := range productRows {
 		onList := domain.IsOnShoppingList(r.inStock, r.minVal, r.isManual)
@@ -687,9 +534,13 @@ func (s *Server) loadShoppingSessionDetail(ctx context.Context, sessionID int64)
 			continue
 		}
 
-		resCat, ok := resolvedCats[r.catID]
-		if ok && resCat.Excluded {
-			continue
+		var resCat domain.ResolvedLayoutCategory
+		if resolvedCats != nil {
+			var ok bool
+			resCat, ok = resolvedCats[r.catID]
+			if ok && resCat.Excluded {
+				continue
+			}
 		}
 
 		catName := ""
@@ -719,6 +570,19 @@ func (s *Server) loadShoppingSessionDetail(ctx context.Context, sessionID int64)
 			needed = *shortage
 		}
 		inCart := inCartByProduct[r.pid]
+		captured := inCart >= needed
+		if !captured {
+			toBuyCount++
+		}
+
+		var reason *string
+		if r.isManual {
+			s := "manual"
+			reason = &s
+		} else {
+			s := "low_stock"
+			reason = &s
+		}
 
 		var calcDue *int
 		if r.useAvg {
@@ -736,9 +600,10 @@ func (s *Server) loadShoppingSessionDetail(ctx context.Context, sessionID int64)
 			InStockCount:                r.inStock,
 			MinimumValue:                r.minVal,
 			ManuallyAddedToShoppingList: r.isManual,
+			Reason:                      reason,
 			NeededQuantity:              needed,
 			InCartQuantity:              inCart,
-			Captured:                    inCart >= needed,
+			Captured:                    captured,
 			DefaultDueDays:              r.defDue,
 			CalculatedDueDays:           calcDue,
 			DefaultDueDaysOnFreeze:      r.freezeDue,
@@ -747,10 +612,11 @@ func (s *Server) loadShoppingSessionDetail(ctx context.Context, sessionID int64)
 
 		grp, exists := groupMap[r.catID]
 		if !exists {
+			unordered := resolvedCats != nil && !resCat.HasOrder
 			grp = &ShoppingCategoryGroup{
 				CategoryID:   r.catID,
 				CategoryName: catName,
-				Unordered:    !resCat.HasOrder,
+				Unordered:    unordered,
 			}
 			groupMap[r.catID] = grp
 		}
@@ -761,69 +627,91 @@ func (s *Server) loadShoppingSessionDetail(ctx context.Context, sessionID int64)
 	for _, g := range groupMap {
 		groups = append(groups, *g)
 	}
-	sort.Slice(groups, func(i, j int) bool {
-		a := resolvedCats[groups[i].CategoryID]
-		b := resolvedCats[groups[j].CategoryID]
-		return domain.CompareResolvedLayoutCategories(a, b) < 0
-	})
+	if resolvedCats != nil {
+		sort.Slice(groups, func(i, j int) bool {
+			a := resolvedCats[groups[i].CategoryID]
+			b := resolvedCats[groups[j].CategoryID]
+			return domain.CompareResolvedLayoutCategories(a, b) < 0
+		})
+	} else {
+		sort.Slice(groups, func(i, j int) bool {
+			a, b := strings.ToLower(groups[i].CategoryName), strings.ToLower(groups[j].CategoryName)
+			if a != b {
+				return a < b
+			}
+			return groups[i].CategoryID < groups[j].CategoryID
+		})
+	}
 	if dismissedList == nil {
 		dismissedList = []ShoppingDismissedItem{}
 	}
-	detail.Groups = groups
-	detail.DismissedItems = dismissedList
 
-	transferItems, err := s.loadShoppingTransferItems(ctx, sessionID, locMap)
+	putAwayItems, err := s.loadShoppingPutAwayItems(ctx, locMap)
 	if err != nil {
 		return nil, err
 	}
-	detail.TransferItems = transferItems
-	return &detail, nil
+
+	return &ShoppingState{
+		StoreLayout:    activeLayout,
+		Groups:         groups,
+		DismissedItems: dismissedList,
+		CartItems:      cartItems,
+		PutAwayItems:   putAwayItems,
+		Counts: ShoppingCounts{
+			ToBuy:        toBuyCount,
+			InCart:       inCartUnits,
+			NeedsDetails: needsDetailsCount,
+			PutAway:      len(putAwayItems),
+		},
+	}, nil
 }
 
-func (s *Server) loadShoppingCartItems(ctx context.Context, sessionID int64, catMap map[int64]Category, locMap map[int64]Location) ([]ShoppingCartItem, error) {
+func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Category, locMap map[int64]Location) ([]ShoppingCartItem, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT c.id, c.session_id, c.product_id, p.name, p.category_id, p.default_location_id,
+		SELECT c.id, c.product_id, p.name, p.category_id, p.default_location_id,
 		       p.default_due_days, p.default_due_days_on_freeze, p.use_average_for_due_date,
 		       c.variant_id, COALESCE(v.name, ''), c.quantity, c.purchased_on_date, c.due_on_date,
-		       c.going_to_freezer, c.notes, c.label_print_mode, c.added_by_user_id, c.created_at, c.updated_at
+		       c.going_to_freezer, c.notes, c.label_print_mode, c.details_confirmed,
+		       c.added_by_user_id, c.created_at, c.updated_at
 		FROM shopping_cart_items c
 		JOIN products p ON p.id = c.product_id
 		LEFT JOIN variants v ON v.id = c.variant_id
-		WHERE c.session_id = ?
-		ORDER BY c.created_at DESC, c.id DESC
-	`, sessionID)
+		ORDER BY c.details_confirmed ASC, c.id ASC
+	`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
 	type rawCartRow struct {
-		ci        ShoppingCartItem
-		defDue    *int
-		freezeDue *int
-		useAvg    bool
+		ci     ShoppingCartItem
+		useAvg bool
 	}
 	var rawRows []rawCartRow
 	for rows.Next() {
 		var ci ShoppingCartItem
 		var catID int64
 		var defDue, freezeDue, varID, addedBy sql.NullInt64
-		var useAvg, gtf int
+		var useAvg, gtf, confirmed int
 		var purch, due, notes sql.NullString
 		if err := rows.Scan(
-			&ci.ID, &ci.SessionID, &ci.ProductID, &ci.ProductName, &catID, &ci.DefaultLocationID,
+			&ci.ID, &ci.ProductID, &ci.ProductName, &catID, &ci.DefaultLocationID,
 			&defDue, &freezeDue, &useAvg,
 			&varID, &ci.VariantName, &ci.Quantity, &purch, &due,
-			&gtf, &notes, &ci.LabelPrintMode, &addedBy, &ci.CreatedAt, &ci.UpdatedAt,
+			&gtf, &notes, &ci.LabelPrintMode, &confirmed,
+			&addedBy, &ci.CreatedAt, &ci.UpdatedAt,
 		); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		ci.VariantID = nullInt64Ptr(varID)
+		ci.DefaultDueDays = nullIntPtr(defDue)
+		ci.DefaultDueDaysOnFreeze = nullIntPtr(freezeDue)
 		ci.PurchasedOnDate = nullStrPtr(purch)
 		ci.DueOnDate = nullStrPtr(due)
 		ci.GoingToFreezer = gtf != 0
 		ci.Notes = nullStrPtr(notes)
+		ci.DetailsConfirmed = confirmed != 0
 		ci.AddedByUserID = nullInt64Ptr(addedBy)
 		if c, ok := catMap[catID]; ok {
 			ci.CategoryName = c.HierarchyName
@@ -833,10 +721,8 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, sessionID int64, cat
 			ci.DefaultLocationIsFreezer = l.IsFreezer
 		}
 		rawRows = append(rawRows, rawCartRow{
-			ci:        ci,
-			defDue:    nullIntPtr(defDue),
-			freezeDue: nullIntPtr(freezeDue),
-			useAvg:    useAvg != 0,
+			ci:     ci,
+			useAvg: useAvg != 0,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -861,10 +747,11 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, sessionID int64, cat
 		var offsets []int
 		if rr.useAvg {
 			offsets = s.productRecentDueOffsets(ctx, ci.ProductID)
+			ci.CalculatedDueDays = s.productRollingAverageDueDays(ctx, ci.ProductID)
 		}
 		effDue, _ := domain.CalculateStagedDueDates(
-			purchDate, enteredDue, rr.defDue, rr.useAvg, offsets,
-			ci.GoingToFreezer, rr.freezeDue,
+			purchDate, enteredDue, ci.DefaultDueDays, rr.useAvg, offsets,
+			ci.GoingToFreezer, ci.DefaultDueDaysOnFreeze,
 		)
 		ci.EffectiveDueOnDate = domain.FormatDate(effDue)
 		list = append(list, ci)
@@ -872,25 +759,25 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, sessionID int64, cat
 	return list, nil
 }
 
-func (s *Server) loadShoppingTransferItems(ctx context.Context, sessionID int64, locMap map[int64]Location) ([]ShoppingTransferItem, error) {
+func (s *Server) loadShoppingPutAwayItems(ctx context.Context, locMap map[int64]Location) ([]ShoppingPutAwayItem, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT ci.item_id, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
-		       i.location_id, p.default_location_id, i.due_on_date, ci.going_to_freezer, i.notes
-		FROM shopping_session_committed_items ci
-		JOIN items i ON i.id = ci.item_id
+		SELECT pa.item_id, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
+		       i.location_id, p.default_location_id, i.due_on_date, pa.going_to_freezer, i.notes
+		FROM shopping_put_away_items pa
+		JOIN items i ON i.id = pa.item_id
 		JOIN products p ON p.id = i.product_id
 		LEFT JOIN variants v ON v.id = i.variant_id
-		WHERE ci.session_id = ? AND ci.transferred_at IS NULL AND i.consumed_on_date IS NULL
-		ORDER BY p.name COLLATE NOCASE ASC, ci.item_id ASC
-	`, sessionID)
+		WHERE i.consumed_on_date IS NULL
+		ORDER BY p.name COLLATE NOCASE ASC, pa.item_id ASC
+	`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var list []ShoppingTransferItem
+	var list []ShoppingPutAwayItem
 	for rows.Next() {
-		var ti ShoppingTransferItem
+		var ti ShoppingPutAwayItem
 		var varID, locID sql.NullInt64
 		var due, notes sql.NullString
 		var gtf int
@@ -917,36 +804,12 @@ func (s *Server) loadShoppingTransferItems(ctx context.Context, sessionID int64,
 		list = append(list, ti)
 	}
 	if list == nil {
-		list = []ShoppingTransferItem{}
+		list = []ShoppingPutAwayItem{}
 	}
 	return list, rows.Err()
 }
 
-func (s *Server) requireSessionPhase(ctx context.Context, sessionID int64, wantPhase string) (int, string) {
-	var phase string
-	err := s.DB.QueryRowContext(ctx, `SELECT phase FROM shopping_sessions WHERE id = ?`, sessionID).Scan(&phase)
-	if errors.Is(err, sql.ErrNoRows) {
-		return http.StatusNotFound, "shopping session not found"
-	}
-	if err != nil {
-		return http.StatusInternalServerError, "unable to load shopping session"
-	}
-	if phase != wantPhase {
-		return http.StatusConflict, fmt.Sprintf("shopping session is in %q phase, expected %q", phase, wantPhase)
-	}
-	return 0, ""
-}
-
 func (s *Server) handleDismissShoppingProduct(w http.ResponseWriter, r *http.Request) {
-	sessionID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session id")
-		return
-	}
-	if code, msg := s.requireSessionPhase(r.Context(), sessionID, "shopping"); code != 0 {
-		writeError(w, code, msg)
-		return
-	}
 	var req struct {
 		ProductID int64 `json:"product_id"`
 	}
@@ -963,57 +826,153 @@ func (s *Server) handleDismissShoppingProduct(w http.ResponseWriter, r *http.Req
 	}
 	now := db.NowUTC()
 	if _, err := s.DB.ExecContext(r.Context(), `
-		INSERT OR IGNORE INTO shopping_session_dismissals (session_id, product_id, dismissed_by_user_id, created_at)
-		VALUES (?, ?, ?, ?)
-	`, sessionID, req.ProductID, userID, now); err != nil {
+		INSERT OR IGNORE INTO shopping_dismissals (product_id, dismissed_by_user_id, created_at)
+		VALUES (?, ?, ?)
+	`, req.ProductID, userID, now); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to dismiss product")
 		return
 	}
-	_, _ = s.DB.ExecContext(r.Context(), `UPDATE shopping_sessions SET updated_at = ? WHERE id = ?`, now, sessionID)
-	s.ShoppingBroker.Publish(sessionID, "session_updated", "shopping")
-	detail, _ := s.loadShoppingSessionDetail(r.Context(), sessionID)
-	writeJSON(w, http.StatusOK, map[string]any{"session": detail})
+	s.ShoppingBroker.Publish("shopping_updated")
+	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
+	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
 }
 
 func (s *Server) handleUndismissShoppingProduct(w http.ResponseWriter, r *http.Request) {
-	sessionID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session id")
-		return
-	}
 	productID, err := parseIDParam(r, "productId")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid product id")
 		return
 	}
-	if code, msg := s.requireSessionPhase(r.Context(), sessionID, "shopping"); code != 0 {
-		writeError(w, code, msg)
-		return
-	}
 	if _, err := s.DB.ExecContext(r.Context(), `
-		DELETE FROM shopping_session_dismissals WHERE session_id = ? AND product_id = ?
-	`, sessionID, productID); err != nil {
+		DELETE FROM shopping_dismissals WHERE product_id = ?
+	`, productID); err != nil {
 		writeInternalError(w, "undismiss product", err)
 		return
 	}
-	now := db.NowUTC()
-	_, _ = s.DB.ExecContext(r.Context(), `UPDATE shopping_sessions SET updated_at = ? WHERE id = ?`, now, sessionID)
-	s.ShoppingBroker.Publish(sessionID, "session_updated", "shopping")
-	detail, _ := s.loadShoppingSessionDetail(r.Context(), sessionID)
-	writeJSON(w, http.StatusOK, map[string]any{"session": detail})
+	s.ShoppingBroker.Publish("shopping_updated")
+	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
+	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
+}
+
+type variantBarcodeInput struct {
+	VariantID          *int64
+	VariantName        string
+	VariantVolumeValue *float64
+	VariantVolumeUnit  *string
+	VariantWeightValue *float64
+	VariantWeightUnit  *string
+	VariantLengthValue *float64
+	VariantLengthUnit  *string
+	Barcode            string
+	BarcodeQuantity    int
+	SecondBarcode      string
+	SecondBarcodeQty   int
+}
+
+func resolveOrCreateVariantAndBarcodesTx(ctx context.Context, tx *sql.Tx, productID int64, in variantBarcodeInput, now string) (*int64, error) {
+	variantID := in.VariantID
+	primaryBarcode := strings.TrimSpace(in.Barcode)
+	secondBarcode := strings.TrimSpace(in.SecondBarcode)
+	hasVariantMeasurement := in.VariantVolumeValue != nil || in.VariantWeightValue != nil || in.VariantLengthValue != nil
+	if variantID == nil && (primaryBarcode != "" || secondBarcode != "" || strings.TrimSpace(in.VariantName) != "" || hasVariantMeasurement) {
+		vName := strings.TrimSpace(in.VariantName)
+		if vName == "" {
+			vName = "Default"
+		}
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO variants (product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, productID, vName, in.VariantVolumeValue, in.VariantVolumeUnit, in.VariantWeightValue, in.VariantWeightUnit, in.VariantLengthValue, in.VariantLengthUnit, now, now)
+		if err != nil {
+			return nil, errors.New("unable to create variant")
+		}
+		vid, _ := res.LastInsertId()
+		variantID = &vid
+	}
+
+	if variantID != nil && primaryBarcode != "" {
+		qty := in.BarcodeQuantity
+		if qty <= 0 {
+			qty = 1
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO barcodes (variant_id, barcode, default_quantity, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?)
+		`, *variantID, primaryBarcode, qty, now, now); err != nil {
+			return nil, errors.New("unable to save barcode")
+		}
+	}
+	if variantID != nil && secondBarcode != "" {
+		qty := in.SecondBarcodeQty
+		if qty <= 0 {
+			qty = 1
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO barcodes (variant_id, barcode, default_quantity, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?)
+		`, *variantID, secondBarcode, qty, now, now); err != nil {
+			return nil, errors.New("unable to save barcode")
+		}
+	}
+	return variantID, nil
+}
+
+// consumeUnreviewedCartRowsTx subtracts qty from existing details_confirmed=0 rows
+// for productID in deterministic ID order so scanning enriches unreviewed entries
+// instead of creating duplicates.
+func consumeUnreviewedCartRowsTx(ctx context.Context, tx *sql.Tx, productID int64, qty int, now string) error {
+	if qty <= 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, quantity
+		FROM shopping_cart_items
+		WHERE product_id = ? AND details_confirmed = 0
+		ORDER BY id ASC
+	`, productID)
+	if err != nil {
+		return err
+	}
+	type unreviewedRow struct {
+		id  int64
+		qty int
+	}
+	var existing []unreviewedRow
+	for rows.Next() {
+		var r unreviewedRow
+		if err := rows.Scan(&r.id, &r.qty); err != nil {
+			rows.Close()
+			return err
+		}
+		existing = append(existing, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	remaining := qty
+	for _, r := range existing {
+		if remaining <= 0 {
+			break
+		}
+		if r.qty <= remaining {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM shopping_cart_items WHERE id = ?`, r.id); err != nil {
+				return err
+			}
+			remaining -= r.qty
+		} else {
+			if _, err := tx.ExecContext(ctx, `UPDATE shopping_cart_items SET quantity = ?, updated_at = ? WHERE id = ?`, r.qty-remaining, now, r.id); err != nil {
+				return err
+			}
+			remaining = 0
+		}
+	}
+	return nil
 }
 
 func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Request) {
-	sessionID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session id")
-		return
-	}
-	if code, msg := s.requireSessionPhase(r.Context(), sessionID, "shopping"); code != 0 {
-		writeError(w, code, msg)
-		return
-	}
-
 	var req struct {
 		ProductID          *int64        `json:"product_id"`
 		NewProduct         *productInput `json:"new_product"`
@@ -1035,6 +994,7 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		Quantity           int           `json:"quantity"`
 		Notes              *string       `json:"notes"`
 		LabelPrintMode     string        `json:"label_print_mode"`
+		DetailsConfirmed   *bool         `json:"details_confirmed"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -1073,6 +1033,11 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	detailsConfirmed := true
+	if req.DetailsConfirmed != nil {
+		detailsConfirmed = *req.DetailsConfirmed
+	}
+
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		writeInternalError(w, "add cart item tx", err)
@@ -1105,52 +1070,23 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	variantID := req.VariantID
-	primaryBarcode := strings.TrimSpace(req.Barcode)
-	secondBarcode := strings.TrimSpace(req.SecondBarcode)
-	hasVariantMeasurement := req.VariantVolumeValue != nil || req.VariantWeightValue != nil || req.VariantLengthValue != nil
-	if variantID == nil && (primaryBarcode != "" || secondBarcode != "" || strings.TrimSpace(req.VariantName) != "" || hasVariantMeasurement) {
-		vName := strings.TrimSpace(req.VariantName)
-		if vName == "" {
-			vName = "Default"
-		}
-		res, err := tx.ExecContext(r.Context(), `
-			INSERT INTO variants (product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, productID, vName, req.VariantVolumeValue, req.VariantVolumeUnit, req.VariantWeightValue, req.VariantWeightUnit, req.VariantLengthValue, req.VariantLengthUnit, now, now)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "unable to create variant")
-			return
-		}
-		vid, _ := res.LastInsertId()
-		variantID = &vid
-	}
-
-	if variantID != nil && primaryBarcode != "" {
-		qty := req.BarcodeQuantity
-		if qty <= 0 {
-			qty = 1
-		}
-		if _, err := tx.ExecContext(r.Context(), `
-			INSERT OR IGNORE INTO barcodes (variant_id, barcode, default_quantity, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?)
-		`, *variantID, primaryBarcode, qty, now, now); err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "unable to save barcode")
-			return
-		}
-	}
-	if variantID != nil && secondBarcode != "" {
-		qty := req.SecondBarcodeQty
-		if qty <= 0 {
-			qty = 1
-		}
-		if _, err := tx.ExecContext(r.Context(), `
-			INSERT OR IGNORE INTO barcodes (variant_id, barcode, default_quantity, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?)
-		`, *variantID, secondBarcode, qty, now, now); err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "unable to save barcode")
-			return
-		}
+	variantID, err := resolveOrCreateVariantAndBarcodesTx(r.Context(), tx, productID, variantBarcodeInput{
+		VariantID:          req.VariantID,
+		VariantName:        req.VariantName,
+		VariantVolumeValue: req.VariantVolumeValue,
+		VariantVolumeUnit:  req.VariantVolumeUnit,
+		VariantWeightValue: req.VariantWeightValue,
+		VariantWeightUnit:  req.VariantWeightUnit,
+		VariantLengthValue: req.VariantLengthValue,
+		VariantLengthUnit:  req.VariantLengthUnit,
+		Barcode:            req.Barcode,
+		BarcodeQuantity:    req.BarcodeQuantity,
+		SecondBarcode:      req.SecondBarcode,
+		SecondBarcodeQty:   req.SecondBarcodeQty,
+	}, now)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
 	}
 
 	var defaultLocID int64
@@ -1211,61 +1147,62 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		userID = &u.ID
 	}
 
+	if detailsConfirmed {
+		if err := consumeUnreviewedCartRowsTx(r.Context(), tx, productID, req.Quantity, now); err != nil {
+			writeInternalError(w, "auto-merge unreviewed cart rows", err)
+			return
+		}
+	}
+
 	res, err := tx.ExecContext(r.Context(), `
 		INSERT INTO shopping_cart_items (
-			session_id, product_id, variant_id, quantity, purchased_on_date, due_on_date,
-			going_to_freezer, notes, label_print_mode, added_by_user_id, created_at, updated_at
+			product_id, variant_id, quantity, purchased_on_date, due_on_date,
+			going_to_freezer, notes, label_print_mode, details_confirmed,
+			added_by_user_id, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, sessionID, productID, variantID, req.Quantity, purchStr, dueStr,
-		boolToInt(goingToFreezer), notes, printMode, userID, now, now)
+	`, productID, variantID, req.Quantity, purchStr, dueStr,
+		boolToInt(goingToFreezer), notes, printMode, boolToInt(detailsConfirmed),
+		userID, now, now)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to stage cart item")
 		return
 	}
 	cartItemID, _ := res.LastInsertId()
 
-	// Un-dismiss if the user explicitly scanned/added a previously dismissed product.
-	_, _ = tx.ExecContext(r.Context(), `DELETE FROM shopping_session_dismissals WHERE session_id = ? AND product_id = ?`, sessionID, productID)
-	_, _ = tx.ExecContext(r.Context(), `UPDATE shopping_sessions SET updated_at = ? WHERE id = ?`, now, sessionID)
+	// Un-dismiss if the user explicitly scanned/added a previously hidden product.
+	_, _ = tx.ExecContext(r.Context(), `DELETE FROM shopping_dismissals WHERE product_id = ?`, productID)
 
 	if err := tx.Commit(); err != nil {
 		writeInternalError(w, "add cart item commit", err)
 		return
 	}
 
-	s.ShoppingBroker.Publish(sessionID, "session_updated", "shopping")
-	detail, _ := s.loadShoppingSessionDetail(r.Context(), sessionID)
+	s.ShoppingBroker.Publish("cart_updated")
+	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"cart_item_id": cartItemID,
-		"session":      detail,
+		"shopping":     state,
 	})
 }
 
 func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Request) {
-	sessionID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session id")
-		return
-	}
 	cartItemID, err := parseIDParam(r, "cartItemId")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid cart item id")
 		return
 	}
-	if code, msg := s.requireSessionPhase(r.Context(), sessionID, "shopping"); code != 0 {
-		writeError(w, code, msg)
-		return
-	}
 
+	var productID int64
 	var curVarID sql.NullInt64
-	var curQty, curGTF int
+	var curQty, curGTF, curConfirmed int
 	var curPurch, curDue, curNotes sql.NullString
 	var curMode string
 	err = s.DB.QueryRowContext(r.Context(), `
-		SELECT variant_id, quantity, purchased_on_date, due_on_date, going_to_freezer, notes, label_print_mode
+		SELECT product_id, variant_id, quantity, purchased_on_date, due_on_date,
+		       going_to_freezer, notes, label_print_mode, details_confirmed
 		FROM shopping_cart_items
-		WHERE id = ? AND session_id = ?
-	`, cartItemID, sessionID).Scan(&curVarID, &curQty, &curPurch, &curDue, &curGTF, &curNotes, &curMode)
+		WHERE id = ?
+	`, cartItemID).Scan(&productID, &curVarID, &curQty, &curPurch, &curDue, &curGTF, &curNotes, &curMode, &curConfirmed)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "cart item not found")
 		return
@@ -1309,6 +1246,12 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 			gtf = b
 		}
 	}
+	confirmed := curConfirmed != 0
+	if v, ok := req["details_confirmed"]; ok {
+		if b, ok := v.(bool); ok {
+			confirmed = b
+		}
+	}
 	mode := curMode
 	if v, ok := req["label_print_mode"]; ok {
 		if str, ok := v.(string); ok && str != "" {
@@ -1320,37 +1263,94 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	vbIn := variantBarcodeInput{VariantID: varID}
+	if str, ok := req["variant_name"].(string); ok {
+		vbIn.VariantName = str
+	}
+	if str, ok := req["barcode"].(string); ok {
+		vbIn.Barcode = str
+	}
+	if f, ok := req["barcode_quantity"].(float64); ok {
+		vbIn.BarcodeQuantity = int(f)
+	}
+	if str, ok := req["second_barcode"].(string); ok {
+		vbIn.SecondBarcode = str
+	}
+	if f, ok := req["second_barcode_quantity"].(float64); ok {
+		vbIn.SecondBarcodeQty = int(f)
+	}
+	vbIn.VariantVolumeValue = floatPtrFromAny(req["variant_volume_value"])
+	vbIn.VariantVolumeUnit = strPtrFromAny(req["variant_volume_unit"])
+	vbIn.VariantWeightValue = floatPtrFromAny(req["variant_weight_value"])
+	vbIn.VariantWeightUnit = strPtrFromAny(req["variant_weight_unit"])
+	vbIn.VariantLengthValue = floatPtrFromAny(req["variant_length_value"])
+	vbIn.VariantLengthUnit = strPtrFromAny(req["variant_length_unit"])
+	if err := domain.ValidateMeasurement(domain.Measurement{
+		VolumeValue: vbIn.VariantVolumeValue,
+		VolumeUnit:  vbIn.VariantVolumeUnit,
+		WeightValue: vbIn.VariantWeightValue,
+		WeightUnit:  vbIn.VariantWeightUnit,
+		LengthValue: vbIn.VariantLengthValue,
+		LengthUnit:  vbIn.VariantLengthUnit,
+	}); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "update cart item tx", err)
+		return
+	}
+	defer tx.Rollback()
+
 	now := db.NowUTC()
-	if _, err := s.DB.ExecContext(r.Context(), `
+	resolvedVarID, err := resolveOrCreateVariantAndBarcodesTx(r.Context(), tx, productID, vbIn, now)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	if _, err := tx.ExecContext(r.Context(), `
 		UPDATE shopping_cart_items
-		SET variant_id = ?, quantity = ?, purchased_on_date = ?, due_on_date = ?, going_to_freezer = ?, notes = ?, label_print_mode = ?, updated_at = ?
-		WHERE id = ? AND session_id = ?
-	`, varID, qty, purch, due, boolToInt(gtf), notes, mode, now, cartItemID, sessionID); err != nil {
+		SET variant_id = ?, quantity = ?, purchased_on_date = ?, due_on_date = ?,
+		    going_to_freezer = ?, notes = ?, label_print_mode = ?, details_confirmed = ?, updated_at = ?
+		WHERE id = ?
+	`, resolvedVarID, qty, purch, due, boolToInt(gtf), notes, mode, boolToInt(confirmed), now, cartItemID); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to update cart item")
 		return
 	}
-	_, _ = s.DB.ExecContext(r.Context(), `UPDATE shopping_sessions SET updated_at = ? WHERE id = ?`, now, sessionID)
-	s.ShoppingBroker.Publish(sessionID, "session_updated", "shopping")
-	detail, _ := s.loadShoppingSessionDetail(r.Context(), sessionID)
-	writeJSON(w, http.StatusOK, map[string]any{"session": detail})
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "update cart item commit", err)
+		return
+	}
+
+	s.ShoppingBroker.Publish("cart_updated")
+	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
+	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
+}
+
+func floatPtrFromAny(v any) *float64 {
+	if f, ok := v.(float64); ok {
+		return &f
+	}
+	return nil
+}
+
+func strPtrFromAny(v any) *string {
+	if s, ok := v.(string); ok && s != "" {
+		return &s
+	}
+	return nil
 }
 
 func (s *Server) handleDeleteShoppingCartItem(w http.ResponseWriter, r *http.Request) {
-	sessionID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session id")
-		return
-	}
 	cartItemID, err := parseIDParam(r, "cartItemId")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid cart item id")
 		return
 	}
-	if code, msg := s.requireSessionPhase(r.Context(), sessionID, "shopping"); code != 0 {
-		writeError(w, code, msg)
-		return
-	}
-	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM shopping_cart_items WHERE id = ? AND session_id = ?`, cartItemID, sessionID)
+	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM shopping_cart_items WHERE id = ?`, cartItemID)
 	if err != nil {
 		writeInternalError(w, "delete cart item", err)
 		return
@@ -1359,48 +1359,22 @@ func (s *Server) handleDeleteShoppingCartItem(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusNotFound, "cart item not found")
 		return
 	}
-	now := db.NowUTC()
-	_, _ = s.DB.ExecContext(r.Context(), `UPDATE shopping_sessions SET updated_at = ? WHERE id = ?`, now, sessionID)
-	s.ShoppingBroker.Publish(sessionID, "session_updated", "shopping")
-	detail, _ := s.loadShoppingSessionDetail(r.Context(), sessionID)
-	writeJSON(w, http.StatusOK, map[string]any{"session": detail})
+	s.ShoppingBroker.Publish("cart_updated")
+	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
+	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
 }
 
-func (s *Server) handleCancelShoppingSession(w http.ResponseWriter, r *http.Request) {
-	sessionID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session id")
+func (s *Server) handleClearShoppingCart(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.DB.ExecContext(r.Context(), `DELETE FROM shopping_cart_items`); err != nil {
+		writeInternalError(w, "clear shopping cart", err)
 		return
 	}
-	if code, msg := s.requireSessionPhase(r.Context(), sessionID, "shopping"); code != 0 {
-		writeError(w, code, msg)
-		return
-	}
-	now := db.NowUTC()
-	res, err := s.DB.ExecContext(r.Context(), `
-		UPDATE shopping_sessions SET phase = 'cancelled', completed_at = ?, updated_at = ?
-		WHERE id = ? AND phase = 'shopping'
-	`, now, now, sessionID)
-	if err != nil {
-		writeInternalError(w, "cancel shopping session", err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		writeError(w, http.StatusConflict, "shopping session is no longer in shopping phase")
-		return
-	}
-	s.ShoppingBroker.Publish(sessionID, "session_closed", "cancelled")
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "phase": "cancelled"})
+	s.ShoppingBroker.Publish("cart_updated")
+	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
+	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
 }
 
-func (s *Server) handleCommitShoppingSession(w http.ResponseWriter, r *http.Request) {
-	sessionID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session id")
-		return
-	}
-
-	// Pre-load cart items and rolling due offsets before entering write transaction.
+func (s *Server) handleCommitShoppingCart(w http.ResponseWriter, r *http.Request) {
 	_, catMap, err := s.listAllCategories(r.Context())
 	if err != nil {
 		writeInternalError(w, "commit load categories", err)
@@ -1411,9 +1385,13 @@ func (s *Server) handleCommitShoppingSession(w http.ResponseWriter, r *http.Requ
 		writeInternalError(w, "commit load locations", err)
 		return
 	}
-	cartItems, err := s.loadShoppingCartItems(r.Context(), sessionID, catMap, locMap)
+	cartItems, err := s.loadShoppingCartItems(r.Context(), catMap, locMap)
 	if err != nil {
 		writeInternalError(w, "commit load cart", err)
+		return
+	}
+	if len(cartItems) == 0 {
+		writeError(w, http.StatusConflict, "cart is empty")
 		return
 	}
 
@@ -1470,35 +1448,18 @@ func (s *Server) handleCommitShoppingSession(w http.ResponseWriter, r *http.Requ
 	}
 	defer tx.Rollback()
 
+	// Guard against a concurrent commit draining the cart before this transaction began.
+	var txCartCount int
+	if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(1) FROM shopping_cart_items`).Scan(&txCartCount); err != nil {
+		writeInternalError(w, "commit verify cart", err)
+		return
+	}
+	if txCartCount == 0 {
+		writeError(w, http.StatusConflict, "cart is empty")
+		return
+	}
+
 	now := db.NowUTC()
-	nextPhase := "transferring"
-	var completedAt *string
-	if len(plans) == 0 {
-		nextPhase = "completed"
-		completedAt = &now
-	}
-
-	// Atomic phase transition guards against duplicate concurrent commits.
-	res, err := tx.ExecContext(r.Context(), `
-		UPDATE shopping_sessions
-		SET phase = ?, committed_at = ?, completed_at = ?, updated_at = ?
-		WHERE id = ? AND phase = 'shopping'
-	`, nextPhase, now, completedAt, now, sessionID)
-	if err != nil {
-		writeInternalError(w, "commit update session", err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		var exists int
-		_ = tx.QueryRowContext(r.Context(), `SELECT COUNT(1) FROM shopping_sessions WHERE id = ?`, sessionID).Scan(&exists)
-		if exists == 0 {
-			writeError(w, http.StatusNotFound, "shopping session not found")
-			return
-		}
-		writeError(w, http.StatusConflict, "shopping session has already been committed or closed")
-		return
-	}
-
 	type createdBatch struct {
 		product *Product
 		mode    string
@@ -1522,10 +1483,10 @@ func (s *Server) handleCommitShoppingSession(w http.ResponseWriter, r *http.Requ
 			ids = append(ids, itemID)
 
 			if _, err := tx.ExecContext(r.Context(), `
-				INSERT INTO shopping_session_committed_items (session_id, item_id, going_to_freezer, non_freezer_due_on_date)
+				INSERT OR IGNORE INTO shopping_put_away_items (item_id, going_to_freezer, non_freezer_due_on_date, created_at)
 				VALUES (?, ?, ?, ?)
-			`, sessionID, itemID, boolToInt(pl.cart.GoingToFreezer), pl.nonFreezerDue); err != nil {
-				writeInternalError(w, "commit link item", err)
+			`, itemID, boolToInt(pl.cart.GoingToFreezer), pl.nonFreezerDue, now); err != nil {
+				writeInternalError(w, "commit link put-away item", err)
 				return
 			}
 		}
@@ -1539,10 +1500,6 @@ func (s *Server) handleCommitShoppingSession(w http.ResponseWriter, r *http.Requ
 				writeInternalError(w, "commit clear shopping list", err)
 				return
 			}
-			if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_list_pending WHERE product_id = ?`, pl.product.ID); err != nil {
-				writeInternalError(w, "commit clear pending shopping list", err)
-				return
-			}
 		}
 
 		batches = append(batches, createdBatch{
@@ -1552,14 +1509,22 @@ func (s *Server) handleCommitShoppingSession(w http.ResponseWriter, r *http.Requ
 		})
 	}
 
+	if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_cart_items`); err != nil {
+		writeInternalError(w, "commit clear cart", err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_dismissals`); err != nil {
+		writeInternalError(w, "commit clear dismissals", err)
+		return
+	}
+
 	if err := tx.Commit(); err != nil {
 		writeInternalError(w, "commit shopping finalize", err)
 		return
 	}
 
 	// Deferred batch label printing after transaction commit.
-	// Detach from client HTTP cancellation with a bounded server-side timeout so a mobile
-	// disconnect or proxy timeout cannot abort remaining labels after items are committed.
+	// Detach from client HTTP cancellation with a bounded server-side timeout.
 	totalLabelCount := 0
 	for _, b := range batches {
 		if b.mode == "single" && len(b.itemIDs) > 0 {
@@ -1603,39 +1568,26 @@ func (s *Server) handleCommitShoppingSession(w http.ResponseWriter, r *http.Requ
 	}
 	warnings := s.printBatchToActivePrinters(printCtx, printJobs)
 	if r.Context().Err() != nil && len(printJobs) > 0 {
-		log.Printf("shopping session %d commit: client disconnected during batch print (%d labels, %d warnings)", sessionID, len(printJobs), len(warnings))
+		log.Printf("shopping cart commit: client disconnected during batch print (%d labels, %d warnings)", len(printJobs), len(warnings))
 	}
 	pdfURLs := s.browserMixedBatchPDFURLs(printCtx, pdfEntries)
 
-	if nextPhase == "completed" {
-		s.ShoppingBroker.Publish(sessionID, "session_closed", "completed")
-	} else {
-		s.ShoppingBroker.Publish(sessionID, "phase_changed", "transferring")
-	}
+	s.ShoppingBroker.Publish("cart_committed")
 
-	detail, _ := s.loadShoppingSessionDetail(r.Context(), sessionID)
+	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	if allCreated == nil {
 		allCreated = []Item{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"session":         detail,
+		"shopping":        state,
 		"committed_items": allCreated,
+		"created_count":   len(allCreated),
 		"print_warnings":  warnings,
 		"pdf_urls":        pdfURLs,
 	})
 }
 
-func (s *Server) handleTransferShoppingSessionItems(w http.ResponseWriter, r *http.Request) {
-	sessionID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session id")
-		return
-	}
-	if code, msg := s.requireSessionPhase(r.Context(), sessionID, "transferring"); code != 0 {
-		writeError(w, code, msg)
-		return
-	}
-
+func (s *Server) handleTransferPutAwayItems(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ItemIDs    []int64 `json:"item_ids"`
 		LocationID int64   `json:"location_id"`
@@ -1654,7 +1606,7 @@ func (s *Server) handleTransferShoppingSessionItems(w http.ResponseWriter, r *ht
 
 	_, locMap, err := s.listAllLocations(r.Context())
 	if err != nil {
-		writeInternalError(w, "shopping transfer load locations", err)
+		writeInternalError(w, "put-away transfer load locations", err)
 		return
 	}
 	toLoc, ok := locMap[req.LocationID]
@@ -1677,17 +1629,16 @@ func (s *Server) handleTransferShoppingSessionItems(w http.ResponseWriter, r *ht
 
 		var gtfInt int
 		var nonFreezeDue sql.NullString
-		var transferredAt sql.NullString
 		err := s.DB.QueryRowContext(r.Context(), `
-			SELECT going_to_freezer, non_freezer_due_on_date, transferred_at
-			FROM shopping_session_committed_items
-			WHERE session_id = ? AND item_id = ?
-		`, sessionID, itemID).Scan(&gtfInt, &nonFreezeDue, &transferredAt)
-		if errors.Is(err, sql.ErrNoRows) || transferredAt.Valid {
+			SELECT going_to_freezer, non_freezer_due_on_date
+			FROM shopping_put_away_items
+			WHERE item_id = ?
+		`, itemID).Scan(&gtfInt, &nonFreezeDue)
+		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
-			writeInternalError(w, "shopping transfer load committed item", err)
+			writeInternalError(w, "put-away transfer load item", err)
 			return
 		}
 
@@ -1717,13 +1668,13 @@ func (s *Server) handleTransferShoppingSessionItems(w http.ResponseWriter, r *ht
 		if _, err := s.DB.ExecContext(r.Context(), `
 			UPDATE items SET location_id = ?, due_on_date = ?, updated_at = ? WHERE id = ?
 		`, req.LocationID, nextDue, now, itemID); err != nil {
-			writeInternalError(w, "shopping transfer update item", err)
+			writeInternalError(w, "put-away transfer update item", err)
 			return
 		}
 		if _, err := s.DB.ExecContext(r.Context(), `
-			UPDATE shopping_session_committed_items SET transferred_at = ? WHERE session_id = ? AND item_id = ?
-		`, now, sessionID, itemID); err != nil {
-			writeInternalError(w, "shopping transfer mark transferred", err)
+			DELETE FROM shopping_put_away_items WHERE item_id = ?
+		`, itemID); err != nil {
+			writeInternalError(w, "put-away transfer clear row", err)
 			return
 		}
 		transferred++
@@ -1735,65 +1686,28 @@ func (s *Server) handleTransferShoppingSessionItems(w http.ResponseWriter, r *ht
 		}
 	}
 
-	var remaining int
-	if err := s.DB.QueryRowContext(r.Context(), `
-		SELECT COUNT(1)
-		FROM shopping_session_committed_items ci
-		JOIN items i ON i.id = ci.item_id
-		WHERE ci.session_id = ? AND ci.transferred_at IS NULL AND i.consumed_on_date IS NULL
-	`, sessionID).Scan(&remaining); err != nil {
-		writeInternalError(w, "shopping transfer count remaining", err)
-		return
-	}
-
-	completed := false
-	if remaining == 0 {
-		completed = true
-		_, _ = s.DB.ExecContext(r.Context(), `
-			UPDATE shopping_sessions SET phase = 'completed', completed_at = ?, updated_at = ?
-			WHERE id = ? AND phase = 'transferring'
-		`, now, now, sessionID)
-		s.ShoppingBroker.Publish(sessionID, "session_closed", "completed")
-	} else {
-		_, _ = s.DB.ExecContext(r.Context(), `UPDATE shopping_sessions SET updated_at = ? WHERE id = ?`, now, sessionID)
-		s.ShoppingBroker.Publish(sessionID, "session_updated", "transferring")
-	}
-
 	pdfURLs := s.browserBatchPDFURLs(r.Context(), printer.EntityItem, reprintItemIDs)
-	detail, _ := s.loadShoppingSessionDetail(r.Context(), sessionID)
+	s.ShoppingBroker.Publish("put_away_updated")
+	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
+	remaining := 0
+	if state != nil {
+		remaining = state.Counts.PutAway
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"session":        detail,
+		"shopping":       state,
 		"transferred":    transferred,
 		"remaining":      remaining,
-		"completed":      completed,
 		"print_warnings": warnings,
 		"pdf_urls":       pdfURLs,
 	})
 }
 
-func (s *Server) handleCompleteShoppingSession(w http.ResponseWriter, r *http.Request) {
-	sessionID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session id")
+func (s *Server) handleCompletePutAway(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.DB.ExecContext(r.Context(), `DELETE FROM shopping_put_away_items`); err != nil {
+		writeInternalError(w, "complete put-away", err)
 		return
 	}
-	if code, msg := s.requireSessionPhase(r.Context(), sessionID, "transferring"); code != 0 {
-		writeError(w, code, msg)
-		return
-	}
-	now := db.NowUTC()
-	res, err := s.DB.ExecContext(r.Context(), `
-		UPDATE shopping_sessions SET phase = 'completed', completed_at = ?, updated_at = ?
-		WHERE id = ? AND phase = 'transferring'
-	`, now, now, sessionID)
-	if err != nil {
-		writeInternalError(w, "complete shopping session", err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		writeError(w, http.StatusConflict, "shopping session is no longer in transferring phase")
-		return
-	}
-	s.ShoppingBroker.Publish(sessionID, "session_closed", "completed")
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "phase": "completed"})
+	s.ShoppingBroker.Publish("put_away_updated")
+	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
+	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
 }

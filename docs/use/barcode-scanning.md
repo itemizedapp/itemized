@@ -32,7 +32,7 @@ Pointing your phone's native camera app at any printed itemized QR code opens a 
 
 Open **Scan / Action** from the sidebar or mobile bottom dock and select a mode:
 
-- **Purchase**: Scan a retail barcode or product QR to add new in-stock items, pick quantity, location, due date, and optional label printing. Unknown retail barcodes automatically query OpenFoodFacts (see [UPC lookup and AI classification](../configure/upc-and-ai.md)).
+- **Purchase**: Scan a retail barcode or product QR to buy items, set quantity, freezer or location destination, due date, and optional label printing. Unknown retail barcodes automatically query OpenFoodFacts (see [UPC lookup and AI classification](../configure/upc-and-ai.md)). Use the **Add to Cart** / **Put Away Immediately** toggle in the header to stage items in your shared cart (the default when opened from **Shopping**) or create in-stock inventory immediately (the default elsewhere). Scanning a product that is already in **In Cart** with **Needs details** shows a match banner and automatically enriches and replaces it on submit.
 - **Consume**: Scan an item QR or retail barcode to mark the soonest-due matching item as consumed.
 - **Open**: Scan an item or product to mark it opened and apply its **Days After Opening** rule.
 - **Transfer**: Scan a destination **Location** QR (or pick one), then scan items to move them there—automatically applying freeze or thaw due-date rules when moving into or out of a freezer.

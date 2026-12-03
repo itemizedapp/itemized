@@ -1,0 +1,521 @@
+import React from "react";
+import { ChevronDown, ChevronRight, Plus, ScanBarcode, Snowflake } from "lucide-react";
+import { Category, Location, Product, Variant } from "../../api";
+import { HierarchyCreateInput, HierarchySelect } from "../HierarchySelect";
+import { MeasurementDraft, MeasurementFields } from "../MeasurementFields";
+import { NumberInput, OptionalNumberInput } from "../NumberInput";
+
+export type PurchaseDestination = "cart" | "immediate";
+
+export interface PurchaseItemFormProps {
+  heading: string;
+  headerRight?: React.ReactNode;
+  destination: PurchaseDestination;
+  creatingNew: boolean;
+  onSubmit: (e: React.FormEvent) => void;
+  printersEnabled: boolean;
+  categories: Category[];
+  locations: Location[];
+  onCreateCategory?: (input: HierarchyCreateInput) => Promise<Category>;
+  onCreateLocation?: (input: HierarchyCreateInput) => Promise<Location>;
+
+  // New product fields
+  newProdName: string;
+  onNewProdNameChange: (name: string) => void;
+  liveSimilarProducts?: Product[];
+  onPickSimilarProduct?: (product: Product) => void;
+  newProdCatId: number;
+  onNewProdCatIdChange: (id: number) => void;
+  newProdLocId: number;
+  onNewProdLocIdChange: (id: number) => void;
+  newProdDueDays: string;
+  onNewProdDueDaysChange: (days: string) => void;
+  newProdUseAvg: boolean;
+  onNewProdUseAvgChange: (useAvg: boolean) => void;
+  newProdMeasurement: MeasurementDraft;
+  onNewProdMeasurementChange: (next: MeasurementDraft) => void;
+
+  // Core shared fields
+  quantity: number;
+  onQuantityChange: (qty: number) => void;
+  purchasedOn: string;
+  onPurchasedOnChange: (date: string) => void;
+  dueOn: string;
+  onDueOnChange: (date: string) => void;
+  labelPrintMode: "none" | "single" | "per_item";
+  onLabelPrintModeChange: (mode: "none" | "single" | "per_item") => void;
+
+  // Placement slot
+  goingToFreezer: boolean;
+  onGoingToFreezerChange: (checked: boolean) => void;
+  defaultDueDaysOnFreeze?: number | null;
+  purchaseLocId: number;
+  onPurchaseLocIdChange: (id: number) => void;
+
+  // Notes
+  notes: string;
+  onNotesChange: (notes: string) => void;
+
+  // Variant & Barcode Details
+  variants?: Variant[];
+  variantId: number | null;
+  onVariantIdChange?: (id: number | null) => void;
+  showVariantSection: boolean;
+  onToggleVariantSection: () => void;
+  variantName: string;
+  onVariantNameChange: (name: string) => void;
+  primaryBarcode: string;
+  onPrimaryBarcodeChange: (val: string) => void;
+  primaryBarcodeQty: number;
+  onPrimaryBarcodeQtyChange: (qty: number) => void;
+  secondBarcode: string;
+  onSecondBarcodeChange: (val: string) => void;
+  secondBarcodeQty: number;
+  onSecondBarcodeQtyChange: (qty: number) => void;
+  variantMeasurement: MeasurementDraft;
+  onVariantMeasurementChange: (next: MeasurementDraft) => void;
+  scanTarget?: null | "primary_barcode" | "second_barcode";
+  onToggleScanTarget?: (target: "primary_barcode" | "second_barcode" | null) => void;
+
+  // Submit / footer
+  submitLabel: string;
+  submitDisabled?: boolean;
+  footer?: React.ReactNode;
+}
+
+export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
+  heading,
+  headerRight,
+  destination,
+  creatingNew,
+  onSubmit,
+  printersEnabled,
+  categories,
+  locations,
+  onCreateCategory,
+  onCreateLocation,
+  newProdName,
+  onNewProdNameChange,
+  liveSimilarProducts = [],
+  onPickSimilarProduct,
+  newProdCatId,
+  onNewProdCatIdChange,
+  newProdLocId,
+  onNewProdLocIdChange,
+  newProdDueDays,
+  onNewProdDueDaysChange,
+  newProdUseAvg,
+  onNewProdUseAvgChange,
+  newProdMeasurement,
+  onNewProdMeasurementChange,
+  quantity,
+  onQuantityChange,
+  purchasedOn,
+  onPurchasedOnChange,
+  dueOn,
+  onDueOnChange,
+  labelPrintMode,
+  onLabelPrintModeChange,
+  goingToFreezer,
+  onGoingToFreezerChange,
+  defaultDueDaysOnFreeze,
+  purchaseLocId,
+  onPurchaseLocIdChange,
+  notes,
+  onNotesChange,
+  variants = [],
+  variantId,
+  onVariantIdChange,
+  showVariantSection,
+  onToggleVariantSection,
+  variantName,
+  onVariantNameChange,
+  primaryBarcode,
+  onPrimaryBarcodeChange,
+  primaryBarcodeQty,
+  onPrimaryBarcodeQtyChange,
+  secondBarcode,
+  onSecondBarcodeChange,
+  secondBarcodeQty,
+  onSecondBarcodeQtyChange,
+  variantMeasurement,
+  onVariantMeasurementChange,
+  scanTarget = null,
+  onToggleScanTarget,
+  submitLabel,
+  submitDisabled = false,
+  footer,
+}) => {
+  return (
+    <form
+      onSubmit={onSubmit}
+      className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/60"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{heading}</h3>
+        {headerRight}
+      </div>
+
+      {creatingNew && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <input
+              required
+              value={newProdName}
+              onChange={(e) => onNewProdNameChange(e.target.value)}
+              placeholder="Product name"
+              aria-label="Product name"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            />
+            {liveSimilarProducts.length > 0 && onPickSimilarProduct && (
+              <div
+                data-testid="scanner-similar-products"
+                className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-2 dark:border-amber-500/30 dark:bg-amber-500/10"
+              >
+                <div className="text-[11px] font-medium text-amber-900 dark:text-amber-200">
+                  Similar existing products
+                </div>
+                {liveSimilarProducts.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onPickSimilarProduct(p)}
+                    className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs text-slate-900 hover:bg-amber-100 dark:text-slate-100 dark:hover:bg-amber-500/20"
+                  >
+                    <span className="font-medium">{p.name}</span>
+                    <span className="text-[11px] text-amber-900 dark:text-amber-200">
+                      Use existing
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <HierarchySelect
+            items={categories}
+            value={newProdCatId || null}
+            onChange={(v) => onNewProdCatIdChange(v || 0)}
+            placeholder="Select category"
+            ariaLabel="New product category"
+            onCreate={onCreateCategory}
+            createEntityLabel="category"
+          />
+          {destination === "cart" && (
+            <div className="sm:col-span-2">
+              <div className="mb-1 text-xs text-slate-600 dark:text-slate-400">
+                Default Location
+              </div>
+              <HierarchySelect
+                items={locations}
+                value={newProdLocId || null}
+                onChange={(v) => onNewProdLocIdChange(v || 0)}
+                placeholder="Select location"
+                ariaLabel="Default location"
+                onCreate={onCreateLocation}
+                createEntityLabel="location"
+                showFreezerOption
+              />
+            </div>
+          )}
+          <OptionalNumberInput
+            disabled={newProdUseAvg}
+            value={newProdUseAvg ? "" : newProdDueDays}
+            onChange={onNewProdDueDaysChange}
+            placeholder={
+              newProdUseAvg ? "Due days (auto rolling avg)" : "Default due days (optional)"
+            }
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+          />
+          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={newProdUseAvg}
+              onChange={(e) => onNewProdUseAvgChange(e.target.checked)}
+            />
+            Use rolling average for due date
+          </label>
+          <div className="sm:col-span-2">
+            <MeasurementFields
+              value={newProdMeasurement}
+              onChange={onNewProdMeasurementChange}
+              label="Product Measurement (Optional)"
+              ariaPrefix="Product measurement"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Core Unified Grid: Quantity, Purchased Date, Due Date, conditional Label Mode */}
+      <div
+        className={`grid grid-cols-2 gap-3 ${
+          printersEnabled ? "sm:grid-cols-4" : "sm:grid-cols-3"
+        }`}
+      >
+        <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
+          Quantity
+          <NumberInput
+            min={1}
+            max={500}
+            required
+            value={quantity}
+            onChange={(val) => onQuantityChange(Math.max(1, Math.round(val ?? 1)))}
+            className="mt-1 h-10 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+          />
+        </label>
+        <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
+          Purchased Date
+          <input
+            type="date"
+            value={purchasedOn}
+            onChange={(e) => onPurchasedOnChange(e.target.value)}
+            className="mt-1 block h-10 w-full min-w-0 max-w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+          />
+        </label>
+        <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
+          Due Date
+          <input
+            type="date"
+            value={dueOn}
+            onChange={(e) => onDueOnChange(e.target.value)}
+            className="mt-1 block h-10 w-full min-w-0 max-w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+          />
+        </label>
+        {printersEnabled && (
+          <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
+            Label Mode
+            <select
+              value={labelPrintMode}
+              onChange={(e) =>
+                onLabelPrintModeChange(e.target.value as "none" | "single" | "per_item")
+              }
+              className="mt-1 h-10 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            >
+              <option value="per_item">Per Item</option>
+              <option value="single">Single Label</option>
+              <option value="none">No Label</option>
+            </select>
+          </label>
+        )}
+      </div>
+
+      {/* Placement Slot */}
+      {destination === "cart" ? (
+        <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+          <input
+            type="checkbox"
+            checked={goingToFreezer}
+            onChange={(e) => onGoingToFreezerChange(e.target.checked)}
+            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+          />
+          <div className="min-w-0 flex-1 text-xs">
+            <div className="flex items-center gap-1.5 font-medium text-slate-900 dark:text-white">
+              <Snowflake className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+              Going to freezer
+            </div>
+            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              {goingToFreezer && defaultDueDaysOnFreeze != null && defaultDueDaysOnFreeze > 0
+                ? `Uses freeze due days (${defaultDueDaysOnFreeze}d) for expiration and labels.`
+                : "Uses freezer due-date rules before batch labels print at checkout."}
+            </p>
+          </div>
+        </label>
+      ) : (
+        <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
+          <div className="mb-1">Location</div>
+          <HierarchySelect
+            items={locations}
+            value={purchaseLocId || null}
+            onChange={(v) => onPurchaseLocIdChange(v || 0)}
+            placeholder="Select location"
+            ariaLabel="Purchase location"
+            onCreate={onCreateLocation}
+            createEntityLabel="location"
+            showFreezerOption
+          />
+        </div>
+      )}
+
+      {/* Notes */}
+      <label className="block text-xs text-slate-600 dark:text-slate-400">
+        Notes (optional)
+        <input
+          type="text"
+          value={notes}
+          onChange={(e) => onNotesChange(e.target.value)}
+          placeholder="e.g. Organic, family pack, split in half"
+          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+        />
+      </label>
+
+      {/* Expandable Variant & Barcode Details */}
+      <div className="border-t border-slate-200 pt-2 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={onToggleVariantSection}
+          className="flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
+        >
+          {showVariantSection ? (
+            <ChevronDown className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5" />
+          )}
+          Variant &amp; Barcode Details
+        </button>
+        {showVariantSection && (
+          <div className="mt-2 space-y-2">
+            {!creatingNew && variants.length > 0 && onVariantIdChange && (
+              <label className="block text-xs text-slate-600 dark:text-slate-400">
+                Existing Variant
+                <select
+                  aria-label="Existing variant"
+                  value={variantId ? String(variantId) : ""}
+                  onChange={(e) =>
+                    onVariantIdChange(e.target.value ? Number(e.target.value) : null)
+                  }
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                >
+                  <option value="">Create / default variant</option>
+                  {variants.map((v) => (
+                    <option key={v.id} value={String(v.id)}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {scanTarget && (
+              <div className="flex items-center justify-between rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs text-indigo-800 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200">
+                <span>
+                  Ready to scan into{" "}
+                  {scanTarget === "primary_barcode" ? "primary barcode" : "second barcode"}...
+                </span>
+                {onToggleScanTarget && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleScanTarget(null)}
+                    className="font-semibold text-indigo-700 hover:text-slate-900 dark:text-indigo-300 dark:hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            )}
+            <input
+              value={variantName}
+              onChange={(e) => onVariantNameChange(e.target.value)}
+              placeholder="Variant name (e.g. 16 oz)"
+              aria-label="Variant name"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            />
+            <div className="flex items-center gap-2" data-testid="primary-barcode-row">
+              <div className="relative flex flex-1 items-center">
+                <input
+                  value={primaryBarcode}
+                  onChange={(e) => onPrimaryBarcodeChange(e.target.value)}
+                  placeholder="Primary barcode"
+                  aria-label="Primary barcode"
+                  className={`w-full rounded-lg border bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 dark:bg-slate-950 dark:text-white ${
+                    scanTarget === "primary_barcode"
+                      ? "border-indigo-500 ring-1 ring-indigo-500"
+                      : "border-slate-300 dark:border-slate-700"
+                  }`}
+                />
+                {onToggleScanTarget && (
+                  <button
+                    type="button"
+                    aria-label="Scan primary barcode"
+                    title="Scan primary barcode"
+                    onClick={() =>
+                      onToggleScanTarget(
+                        scanTarget === "primary_barcode" ? null : "primary_barcode"
+                      )
+                    }
+                    className={`absolute right-1.5 rounded p-1 ${
+                      scanTarget === "primary_barcode"
+                        ? "bg-indigo-600 text-white"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-indigo-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-indigo-300"
+                    }`}
+                  >
+                    <ScanBarcode className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+              <NumberInput
+                min={1}
+                value={primaryBarcodeQty}
+                onChange={onPrimaryBarcodeQtyChange}
+                placeholder="Qty"
+                aria-label="Primary pack quantity"
+                title="Primary pack quantity"
+                className="w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-center text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </div>
+            <div className="flex items-center gap-2" data-testid="second-barcode-row">
+              <div className="relative flex flex-1 items-center">
+                <input
+                  value={secondBarcode}
+                  onChange={(e) => onSecondBarcodeChange(e.target.value)}
+                  placeholder="Second barcode (optional)"
+                  aria-label="Second barcode"
+                  className={`w-full rounded-lg border bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 dark:bg-slate-950 dark:text-white ${
+                    scanTarget === "second_barcode"
+                      ? "border-indigo-500 ring-1 ring-indigo-500"
+                      : "border-slate-300 dark:border-slate-700"
+                  }`}
+                />
+                {onToggleScanTarget && (
+                  <button
+                    type="button"
+                    aria-label="Scan second barcode"
+                    title="Scan second barcode"
+                    onClick={() =>
+                      onToggleScanTarget(
+                        scanTarget === "second_barcode" ? null : "second_barcode"
+                      )
+                    }
+                    className={`absolute right-1.5 rounded p-1 ${
+                      scanTarget === "second_barcode"
+                        ? "bg-indigo-600 text-white"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-indigo-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-indigo-300"
+                    }`}
+                  >
+                    <ScanBarcode className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+              <NumberInput
+                min={1}
+                value={secondBarcodeQty}
+                onChange={onSecondBarcodeQtyChange}
+                placeholder="Qty"
+                aria-label="Second pack quantity"
+                title="Second pack quantity"
+                className="w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-center text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </div>
+            {variantId == null && (
+              <MeasurementFields
+                value={variantMeasurement}
+                onChange={onVariantMeasurementChange}
+                label="Variant Measurement (Optional)"
+                ariaPrefix="Variant measurement"
+              />
+            )}
+          </div>
+        )}
+      </div>
+
+      {footer ? (
+        footer
+      ) : (
+        <button
+          type="submit"
+          disabled={submitDisabled}
+          className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
+        >
+          {submitLabel}
+        </button>
+      )}
+    </form>
+  );
+};

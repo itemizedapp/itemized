@@ -475,18 +475,23 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     expect(helpLinkOnSettings.className).not.toContain("bg-indigo-600/20");
   });
 
-  it("shows the Shopping Mode sidebar link with a live badge when active sessions exist", async () => {
+  it("shows the unified Shopping sidebar link with a live badge and defaults Scan to cart on /shopping", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
         if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
         if (url === "/api/categories") return new Response(JSON.stringify({ categories: [] }), { status: 200 });
-        if (url === "/api/shopping/sessions/active") {
+        if (url === "/api/shopping") {
           return new Response(
             JSON.stringify({
-              sessions: [
-                { id: 12, store_layout_id: 1, store_layout_name: "Costco", phase: "shopping", cart_count: 3, untransferred_count: 0, created_at: "", updated_at: "" },
-              ],
+              shopping: {
+                store_layout: null,
+                groups: [],
+                dismissed_items: [],
+                cart_items: [],
+                put_away_items: [],
+                counts: { to_buy: 2, in_cart: 1, needs_details: 0, put_away: 0 },
+              },
             }),
             { status: 200 }
           );
@@ -498,11 +503,11 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={["/"]}>
+        <MemoryRouter initialEntries={["/shopping"]}>
           <Layout
             user={{ id: 1, email: "a@b.com", role: "member", created_at: "", updated_at: "" }}
             onLogout={() => {}}
-            title="Inventory"
+            title="Shopping"
           >
             <div>Main Content</div>
           </Layout>
@@ -511,15 +516,20 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     );
 
     const badge = await screen.findByTestId("active-shopping-badge");
-    expect(badge).toHaveTextContent("1");
-    const shoppingLink = screen.getByRole("link", { name: /Shopping Mode/i });
+    expect(badge).toHaveTextContent("3");
+    expect(screen.queryByRole("link", { name: /Shopping List/i })).not.toBeInTheDocument();
+    const shoppingLink = screen.getByRole("link", { name: /Shopping/i });
     expect(shoppingLink).toHaveAttribute("href", "/shopping");
 
-    // Verify Shopping Mode sits between Scan / Action and Quick Search in the sidebar
+    // Verify Shopping sits between Scan / Action and Quick Search in the sidebar
     const scanBtn = screen.getAllByRole("button", { name: /Scan \/ Action/i })[0];
     const quickSearchBtn = screen.getByRole("button", { name: /Quick Search/i });
     expect(scanBtn.compareDocumentPosition(shoppingLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(shoppingLink.compareDocumentPosition(quickSearchBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Opening Scan / Action on /shopping defaults Purchase destination to Add to Cart
+    fireEvent.click(scanBtn);
+    expect(await screen.findByRole("radio", { name: "Add to Cart" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("uses grid-cols-1 for custom mobileDock content and restores grid-cols-3 when cleared", async () => {

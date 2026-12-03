@@ -14,15 +14,12 @@ import (
 	"itemized/internal/domain"
 )
 
-// shoppingListPending is the private representation of a household-shared
-// checked-off purchase. A zero Quantity means no pending row exists.
+// shoppingListPending is the aggregated view of a product's household-shared
+// shopping_cart_items rows. A zero Quantity means no cart rows exist.
 type shoppingListPending struct {
 	ProductID       int64
 	Quantity        int
 	PurchasedOnDate *string
-	CreatedByUserID *int64
-	CreatedAt       string
-	UpdatedAt       string
 }
 
 // ShoppingListItem is the pending-aware projection shared by every
@@ -49,8 +46,8 @@ func shoppingListBaseNeed(p Product) int {
 }
 
 // buildShoppingListItem derives the shopping-list fields from a product and its
-// pending row, overwriting the embedded product's manual/low-stock-only
-// on_shopping_list value so single-item responses reflect pending state too.
+// aggregated cart rows, overwriting the embedded product's manual/low-stock-only
+// on_shopping_list value so single-item responses reflect in-cart state too.
 func buildShoppingListItem(p Product, pending shoppingListPending) ShoppingListItem {
 	shortage := 0
 	if p.MinimumValue != nil && p.InStockCount < *p.MinimumValue {
@@ -89,31 +86,13 @@ func buildShoppingListItem(p Product, pending shoppingListPending) ShoppingListI
 	}
 }
 
-func scanShoppingListPending(row rowScanner) (shoppingListPending, error) {
-	var p shoppingListPending
-	var purchased sql.NullString
-	var creator sql.NullInt64
-	err := row.Scan(&p.ProductID, &p.Quantity, &purchased, &creator, &p.CreatedAt, &p.UpdatedAt)
-	if err != nil {
-		return p, err
-	}
-	if purchased.Valid && purchased.String != "" {
-		v := purchased.String
-		p.PurchasedOnDate = &v
-	}
-	if creator.Valid {
-		v := creator.Int64
-		p.CreatedByUserID = &v
-	}
-	return p, nil
-}
-
-// loadPendingShoppingList loads every pending row in one query so listing does
-// not issue per-product pending lookups.
+// loadPendingShoppingList aggregates all shopping_cart_items rows per product in
+// one query so listing does not issue per-product lookups.
 func (s *Server) loadPendingShoppingList(ctx context.Context) (map[int64]shoppingListPending, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT product_id, quantity, purchased_on_date, created_by_user_id, created_at, updated_at
-		FROM shopping_list_pending
+		SELECT product_id, COALESCE(SUM(quantity), 0), MIN(NULLIF(purchased_on_date, ''))
+		FROM shopping_cart_items
+		GROUP BY product_id
 	`)
 	if err != nil {
 		return nil, err
@@ -122,11 +101,18 @@ func (s *Server) loadPendingShoppingList(ctx context.Context) (map[int64]shoppin
 
 	pending := make(map[int64]shoppingListPending)
 	for rows.Next() {
-		p, err := scanShoppingListPending(rows)
-		if err != nil {
+		var p shoppingListPending
+		var purchased sql.NullString
+		if err := rows.Scan(&p.ProductID, &p.Quantity, &purchased); err != nil {
 			return nil, err
 		}
-		pending[p.ProductID] = p
+		if purchased.Valid && purchased.String != "" {
+			v := purchased.String
+			p.PurchasedOnDate = &v
+		}
+		if p.Quantity > 0 {
+			pending[p.ProductID] = p
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -135,17 +121,23 @@ func (s *Server) loadPendingShoppingList(ctx context.Context) (map[int64]shoppin
 }
 
 func (s *Server) loadPendingForProduct(ctx context.Context, productID int64) (shoppingListPending, error) {
-	row := s.DB.QueryRowContext(ctx, `
-		SELECT product_id, quantity, purchased_on_date, created_by_user_id, created_at, updated_at
-		FROM shopping_list_pending
+	var total int
+	var purchased sql.NullString
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(quantity), 0), MIN(NULLIF(purchased_on_date, ''))
+		FROM shopping_cart_items
 		WHERE product_id = ?
-	`, productID)
-	p, err := scanShoppingListPending(row)
-	if err == sql.ErrNoRows {
-		return shoppingListPending{}, nil
-	}
+	`, productID).Scan(&total, &purchased)
 	if err != nil {
 		return shoppingListPending{}, err
+	}
+	p := shoppingListPending{
+		ProductID: productID,
+		Quantity:  total,
+	}
+	if purchased.Valid && purchased.String != "" {
+		v := purchased.String
+		p.PurchasedOnDate = &v
 	}
 	return p, nil
 }
@@ -158,7 +150,7 @@ func (s *Server) handleListShoppingList(w http.ResponseWriter, r *http.Request) 
 	}
 	pending, err := s.loadPendingShoppingList(r.Context())
 	if err != nil {
-		writeInternalError(w, "shopping list load pending", err)
+		writeInternalError(w, "shopping list load cart", err)
 		return
 	}
 
@@ -289,14 +281,15 @@ func (s *Server) handleCheckShoppingListProduct(w http.ResponseWriter, r *http.R
 
 	now := db.NowUTC()
 	if !in.checked {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM shopping_list_pending WHERE product_id = ?`, productID); err != nil {
-			writeInternalError(w, "shopping list uncheck delete pending", err)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM shopping_cart_items WHERE product_id = ?`, productID); err != nil {
+			writeInternalError(w, "shopping list uncheck delete cart", err)
 			return
 		}
 		if err := tx.Commit(); err != nil {
 			writeInternalError(w, "shopping list check commit", err)
 			return
 		}
+		s.ShoppingBroker.Publish("shopping_updated")
 		item, err := s.shoppingListItem(ctx, productID)
 		if err != nil {
 			writeInternalError(w, "shopping list check reload", err)
@@ -306,18 +299,34 @@ func (s *Server) handleCheckShoppingListProduct(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	_, err = scanShoppingListPending(tx.QueryRowContext(ctx, `
-		SELECT product_id, quantity, purchased_on_date, created_by_user_id, created_at, updated_at
-		FROM shopping_list_pending
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id
+		FROM shopping_cart_items
 		WHERE product_id = ?
-	`, productID))
-	hasExisting := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		writeInternalError(w, "shopping list check load pending", err)
+		ORDER BY details_confirmed ASC, id ASC
+	`, productID)
+	if err != nil {
+		writeInternalError(w, "shopping list check load cart rows", err)
 		return
 	}
+	var existingIDs []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			writeInternalError(w, "shopping list check scan cart row", err)
+			return
+		}
+		existingIDs = append(existingIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		writeInternalError(w, "shopping list check iterate cart rows", err)
+		return
+	}
+	rows.Close()
 
-	if !hasExisting {
+	if len(existingIDs) == 0 {
 		qty := shoppingListBaseNeed(*product)
 		if qty < 1 {
 			qty = 1
@@ -333,31 +342,41 @@ func (s *Server) handleCheckShoppingListProduct(w http.ResponseWriter, r *http.R
 		if u := auth.UserFromContext(ctx); u != nil {
 			creator = u.ID
 		}
+		var isFreezer int
+		_ = tx.QueryRowContext(ctx, `SELECT is_freezer FROM locations WHERE id = ?`, product.DefaultLocationID).Scan(&isFreezer)
+		printMode := product.LabelPrintMode
+		if printMode == "" {
+			printMode = "per_item"
+		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO shopping_list_pending (product_id, quantity, purchased_on_date, created_by_user_id, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?)
-		`, productID, qty, date, creator, now, now); err != nil {
-			writeInternalError(w, "shopping list check insert pending", err)
+			INSERT INTO shopping_cart_items (
+				product_id, quantity, purchased_on_date, going_to_freezer,
+				label_print_mode, details_confirmed, added_by_user_id, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+		`, productID, qty, date, isFreezer, printMode, creator, now, now); err != nil {
+			writeInternalError(w, "shopping list check insert cart", err)
 			return
 		}
 	} else {
-		var sets []string
-		var args []any
 		if in.quantity != nil {
-			sets = append(sets, "quantity = ?")
-			args = append(args, *in.quantity)
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE shopping_cart_items SET quantity = ?, updated_at = ? WHERE id = ?
+			`, *in.quantity, now, existingIDs[0]); err != nil {
+				writeInternalError(w, "shopping list check update quantity", err)
+				return
+			}
+			for _, extraID := range existingIDs[1:] {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM shopping_cart_items WHERE id = ?`, extraID); err != nil {
+					writeInternalError(w, "shopping list check collapse rows", err)
+					return
+				}
+			}
 		}
 		if in.purchasedOnDate != nil {
-			sets = append(sets, "purchased_on_date = ?")
-			args = append(args, *in.purchasedOnDate)
-		}
-		if len(sets) > 0 {
-			sets = append(sets, "updated_at = ?")
-			args = append(args, now, productID)
 			if _, err := tx.ExecContext(ctx, `
-				UPDATE shopping_list_pending SET `+strings.Join(sets, ", ")+` WHERE product_id = ?
-			`, args...); err != nil {
-				writeInternalError(w, "shopping list check update pending", err)
+				UPDATE shopping_cart_items SET purchased_on_date = ?, updated_at = ? WHERE product_id = ?
+			`, *in.purchasedOnDate, now, productID); err != nil {
+				writeInternalError(w, "shopping list check update purchase date", err)
 				return
 			}
 		}
@@ -368,6 +387,7 @@ func (s *Server) handleCheckShoppingListProduct(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	s.ShoppingBroker.Publish("shopping_updated")
 	item, err := s.shoppingListItem(ctx, productID)
 	if err != nil {
 		writeInternalError(w, "shopping list check reload", err)
@@ -501,9 +521,8 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	productID := resolvedProductID
-
-	item, err := s.shoppingListItem(ctx, productID)
+	s.ShoppingBroker.Publish("shopping_updated")
+	item, err := s.shoppingListItem(ctx, resolvedProductID)
 	if err != nil {
 		writeInternalError(w, "shopping list add load item", err)
 		return
@@ -543,7 +562,7 @@ func (s *Server) handlePutAwayShoppingListProduct(w http.ResponseWriter, r *http
 
 	snapshot, err := s.loadPendingForProduct(ctx, productID)
 	if err != nil {
-		writeInternalError(w, "put away load pending", err)
+		writeInternalError(w, "put away load cart", err)
 		return
 	}
 	if snapshot.Quantity <= 0 {
@@ -634,44 +653,84 @@ func (s *Server) handlePutAwayShoppingListProduct(w http.ResponseWriter, r *http
 	defer tx.Rollback()
 
 	now := db.NowUTC()
-	txPending, err := scanShoppingListPending(tx.QueryRowContext(ctx, `
-		SELECT product_id, quantity, purchased_on_date, created_by_user_id, created_at, updated_at
-		FROM shopping_list_pending
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, quantity, variant_id
+		FROM shopping_cart_items
 		WHERE product_id = ?
-	`, productID))
-	if errors.Is(err, sql.ErrNoRows) {
+		ORDER BY details_confirmed ASC, id ASC
+	`, productID)
+	if err != nil {
+		writeInternalError(w, "put away reread cart", err)
+		return
+	}
+	type cartSlice struct {
+		id        int64
+		qty       int
+		variantID *int64
+	}
+	var slices []cartSlice
+	txTotal := 0
+	for rows.Next() {
+		var sl cartSlice
+		var varID sql.NullInt64
+		if err := rows.Scan(&sl.id, &sl.qty, &varID); err != nil {
+			rows.Close()
+			writeInternalError(w, "put away scan cart", err)
+			return
+		}
+		sl.variantID = nullInt64Ptr(varID)
+		txTotal += sl.qty
+		slices = append(slices, sl)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		writeInternalError(w, "put away iterate cart", err)
+		return
+	}
+	rows.Close()
+
+	if txTotal <= 0 {
 		writeError(w, http.StatusConflict, "no pending quantity to put away")
 		return
 	}
-	if err != nil {
-		writeInternalError(w, "put away reread pending", err)
-		return
-	}
-	if requestQuantity > txPending.Quantity {
+	if requestQuantity > txTotal {
 		writeError(w, http.StatusUnprocessableEntity, "quantity exceeds pending quantity")
 		return
 	}
 
-	createdIDs, err := s.insertItemsTx(ctx, tx, productID, nil, &locationID, purchStr, dueStr, req.Notes, requestQuantity, now)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "unable to create item")
-		return
+	var createdIDs []int64
+	remainingToPutAway := requestQuantity
+	for _, sl := range slices {
+		if remainingToPutAway <= 0 {
+			break
+		}
+		take := sl.qty
+		if take > remainingToPutAway {
+			take = remainingToPutAway
+		}
+		ids, err := s.insertItemsTx(ctx, tx, productID, sl.variantID, &locationID, purchStr, dueStr, req.Notes, take, now)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "unable to create item")
+			return
+		}
+		createdIDs = append(createdIDs, ids...)
+		if take == sl.qty {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM shopping_cart_items WHERE id = ?`, sl.id); err != nil {
+				writeInternalError(w, "put away delete cart row", err)
+				return
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE shopping_cart_items SET quantity = ?, updated_at = ? WHERE id = ?
+			`, sl.qty-take, now, sl.id); err != nil {
+				writeInternalError(w, "put away decrement cart row", err)
+				return
+			}
+		}
+		remainingToPutAway -= take
 	}
+	remaining := txTotal - requestQuantity
 
-	remaining := txPending.Quantity - requestQuantity
-	if remaining == 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM shopping_list_pending WHERE product_id = ?`, productID); err != nil {
-			writeInternalError(w, "put away delete pending", err)
-			return
-		}
-	} else {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE shopping_list_pending SET quantity = ?, updated_at = ? WHERE product_id = ?
-		`, remaining, now, productID); err != nil {
-			writeInternalError(w, "put away decrement pending", err)
-			return
-		}
-	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE products SET manually_added_to_shopping_list = 0, updated_at = ?
 		WHERE id = ? AND manually_added_to_shopping_list != 0
@@ -684,6 +743,8 @@ func (s *Server) handlePutAwayShoppingListProduct(w http.ResponseWriter, r *http
 		writeInternalError(w, "put away commit", err)
 		return
 	}
+
+	s.ShoppingBroker.Publish("shopping_updated")
 
 	created := make([]Item, 0, len(createdIDs))
 	for _, id := range createdIDs {
@@ -726,8 +787,8 @@ func (s *Server) handleRemoveShoppingListProduct(w http.ResponseWriter, r *http.
 		return
 	}
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM shopping_list_pending WHERE product_id = ?`, productID); err != nil {
-		writeInternalError(w, "shopping list remove delete pending", err)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM shopping_cart_items WHERE product_id = ?`, productID); err != nil {
+		writeInternalError(w, "shopping list remove delete cart", err)
 		return
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -743,6 +804,7 @@ func (s *Server) handleRemoveShoppingListProduct(w http.ResponseWriter, r *http.
 		return
 	}
 
+	s.ShoppingBroker.Publish("shopping_updated")
 	item, err := s.shoppingListItem(ctx, productID)
 	if err != nil {
 		writeInternalError(w, "shopping list remove reload", err)

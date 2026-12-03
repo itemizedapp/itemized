@@ -398,14 +398,15 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "create items clear shopping list", err)
 		return
 	}
-	if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_list_pending WHERE product_id = ?`, p.ID); err != nil {
-		writeInternalError(w, "create items clear pending shopping list", err)
+	if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_cart_items WHERE product_id = ?`, p.ID); err != nil {
+		writeInternalError(w, "create items clear cart shopping list", err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
 		writeInternalError(w, "create items commit", err)
 		return
 	}
+	s.ShoppingBroker.Publish("shopping_updated")
 
 	var created []Item
 	for _, id := range createdIDs {

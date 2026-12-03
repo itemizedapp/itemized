@@ -20,12 +20,12 @@ export const KEYBOARD_SHORTCUTS: KeyboardShortcut[] = [
   },
   {
     keys: "g s",
-    label: "Shopping List",
-    description: "Open the Shopping List view",
+    label: "Shopping",
+    description: "Open the Shopping workspace",
     category: "Navigation",
     prefix: "g",
     key: "s",
-    route: "/?status=shopping_list",
+    route: "/shopping",
   },
   {
     keys: "g d",

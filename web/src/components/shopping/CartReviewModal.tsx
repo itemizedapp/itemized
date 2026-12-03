@@ -1,0 +1,719 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loader2, SkipForward, X } from "lucide-react";
+import {
+  apiFetch,
+  Category,
+  invalidateInventoryQueries,
+  Location,
+  ScanResolution,
+  ShoppingCartItem,
+  ShoppingListItemView,
+  ShoppingState,
+  usePrintersEnabled,
+  Variant,
+} from "../../api";
+import { BarcodeScanner, isMobileDevice } from "../BarcodeScanner";
+import {
+  EMPTY_MEASUREMENT,
+  MeasurementDraft,
+  measurementFromEntity,
+  measurementFromLLM,
+  measurementToVariantWorkflowPayload,
+} from "../MeasurementFields";
+import { ModalBackdrop } from "../ModalBackdrop";
+import { computeDefaultDueISO, localTodayISO } from "../../utils/dueDate";
+import { classifyUpcProduct, formatUpcHint, lookupUpcBarcode } from "../../utils/upcLookup";
+import { PurchaseItemForm } from "./PurchaseItemForm";
+
+export type CartReviewTarget =
+  | { kind: "single"; cartItem: ShoppingCartItem; focusScan?: boolean }
+  | { kind: "queue"; cartItems: ShoppingCartItem[]; initialIndex?: number; focusScan?: boolean }
+  | { kind: "add_from_list"; item: ShoppingListItemView; focusScan?: boolean };
+
+interface CartReviewModalProps {
+  target: CartReviewTarget;
+  categories: Category[];
+  locations: Location[];
+  onClose: () => void;
+  onShoppingUpdated: (shopping: ShoppingState) => void;
+  onFinishAndPrint?: () => Promise<void> | void;
+}
+
+function measurementDraftFromVariant(variant: Variant): MeasurementDraft {
+  return measurementFromEntity(variant);
+}
+
+export const CartReviewModal: React.FC<CartReviewModalProps> = ({
+  target,
+  categories,
+  locations,
+  onClose,
+  onShoppingUpdated,
+  onFinishAndPrint,
+}) => {
+  const qc = useQueryClient();
+  const printersEnabled = usePrintersEnabled();
+
+  const queueItems = useMemo(
+    () => (target.kind === "queue" ? target.cartItems : []),
+    [target]
+  );
+  const [queueIndex, setQueueIndex] = useState<number>(
+    target.kind === "queue" ? target.initialIndex ?? 0 : 0
+  );
+
+  // Reset queue index when modal target changes.
+  useEffect(() => {
+    if (target.kind === "queue") {
+      setQueueIndex(target.initialIndex ?? 0);
+    } else {
+      setQueueIndex(0);
+    }
+  }, [target]);
+
+  const activeCartItem: ShoppingCartItem | null =
+    target.kind === "single"
+      ? target.cartItem
+      : target.kind === "queue"
+        ? queueItems[queueIndex] ?? null
+        : null;
+
+  const activeListItem: ShoppingListItemView | null =
+    target.kind === "add_from_list" ? target.item : null;
+
+  const activeProductId = activeCartItem?.product_id ?? activeListItem?.product_id ?? 0;
+  const activeProductName = activeCartItem?.product_name ?? activeListItem?.name ?? "Item";
+  const activeMeta = useMemo(() => {
+    if (activeCartItem) {
+      return {
+        defaultDueDays: activeCartItem.default_due_days,
+        calculatedDueDays: activeCartItem.calculated_due_days,
+        defaultDueDaysOnFreeze: activeCartItem.default_due_days_on_freeze,
+        defaultLocationIsFreezer: activeCartItem.default_location_is_freezer,
+        labelPrintMode: activeCartItem.label_print_mode,
+      };
+    }
+    if (activeListItem) {
+      return {
+        defaultDueDays: activeListItem.default_due_days,
+        calculatedDueDays: activeListItem.calculated_due_days,
+        defaultDueDaysOnFreeze: activeListItem.default_due_days_on_freeze,
+        defaultLocationIsFreezer: activeListItem.default_location_is_freezer,
+        labelPrintMode: activeListItem.label_print_mode,
+      };
+    }
+    return {
+      defaultDueDays: null,
+      calculatedDueDays: null,
+      defaultDueDaysOnFreeze: null,
+      defaultLocationIsFreezer: false,
+      labelPrintMode: "per_item" as const,
+    };
+  }, [activeCartItem, activeListItem]);
+
+  // --- Form state ---
+  const [quantity, setQuantity] = useState<number>(1);
+  const [purchasedOn, setPurchasedOn] = useState<string>(localTodayISO());
+  const [dueOn, setDueOn] = useState<string>("");
+  const [dueManuallyEdited, setDueManuallyEdited] = useState<boolean>(false);
+  const [goingToFreezer, setGoingToFreezer] = useState<boolean>(false);
+  const [labelPrintMode, setLabelPrintMode] = useState<"none" | "single" | "per_item">("per_item");
+  const [notes, setNotes] = useState<string>("");
+
+  const [variantId, setVariantId] = useState<number | null>(null);
+  const [variantName, setVariantName] = useState<string>("");
+  const [primaryBarcode, setPrimaryBarcode] = useState<string>("");
+  const [primaryBarcodeQty, setPrimaryBarcodeQty] = useState<number>(1);
+  const [secondBarcode, setSecondBarcode] = useState<string>("");
+  const [secondBarcodeQty, setSecondBarcodeQty] = useState<number>(1);
+  const [variantMeasurement, setVariantMeasurement] = useState<MeasurementDraft>(EMPTY_MEASUREMENT);
+  const [showVariantSection, setShowVariantSection] = useState<boolean>(false);
+  const [scanTarget, setScanTarget] = useState<null | "primary_barcode" | "second_barcode">(null);
+
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [upcHint, setUpcHint] = useState<string | null>(null);
+  const [lookupPhase, setLookupPhase] = useState<"idle" | "upc" | "classify">("idle");
+  const [submitting, setSubmitting] = useState<boolean>(false);
+
+  const lookupSeqRef = useRef(0);
+  const userEditedVarNameRef = useRef(false);
+  const userEditedVarMeasRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      lookupSeqRef.current += 1;
+    };
+  }, []);
+
+  const { data: variantsData } = useQuery({
+    queryKey: ["product-variants", activeProductId],
+    queryFn: () =>
+      apiFetch<{ variants: Variant[] }>(`/api/products/${activeProductId}/variants`),
+    enabled: activeProductId > 0,
+  });
+  const variants = variantsData?.variants || [];
+
+  // Re-initialize form whenever the active item or queue step changes.
+  const activeKey = activeCartItem
+    ? `cart-${activeCartItem.id}-${queueIndex}`
+    : activeListItem
+      ? `list-${activeListItem.product_id}`
+      : "none";
+
+  useEffect(() => {
+    lookupSeqRef.current += 1;
+    userEditedVarNameRef.current = false;
+    userEditedVarMeasRef.current = false;
+    setStatusMsg(null);
+    setErrorMsg(null);
+    setUpcHint(null);
+    setLookupPhase("idle");
+    setScanTarget(null);
+
+    const today = localTodayISO();
+    if (activeCartItem) {
+      const pDate = activeCartItem.purchased_on_date || today;
+      setQuantity(Math.max(1, activeCartItem.quantity));
+      setPurchasedOn(pDate);
+      setGoingToFreezer(activeCartItem.going_to_freezer);
+      if (activeCartItem.due_on_date) {
+        setDueOn(activeCartItem.due_on_date);
+        setDueManuallyEdited(true);
+      } else {
+        setDueOn(
+          computeDefaultDueISO(
+            pDate,
+            activeCartItem.going_to_freezer,
+            activeCartItem.default_due_days,
+            activeCartItem.calculated_due_days,
+            activeCartItem.default_due_days_on_freeze
+          )
+        );
+        setDueManuallyEdited(false);
+      }
+      setLabelPrintMode(activeCartItem.label_print_mode);
+      setNotes(activeCartItem.notes ?? "");
+      setVariantId(activeCartItem.variant_id ?? null);
+      setVariantName(
+        activeCartItem.variant_name && activeCartItem.variant_name !== "Default"
+          ? activeCartItem.variant_name
+          : ""
+      );
+      setPrimaryBarcode("");
+      setPrimaryBarcodeQty(1);
+      setSecondBarcode("");
+      setSecondBarcodeQty(1);
+      setVariantMeasurement(EMPTY_MEASUREMENT);
+      setShowVariantSection(
+        Boolean(activeCartItem.variant_id) ||
+          Boolean(
+            activeCartItem.variant_name && activeCartItem.variant_name !== "Default"
+          )
+      );
+    } else if (activeListItem) {
+      setQuantity(Math.max(1, activeListItem.needed_quantity || 1));
+      setPurchasedOn(today);
+      setGoingToFreezer(activeListItem.default_location_is_freezer);
+      setDueOn(
+        computeDefaultDueISO(
+          today,
+          activeListItem.default_location_is_freezer,
+          activeListItem.default_due_days,
+          activeListItem.calculated_due_days,
+          activeListItem.default_due_days_on_freeze
+        )
+      );
+      setDueManuallyEdited(false);
+      setLabelPrintMode(activeListItem.label_print_mode);
+      setNotes("");
+      setVariantId(null);
+      setVariantName("");
+      setPrimaryBarcode("");
+      setPrimaryBarcodeQty(1);
+      setSecondBarcode("");
+      setSecondBarcodeQty(1);
+      setVariantMeasurement(EMPTY_MEASUREMENT);
+      setShowVariantSection(false);
+    }
+  }, [activeKey]);
+
+  // Keep Due Date synced with Purchased Date & Going to Freezer until manually edited.
+  useEffect(() => {
+    if (dueManuallyEdited || activeProductId <= 0) return;
+    setDueOn(
+      computeDefaultDueISO(
+        purchasedOn || localTodayISO(),
+        goingToFreezer,
+        activeMeta.defaultDueDays,
+        activeMeta.calculatedDueDays,
+        activeMeta.defaultDueDaysOnFreeze
+      )
+    );
+  }, [
+    purchasedOn,
+    goingToFreezer,
+    dueManuallyEdited,
+    activeProductId,
+    activeMeta.defaultDueDays,
+    activeMeta.calculatedDueDays,
+    activeMeta.defaultDueDaysOnFreeze,
+  ]);
+
+  // Populate measurement draft if a variant is selected and loaded.
+  useEffect(() => {
+    if (!variantId || userEditedVarMeasRef.current) return;
+    const match = variants.find((v) => v.id === variantId);
+    if (match) {
+      const draft = measurementDraftFromVariant(match);
+      if (draft.type && draft.unit && draft.value) {
+        setVariantMeasurement(draft);
+      }
+    }
+  }, [variantId, variants]);
+
+  const handleBarcodeScan = async (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    if (scanTarget === "primary_barcode") {
+      setPrimaryBarcode(trimmed);
+      setScanTarget(null);
+      setShowVariantSection(true);
+      setStatusMsg(`Captured barcode ${trimmed}`);
+      return;
+    }
+    if (scanTarget === "second_barcode") {
+      setSecondBarcode(trimmed);
+      setScanTarget(null);
+      setShowVariantSection(true);
+      setStatusMsg(`Captured second barcode ${trimmed}`);
+      return;
+    }
+
+    const seq = ++lookupSeqRef.current;
+    try {
+      const res = await apiFetch<ScanResolution>("/api/scan/resolve", {
+        method: "POST",
+        body: JSON.stringify({ input: trimmed }),
+      });
+      if (lookupSeqRef.current !== seq) return;
+
+      if (res.kind === "barcode") {
+        if (res.product.id !== activeProductId) {
+          setErrorMsg(
+            `Scanned barcode belongs to ${res.product.name}, not ${activeProductName}.`
+          );
+          return;
+        }
+        setVariantId(res.variant_id);
+        setVariantName(res.variant_name);
+        setPrimaryBarcode(res.barcode.barcode);
+        const suggested = res.barcode.default_quantity || 1;
+        setPrimaryBarcodeQty(suggested);
+        if (suggested > 1 && quantity === 1) {
+          setQuantity(suggested);
+        }
+        const matchedVar = variants.find((v) => v.id === res.variant_id);
+        if (matchedVar) {
+          setVariantMeasurement(measurementDraftFromVariant(matchedVar));
+        }
+        setShowVariantSection(true);
+        setUpcHint(null);
+        setStatusMsg(`Matched variant: ${res.variant_name}`);
+        return;
+      }
+
+      if (res.kind === "product" || res.kind === "item") {
+        if (res.product.id !== activeProductId) {
+          setErrorMsg(
+            `Scanned code belongs to ${res.product.name}, not ${activeProductName}.`
+          );
+          return;
+        }
+        setStatusMsg(`Confirmed ${res.product.name}`);
+        return;
+      }
+
+      if (/^\d{6,14}$/.test(trimmed)) {
+        setPrimaryBarcode(trimmed);
+        setShowVariantSection(true);
+        setLookupPhase("upc");
+        setUpcHint(null);
+        try {
+          const upcRes = await lookupUpcBarcode(trimmed);
+          if (lookupSeqRef.current !== seq) return;
+          let title = "";
+          let description = "";
+          if (upcRes.found && upcRes.result) {
+            title = upcRes.result.title || "";
+            description = upcRes.result.description || "";
+            setUpcHint(formatUpcHint(upcRes.result));
+            if (title && !userEditedVarNameRef.current) {
+              setVariantName(title);
+            }
+          }
+          const classified = await classifyUpcProduct({
+            title: title || trimmed,
+            description,
+            quantity: upcRes.result?.measurement || "",
+          });
+          if (lookupSeqRef.current !== seq) return;
+          if (classified.enabled && classified.classification) {
+            const llmMeas = measurementFromLLM(
+              classified.classification.product_value,
+              classified.classification.product_unit_type,
+              classified.classification.product_unit
+            );
+            if (!userEditedVarMeasRef.current && llmMeas.type && llmMeas.unit && llmMeas.value) {
+              setVariantMeasurement(llmMeas);
+            }
+            if (
+              !userEditedVarNameRef.current &&
+              !title &&
+              classified.classification.product_name
+            ) {
+              setVariantName(classified.classification.product_name);
+            }
+          }
+          setStatusMsg(`Captured barcode ${trimmed} — ready to save variant details.`);
+        } catch {
+          if (lookupSeqRef.current === seq) {
+            setStatusMsg(`Captured barcode ${trimmed}`);
+          }
+        } finally {
+          if (lookupSeqRef.current === seq) {
+            setLookupPhase("idle");
+          }
+        }
+        return;
+      }
+
+      setStatusMsg(`No barcode match for "${trimmed}"`);
+    } catch (err) {
+      if (lookupSeqRef.current === seq) {
+        setLookupPhase("idle");
+        setErrorMsg(err instanceof Error ? err.message : "Scan lookup failed");
+      }
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting || activeProductId <= 0) return;
+
+    setSubmitting(true);
+    setErrorMsg(null);
+    const variantMeasPayload = measurementToVariantWorkflowPayload(variantMeasurement);
+    try {
+      if (activeCartItem) {
+        const res = await apiFetch<{ shopping: ShoppingState }>(
+          `/api/shopping/cart/${activeCartItem.id}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              variant_id: variantId,
+              quantity,
+              purchased_on_date: purchasedOn || null,
+              due_on_date: dueOn || null,
+              going_to_freezer: goingToFreezer,
+              notes: notes.trim() || null,
+              label_print_mode: labelPrintMode,
+              details_confirmed: true,
+              ...(variantName.trim() ? { variant_name: variantName.trim() } : {}),
+              ...(primaryBarcode.trim()
+                ? {
+                    barcode: primaryBarcode.trim(),
+                    barcode_quantity: primaryBarcodeQty,
+                  }
+                : {}),
+              ...(secondBarcode.trim()
+                ? {
+                    second_barcode: secondBarcode.trim(),
+                    second_barcode_quantity: secondBarcodeQty,
+                  }
+                : {}),
+              ...variantMeasPayload,
+            }),
+          }
+        );
+        onShoppingUpdated(res.shopping);
+        invalidateInventoryQueries(qc);
+        void qc.invalidateQueries({ queryKey: ["product-variants", activeProductId] });
+
+        if (target.kind === "queue") {
+          if (queueIndex < queueItems.length - 1) {
+            setQueueIndex((i) => i + 1);
+          } else {
+            await onFinishAndPrint?.();
+            onClose();
+          }
+        } else {
+          onClose();
+        }
+      } else if (activeListItem) {
+        const res = await apiFetch<{ cart_item_id: number; shopping: ShoppingState }>(
+          "/api/shopping/cart",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              product_id: activeListItem.product_id,
+              variant_id: variantId,
+              quantity,
+              purchased_on_date: purchasedOn || localTodayISO(),
+              due_on_date: dueOn || null,
+              going_to_freezer: goingToFreezer,
+              notes: notes.trim() || null,
+              label_print_mode: labelPrintMode,
+              details_confirmed: true,
+              ...(variantName.trim() ? { variant_name: variantName.trim() } : {}),
+              ...(primaryBarcode.trim()
+                ? {
+                    barcode: primaryBarcode.trim(),
+                    barcode_quantity: primaryBarcodeQty,
+                  }
+                : {}),
+              ...(secondBarcode.trim()
+                ? {
+                    second_barcode: secondBarcode.trim(),
+                    second_barcode_quantity: secondBarcodeQty,
+                  }
+                : {}),
+              ...variantMeasPayload,
+            }),
+          }
+        );
+        onShoppingUpdated(res.shopping);
+        invalidateInventoryQueries(qc);
+        void qc.invalidateQueries({ queryKey: ["product-variants", activeProductId] });
+        onClose();
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to save item details");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSkip = () => {
+    if (target.kind !== "queue") return;
+    if (queueIndex < queueItems.length - 1) {
+      setQueueIndex((i) => i + 1);
+    } else {
+      onClose();
+    }
+  };
+
+  const isQueueLast =
+    target.kind === "queue" && queueIndex >= queueItems.length - 1;
+
+  const headerTitle =
+    target.kind === "queue"
+      ? `Review ${queueIndex + 1} of ${queueItems.length}`
+      : target.kind === "add_from_list"
+        ? `Add ${activeProductName} to Cart`
+        : activeCartItem && !activeCartItem.details_confirmed
+          ? `Review ${activeProductName}`
+          : `Edit ${activeProductName}`;
+
+  const submitLabel = submitting
+    ? "Saving..."
+    : target.kind === "queue"
+      ? isQueueLast
+        ? "Save & Finish & Print"
+        : "Save & Next"
+      : target.kind === "add_from_list"
+        ? `Add to Cart (${quantity})`
+        : "Save Details";
+
+  if (target.kind === "queue" && !activeCartItem) {
+    return null;
+  }
+
+  return (
+    <ModalBackdrop
+      onClose={onClose}
+      ariaLabel={headerTitle}
+      className="flex items-end justify-center sm:items-center"
+    >
+      <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
+                {headerTitle}
+              </h2>
+              {activeCartItem && !activeCartItem.details_confirmed && (
+                <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                  Needs details
+                </span>
+              )}
+              {activeCartItem && activeCartItem.details_confirmed && (
+                <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                  Confirmed
+                </span>
+              )}
+            </div>
+            {target.kind === "queue" && (
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                {activeProductName}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close review modal"
+            className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 space-y-4 overflow-y-auto p-4">
+          <BarcodeScanner
+            active={true}
+            defaultCameraEnabled={Boolean(target.focusScan) && isMobileDevice()}
+            allowQrCodes={false}
+            placeholder="Scan package barcode to enrich variant & dates..."
+            onScan={handleBarcodeScan}
+          />
+
+          {lookupPhase !== "idle" && (
+            <div className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>
+                {lookupPhase === "upc"
+                  ? "Looking up barcode..."
+                  : "Extracting variant details..."}
+              </span>
+            </div>
+          )}
+
+          {upcHint && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+              {upcHint}
+            </div>
+          )}
+
+          {statusMsg && (
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-sm text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+              {statusMsg}
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200">
+              {errorMsg}
+            </div>
+          )}
+
+          <PurchaseItemForm
+            heading={activeProductName}
+            destination="cart"
+            creatingNew={false}
+            onSubmit={handleSubmit}
+            printersEnabled={printersEnabled}
+            categories={categories}
+            locations={locations}
+            newProdName=""
+            onNewProdNameChange={() => {}}
+            newProdCatId={0}
+            onNewProdCatIdChange={() => {}}
+            newProdLocId={0}
+            onNewProdLocIdChange={() => {}}
+            newProdDueDays=""
+            onNewProdDueDaysChange={() => {}}
+            newProdUseAvg={true}
+            onNewProdUseAvgChange={() => {}}
+            newProdMeasurement={EMPTY_MEASUREMENT}
+            onNewProdMeasurementChange={() => {}}
+            quantity={quantity}
+            onQuantityChange={setQuantity}
+            purchasedOn={purchasedOn}
+            onPurchasedOnChange={setPurchasedOn}
+            dueOn={dueOn}
+            onDueOnChange={(val) => {
+              setDueOn(val);
+              setDueManuallyEdited(true);
+            }}
+            labelPrintMode={labelPrintMode}
+            onLabelPrintModeChange={setLabelPrintMode}
+            goingToFreezer={goingToFreezer}
+            onGoingToFreezerChange={setGoingToFreezer}
+            defaultDueDaysOnFreeze={activeMeta.defaultDueDaysOnFreeze}
+            purchaseLocId={
+              activeCartItem?.default_location_id ??
+              activeListItem?.default_location_id ??
+              0
+            }
+            onPurchaseLocIdChange={() => {}}
+            notes={notes}
+            onNotesChange={setNotes}
+            variants={variants}
+            variantId={variantId}
+            onVariantIdChange={(id) => {
+              setVariantId(id);
+              const match = variants.find((v) => v.id === id);
+              if (match) {
+                setVariantName(match.name === "Default" ? "" : match.name);
+                setVariantMeasurement(measurementDraftFromVariant(match));
+              }
+            }}
+            showVariantSection={showVariantSection}
+            onToggleVariantSection={() => setShowVariantSection((v) => !v)}
+            variantName={variantName}
+            onVariantNameChange={(name) => {
+              userEditedVarNameRef.current = true;
+              setVariantName(name);
+            }}
+            primaryBarcode={primaryBarcode}
+            onPrimaryBarcodeChange={setPrimaryBarcode}
+            primaryBarcodeQty={primaryBarcodeQty}
+            onPrimaryBarcodeQtyChange={setPrimaryBarcodeQty}
+            secondBarcode={secondBarcode}
+            onSecondBarcodeChange={setSecondBarcode}
+            secondBarcodeQty={secondBarcodeQty}
+            onSecondBarcodeQtyChange={setSecondBarcodeQty}
+            variantMeasurement={variantMeasurement}
+            onVariantMeasurementChange={(next) => {
+              userEditedVarMeasRef.current = true;
+              setVariantMeasurement(next);
+            }}
+            scanTarget={scanTarget}
+            onToggleScanTarget={setScanTarget}
+            submitLabel={submitLabel}
+            submitDisabled={submitting}
+            footer={
+              target.kind === "queue" ? (
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleSkip}
+                    disabled={submitting}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <SkipForward className="h-3.5 w-3.5" />
+                    Skip
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="inline-flex flex-1 items-center justify-center rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                  >
+                    {submitLabel}
+                  </button>
+                </div>
+              ) : undefined
+            }
+          />
+        </div>
+      </div>
+    </ModalBackdrop>
+  );
+};

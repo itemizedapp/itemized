@@ -1,0 +1,234 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Unified Shopping workspace with Store Layout view organizer
+The system SHALL provide a single `/shopping` workspace organized into three independent, household-shared tabs (**`List`**, **`In Cart`**, **`Put Away`**) without requiring shopping sessions or trip creation. The top store bar SHALL display `All Stores` (default zero-setup view) plus saved Store Layouts with **`Edit Store`** (when a store is selected) and **`New Store`** controls (without `Manage Stores` or `Live` header clutter), persisted via URL/`localStorage`. On `List`, users SHALL be able to add products via inline `+ Add to list`, 1-tap `Add to Cart`, open `Details` for custom staging, or temporarily hide items via `Hide for now` with undo in a collapsible `Hidden for now` section; once an item's cart quantity meets its `needed_quantity`, `List` SHALL keep it visible crossed off (`line-through`, muted emerald styling, omitted `Need N` badge, and secondary `Add to Cart` button). Across all three tabs, cards SHALL use consistent two-tier `rounded-2xl` bottom-aligned layouts, top-left secondary buttons (`Add to list`, `Clear Cart`, `Reprint Labels`) SHALL share uniform `h-9` sizing/placement, status/error notifications SHALL use app-consistent floating bottom toasts, and empty states SHALL use dashed transparent placeholders (`border-dashed`, no card background) with **`Scan Item to Cart`** as the leftmost button on `List` and `In Cart`.
+
+#### Scenario: Zero-setup All Stores view and Store Layout switching
+- **WHEN** a user opens `/shopping` with `All Stores` selected (or no Store Layout configured)
+- **THEN** all non-hidden shopping list products appear grouped by category without starting a session
+- **AND** selecting a saved Store Layout reorders categories by aisle and hides excluded categories while preserving the same `In Cart` and `Put Away` queues
+
+#### Scenario: Partial and met quantity progress on List
+- **WHEN** a product has `minimum_value = 4` and `in_stock_count = 1` (needed = 3), and `quantity = 1` is in `In Cart`
+- **THEN** the `List` tab displays progress (`Need 3` and `1 in cart`) and keeps the product active
+- **AND** once `in_cart_quantity` reaches `3`, the product's title is crossed off (`line-through`) with muted emerald card styling, no `Need 3` badge, and a secondary `Add to Cart` action while decrementing the `List` tab badge count
+
+#### Scenario: Hiding and restoring an item for now
+- **WHEN** a user clicks `Hide for now` on a product in `List`
+- **THEN** it moves into a collapsible `Hidden for now` section without altering `manually_added_to_shopping_list`, and clicking `Restore` returns it to `List`
+
+#### Scenario: Deleting a Store Layout falls back to All Stores
+- **WHEN** a user deletes a Store Layout while another device has it selected on `/shopping`
+- **THEN** `DELETE /api/store-layouts/{id}` succeeds with HTTP 200 and connected clients fall back to `All Stores` without losing `In Cart` or `Put Away` items
+
+#### Scenario: Empty-state placeholders match inventory empty views with Scan Item to Cart leftmost
+- **WHEN** the `List`, `In Cart`, or `Put Away` tab has no items to display
+- **THEN** the placeholder container uses a dashed border (`border-dashed`) with no opaque background color
+- **AND** `List` and `In Cart` place **`Scan Item to Cart`** as the leftmost action button (ahead of `Add to list` and `Browse List`, respectively)
+
+### Requirement: Real-time household shopping synchronization via SSE
+The system SHALL stream household-wide shopping updates over `GET /api/shopping/events` using Go stdlib HTTP streaming so all connected devices stay synchronized across `List` dismissals, `In Cart` mutations, `Put Away` transfers, Store Layout edits, and `/api/shopping-list` integration calls.
+
+#### Scenario: Cart or Home Assistant mutation propagates across devices
+- **WHEN** Device A or an external integration mutates `In Cart` or `/api/shopping-list`
+- **THEN** the server emits an update event on `/api/shopping/events` and connected devices refresh without a manual reload
+
+#### Scenario: Checkout commit and Put Away transfer propagate across devices
+- **WHEN** Device A commits `In Cart` or transfers items in `Put Away`
+- **THEN** connected devices receive the SSE event and immediately update their `In Cart` and `Put Away` tabs
+
+### Requirement: Unified cart staging with auto-merge on scan
+Both 1-tap `Add to Cart` (`details_confirmed = false`) and `Scan / Action` `Purchase -> Add to Cart` (`details_confirmed = true`) SHALL write to household-wide `shopping_cart_items` without creating inventory items or printing labels yet. Confirming a scanned/full-form `Add to Cart` submission for a product with unreviewed (`details_confirmed = false`) cart row(s) SHALL auto-merge by replacing or decrementing unreviewed quantity rather than creating duplicates. Users SHALL also be able to remove entries or clear all entries via `Clear Cart`.
+
+#### Scenario: Scanning a barcode adds a confirmed cart entry without committing inventory
+- **WHEN** a user scans a known barcode and submits `Add to Cart` in `Scan / Action`
+- **THEN** a `details_confirmed = true` entry is added to `shopping_cart_items`, no inventory item or label is created, and the scanner resets for the next scan
+
+#### Scenario: Scanning a barcode auto-merges into an unreviewed cart entry
+- **WHEN** `"Milk, Whole"` has `quantity = 2` (`details_confirmed = false`) in `In Cart` and the user scans a `"Milk, Whole"` barcode in `Add to Cart`
+- **THEN** the form displays an unreviewed-cart banner and pre-fills `Quantity = 2`
+- **AND** submitting `2` replaces the unreviewed entry with the confirmed entry, while submitting `1` decrements the unreviewed entry to `1` alongside the new confirmed entry
+
+#### Scenario: Clearing or removing cart items leaves inventory untouched
+- **WHEN** a user removes a cart entry or activates `Clear Cart`
+- **THEN** inventory items and `manually_added_to_shopping_list` flags remain unchanged
+
+### Requirement: Cart item enrichment and step-through review
+In `In Cart`, unreviewed entries (`details_confirmed = false`) SHALL appear under a minimal **`Needs Details (X)`** heading above **`Ready (Y)`** with per-card **`Scan`** and **`Review`** actions (without a cluttered inline menu banner or `Confirm defaults` button), while confirmed entries under `Ready (Y)` provide quantity steppers and `Edit`. The `In Cart` tab badge SHALL count `Needs Details` entries on the amber left and `Ready` entries on the indigo right (omitting whichever side is zero when only one bucket is non-zero, and showing indigo `0` when both are empty) without double-counting unreviewed entries into `Ready` or subtracting entry counts from multi-unit quantities. Triggering `Finish & Print` (or `Finish Shopping`) while unreviewed entries remain SHALL display a soft confirmation prompt offering **`Review items (N)`** (a `Review 1 of N` step-through queue using the cohesive enrichment sheet with `Skip`, `Save & Next`, and `Save & Finish & Print`) or **`Use defaults & Print anyway`**.
+
+#### Scenario: Quick-added or Home Assistant item appears under Needs Details in In Cart
+- **WHEN** an item enters `In Cart` via 1-tap `Add to Cart` or `PUT /api/shopping-list/{id}`
+- **THEN** it appears under the `Needs Details (X)` section in `In Cart` with per-card `Scan` and `Review` actions
+- **AND** scanning its package barcode in the Review sheet sends `{"input": "<code>"}` to `/api/scan/resolve` and saves with `details_confirmed = true` via `PATCH /api/shopping/cart/{id}`
+
+#### Scenario: In Cart tab badge reflects exact Needs Details and Ready entry counts without zero sides
+- **WHEN** `In Cart` contains 2 `Needs Details` entries (e.g., quantities 1 and 2) and 0 `Ready` entries
+- **THEN** the `In Cart` tab renders only the amber `Needs Details` pill showing `2` and hides the `Ready` side
+- **AND** when `In Cart` contains 1 `Needs Details` entry (`quantity = 2`) and 2 `Ready` entries, the `In Cart` tab renders a split pill (`1` amber left | `2` indigo right) without double-counting or mismatching the section headings
+
+#### Scenario: Soft checkout prompt offers step-through review or immediate print
+- **WHEN** a user clicks `Finish & Print` while 2 items have `details_confirmed = false`
+- **THEN** a confirmation dialog offers **`Review items (2)`** (stepping through `Review 1 of 2` -> `Review 2 of 2`) and **`Use defaults & Print anyway`**
+
+### Requirement: Unified Put Away queue with freeze-baseline protection and Done
+On the `/shopping` **`Put Away`** tab, the system SHALL list unplaced committed items from `shopping_put_away_items` unchecked by default with default location hints. When multiple items share the same `product_id`, `Put Away` SHALL group them inside a collapsible group container (collapsed by default, with an expand/collapse chevron positioned to the right of the product name and count/selection badges so titles left-align flush with single-item cards) featuring a **`Select all`** parent checkbox (supporting indeterminate state on partial child selection) and selectable `#1`, `#2` child rows when expanded. Desktop action bars (top-right, hidden on mobile) and mobile bottom docks SHALL provide **`Set Location`** (opening a `max-w-2xl` modal combining QR scanning via `/api/scan/resolve` `{"input": "<code>"}` with inline modal errors and `<HierarchySelect>` + `Move N Item(s)`) and **`Done`**. Transferring SHALL use each item's staged `going_to_freezer` flag as its freeze baseline and remove placed items from `shopping_put_away_items`, while `Done` clears remaining entries at their default locations. Users MAY add new items to `In Cart` independently while items remain in `Put Away`.
+
+#### Scenario: Unchecked default and Set Location QR or hierarchy transfer removes items from Put Away
+- **WHEN** a user opens `Put Away`, checks one or more items, opens **`Set Location`**, and either scans a location QR (`{"input": "..."}`) or selects a location from the hierarchy tree and activates `Move N Item(s)`
+- **THEN** items start unchecked by default, selected items move to the destination location and are removed from `shopping_put_away_items`, and any invalid location scan error is displayed inline inside the `Set Location` modal
+
+#### Scenario: Collapsible grouping for duplicate products on Put Away
+- **WHEN** `Put Away` contains 2 committed items for `"Water, Sparkling"` alongside a single `"Coffee, Whole Bean"` item
+- **THEN** `"Water, Sparkling"` renders inside a collapsed group container showing `2 items` with its chevron to the right of the badges so its title left-aligns with `"Coffee, Whole Bean"`
+- **AND** toggling the parent checkbox selects or deselects both child items, while expanding the group reveals `#1` and `#2` child cards whose partial selection marks the parent checkbox indeterminate
+
+#### Scenario: Freeze baseline prevents spurious thaw or freeze reprints
+- **WHEN** a freezer-default product had `going_to_freezer = false` in `In Cart` and is transferred to a non-freezer location in `Put Away`
+- **THEN** the system does not apply `default_due_days_on_thaw` and does not trigger a label reprint
+
+#### Scenario: Clicking Done clears Put Away and keeps remaining items in default locations
+- **WHEN** a user clicks `Done` with items remaining in `Put Away`
+- **THEN** `shopping_put_away_items` is cleared and remaining items stay in their assigned `default_location_id`
+
+### Requirement: Unified Shopping navigation and context-aware mobile dock
+The web application SHALL expose one **`Shopping`** sidebar link (`/shopping`) showing the to-buy count badge and `In Cart` / `Put Away` indicator, redirect `/?status=shopping_list` and `/shopping/:id` to `/shopping`, preserve uninterrupted tab and sidebar navigation, hide duplicate desktop primary actions on mobile viewports, and replace the mobile bottom dock while on `/shopping` with a flush 2-column `grid-cols-2` icon-over-label dock matching the app's default dock style and progressing left-to-right from indigo to emerald (`List`: `Scan to Cart` | `In Cart (N)`; `In Cart`: `Scan to Cart` | `Finish & Print` [or `Finish Shopping`]; `Put Away`: `Set Location` | `Done`), restoring the default dock when leaving `/shopping`.
+
+#### Scenario: Unified Shopping link and legacy redirects
+- **WHEN** a user views the sidebar or navigates to `/?status=shopping_list` or `/shopping/42`
+- **THEN** the sidebar shows one `Shopping` link with live counts and legacy URLs redirect cleanly to `/shopping`
+
+#### Scenario: Mobile bottom dock adapts to the active Shopping tab without blocking navigation
+- **WHEN** a user switches between `List`, `In Cart`, and `Put Away` on `/shopping` on a mobile viewport
+- **THEN** the mobile bottom dock renders a flush 2-column grid with indigo left (`Scan to Cart` on `List`/`In Cart`, `Set Location` on `Put Away`) and emerald/secondary right (`In Cart (N)` on `List`, `Finish & Print` on `In Cart`, `Done` on `Put Away`), hides duplicate top-right desktop `Set Location`/`Done` buttons on mobile, restores the default dock when navigating away, and never freezes tab or sidebar navigation
+
+## MODIFIED Requirements
+
+### Requirement: Upfront going-to-freezer flag and pre-populated default due date
+Each `shopping_cart_items` entry SHALL include a `going_to_freezer` boolean defaulting to `default_location.is_freezer` and overridable by the user. Opening Purchase or Cart Enrichment SHALL pre-populate `Due Date` with the computed default due date; when `going_to_freezer` is `true` and `default_due_days_on_freeze` is set, the effective due date SHALL use `default_due_days_on_freeze`.
+
+#### Scenario: Purchase form pre-populates computed default due date
+- **WHEN** a user scans, selects, or enriches a product with `default_due_days = 14` (or a positive rolling average) and `going_to_freezer = false`
+- **THEN** the Due Date input in the Purchase or Cart Enrichment form is pre-populated to 14 days from the purchase date so the calendar picker opens near the expected expiration date
+
+#### Scenario: Going-to-freezer overrides manually entered non-freezer due date
+- **WHEN** a product has `default_due_days_on_freeze = 365`, the user enters a due date 10 days from purchase, and sets `going_to_freezer = true`
+- **THEN** the effective due date stored and printed on commit is 365 days from the purchase date rather than 10 days
+
+#### Scenario: Freezer-default product defaults going_to_freezer to true and can be unchecked
+- **WHEN** a product's default location has `is_freezer = true`
+- **THEN** the Purchase / Enrichment form defaults `going_to_freezer` to `true`
+- **AND** unchecking `going_to_freezer` computes the effective due date using the non-freezer entered or default due date instead of `default_due_days_on_freeze`
+
+### Requirement: Atomic checkout commit and deferred batch label printing
+`POST /api/shopping/cart/commit` SHALL atomically create all `items` rows (at each product's `default_location_id`), append them to `shopping_put_away_items`, clear `manually_added_to_shopping_list` and `shopping_dismissals`, delete committed `shopping_cart_items`, batch-print labels detached from client disconnect, and broadcast on `/api/shopping/events`. Empty/concurrent commits SHALL return HTTP 409.
+
+#### Scenario: Commit creates items, clears manual shopping pins, and prints labels once
+- **WHEN** a user finishes checkout on a non-empty cart with an enabled printer
+- **THEN** all cart quantities are committed to `items` with their `default_location_id` and effective due dates
+- **AND** `manually_added_to_shopping_list` is cleared on all purchased products and `shopping_dismissals` is cleared
+- **AND** labels are printed honoring each cart entry's `label_print_mode` (or returned as a consolidated `browser_pdf`)
+- **AND** committed items appear in the `Put Away` tab
+
+#### Scenario: Post-commit batch printing survives client disconnect
+- **WHEN** a client disconnects or cancels the HTTP request after `POST /api/shopping/cart/commit` has committed the database transaction while network labels are still printing
+- **THEN** the server continues printing the remaining committed labels up to its bounded server-side timeout rather than aborting with `context canceled`
+
+#### Scenario: Printers disabled omits label controls and skips printing
+- **WHEN** `printers_enabled` is `false`
+- **THEN** Shopping hides label print mode controls and labels the checkout button "Finish Shopping" without attempting to print labels
+
+#### Scenario: Duplicate concurrent commit is rejected
+- **WHEN** two devices submit commit requests concurrently for the same cart
+- **THEN** only one commit succeeds and prints labels, and the second receives HTTP 409
+
+### Requirement: Mobile auto-started live camera in Shopping Mode scanners
+Matching `Scan / Action`, opening `Scan to Cart` (`Purchase` -> `Add to Cart`) from `/shopping`, scanning inside Cart Enrichment, or opening `Put Away` **`Set Location`** SHALL auto-start the live camera on mobile/coarse-pointer devices and keep it hidden by default on desktop.
+
+#### Scenario: Scan / Add Item auto-starts live camera on mobile devices
+- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` (or scans inside Cart Enrichment) on a mobile viewport or coarse-pointer touch device
+- **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off or type to search
+
+#### Scenario: Scan / Add Item keeps camera hidden by default on desktop
+- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` on a non-mobile desktop viewport
+- **THEN** the live camera viewfinder remains hidden by default until the user clicks the Camera button
+
+#### Scenario: Scan Location auto-starts live camera on mobile devices
+- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` (from the mobile bottom dock or desktop action bar) on a mobile viewport or coarse-pointer touch device
+- **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off, enter a QR code manually, or pick a destination from the hierarchy selector
+
+#### Scenario: Scan Location keeps camera hidden by default on desktop
+- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` on a non-mobile desktop viewport
+- **THEN** the live camera viewfinder remains hidden by default until the user clicks the Camera button
+
+### Requirement: Consistent modal presentation for Shopping Mode scanners
+`Scan & Action`, Cart Enrichment / Edit (single and `Review 1 of N`), and **`Set Location`** SHALL share the same cohesive `max-w-2xl` bottom-docked mobile / centered desktop sheet chrome, bordered header typography, close button sizing, inline error presentation, and unified form layout.
+
+#### Scenario: Scan Location modal matches Scan & Add to Cart layout and typography
+- **WHEN** a user opens **Set Location** in `Put Away` or **Review / Edit** in `In Cart`
+- **THEN** the modal renders as a full-width bottom-docked sheet on mobile (centered `max-w-2xl` on larger viewports), displays a bordered header matching `Scan & Action`, surfaces scan errors inline inside the modal, and uses consistent typography, spacing, and form layout
+
+### Requirement: Transfer Mode label reprint recovery
+On the `/shopping` **`Put Away`** tab when `printers_enabled` is `true`, the system SHALL provide a **`Reprint Labels`** action that reprints item labels for selected unplaced items (or all unplaced items when none are selected), surfacing `print_warnings` and opening `pdf_urls`.
+
+#### Scenario: Reprinting labels for selected items in Transfer Mode
+- **WHEN** a user in `Put Away` selects 2 unplaced items and clicks **Reprint Labels**
+- **THEN** the system triggers label printing for only those 2 item IDs, displays any returned `print_warnings`, and opens any returned `pdf_urls`
+
+#### Scenario: Reprinting all untransferred items when none are selected
+- **WHEN** a user in `Put Away` clicks **Reprint Labels** with zero items selected
+- **THEN** the system triggers label printing for all unplaced items in `Put Away`, displays any returned `print_warnings`, and opens any returned `pdf_urls`
+
+#### Scenario: Reprint Labels hidden when printers are disabled
+- **WHEN** `printers_enabled` is `false` on the `Put Away` tab
+- **THEN** the **Reprint Labels** control is not displayed
+
+### Requirement: Demo mode reset and sample store layout
+When Demo Mode resets the database, the system SHALL clear `shopping_put_away_items`, `shopping_cart_items`, `shopping_dismissals`, `store_layout_categories`, and `store_layouts`, and SHALL re-seed a fresh sample Store Layout.
+
+#### Scenario: Demo reset wipes custom store layouts and active shopping sessions
+- **WHEN** a user creates a custom Store Layout and adds items to `In Cart` or `Put Away` in Demo Mode, and a demo reset occurs
+- **THEN** the custom Store Layout, dismissals, cart items, and put-away items are removed and only the freshly seeded sample Store Layout remains
+
+## REMOVED Requirements
+
+### Requirement: Shared store layouts with hierarchical category ordering and exclusions
+**Reason**: Replaced by `Unified Shopping workspace with Store Layout view organizer`, which keeps aisle ordering and category exclusions while removing active-session HTTP 409 delete locks.
+**Migration**: Deleting a Store Layout now succeeds immediately and any connected client falls back to `All`.
+
+### Requirement: Auto-joined shared shopping sessions per store layout
+**Reason**: Replaced by a single session-less household `/shopping` workspace.
+**Migration**: Users open `/shopping` directly and switch between `All` or any Store Layout.
+
+### Requirement: Real-time multi-device synchronization via SSE
+**Reason**: Replaced by `Real-time household shopping synchronization via SSE` using `GET /api/shopping/events` instead of per-session SSE URLs.
+**Migration**: Clients connect to `GET /api/shopping/events`.
+
+### Requirement: Grouped shopping list with progress and per-session dismissal
+**Reason**: Replaced by `Unified Shopping workspace with Store Layout view organizer`.
+**Migration**: Use the `/shopping` `List` tab (`GET /api/shopping`, `POST /api/shopping/dismiss`, `DELETE /api/shopping/dismiss/{productId}`).
+
+### Requirement: Staged cart purchasing via Scan / Add drawer or list tap
+**Reason**: Replaced by `Unified cart staging with auto-merge on scan` and context-aware `Scan / Action`.
+**Migration**: Use `Scan / Action` (`Purchase -> Add to Cart`) or 1-tap `Add to Cart` on `/shopping`.
+
+### Requirement: Post-checkout transfer mode with freeze-baseline protection
+**Reason**: Replaced by `Unified Put Away queue with freeze-baseline protection and Done`.
+**Migration**: Use the `/shopping` `Put Away` tab (`POST /api/shopping/put-away/transfer`, `POST /api/shopping/put-away/done`).
+
+### Requirement: Intuitive Shopping Mode navigation entry points
+**Reason**: Replaced by `Unified Shopping navigation and context-aware mobile dock`.
+**Migration**: Use the unified `Shopping` sidebar link (`/shopping`).
+
+### Requirement: Mobile bottom dock takeover in Shopping Mode
+**Reason**: Replaced by `Unified Shopping navigation and context-aware mobile dock` covering `List`, `In Cart`, and `Put Away`.
+**Migration**: Context-aware mobile dock updates automatically per active `/shopping` tab.
+
+### Requirement: OpenFoodFacts UPC lookup and opt-in LLM classification in Shopping Mode
+**Reason**: Consolidated into `barcode-scanning` `Streamlined Purchase workflow` and Cart Enrichment.
+**Migration**: Use `Scan / Action` (`Purchase -> Add to Cart`) or Cart Enrichment scanner.
+
+### Requirement: Purchase-mode inline matching, measurements, and variant/barcode controls in Shopping Mode
+**Reason**: Consolidated into the shared Purchase / Enrichment form in `barcode-scanning` and Cart Enrichment.
+**Migration**: Use `Scan / Action` (`Purchase -> Add to Cart`) or `Review / Edit` in `In Cart`.

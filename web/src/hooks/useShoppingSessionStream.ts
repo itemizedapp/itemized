@@ -2,19 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { withBase } from "../basePath";
 
 export interface ShoppingStreamEvent {
-  type: "session_updated" | "phase_changed" | "session_closed";
-  session_id: number;
-  phase?: string;
+  type:
+    | "shopping_updated"
+    | "cart_updated"
+    | "cart_committed"
+    | "put_away_updated"
+    | "store_layouts_updated";
   timestamp: string;
 }
 
 /**
- * Subscribes to Server-Sent Events for an active shopping session and reports
- * live connection state so callers can enable a light fallback refetch interval
- * if SSE is unavailable or buffered behind a proxy.
+ * Subscribes to Server-Sent Events for the household-wide shopping workspace
+ * and reports live connection state so callers can enable a light fallback
+ * refetch interval if SSE is unavailable or buffered behind a proxy.
  */
-export function useShoppingSessionStream(
-  sessionId: number | null,
+export function useShoppingStream(
   enabled: boolean,
   onEvent: (event: ShoppingStreamEvent) => void
 ): { connected: boolean } {
@@ -23,12 +25,12 @@ export function useShoppingSessionStream(
   onEventRef.current = onEvent;
 
   useEffect(() => {
-    if (!enabled || !sessionId || typeof EventSource === "undefined") {
+    if (!enabled || typeof EventSource === "undefined") {
       setConnected(false);
       return;
     }
 
-    const es = new EventSource(withBase(`/api/shopping/sessions/${sessionId}/events`), {
+    const es = new EventSource(withBase("/api/shopping/events"), {
       withCredentials: true,
     });
 
@@ -46,15 +48,17 @@ export function useShoppingSessionStream(
 
     es.addEventListener("open", handleOpen);
     es.addEventListener("error", handleError);
-    es.addEventListener("session_updated", parseAndEmit as EventListener);
-    es.addEventListener("phase_changed", parseAndEmit as EventListener);
-    es.addEventListener("session_closed", parseAndEmit as EventListener);
+    es.addEventListener("shopping_updated", parseAndEmit as EventListener);
+    es.addEventListener("cart_updated", parseAndEmit as EventListener);
+    es.addEventListener("cart_committed", parseAndEmit as EventListener);
+    es.addEventListener("put_away_updated", parseAndEmit as EventListener);
+    es.addEventListener("store_layouts_updated", parseAndEmit as EventListener);
 
     return () => {
       setConnected(false);
       es.close();
     };
-  }, [sessionId, enabled]);
+  }, [enabled]);
 
   return { connected };
 }

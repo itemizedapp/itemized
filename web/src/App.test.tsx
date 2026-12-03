@@ -145,4 +145,58 @@ describe("AppRoutes logout behavior", () => {
 
     expect(screen.getByText(/Redirecting to your identity provider/i)).toBeInTheDocument();
   });
+
+  it("redirects legacy /shopping/:id routes to /shopping with title Shopping", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/auth/status") {
+          const body: AuthStatus = {
+            initialized: true,
+            oidc_enabled: false,
+            oidc_force: false,
+            user: testUser,
+          };
+          return new Response(JSON.stringify(body), { status: 200 });
+        }
+        if (url === "/api/shopping") {
+          return new Response(
+            JSON.stringify({
+              shopping: {
+                store_layout: null,
+                groups: [],
+                dismissed_items: [],
+                cart_items: [],
+                put_away_items: [],
+                counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 0 },
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/store-layouts") return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/categories") return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        return new Response(JSON.stringify({ status_counts: {}, products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/shopping/42"]}>
+          <HelpProvider>
+            <LocationEcho />
+            <AppRoutes />
+          </HelpProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("current-path").textContent).toBe("/shopping");
+    });
+    expect(screen.getByRole("heading", { name: "Shopping" })).toBeInTheDocument();
+  });
 });

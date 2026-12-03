@@ -1,16 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingBag, ShoppingCart, Sparkles, X } from "lucide-react";
-import { apiFetch, AuthStatus, Category, invalidateInventoryQueries, Item, Location, openPDFForPrint, Product, ShoppingListItem, ShoppingListDeleteResponse, ShoppingListMutationResponse, ShoppingListPutAwayResponse, ShoppingListResponse, ShoppingSessionSummary } from "../api";
+import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingCart, Sparkles, X } from "lucide-react";
+import { apiFetch, AuthStatus, Category, invalidateInventoryQueries, Item, Location, Product, ShoppingListDeleteResponse, ShoppingListMutationResponse } from "../api";
 import { useHelp } from "../components/HelpContext";
 import { useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
 import { BulkBusyAction, ProductsBulkBar } from "../components/ProductsBulkBar";
-import { ShoppingListPendingSection } from "../components/shopping/ShoppingListPendingSection";
-import { ShoppingPutAwayModal } from "../components/shopping/ShoppingPutAwayModal";
 import { restoreMainScrollPosition, saveMainScrollPosition } from "../scrollRestore";
-import { filterShoppingListItems, sortShoppingListItems } from "../utils/shoppingList";
 
 interface ReclassifyRow {
   productId: number;
@@ -58,7 +55,6 @@ export const ProductsPage: React.FC = () => {
   const [statusToast, setStatusToast] = useState<{ message: string; linkTo?: string; linkLabel?: string } | null>(null);
   const statusTimerRef = useRef<number | null>(null);
   const status = searchParams.get("status") || "in_stock";
-  const isShoppingList = status === "shopping_list";
   const categoryId = searchParams.get("category_id") || "";
   const locationId = searchParams.get("location_id") || "";
   const urlQ = searchParams.get("q") || "";
@@ -93,11 +89,6 @@ export const ProductsPage: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkAction, setBulkAction] = useState<BulkBusyAction>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
-  const [shoppingError, setShoppingError] = useState<string | null>(null);
-  const [shoppingNotice, setShoppingNotice] = useState<string | null>(null);
-  const [shoppingPrintWarnings, setShoppingPrintWarnings] = useState<string[]>([]);
-  const [shoppingBusyIds, setShoppingBusyIds] = useState<number[]>([]);
-  const [putAwayItem, setPutAwayItem] = useState<ShoppingListItem | null>(null);
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [mergeTargetId, setMergeTargetId] = useState<number | null>(null);
   const [merging, setMerging] = useState(false);
@@ -187,14 +178,6 @@ export const ProductsPage: React.FC = () => {
     queryKey: ["auth-status"],
     queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
   });
-  const { data: activeShoppingData } = useQuery({
-    queryKey: ["shopping-active-sessions"],
-    queryFn: () => apiFetch<{ sessions: ShoppingSessionSummary[] }>("/api/shopping/sessions/active"),
-    enabled: status === "shopping_list",
-  });
-  const activeShoppingSessions = activeShoppingData?.sessions || [];
-  const shoppingEntryPath =
-    activeShoppingSessions.length === 1 ? `/shopping/${activeShoppingSessions[0].id}` : "/shopping";
   const llmEnabled = Boolean(authStatus?.llm_enabled);
   const quickActionsEnabled = authStatus?.user?.quick_actions_enabled !== false;
 
@@ -305,13 +288,7 @@ export const ProductsPage: React.FC = () => {
     queryKey: ["products", queryStr],
     queryFn: () =>
       apiFetch<{ products: Product[]; status_counts?: Record<string, number> }>(`/api/products?${queryStr}`),
-    enabled: !isShoppingList,
-  });
-
-  const { data: shoppingListData, isLoading: shoppingListLoading } = useQuery({
-    queryKey: ["shopping-list"],
-    queryFn: () => apiFetch<ShoppingListResponse>("/api/shopping-list"),
-    enabled: isShoppingList,
+    enabled: status !== "shopping_list",
   });
 
   const { data: catData } = useQuery({
@@ -326,24 +303,8 @@ export const ProductsPage: React.FC = () => {
   const products = data?.products || [];
   const categories = catData?.categories || [];
   const locations = locData?.locations || [];
-  const allShoppingItems = shoppingListData?.items ?? [];
-  const filteredShoppingItems = filterShoppingListItems(allShoppingItems, {
-    q,
-    categoryId,
-    locationId,
-    categories,
-    locations,
-  });
-  const activeShoppingItems = sortShoppingListItems(
-    filteredShoppingItems.filter((item) => !item.checked),
-    sort
-  );
-  const pendingShoppingItems = sortShoppingListItems(
-    filteredShoppingItems.filter((item) => item.checked),
-    sort
-  );
-  const listData = isShoppingList ? shoppingListData : data;
-  const listIsLoading = isShoppingList ? shoppingListLoading : isLoading;
+  const listData = data;
+  const listIsLoading = isLoading;
   const activeSortLabel = SORT_OPTIONS.find((opt) => opt.value === sort)?.label || "Name";
   const hasActiveFilters = Boolean(categoryId || locationId || q);
   const isEmptyCatalog = data?.status_counts?.all === 0 && !hasActiveFilters;
@@ -372,7 +333,7 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
-  const visibleItems: Product[] = isShoppingList ? activeShoppingItems : products;
+  const visibleItems: Product[] = products;
   const visibleIdSet = new Set(visibleItems.map((p) => p.id));
   const activeSelectedIds = selectedIds.filter((id) => visibleIdSet.has(id));
   const activeSelectedProducts = visibleItems.filter((p) => activeSelectedIds.includes(p.id));
@@ -380,11 +341,7 @@ export const ProductsPage: React.FC = () => {
   const someSelected = activeSelectedIds.length > 0 && !allSelected;
 
   const isRemovableManual = (p: Product): boolean =>
-    Boolean(
-      (p.manually_added_to_shopping_list ||
-        (isShoppingList && (p as ShoppingListItem).reason === "manual")) &&
-        !p.low_stock
-    );
+    Boolean(p.manually_added_to_shopping_list && !p.low_stock);
 
   const inStockSelectedCount = activeSelectedProducts.filter((p) => p.in_stock_count > 0).length;
   const removableManualCount = activeSelectedProducts.filter(isRemovableManual).length;
@@ -401,7 +358,7 @@ export const ProductsPage: React.FC = () => {
     if (selectAllRef.current) {
       selectAllRef.current.indeterminate = someSelected;
     }
-  }, [someSelected, isShoppingList, visibleItems.length]);
+  }, [someSelected, visibleItems.length]);
 
   const clearFilters = () => {
     const next = new URLSearchParams({ status });
@@ -410,92 +367,6 @@ export const ProductsPage: React.FC = () => {
     }
     setSearchParams(next);
     setQ("");
-  };
-
-  const markShoppingBusy = (id: number, busy: boolean) => {
-    setShoppingBusyIds((prev) =>
-      busy ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((itemId) => itemId !== id)
-    );
-  };
-
-  const handleCheckShoppingItem = async (item: ShoppingListItem) => {
-    markShoppingBusy(item.id, true);
-    setShoppingError(null);
-    setShoppingNotice(null);
-    try {
-      await apiFetch<ShoppingListMutationResponse>(`/api/shopping-list/${item.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ checked: true }),
-      });
-      invalidateInventoryQueries(qc);
-    } catch (err) {
-      setShoppingError(err instanceof Error ? err.message : "Unable to check off this item.");
-    } finally {
-      markShoppingBusy(item.id, false);
-    }
-  };
-
-  const handleUncheckShoppingItem = async (item: ShoppingListItem) => {
-    markShoppingBusy(item.id, true);
-    setShoppingError(null);
-    setShoppingNotice(null);
-    try {
-      const res = await apiFetch<ShoppingListMutationResponse>(`/api/shopping-list/${item.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ checked: false }),
-      });
-      invalidateInventoryQueries(qc);
-      if (!res.item.on_shopping_list) {
-        setShoppingNotice("Removed from the list because it is no longer needed.");
-      }
-    } catch (err) {
-      setShoppingError(err instanceof Error ? err.message : "Unable to undo this check-off.");
-    } finally {
-      markShoppingBusy(item.id, false);
-    }
-  };
-
-  const handleSavePendingQuantity = async (item: ShoppingListItem, quantity: number) => {
-    markShoppingBusy(item.id, true);
-    setShoppingError(null);
-    setShoppingNotice(null);
-    try {
-      await apiFetch<ShoppingListMutationResponse>(`/api/shopping-list/${item.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ checked: true, quantity }),
-      });
-      invalidateInventoryQueries(qc);
-    } catch (err) {
-      setShoppingError(err instanceof Error ? err.message : "Unable to update the pending quantity.");
-    } finally {
-      markShoppingBusy(item.id, false);
-    }
-  };
-
-  const handlePutAwaySaved = (res: ShoppingListPutAwayResponse) => {
-    setPutAwayItem(null);
-    invalidateInventoryQueries(qc);
-    setShoppingPrintWarnings(res.print_warnings ?? []);
-    if (res.pdf_urls?.length) {
-      for (const pdfUrl of res.pdf_urls) {
-        void openPDFForPrint(pdfUrl).catch(() => {});
-      }
-    }
-    const count = res.items.length;
-    const remaining = res.remaining_pending_quantity;
-    setShoppingNotice(
-      remaining > 0
-        ? `Put away ${count} item${count === 1 ? "" : "s"}; ${remaining} still pending.`
-        : `Put away ${count} item${count === 1 ? "" : "s"}.`
-    );
-  };
-
-  const handlePutAwayConflict = () => {
-    setPutAwayItem(null);
-    invalidateInventoryQueries(qc);
-    setShoppingNotice(
-      "This item was already put away on another device. The list has been refreshed."
-    );
   };
 
   const toggleSelectProduct = (productId: number) => {
@@ -563,8 +434,6 @@ export const ProductsPage: React.FC = () => {
     if (idsToMark.length === 0) return;
     setBulkAction("mark_bought");
     setBulkError(null);
-    setShoppingError(null);
-    setShoppingNotice(null);
     try {
       const results = await Promise.allSettled(
         idsToMark.map((id) =>
@@ -585,12 +454,12 @@ export const ProductsPage: React.FC = () => {
       });
       setSelectedIds(failedIds);
       if (failedIds.length > 0) {
-        setBulkError(`Failed to mark ${failedIds.length} of ${idsToMark.length} item(s) bought.`);
+        setBulkError(`Failed to add ${failedIds.length} of ${idsToMark.length} item(s) to cart.`);
       }
-      if (!isShoppingList && succeededCount > 0) {
+      if (succeededCount > 0) {
         showStatusToast(
-          `Marked ${succeededCount} item${succeededCount === 1 ? "" : "s"} bought — ready to put away`,
-          "/?status=shopping_list",
+          `Added ${succeededCount} item${succeededCount === 1 ? "" : "s"} to Cart`,
+          "/shopping?tab=cart",
           "View"
         );
       }
@@ -630,8 +499,8 @@ export const ProductsPage: React.FC = () => {
       if (succeededCount > 0) {
         showStatusToast(
           `Added ${succeededCount} item${succeededCount === 1 ? "" : "s"} to Shopping List`,
-          isShoppingList ? undefined : "/?status=shopping_list",
-          isShoppingList ? undefined : "View"
+          "/shopping",
+          "View"
         );
       }
       invalidateInventoryQueries(qc);
@@ -646,8 +515,6 @@ export const ProductsPage: React.FC = () => {
     const skippedLowStockCount = activeSelectedProducts.length - targets.length;
     setBulkAction("remove_from_list");
     setBulkError(null);
-    setShoppingError(null);
-    setShoppingNotice(null);
     try {
       const results = await Promise.allSettled(
         targets.map((p) =>
@@ -682,15 +549,11 @@ export const ProductsPage: React.FC = () => {
         notice = `Removed ${removedCount} manual item${removedCount === 1 ? "" : "s"}; ${keptCount} low-stock item${keptCount === 1 ? "" : "s"} stayed on the list.`;
       } else if (keptCount > 0 && removedCount === 0) {
         notice = "Selected low-stock items stayed on the list.";
-      } else if (!isShoppingList && removedCount > 0) {
+      } else if (removedCount > 0) {
         notice = `Removed ${removedCount} item${removedCount === 1 ? "" : "s"} from Shopping List.`;
       }
       if (notice) {
-        if (isShoppingList) {
-          setShoppingNotice(notice);
-        } else {
-          showStatusToast(notice);
-        }
+        showStatusToast(notice);
       }
       invalidateInventoryQueries(qc);
     } finally {
@@ -1101,6 +964,10 @@ export const ProductsPage: React.FC = () => {
     navigate(`/products/${productId}`, { state: { from: currentListUrl } });
   };
 
+  if (status === "shopping_list") {
+    return <Navigate to="/shopping" replace />;
+  }
+
   return (
     <div className="space-y-4">
       <div data-testid="products-toolbar" className="@container">
@@ -1185,16 +1052,6 @@ export const ProductsPage: React.FC = () => {
             </button>
           )}
 
-          {status === "shopping_list" && (
-            <Link
-              to={shoppingEntryPath}
-              className="flex min-h-[38px] shrink-0 self-stretch items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-semibold text-white hover:bg-emerald-700 @[540px]:self-auto @[540px]:px-3.5 @[540px]:py-2"
-            >
-              <ShoppingBag className="h-4 w-4 shrink-0" />
-              <span>{activeShoppingSessions.length > 0 ? "Resume Shopping" : "Start Shopping"}</span>
-            </Link>
-          )}
-
           <Link
             to="/products/new"
             aria-label="New Product"
@@ -1228,340 +1085,7 @@ export const ProductsPage: React.FC = () => {
         </div>
       )}
 
-      {isShoppingList && shoppingError && (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200"
-        >
-          {shoppingError}
-        </div>
-      )}
-
-      {isShoppingList && shoppingNotice && (
-        <div
-          role="status"
-          className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm text-sky-800 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
-        >
-          {shoppingNotice}
-        </div>
-      )}
-
-      {isShoppingList && shoppingPrintWarnings.length > 0 && (
-        <div
-          role="status"
-          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
-        >
-          <div className="font-semibold">Label printer warnings:</div>
-          <ul className="mt-1 list-disc pl-5 text-xs">
-            {shoppingPrintWarnings.map((warning, index) => (
-              <li key={index}>{warning}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {isShoppingList ? (
-        listIsLoading ? (
-          <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
-            Loading shopping list...
-          </div>
-        ) : allShoppingItems.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-200 py-16 text-center text-sm text-slate-600 dark:border-slate-800 dark:text-slate-400">
-            Shopping list is empty.
-          </div>
-        ) : filteredShoppingItems.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-200 py-16 text-center text-sm text-slate-600 dark:border-slate-800 dark:text-slate-400">
-            <p>No items match your filters.</p>
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="mt-3 rounded-xl border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              Clear filters
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <ShoppingListPendingSection
-              items={pendingShoppingItems}
-              fromUrl={currentListUrl}
-              onSaveScroll={() => saveMainScrollPosition(currentListUrl)}
-              onUncheck={(item) => void handleUncheckShoppingItem(item)}
-              onSaveQuantity={(item, quantity) => void handleSavePendingQuantity(item, quantity)}
-              onPutAway={(item) => setPutAwayItem(item)}
-              busyIds={shoppingBusyIds}
-            />
-
-            {activeShoppingItems.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-200 py-12 text-center text-sm text-slate-600 dark:border-slate-800 dark:text-slate-400">
-                Nothing left to buy
-              </div>
-            ) : (
-              <>
-                <div data-testid="products-card-list" className="grid grid-cols-1 gap-3 md:hidden">
-                  {activeShoppingItems.map((item) => {
-                    const checked = activeSelectedIds.includes(item.id);
-                    return (
-                      <div
-                        key={item.id}
-                        onClick={(event) => handleCardClick(event, item.id)}
-                        className={`group flex cursor-pointer flex-col justify-between rounded-2xl border p-4 transition ${
-                          checked
-                            ? "border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-500/10"
-                            : "border-slate-200 bg-white hover:border-indigo-500/60 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:bg-slate-900"
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <Link
-                              to={`/products/${item.id}`}
-                              state={{ from: currentListUrl }}
-                              onClick={() => saveMainScrollPosition(currentListUrl)}
-                              className="font-semibold text-slate-900 group-hover:text-indigo-700 dark:text-white dark:group-hover:text-indigo-300"
-                            >
-                              {item.name}
-                            </Link>
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              aria-label={`Select ${item.name}`}
-                              onChange={() => toggleSelectProduct(item.id)}
-                              className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
-                            />
-                          </div>
-                          <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                            {item.category_name}
-                            {item.default_location_name ? <> &bull; {item.default_location_name}</> : null}
-                          </div>
-                        </div>
-
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                              {item.in_stock_count} in stock
-                            </span>
-                            <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                              Need {item.needed_quantity}
-                            </span>
-                            {item.low_stock ? (
-                              <span className="rounded-md bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
-                                Low stock
-                              </span>
-                            ) : item.reason === "manual" ? (
-                              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                                Manual
-                              </span>
-                            ) : null}
-                          </div>
-                          {quickActionsEnabled && (
-                            <button
-                              type="button"
-                              disabled={shoppingBusyIds.includes(item.id)}
-                              aria-label={`Mark ${item.name} as bought`}
-                              onClick={() => void handleCheckShoppingItem(item)}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-500/60 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-200"
-                            >
-                              <Check className="h-3 w-3" />
-                              <span>Mark Bought</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div
-                  data-testid="products-table"
-                  className="hidden overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60 md:block"
-                >
-                  <table className="w-full text-left text-sm">
-                    <thead className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-600 dark:border-slate-800 dark:text-slate-400">
-                      <tr>
-                        <th className="w-10 whitespace-nowrap py-2.5 pl-4 pr-2 font-semibold">
-                          <input
-                            ref={selectAllRef}
-                            type="checkbox"
-                            aria-label="Select all products"
-                            checked={allSelected}
-                            onChange={toggleSelectAll}
-                            className="cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
-                          />
-                        </th>
-                        <th aria-sort={sort === "name" ? "ascending" : undefined} className="py-2.5 pr-3 font-semibold">
-                          <button
-                            type="button"
-                            onClick={() => setSort("name")}
-                            className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                              sort === "name" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                            }`}
-                          >
-                            <span>Product</span>
-                            <ArrowUpDown className="h-3.5 w-3.5" />
-                          </button>
-                        </th>
-                        <th aria-sort={sort === "category" ? "ascending" : undefined} className="py-2.5 pr-3 font-semibold">
-                          <button
-                            type="button"
-                            onClick={() => setSort("category")}
-                            className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                              sort === "category" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                            }`}
-                          >
-                            <span>Category</span>
-                            <ArrowUpDown className="h-3.5 w-3.5" />
-                          </button>
-                        </th>
-                        <th aria-sort={sort === "location" ? "ascending" : undefined} className="py-2.5 pr-3 font-semibold">
-                          <button
-                            type="button"
-                            onClick={() => setSort("location")}
-                            className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                              sort === "location" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                            }`}
-                          >
-                            <span>Location</span>
-                            <ArrowUpDown className="h-3.5 w-3.5" />
-                          </button>
-                        </th>
-                        <th aria-sort={sort === "stock" ? "descending" : undefined} className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">
-                          <button
-                            type="button"
-                            onClick={() => setSort("stock")}
-                            className={`inline-flex items-center justify-end gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                              sort === "stock" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                            }`}
-                          >
-                            <span>Stock</span>
-                            <ArrowUpDown className="h-3.5 w-3.5" />
-                          </button>
-                        </th>
-                        <th aria-sort={sort === "due_date" ? "ascending" : undefined} className="whitespace-nowrap py-2.5 pr-3 font-semibold">
-                          <button
-                            type="button"
-                            onClick={() => setSort("due_date")}
-                            className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                              sort === "due_date" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                            }`}
-                          >
-                            <span>Next Due</span>
-                            <ArrowUpDown className="h-3.5 w-3.5" />
-                          </button>
-                        </th>
-                        <th aria-sort={sort === "shopping_list" ? "descending" : undefined} className="whitespace-nowrap py-2.5 pr-4 font-semibold">
-                          <button
-                            type="button"
-                            onClick={() => setSort("shopping_list")}
-                            className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                              sort === "shopping_list" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                            }`}
-                          >
-                            <span>Shopping List</span>
-                            <ArrowUpDown className="h-3.5 w-3.5" />
-                          </button>
-                        </th>
-                        {quickActionsEnabled && (
-                          <th className="w-28 whitespace-nowrap py-2.5 pr-4 text-right font-semibold">
-                            <span className="sr-only">Actions</span>
-                          </th>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
-                      {activeShoppingItems.map((item) => {
-                        const checked = activeSelectedIds.includes(item.id);
-                        return (
-                          <tr
-                            key={item.id}
-                            onClick={(event) => handleRowClick(event, item.id)}
-                            className={`group cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
-                              checked ? "bg-indigo-50/70 dark:bg-indigo-500/10" : ""
-                            }`}
-                          >
-                            <td className="w-10 whitespace-nowrap py-2.5 pl-4 pr-2" onClick={(event) => event.stopPropagation()}>
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                aria-label={`Select ${item.name}`}
-                                onChange={() => toggleSelectProduct(item.id)}
-                                className="cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
-                              />
-                            </td>
-                            <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white">
-                              <Link
-                                to={`/products/${item.id}`}
-                                state={{ from: currentListUrl }}
-                                onClick={() => saveMainScrollPosition(currentListUrl)}
-                                className="text-slate-900 transition group-hover:text-indigo-700 dark:text-white dark:group-hover:text-indigo-300"
-                              >
-                                {item.name}
-                              </Link>
-                            </td>
-                            <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-300">{item.category_name}</td>
-                            <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-400">
-                              {item.default_location_name || <span className="text-slate-500">—</span>}
-                            </td>
-                            <td className="whitespace-nowrap py-2.5 pr-3 text-right">
-                              <span className="inline-block rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                                {item.in_stock_count}
-                              </span>
-                            </td>
-                            <td className="whitespace-nowrap py-2.5 pr-3">
-                              {item.overdue ? (
-                                <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
-                                  <AlertTriangle className="h-3 w-3" /> Overdue ({item.next_due_on_date})
-                                </span>
-                              ) : item.due_soon ? (
-                                <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
-                                  <Clock className="h-3 w-3" /> Due {item.next_due_on_date}
-                                </span>
-                              ) : item.next_due_on_date ? (
-                                <span className="text-xs text-slate-600 dark:text-slate-400">{item.next_due_on_date}</span>
-                              ) : (
-                                <span className="text-slate-500">—</span>
-                              )}
-                            </td>
-                            <td className="whitespace-nowrap py-2.5 pr-4">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                                  Need {item.needed_quantity}
-                                </span>
-                                {item.low_stock ? (
-                                  <span className="rounded-md bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
-                                    Low stock
-                                  </span>
-                                ) : item.reason === "manual" ? (
-                                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                                    Manual
-                                  </span>
-                                ) : null}
-                              </div>
-                            </td>
-                            {quickActionsEnabled && (
-                              <td className="whitespace-nowrap py-2.5 pr-4 text-right" onClick={(event) => event.stopPropagation()}>
-                                <button
-                                  type="button"
-                                  disabled={shoppingBusyIds.includes(item.id)}
-                                  aria-label={`Mark ${item.name} as bought`}
-                                  onClick={() => void handleCheckShoppingItem(item)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-500/60 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-200"
-                                >
-                                  <Check className="h-3 w-3" />
-                                  <span>Mark Bought</span>
-                                </button>
-                              </td>
-                            )}
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-          </div>
-        )
-      ) : isLoading ? (
+      {isLoading ? (
         <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">Loading inventory...</div>
       ) : products.length === 0 ? (
         isEmptyCatalog ? (
@@ -1970,7 +1494,6 @@ export const ProductsPage: React.FC = () => {
         selectedCount={activeSelectedIds.length}
         totalVisibleCount={visibleItems.length}
         allSelected={allSelected}
-        isShoppingList={isShoppingList}
         inStockSelectedCount={inStockSelectedCount}
         removableManualCount={removableManualCount}
         addableToListCount={addableToListCount}
@@ -2303,16 +1826,6 @@ export const ProductsPage: React.FC = () => {
               </div>
             </ModalBackdrop>
           )}
-
-      {putAwayItem && (
-        <ShoppingPutAwayModal
-          item={putAwayItem}
-          locations={locations}
-          onClose={() => setPutAwayItem(null)}
-          onSaved={handlePutAwaySaved}
-          onConflict={handlePutAwayConflict}
-        />
-      )}
 
       {quickConsumeError && (
         <div

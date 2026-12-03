@@ -268,7 +268,7 @@ POST /api/products/{{product_id}}/consume-next
 
 ### Shopping list
 
-`GET /api/shopping-list` is the pending-aware shopping-list read model used by todo-style integrations. It returns `items` (always `[]` rather than `null`) for products that are manually pinned, low stock, or have a checked-off purchase. Each item embeds the normal product fields and adds `reason`, `needed_quantity`, `pending_quantity`, `pending_purchased_on_date`, and `checked`. The embedded `on_shopping_list` is recomputed from manual, stock, and pending state, so every listed item has `on_shopping_list: true`; single-item responses after a mutation can return `on_shopping_list: false`.
+`GET /api/shopping-list` is the pending-aware shopping-list read model backed by the household's unified `shopping_cart_items` table and used by todo-style integrations. It returns `items` (always `[]` rather than `null`) for products that are manually pinned, low stock, or currently in the cart (`pending_quantity`). Each item embeds the normal product fields and adds `reason`, `needed_quantity`, `pending_quantity`, `pending_purchased_on_date`, and `checked`. The embedded `on_shopping_list` is recomputed from manual, stock, and cart state, so every listed item has `on_shopping_list: true`; single-item responses after a mutation can return `on_shopping_list: false`.
 
 Derivation uses the product's current `minimum_value`, `in_stock_count`, and manual flag:
 
@@ -470,35 +470,34 @@ GET /api/store-layouts
 ```
 
 ```http run
-POST /api/shopping/sessions
+GET /api/shopping?store_layout_id={{store_layout_id}}
+
+# expect-status: 200
+# expect-keys: shopping
+```
+
+```http run
+POST /api/shopping/cart
 Content-Type: application/json
 
-{"store_layout_id": {{store_layout_id}}}
+{"product_id": {{product_id}}, "quantity": 1}
 
 # expect-status: 201
-# expect-keys: session, joined
-# capture: shopping_session_id=session.id
+# expect-keys: cart_item_id, shopping
 ```
 
 ```http run
-GET /api/shopping/sessions/active
+DELETE /api/shopping/cart
 
 # expect-status: 200
-# expect-keys: sessions
+# expect-keys: shopping
 ```
 
 ```http run
-GET /api/shopping/sessions/{{shopping_session_id}}
+POST /api/shopping/put-away/done
 
 # expect-status: 200
-# expect-keys: session
-```
-
-```http run
-POST /api/shopping/sessions/{{shopping_session_id}}/cancel
-
-# expect-status: 200
-# expect-keys: ok, phase
+# expect-keys: shopping
 ```
 
 ```http run

@@ -8,25 +8,38 @@ vi.hoisted(() => {
 });
 
 import { renderHook } from "@testing-library/react";
-import { useShoppingSessionStream } from "./useShoppingSessionStream";
+import { useShoppingStream } from "./useShoppingSessionStream";
 
-describe("useShoppingSessionStream base path", () => {
+describe("useShoppingStream base path", () => {
   const urls: string[] = [];
+  const registeredEvents: string[] = [];
 
   beforeEach(() => {
     urls.length = 0;
+    registeredEvents.length = 0;
     class FakeEventSource {
       constructor(url: string) {
         urls.push(url);
       }
-      addEventListener() {}
+      addEventListener(eventName: string) {
+        registeredEvents.push(eventName);
+      }
       close() {}
     }
     vi.stubGlobal("EventSource", FakeEventSource);
   });
 
-  it("connects the shopping session SSE endpoint under the deployment prefix", () => {
-    renderHook(() => useShoppingSessionStream(5, true, vi.fn()));
-    expect(urls).toEqual(["/itemized/api/shopping/sessions/5/events"]);
+  it("connects the household shopping SSE endpoint under the deployment prefix", () => {
+    renderHook(() => useShoppingStream(true, vi.fn()));
+    expect(urls).toEqual(["/itemized/api/shopping/events"]);
+    expect(registeredEvents).toEqual(
+      expect.arrayContaining([
+        "shopping_updated",
+        "cart_updated",
+        "cart_committed",
+        "put_away_updated",
+        "store_layouts_updated",
+      ])
+    );
   });
 });

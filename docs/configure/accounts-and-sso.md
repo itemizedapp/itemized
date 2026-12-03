@@ -23,7 +23,7 @@ Every user can open **Settings → Account & Preferences** to:
 
 - Update their email address or change their password (enter your current password and a new password of at least 8 characters).
 - Choose an **Appearance** theme (**System**, **Light**, or **Dark**).
-- Switch **Quick Actions** between **Enabled** and **Disabled** (enabled by default, showing one-tap **Consume** and **Mark Bought** buttons on list views; disable if you scan printed item labels and prefer marking specific units consumed).
+- Switch **Quick Actions** between **Enabled** and **Disabled** (enabled by default, showing one-tap **Consume** and **Add to Cart** buttons; disable if you scan printed item labels and prefer marking specific units consumed).
 
 ## Managing household users
 

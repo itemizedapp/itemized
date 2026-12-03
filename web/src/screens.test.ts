@@ -11,9 +11,9 @@ describe("APP_SCREENS registry", () => {
 
   it("covers every route declared in App.tsx", () => {
     const appSource = fs.readFileSync(path.resolve(__dirname, "App.tsx"), "utf8");
-    const routePaths = Array.from(appSource.matchAll(/<Route\s+path="([^"]+)"/g))
-      .map((m) => m[1])
-      .filter((p) => p !== "*");
+    const routePaths = Array.from(appSource.matchAll(/<Route\s+path="([^"]+)"\s+element=\{([^}]+)\}/g))
+      .filter((m) => m[1] !== "*" && !m[2].includes("<Navigate"))
+      .map((m) => m[1]);
 
     const registeredPaths = new Set(
       APP_SCREENS.filter((s) => s.kind === "route" && s.routePath).map((s) => s.routePath)

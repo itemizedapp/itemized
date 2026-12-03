@@ -1,25 +1,27 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowLeft,
+  AlertCircle,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Edit3,
+  Eye,
   EyeOff,
   MapPin,
+  Minus,
   PackageCheck,
+  Pencil,
   Plus,
   Printer,
   RotateCcw,
   ScanBarcode,
-  ShoppingBag,
+  Settings2,
   ShoppingCart,
   Snowflake,
   Trash2,
-  XCircle,
+  X,
 } from "lucide-react";
 import {
   apiFetch,
@@ -28,292 +30,611 @@ import {
   Location,
   openPDFForPrint,
   PrintLabelResponse,
+  Product,
   ScanResolution,
   ShoppingCartItem,
   ShoppingCommitResponse,
-  ShoppingSessionDetail,
+  ShoppingListItemView,
+  ShoppingPutAwayItem,
+  ShoppingState,
   ShoppingTransferResponse,
   StoreLayout,
   usePrintersEnabled,
 } from "../api";
-import { BarcodeScanModal } from "../components/BarcodeScanModal";
-import { isMobileDevice } from "../components/BarcodeScanner";
+import { BarcodeScanner, isMobileDevice } from "../components/BarcodeScanner";
 import { HierarchySelect } from "../components/HierarchySelect";
-import { useMobileDock } from "../components/Layout";
-import {
-  ShoppingPurchaseModal,
-  ShoppingPurchaseTarget,
-  targetFromListItem,
-} from "../components/shopping/ShoppingPurchaseModal";
+import { useMobileDock, useScannerControl } from "../components/Layout";
+import { ModalBackdrop } from "../components/ModalBackdrop";
+import { CartReviewModal, CartReviewTarget } from "../components/shopping/CartReviewModal";
 import { StoreLayoutEditorModal } from "../components/shopping/StoreLayoutEditorModal";
-import { useShoppingSessionStream } from "../hooks/useShoppingSessionStream";
+import { ShoppingStreamEvent, useShoppingStream } from "../hooks/useShoppingSessionStream";
+
+type WorkspaceTab = "list" | "cart" | "put-away";
+
+const STORE_LAYOUT_STORAGE_KEY = "itemized.shoppingStoreLayoutId";
+
+function parseTabParam(raw: string | null): WorkspaceTab {
+  if (raw === "cart" || raw === "put-away") return raw;
+  return "list";
+}
+
+function readStoredLayoutId(): number | null {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(STORE_LAYOUT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredLayoutId(id: number | null): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    if (id == null) {
+      window.localStorage.removeItem(STORE_LAYOUT_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(STORE_LAYOUT_STORAGE_KEY, String(id));
+    }
+  } catch {
+    // Ignore storage errors in private browsing or test sandboxes.
+  }
+}
+
+function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) return "No due date";
+  return iso;
+}
 
 export const ShoppingPage: React.FC = () => {
-  const { id } = useParams<{ id?: string }>();
-  const sessionId = id ? Number(id) : null;
-  const navigate = useNavigate();
   const qc = useQueryClient();
-  const printersEnabled = usePrintersEnabled();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { openScanner } = useScannerControl();
   const { setMobileDock } = useMobileDock();
+  const printersEnabled = usePrintersEnabled();
+
+  const activeTab = parseTabParam(searchParams.get("tab"));
+
+  const initialStoreId = useMemo(() => {
+    const param = searchParams.get("store");
+    if (param !== null) {
+      const parsed = Number(param);
+      return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+    }
+    return readStoredLayoutId();
+  }, []);
+
+  const [selectedStoreId, setSelectedStoreId] = useState<number | null>(initialStoreId);
+  const [hiddenExpanded, setHiddenExpanded] = useState<boolean>(false);
+
+  // Add to list inline bar state
+  const [addBarOpen, setAddBarOpen] = useState<boolean>(false);
+  const [addQuery, setAddQuery] = useState<string>("");
+  const [newProdCatId, setNewProdCatId] = useState<number>(0);
+  const [newProdLocId, setNewProdLocId] = useState<number>(0);
+  const [addingToList, setAddingToList] = useState<boolean>(false);
+
+  // Modals & action feedback state
+  const [editorTarget, setEditorTarget] = useState<null | { layout: StoreLayout | null }>(null);
+  const [reviewTarget, setReviewTarget] = useState<CartReviewTarget | null>(null);
+  const [finishConfirmOpen, setFinishConfirmOpen] = useState<boolean>(false);
+  const [locationScanOpen, setLocationScanOpen] = useState<boolean>(false);
+  const [locationScanError, setLocationScanError] = useState<string | null>(null);
+
+  const [pageError, setPageError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
+  const [printWarnings, setPrintWarnings] = useState<string[]>([]);
+  const [committing, setCommitting] = useState<boolean>(false);
+  const [clearingCart, setClearingCart] = useState<boolean>(false);
+  const [transferring, setTransferring] = useState<boolean>(false);
+  const [reprinting, setReprinting] = useState<boolean>(false);
+  const [completingPutAway, setCompletingPutAway] = useState<boolean>(false);
+
+  // Put Away selection, group expansion, & target location
+  const [selectedPutAwayIds, setSelectedPutAwayIds] = useState<number[]>([]);
+  const [expandedPutAwayGroups, setExpandedPutAwayGroups] = useState<Record<number, boolean>>({});
+  const [putAwayLocId, setPutAwayLocId] = useState<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current) {
+        window.clearTimeout(statusTimerRef.current);
+      }
+    };
+  }, []);
+
+  const dismissStatusNotice = useCallback(() => {
+    if (statusTimerRef.current) {
+      window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    setStatusNotice(null);
+  }, []);
+
+  const showStatusNotice = useCallback((message: string) => {
+    if (statusTimerRef.current) {
+      window.clearTimeout(statusTimerRef.current);
+    }
+    setStatusNotice(message);
+    statusTimerRef.current = window.setTimeout(() => {
+      setStatusNotice(null);
+      statusTimerRef.current = null;
+    }, 8000);
+  }, []);
+
+  const { data: layoutsData } = useQuery({
+    queryKey: ["store-layouts"],
+    queryFn: () => apiFetch<{ store_layouts: StoreLayout[] }>("/api/store-layouts"),
+  });
+  const layouts = useMemo(() => layoutsData?.store_layouts ?? [], [layoutsData]);
 
   const { data: catData } = useQuery({
     queryKey: ["categories"],
     queryFn: () => apiFetch<{ categories: Category[] }>("/api/categories"),
   });
+  const categories = catData?.categories || [];
+
   const { data: locData } = useQuery({
     queryKey: ["locations"],
     queryFn: () => apiFetch<{ locations: Location[] }>("/api/locations"),
   });
-  const categories = catData?.categories || [];
   const locations = locData?.locations || [];
 
-  // --- Layout Selector State ---
-  const [editorLayout, setEditorLayout] = useState<StoreLayout | null | undefined>(undefined);
-  const [startingLayoutId, setStartingLayoutId] = useState<number | null>(null);
-  const [pageError, setPageError] = useState<string | null>(null);
-
-  const { data: layoutsData, isLoading: layoutsLoading } = useQuery({
-    queryKey: ["store-layouts"],
-    queryFn: () => apiFetch<{ store_layouts: StoreLayout[] }>("/api/store-layouts"),
-    enabled: sessionId == null,
-  });
-
-  // --- Active Session State ---
-  const [activeTab, setActiveTab] = useState<"list" | "cart">("list");
-  const [dismissedOpen, setDismissedOpen] = useState(false);
-  const [purchaseTarget, setPurchaseTarget] = useState<ShoppingPurchaseTarget | null>(null);
-  const [barcodeModalMode, setBarcodeModalMode] = useState<"purchase" | "transfer_location" | null>(null);
-  const [committing, setCommitting] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [printWarnings, setPrintWarnings] = useState<string[]>([]);
-  const [selectedTransferIds, setSelectedTransferIds] = useState<number[]>([]);
-  const [targetLocationId, setTargetLocationId] = useState<number | null>(null);
-  const [transferring, setTransferring] = useState(false);
-  const [completing, setCompleting] = useState(false);
-  const [reprinting, setReprinting] = useState(false);
-
-  const [sseConnected, setSseConnected] = useState(false);
-
-  const { data: sessionData, isLoading: sessionLoading } = useQuery({
-    queryKey: ["shopping-session", sessionId],
-    queryFn: () => apiFetch<{ session: ShoppingSessionDetail }>(`/api/shopping/sessions/${sessionId}`),
-    enabled: sessionId != null && !Number.isNaN(sessionId),
-    refetchInterval: sessionId != null && !sseConnected ? 15_000 : false,
-  });
-
-  const session = sessionData?.session ?? null;
-  const isSessionActive = session != null && (session.phase === "shopping" || session.phase === "transferring");
-
-  const handleStreamEvent = useCallback(() => {
-    if (sessionId != null) {
-      void qc.invalidateQueries({ queryKey: ["shopping-session", sessionId] });
-      void qc.invalidateQueries({ queryKey: ["shopping-active-sessions"] });
-      void qc.invalidateQueries({ queryKey: ["store-layouts"] });
+  // Keep selected store layout valid once layouts load.
+  useEffect(() => {
+    if (!layoutsData) return;
+    if (
+      selectedStoreId != null &&
+      !layouts.some((layout) => layout.id === selectedStoreId)
+    ) {
+      setSelectedStoreId(null);
+      writeStoredLayoutId(null);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete("store");
+          return next;
+        },
+        { replace: true }
+      );
     }
-  }, [qc, sessionId]);
+  }, [layoutsData, layouts, selectedStoreId, setSearchParams]);
 
-  const { connected } = useShoppingSessionStream(sessionId, isSessionActive, handleStreamEvent);
-  useEffect(() => {
-    setSseConnected(connected);
-  }, [connected]);
+  const selectStoreLayout = useCallback(
+    (nextId: number | null) => {
+      setSelectedStoreId(nextId);
+      writeStoredLayoutId(nextId);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextId != null) {
+            next.set("store", String(nextId));
+          } else {
+            next.delete("store");
+          }
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
 
-  // Clear stale transfer checkboxes if items were transferred by another device.
+  const setActiveTab = useCallback(
+    (nextTab: WorkspaceTab) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextTab === "list") {
+            next.delete("tab");
+          } else {
+            next.set("tab", nextTab);
+          }
+          return next;
+        },
+        { replace: false }
+      );
+    },
+    [setSearchParams]
+  );
+
+  const handleStreamEvent = useCallback(
+    (event: ShoppingStreamEvent) => {
+      void qc.invalidateQueries({ queryKey: ["shopping"] });
+      void qc.invalidateQueries({ queryKey: ["shopping-list"] });
+      if (event.type === "store_layouts_updated") {
+        void qc.invalidateQueries({ queryKey: ["store-layouts"] });
+      }
+      if (event.type === "cart_committed" || event.type === "put_away_updated") {
+        invalidateInventoryQueries(qc);
+      }
+    },
+    [qc]
+  );
+
+  const { connected } = useShoppingStream(true, handleStreamEvent);
+
+  const shoppingEndpoint =
+    selectedStoreId != null
+      ? `/api/shopping?store_layout_id=${selectedStoreId}`
+      : "/api/shopping";
+
+  const { data: shoppingData, isLoading: loadingShopping } = useQuery({
+    queryKey: ["shopping", selectedStoreId],
+    queryFn: () => apiFetch<{ shopping: ShoppingState }>(shoppingEndpoint),
+    placeholderData: (prev) => prev,
+    refetchInterval: connected ? false : 15000,
+  });
+
+  const applyShoppingUpdate = useCallback(
+    (nextShopping: ShoppingState) => {
+      qc.setQueryData(["shopping", selectedStoreId], { shopping: nextShopping });
+      void qc.invalidateQueries({ queryKey: ["shopping"] });
+      void qc.invalidateQueries({ queryKey: ["shopping-list"] });
+    },
+    [qc, selectedStoreId]
+  );
+
+  const shopping = shoppingData?.shopping;
+  const counts = shopping?.counts ?? {
+    to_buy: 0,
+    in_cart: 0,
+    needs_details: 0,
+    put_away: 0,
+  };
+  const groups = useMemo(() => shopping?.groups ?? [], [shopping]);
+  const dismissedItems = useMemo(
+    () => shopping?.dismissed_items ?? [],
+    [shopping]
+  );
+  const cartItems = useMemo(() => shopping?.cart_items ?? [], [shopping]);
+  const putAwayItems = useMemo(() => shopping?.put_away_items ?? [], [shopping]);
+  const putAwayGroups = useMemo(() => {
+    const byProduct = new Map<
+      number,
+      { product_id: number; product_name: string; items: ShoppingPutAwayItem[] }
+    >();
+    for (const item of putAwayItems) {
+      const existing = byProduct.get(item.product_id);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        byProduct.set(item.product_id, {
+          product_id: item.product_id,
+          product_name: item.product_name,
+          items: [item],
+        });
+      }
+    }
+    return Array.from(byProduct.values());
+  }, [putAwayItems]);
+
+  const needsDetailsItems = useMemo(
+    () => cartItems.filter((item) => !item.details_confirmed),
+    [cartItems]
+  );
+  const confirmedCartItems = useMemo(
+    () => cartItems.filter((item) => item.details_confirmed),
+    [cartItems]
+  );
+
+  // Keep selected Put Away IDs pruned when put_away_items changes without auto-checking items.
   useEffect(() => {
-    if (!session || session.phase !== "transferring") {
-      setSelectedTransferIds([]);
+    const validIds = new Set(putAwayItems.map((i) => i.item_id));
+    setSelectedPutAwayIds((prev) => {
+      if (putAwayItems.length === 0) {
+        return prev.length === 0 ? prev : [];
+      }
+      const retained = prev.filter((id) => validIds.has(id));
+      return retained.length === prev.length ? prev : retained;
+    });
+  }, [putAwayItems]);
+
+  // Quick-add product search query
+  const trimmedAddQuery = addQuery.trim();
+  const { data: addSearchData } = useQuery({
+    queryKey: ["shopping-add-search", trimmedAddQuery],
+    queryFn: () =>
+      apiFetch<{ products: Product[] }>(
+        `/api/products?status=all&q=${encodeURIComponent(trimmedAddQuery)}`
+      ),
+    enabled: addBarOpen && trimmedAddQuery.length > 0,
+  });
+  const addSearchHits = (addSearchData?.products || []).slice(0, 6);
+  const exactNameMatch = useMemo(() => {
+    const lower = trimmedAddQuery.toLowerCase();
+    return addSearchHits.find((p) => p.name.trim().toLowerCase() === lower) ?? null;
+  }, [addSearchHits, trimmedAddQuery]);
+
+  // --- List Actions ---
+  const handleAddExistingToList = async (productId: number) => {
+    setAddingToList(true);
+    setPageError(null);
+    try {
+      await apiFetch("/api/shopping-list", {
+        method: "POST",
+        body: JSON.stringify({ product_id: productId }),
+      });
+      setAddQuery("");
+      setAddBarOpen(false);
+      void qc.invalidateQueries({ queryKey: ["shopping"] });
+      void qc.invalidateQueries({ queryKey: ["shopping-list"] });
+      invalidateInventoryQueries(qc);
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : "Failed to add item to list");
+    } finally {
+      setAddingToList(false);
+    }
+  };
+
+  const handleCreateAndAddToList = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trimmedAddQuery) return;
+    if (exactNameMatch) {
+      await handleAddExistingToList(exactNameMatch.id);
       return;
     }
-    const valid = new Set(session.transfer_items.map((t) => t.item_id));
-    setSelectedTransferIds((prev) => prev.filter((x) => valid.has(x)));
-  }, [session]);
-
-  const syncSession = (next: ShoppingSessionDetail) => {
-    qc.setQueryData(["shopping-session", next.id], { session: next });
-    void qc.invalidateQueries({ queryKey: ["shopping-active-sessions"] });
-    void qc.invalidateQueries({ queryKey: ["store-layouts"] });
-  };
-
-  const handleStartOrJoin = async (layoutId: number) => {
-    setStartingLayoutId(layoutId);
+    if (!newProdCatId || !newProdLocId) {
+      setPageError("Select a category and default location for the new product.");
+      return;
+    }
+    setAddingToList(true);
     setPageError(null);
     try {
-      const res = await apiFetch<{ session: ShoppingSessionDetail; joined: boolean }>("/api/shopping/sessions", {
+      await apiFetch("/api/shopping-list", {
         method: "POST",
-        body: JSON.stringify({ store_layout_id: layoutId }),
+        body: JSON.stringify({
+          name: trimmedAddQuery,
+          category_id: newProdCatId,
+          default_location_id: newProdLocId,
+        }),
       });
-      qc.setQueryData(["shopping-session", res.session.id], { session: res.session });
-      void qc.invalidateQueries({ queryKey: ["shopping-active-sessions"] });
-      void qc.invalidateQueries({ queryKey: ["store-layouts"] });
-      navigate(`/shopping/${res.session.id}`);
+      setAddQuery("");
+      setNewProdCatId(0);
+      setNewProdLocId(0);
+      setAddBarOpen(false);
+      void qc.invalidateQueries({ queryKey: ["shopping"] });
+      void qc.invalidateQueries({ queryKey: ["shopping-list"] });
+      invalidateInventoryQueries(qc);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Unable to start shopping session.");
+      setPageError(err instanceof Error ? err.message : "Failed to create product");
     } finally {
-      setStartingLayoutId(null);
+      setAddingToList(false);
     }
   };
 
-  const handleDismiss = async (productId: number) => {
-    if (!session) return;
+  const handleOneTapAddToCart = async (item: ShoppingListItemView) => {
     setPageError(null);
     try {
-      const res = await apiFetch<{ session: ShoppingSessionDetail }>(
-        `/api/shopping/sessions/${session.id}/dismiss`,
-        { method: "POST", body: JSON.stringify({ product_id: productId }) }
-      );
-      syncSession(res.session);
+      const qty = Math.max(1, item.needed_quantity || 1);
+      await apiFetch(`/api/shopping-list/${item.product_id}`, {
+        method: "PUT",
+        body: JSON.stringify({ checked: true, quantity: qty }),
+      });
+      showStatusNotice(`Added ${item.name} to cart.`);
+      void qc.invalidateQueries({ queryKey: ["shopping"] });
+      void qc.invalidateQueries({ queryKey: ["shopping-list"] });
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Unable to dismiss item.");
+      setPageError(err instanceof Error ? err.message : "Failed to add item to cart");
     }
   };
 
-  const handleUndismiss = async (productId: number) => {
-    if (!session) return;
+  const handleHideForNow = async (productId: number) => {
     setPageError(null);
     try {
-      const res = await apiFetch<{ session: ShoppingSessionDetail }>(
-        `/api/shopping/sessions/${session.id}/dismiss/${productId}`,
+      const res = await apiFetch<{ shopping: ShoppingState }>("/api/shopping/dismiss", {
+        method: "POST",
+        body: JSON.stringify({ product_id: productId }),
+      });
+      applyShoppingUpdate(res.shopping);
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : "Failed to hide item");
+    }
+  };
+
+  const handleRestoreDismissed = async (productId: number) => {
+    setPageError(null);
+    try {
+      const res = await apiFetch<{ shopping: ShoppingState }>(
+        `/api/shopping/dismiss/${productId}`,
         { method: "DELETE" }
       );
-      syncSession(res.session);
+      applyShoppingUpdate(res.shopping);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Unable to restore item.");
+      setPageError(err instanceof Error ? err.message : "Failed to restore item");
     }
   };
 
-  const handleRemoveCartItem = async (cartItem: ShoppingCartItem) => {
-    if (!session) return;
+  // --- Cart Actions ---
+  const handleStepCartQty = async (cartItem: ShoppingCartItem, delta: number) => {
+    const nextQty = cartItem.quantity + delta;
+    if (nextQty < 1) {
+      await handleRemoveCartItem(cartItem.id);
+      return;
+    }
     setPageError(null);
     try {
-      const res = await apiFetch<{ session: ShoppingSessionDetail }>(
-        `/api/shopping/sessions/${session.id}/cart/${cartItem.id}`,
+      const res = await apiFetch<{ shopping: ShoppingState }>(
+        `/api/shopping/cart/${cartItem.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ quantity: nextQty }),
+        }
+      );
+      applyShoppingUpdate(res.shopping);
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : "Failed to update quantity");
+    }
+  };
+
+  const handleRemoveCartItem = async (cartItemId: number) => {
+    setPageError(null);
+    try {
+      const res = await apiFetch<{ shopping: ShoppingState }>(
+        `/api/shopping/cart/${cartItemId}`,
         { method: "DELETE" }
       );
-      syncSession(res.session);
+      applyShoppingUpdate(res.shopping);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Unable to remove item from cart.");
+      setPageError(err instanceof Error ? err.message : "Failed to remove item");
     }
   };
 
-  const handleCancelTrip = async () => {
-    if (!session) return;
-    setCancelling(true);
+  const handleClearCart = async () => {
+    if (cartItems.length === 0 || clearingCart) return;
+    setClearingCart(true);
     setPageError(null);
     try {
-      await apiFetch(`/api/shopping/sessions/${session.id}/cancel`, { method: "POST" });
-      void qc.invalidateQueries({ queryKey: ["shopping-active-sessions"] });
-      void qc.invalidateQueries({ queryKey: ["store-layouts"] });
-      navigate("/shopping");
+      const res = await apiFetch<{ shopping: ShoppingState }>("/api/shopping/cart", {
+        method: "DELETE",
+      });
+      applyShoppingUpdate(res.shopping);
+      showStatusNotice("Cart cleared.");
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Unable to cancel trip.");
+      setPageError(err instanceof Error ? err.message : "Failed to clear cart");
     } finally {
-      setCancelling(false);
+      setClearingCart(false);
     }
   };
 
-  const handleCommit = async () => {
-    if (!session) return;
+  const commitCart = useCallback(async () => {
+    if (committing) return;
     setCommitting(true);
     setPageError(null);
-    setPrintWarnings([]);
+    setFinishConfirmOpen(false);
     try {
-      const res = await apiFetch<ShoppingCommitResponse>(`/api/shopping/sessions/${session.id}/commit`, {
+      const res = await apiFetch<ShoppingCommitResponse>("/api/shopping/cart/commit", {
         method: "POST",
       });
-      syncSession(res.session);
+      applyShoppingUpdate(res.shopping);
       invalidateInventoryQueries(qc);
-      if (res.print_warnings && res.print_warnings.length > 0) {
-        setPrintWarnings(res.print_warnings);
+      setPrintWarnings(res.print_warnings || []);
+      for (const url of res.pdf_urls || []) {
+        await openPDFForPrint(url);
       }
-      if (res.pdf_urls && res.pdf_urls.length > 0) {
-        for (const pdfUrl of res.pdf_urls) {
-          void openPDFForPrint(pdfUrl).catch(() => {});
-        }
-      }
-      if (res.session.phase === "completed") {
-        navigate("/?status=in_stock");
-      }
+      showStatusNotice(`Created ${res.created_count} inventory item(s).`);
+      setActiveTab("put-away");
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Unable to finish shopping.");
+      setPageError(err instanceof Error ? err.message : "Failed to finish shopping");
     } finally {
       setCommitting(false);
     }
-  };
+  }, [applyShoppingUpdate, committing, qc, setActiveTab]);
 
-  const handleTransferToLocation = async (locationId: number, itemIds?: number[]) => {
-    if (!session) return;
-    const ids = itemIds ?? selectedTransferIds;
-    if (ids.length === 0) {
-      setPageError("Select at least one item to transfer.");
+  const handleFinishAndPrintClick = useCallback(() => {
+    if (cartItems.length === 0) return;
+    if (needsDetailsItems.length > 0) {
+      setFinishConfirmOpen(true);
       return;
     }
+    void commitCart();
+  }, [cartItems.length, commitCart, needsDetailsItems.length]);
+
+  // --- Put Away Actions ---
+  const togglePutAwaySelection = (itemId: number) => {
+    setSelectedPutAwayIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
+    );
+  };
+
+  const togglePutAwayGroupSelection = (itemIds: number[]) => {
+    setSelectedPutAwayIds((prev) => {
+      const allSelected = itemIds.every((id) => prev.includes(id));
+      if (allSelected) {
+        const removeSet = new Set(itemIds);
+        return prev.filter((id) => !removeSet.has(id));
+      }
+      const next = new Set(prev);
+      for (const id of itemIds) {
+        next.add(id);
+      }
+      return Array.from(next);
+    });
+  };
+
+  const togglePutAwayGroupExpanded = (productId: number) => {
+    setExpandedPutAwayGroups((prev) => ({
+      ...prev,
+      [productId]: !prev[productId],
+    }));
+  };
+
+  const handleTransferToLocation = async (itemIds: number[], locationId: number) => {
+    if (itemIds.length === 0 || !locationId || transferring) return;
     setTransferring(true);
     setPageError(null);
     try {
-      const res = await apiFetch<ShoppingTransferResponse>(`/api/shopping/sessions/${session.id}/transfer`, {
-        method: "POST",
-        body: JSON.stringify({ item_ids: ids, location_id: locationId }),
-      });
-      syncSession(res.session);
-      invalidateInventoryQueries(qc);
-      setSelectedTransferIds((prev) => prev.filter((x) => !ids.includes(x)));
-      if (res.print_warnings && res.print_warnings.length > 0) {
-        setPrintWarnings(res.print_warnings);
-      }
-      if (res.pdf_urls && res.pdf_urls.length > 0) {
-        for (const pdfUrl of res.pdf_urls) {
-          void openPDFForPrint(pdfUrl).catch(() => {});
+      const res = await apiFetch<ShoppingTransferResponse>(
+        "/api/shopping/put-away/transfer",
+        {
+          method: "POST",
+          body: JSON.stringify({ item_ids: itemIds, location_id: locationId }),
         }
+      );
+      applyShoppingUpdate(res.shopping);
+      invalidateInventoryQueries(qc);
+      setPrintWarnings(res.print_warnings || []);
+      for (const url of res.pdf_urls || []) {
+        await openPDFForPrint(url);
       }
-      if (res.completed) {
-        navigate("/?status=in_stock");
-      }
+      showStatusNotice(`Placed ${res.transferred} item(s).`);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Unable to transfer items.");
+      setPageError(err instanceof Error ? err.message : "Failed to put away items");
     } finally {
       setTransferring(false);
     }
   };
 
-  const handleCompleteEarly = async () => {
-    if (!session) return;
-    setCompleting(true);
+  const handleLocationQrCapture = async (code: string) => {
+    setLocationScanError(null);
     setPageError(null);
     try {
-      await apiFetch(`/api/shopping/sessions/${session.id}/complete`, { method: "POST" });
-      void qc.invalidateQueries({ queryKey: ["shopping-active-sessions"] });
-      void qc.invalidateQueries({ queryKey: ["store-layouts"] });
-      invalidateInventoryQueries(qc);
-      navigate("/?status=in_stock");
+      const res = await apiFetch<ScanResolution>("/api/scan/resolve", {
+        method: "POST",
+        body: JSON.stringify({ input: code.trim() }),
+      });
+      if (res.kind !== "location") {
+        setLocationScanError("Scanned code is not a recognized location QR.");
+        return;
+      }
+      setPutAwayLocId(res.location.id);
+      if (selectedPutAwayIds.length > 0) {
+        await handleTransferToLocation(selectedPutAwayIds, res.location.id);
+        setLocationScanError(null);
+        setLocationScanOpen(false);
+      } else {
+        showStatusNotice(`Selected location ${res.location.hierarchy_name}`);
+        setLocationScanError(null);
+        setLocationScanOpen(false);
+      }
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Unable to finish shopping mode.");
-    } finally {
-      setCompleting(false);
+      setLocationScanError(
+        err instanceof Error ? err.message : "Failed to resolve location QR"
+      );
     }
   };
 
-  const handleReprintTransferLabels = async () => {
-    if (!session || session.transfer_items.length === 0) return;
-    const itemIds =
-      selectedTransferIds.length > 0
-        ? selectedTransferIds
-        : session.transfer_items.map((t) => t.item_id);
-    if (itemIds.length === 0) return;
+  const handleReprintLabels = async () => {
+    const targetIds =
+      selectedPutAwayIds.length > 0
+        ? selectedPutAwayIds
+        : putAwayItems.map((i) => i.item_id);
+    if (targetIds.length === 0 || reprinting) return;
     setReprinting(true);
     setPageError(null);
-    setPrintWarnings([]);
     try {
       const res = await apiFetch<PrintLabelResponse>("/api/items/bulk", {
         method: "POST",
-        body: JSON.stringify({ action: "print_label", item_ids: itemIds }),
+        body: JSON.stringify({ action: "print_label", item_ids: targetIds }),
       });
-      if (res.print_warnings && res.print_warnings.length > 0) {
-        setPrintWarnings(res.print_warnings);
+      setPrintWarnings(res.print_warnings || []);
+      for (const url of res.pdf_urls || []) {
+        await openPDFForPrint(url);
       }
-      if (res.pdf_urls && res.pdf_urls.length > 0) {
-        for (const pdfUrl of res.pdf_urls) {
-          void openPDFForPrint(pdfUrl).catch(() => {});
-        }
-      }
+      showStatusNotice(`Reprinted labels for ${targetIds.length} item(s).`);
     } catch (err) {
       setPageError(err instanceof Error ? err.message : "Unable to reprint labels.");
     } finally {
@@ -321,389 +642,198 @@ export const ShoppingPage: React.FC = () => {
     }
   };
 
-  const handleScanCapture = async (code: string) => {
-    const mode = barcodeModalMode;
-    setBarcodeModalMode(null);
+  const handleDonePutAway = useCallback(async () => {
+    if (completingPutAway) return;
+    setCompletingPutAway(true);
     setPageError(null);
     try {
-      const resolved = await apiFetch<ScanResolution>("/api/scan/resolve", {
+      const res = await apiFetch<{ shopping: ShoppingState }>("/api/shopping/put-away/done", {
         method: "POST",
-        body: JSON.stringify({ input: code }),
       });
-
-      if (mode === "transfer_location") {
-        if (resolved.kind === "location") {
-          await handleTransferToLocation(resolved.location.id);
-        } else {
-          setPageError("Scanned code is not a recognized location QR code.");
-        }
-        return;
-      }
-
-      // Purchase scan mode
-      if (resolved.kind === "barcode") {
-        const loc = locations.find((l) => l.id === resolved.product.default_location_id);
-        setPurchaseTarget({
-          kind: "product",
-          productId: resolved.product.id,
-          productName: resolved.product.name,
-          defaultLocationIsFreezer: Boolean(loc?.is_freezer),
-          defaultDueDays: resolved.product.default_due_days,
-          calculatedDueDays: resolved.product.calculated_due_days ?? null,
-          defaultDueDaysOnFreeze: resolved.product.default_due_days_on_freeze,
-          defaultLabelPrintMode: resolved.product.label_print_mode,
-          variantId: resolved.variant_id,
-          barcode: resolved.barcode.barcode,
-          suggestedQuantity: resolved.barcode.default_quantity || 1,
-        });
-      } else if (resolved.kind === "product" || resolved.kind === "item") {
-        const p = resolved.product;
-        const loc = locations.find((l) => l.id === p.default_location_id);
-        setPurchaseTarget({
-          kind: "product",
-          productId: p.id,
-          productName: p.name,
-          defaultLocationIsFreezer: Boolean(loc?.is_freezer),
-          defaultDueDays: p.default_due_days,
-          calculatedDueDays: p.calculated_due_days ?? null,
-          defaultDueDaysOnFreeze: p.default_due_days_on_freeze,
-          defaultLabelPrintMode: p.label_print_mode,
-        });
-      } else if (resolved.kind === "unknown") {
-        setPurchaseTarget({
-          kind: "unknown_barcode",
-          barcode: resolved.barcode || code,
-        });
-      } else {
-        setPageError("Scan a product barcode to add an item to your cart.");
-      }
+      applyShoppingUpdate(res.shopping);
+      setActiveTab("list");
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Unable to resolve scanned barcode.");
+      setPageError(err instanceof Error ? err.message : "Failed to finish put-away");
+    } finally {
+      setCompletingPutAway(false);
     }
-  };
+  }, [applyShoppingUpdate, completingPutAway, setActiveTab]);
 
-  const totalCartUnits = useMemo(
-    () => (session?.cart_items || []).reduce((sum, ci) => sum + ci.quantity, 0),
-    [session?.cart_items]
-  );
+  const openScannerRef = useRef(openScanner);
+  openScannerRef.current = openScanner;
+  const setActiveTabRef = useRef(setActiveTab);
+  setActiveTabRef.current = setActiveTab;
+  const handleFinishAndPrintRef = useRef(handleFinishAndPrintClick);
+  handleFinishAndPrintRef.current = handleFinishAndPrintClick;
+  const handleDonePutAwayRef = useRef(handleDonePutAway);
+  handleDonePutAwayRef.current = handleDonePutAway;
 
-  // Take over the mobile bottom nav bar while inside an active Shopping Mode session.
+  // --- Context-Aware Mobile Bottom Dock ---
   useEffect(() => {
-    if (!session || (session.phase !== "shopping" && session.phase !== "transferring")) {
-      setMobileDock(null);
-      return;
-    }
-
-    if (session.phase === "shopping") {
+    if (activeTab === "list") {
       setMobileDock(
-        <div className="grid h-full w-full grid-cols-2">
+        <div
+          data-testid="shopping-mobile-dock"
+          className="grid h-full w-full grid-cols-2"
+        >
           <button
             type="button"
-            onClick={() => setPurchaseTarget({ kind: "scan_or_search" })}
-            className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white active:bg-indigo-700"
+            onClick={() =>
+              openScannerRef.current("purchase", { purchaseDestination: "cart" })
+            }
+            className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white transition active:bg-indigo-700"
           >
             <ScanBarcode className="h-5 w-5" />
-            <span>Scan / Add Item</span>
+            <span>Scan to Cart</span>
           </button>
           <button
             type="button"
-            onClick={() => void handleCommit()}
-            disabled={committing}
-            className="flex flex-col items-center justify-center gap-0.5 bg-emerald-600 px-2 text-xs font-semibold text-white active:bg-emerald-700 disabled:opacity-50"
+            onClick={() => setActiveTabRef.current("cart")}
+            className={`flex flex-col items-center justify-center gap-0.5 px-2 text-xs transition ${
+              counts.in_cart > 0
+                ? "bg-emerald-600 font-semibold text-white active:bg-emerald-700"
+                : "text-slate-500 active:bg-slate-100 dark:text-slate-400 dark:active:bg-slate-800"
+            }`}
           >
-            {printersEnabled ? <Printer className="h-5 w-5" /> : <PackageCheck className="h-5 w-5" />}
+            <ShoppingCart className="h-5 w-5" />
+            <span>In Cart ({counts.in_cart})</span>
+          </button>
+        </div>
+      );
+    } else if (activeTab === "cart") {
+      setMobileDock(
+        <div
+          data-testid="shopping-mobile-dock"
+          className="grid h-full w-full grid-cols-2"
+        >
+          <button
+            type="button"
+            onClick={() =>
+              openScannerRef.current("purchase", { purchaseDestination: "cart" })
+            }
+            className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white transition active:bg-indigo-700"
+          >
+            <ScanBarcode className="h-5 w-5" />
+            <span>Scan to Cart</span>
+          </button>
+          <button
+            type="button"
+            disabled={committing || counts.in_cart === 0}
+            onClick={() => handleFinishAndPrintRef.current()}
+            className="flex flex-col items-center justify-center gap-0.5 bg-emerald-600 px-2 text-xs font-semibold text-white transition active:bg-emerald-700 disabled:opacity-40"
+          >
+            {printersEnabled ? (
+              <Printer className="h-5 w-5" />
+            ) : (
+              <PackageCheck className="h-5 w-5" />
+            )}
             <span className="truncate">
-              {committing
-                ? "Finishing..."
-                : printersEnabled
-                ? "Finish & Print"
-                : "Finish Shopping"}
+              {printersEnabled ? "Finish & Print" : "Finish Shopping"}
             </span>
           </button>
         </div>
       );
     } else {
       setMobileDock(
-        <div className="grid h-full w-full grid-cols-2">
+        <div
+          data-testid="shopping-mobile-dock"
+          className="grid h-full w-full grid-cols-2"
+        >
           <button
             type="button"
-            onClick={() => setBarcodeModalMode("transfer_location")}
-            disabled={transferring || selectedTransferIds.length === 0}
-            className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white active:bg-indigo-700 disabled:opacity-40"
+            disabled={transferring || selectedPutAwayIds.length === 0}
+            onClick={() => {
+              setPutAwayLocId(0);
+              setLocationScanError(null);
+              setLocationScanOpen(true);
+            }}
+            className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white transition active:bg-indigo-700 disabled:opacity-40"
           >
-            <ScanBarcode className="h-5 w-5" />
-            <span>Scan Location</span>
+            <MapPin className="h-5 w-5" />
+            <span>Set Location</span>
           </button>
           <button
             type="button"
-            onClick={() => void handleCompleteEarly()}
-            disabled={completing}
-            className="flex flex-col items-center justify-center gap-0.5 bg-emerald-600 px-2 text-xs font-semibold text-white active:bg-emerald-700 disabled:opacity-50"
+            disabled={completingPutAway}
+            onClick={() => void handleDonePutAwayRef.current()}
+            className="flex flex-col items-center justify-center gap-0.5 bg-emerald-600 px-2 text-xs font-semibold text-white transition active:bg-emerald-700 disabled:opacity-50"
           >
             <CheckCircle2 className="h-5 w-5" />
-            <span>{completing ? "Finishing..." : "Done"}</span>
+            <span>Done</span>
           </button>
         </div>
       );
     }
-
     return () => setMobileDock(null);
   }, [
-    session?.id,
-    session?.phase,
+    activeTab,
     committing,
-    completing,
-    transferring,
+    completingPutAway,
+    counts.in_cart,
+    putAwayItems.length,
     printersEnabled,
-    selectedTransferIds.length,
+    selectedPutAwayIds.length,
+    transferring,
     setMobileDock,
   ]);
 
-  // --- View 1: Store Layout Selector (/shopping) ---
-  if (sessionId == null) {
-    const layouts = layoutsData?.store_layouts || [];
-    return (
-      <div className="mx-auto max-w-4xl space-y-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white">Shopping Mode</h1>
-            <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
-              Select a store layout to start a new trip or join an active household trip.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setEditorLayout(null)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-          >
-            <Plus className="h-4 w-4" /> New Store Layout
-          </button>
-        </div>
-
-        {pageError && (
-          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200">
-            {pageError}
-          </div>
-        )}
-
-        {layoutsLoading ? (
-          <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
-            Loading store layouts...
-          </div>
-        ) : layouts.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-900/60">
-            <ShoppingBag className="mx-auto h-10 w-10 text-slate-400 dark:text-slate-500" />
-            <h2 className="mt-3 text-base font-semibold text-slate-900 dark:text-white">No store layouts yet</h2>
-            <p className="mx-auto mt-1 max-w-md text-sm text-slate-600 dark:text-slate-400">
-              Create a shared layout for each store you visit to order categories by aisle and hide categories you buy elsewhere.
-            </p>
-            <button
-              type="button"
-              onClick={() => setEditorLayout(null)}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-            >
-              <Plus className="h-4 w-4" /> Create Your First Store Layout
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {layouts.map((layout) => {
-              const active = layout.active_session;
-              const excludedCount = layout.categories.filter((c) => c.excluded).length;
-              return (
-                <div
-                  key={layout.id}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-indigo-500/50"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <h2 className="text-base font-semibold text-slate-900 dark:text-white">{layout.name}</h2>
-                      <button
-                        type="button"
-                        onClick={() => setEditorLayout(layout)}
-                        aria-label={`Edit ${layout.name}`}
-                        className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-                      >
-                        <Edit3 className="h-4 w-4" />
-                      </button>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      {layout.categories.length} configured categor{layout.categories.length === 1 ? "y" : "ies"}
-                      {excludedCount > 0 ? ` · ${excludedCount} excluded` : ""}
-                    </p>
-                    {active && (
-                      <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
-                        <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                        {active.phase === "transferring"
-                          ? `Put-away in progress (${active.untransferred_count} left)`
-                          : `Active trip (${active.cart_count} in cart)`}
-                      </div>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleStartOrJoin(layout.id)}
-                    disabled={startingLayoutId === layout.id}
-                    className={`mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
-                      active
-                        ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                        : "bg-indigo-600 text-white hover:bg-indigo-700"
-                    } disabled:opacity-50`}
-                  >
-                    <ShoppingCart className="h-4 w-4" />
-                    {startingLayoutId === layout.id
-                      ? "Opening..."
-                      : active
-                      ? "Join Active Trip"
-                      : "Start Shopping"}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {editorLayout !== undefined && (
-          <StoreLayoutEditorModal
-            layout={editorLayout}
-            categories={categories}
-            onClose={() => setEditorLayout(undefined)}
-            onSaved={() => {
-              setEditorLayout(undefined);
-              void qc.invalidateQueries({ queryKey: ["store-layouts"] });
-            }}
-            onDeleted={() => {
-              setEditorLayout(undefined);
-              void qc.invalidateQueries({ queryKey: ["store-layouts"] });
-            }}
-          />
-        )}
-      </div>
-    );
-  }
-
-  // --- View 2: Active or Completed Session (/shopping/:id) ---
-  if (sessionLoading || !session) {
-    return (
-      <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
-        {sessionLoading ? "Loading shopping session..." : "Shopping session not found."}
-      </div>
-    );
-  }
-
-  if (session.phase === "completed" || session.phase === "cancelled") {
-    return (
-      <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
-        <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600 dark:text-emerald-400" />
-        <h1 className="mt-3 text-lg font-semibold text-slate-900 dark:text-white">
-          {session.phase === "completed" ? "Shopping trip complete" : "Shopping trip cancelled"}
-        </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          {session.store_layout_name}
-        </p>
-        <div className="mt-5 flex justify-center gap-2">
-          <button
-            type="button"
-            onClick={() => navigate("/shopping")}
-            className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            Store Layouts
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/?status=in_stock")}
-            className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-          >
-            Back to Inventory
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const allTransferChecked =
-    session.transfer_items.length > 0 && selectedTransferIds.length === session.transfer_items.length;
+  const activeStoreLayout = useMemo(
+    () => layouts.find((l) => l.id === selectedStoreId) ?? null,
+    [layouts, selectedStoreId]
+  );
+  const needsDetailsBadgeCount = needsDetailsItems.length;
+  const readyCartCount = confirmedCartItems.length;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      {/* Session Header */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
+    <div className="mx-auto max-w-4xl space-y-4">
+      {/* Header Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="sr-only" htmlFor="store-layout-select">
+            Store layout
+          </label>
+          <select
+            id="store-layout-select"
+            aria-label="Store layout"
+            value={selectedStoreId != null ? String(selectedStoreId) : ""}
+            onChange={(e) =>
+              selectStoreLayout(e.target.value ? Number(e.target.value) : null)
+            }
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+          >
+            <option value="">All Stores</option>
+            {layouts.map((layout) => (
+              <option key={layout.id} value={String(layout.id)}>
+                {layout.name}
+              </option>
+            ))}
+          </select>
+
+          {activeStoreLayout && (
+            <button
+              type="button"
+              onClick={() => setEditorTarget({ layout: activeStoreLayout })}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              Edit Store
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => navigate("/shopping")}
-            aria-label="Back to store layouts"
-            className="rounded-xl p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            onClick={() => setEditorTarget({ layout: null })}
+            className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-indigo-400 hover:text-indigo-700 dark:border-slate-700 dark:text-slate-400"
           >
-            <ArrowLeft className="h-4 w-4" />
+            <Plus className="h-3.5 w-3.5" />
+            New Store
           </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold text-slate-900 dark:text-white">
-                {session.store_layout_name}
-              </h1>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                  session.phase === "transferring"
-                    ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200"
-                    : "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200"
-                }`}
-              >
-                {session.phase === "transferring" ? "Transfer Mode" : "Shopping"}
-              </span>
-            </div>
-          </div>
         </div>
-
-        {session.phase === "shopping" ? (
-          <div className="hidden flex-wrap items-center gap-2 lg:flex">
-            <button
-              type="button"
-              onClick={() => setPurchaseTarget({ kind: "scan_or_search" })}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-            >
-              <ScanBarcode className="h-4 w-4" /> Scan / Add Item
-            </button>
-            <button
-              type="button"
-              onClick={handleCommit}
-              disabled={committing}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-            >
-              {printersEnabled ? <Printer className="h-4 w-4" /> : <PackageCheck className="h-4 w-4" />}
-              {committing
-                ? "Finishing..."
-                : printersEnabled
-                ? "Finish Shopping & Print"
-                : "Finish Shopping"}
-            </button>
-          </div>
-        ) : (
-          <div className="hidden flex-wrap items-center gap-2 lg:flex">
-            <button
-              type="button"
-              onClick={handleCompleteEarly}
-              disabled={completing}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              {completing ? "Finishing..." : "Done"}
-            </button>
-          </div>
-        )}
       </div>
 
-      {pageError && (
-        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200">
-          {pageError}
-        </div>
-      )}
-
       {printWarnings.length > 0 && (
-        <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200">
+        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
           <div className="font-semibold">Label printer warnings:</div>
-          <ul className="mt-1 list-disc pl-5 text-xs">
+          <ul className="mt-1 list-disc pl-4">
             {printWarnings.map((w, i) => (
               <li key={i}>{w}</li>
             ))}
@@ -711,388 +841,1119 @@ export const ShoppingPage: React.FC = () => {
         </div>
       )}
 
-      {/* PHASE 1: SHOPPING */}
-      {session.phase === "shopping" && (
-        <div className="space-y-4">
-          {/* Tabs */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-xl bg-slate-100 p-1 text-sm font-medium dark:bg-slate-900">
-              <button
-                type="button"
-                onClick={() => setActiveTab("list")}
-                className={`rounded-lg px-3.5 py-1.5 transition ${
-                  activeTab === "list"
-                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
-                    : "text-slate-600 dark:text-slate-400"
-                }`}
-              >
-                Shopping List
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("cart")}
-                className={`rounded-lg px-3.5 py-1.5 transition ${
-                  activeTab === "cart"
-                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
-                    : "text-slate-600 dark:text-slate-400"
-                }`}
-              >
-                Cart ({totalCartUnits})
-              </button>
-            </div>
+      {/* Three Workspace Tabs */}
+      <div
+        role="tablist"
+        aria-label="Shopping workspace sections"
+        className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "list"}
+          onClick={() => setActiveTab("list")}
+          className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+            activeTab === "list"
+              ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+              : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+          }`}
+        >
+          <span>List</span>
+          <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+            {counts.to_buy}
+          </span>
+        </button>
 
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "cart"}
+          onClick={() => setActiveTab("cart")}
+          className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+            activeTab === "cart"
+              ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+              : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+          }`}
+        >
+          <span>In Cart</span>
+          {needsDetailsBadgeCount > 0 && readyCartCount > 0 ? (
+            <span
+              data-testid="tab-cart-split-badge"
+              title={`${needsDetailsBadgeCount} needing details, ${readyCartCount} ready`}
+              className="inline-flex items-center divide-x divide-slate-300/70 overflow-hidden rounded-full text-[11px] font-semibold leading-none dark:divide-slate-700/80"
+            >
+              <span
+                data-testid="tab-needs-details-badge"
+                className="bg-amber-100 px-1.5 py-0.5 text-amber-800 dark:bg-amber-500/25 dark:text-amber-300"
+              >
+                {needsDetailsBadgeCount}
+              </span>
+              <span
+                data-testid="tab-in-cart-badge"
+                className="bg-indigo-100 px-1.5 py-0.5 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300"
+              >
+                {readyCartCount}
+              </span>
+            </span>
+          ) : needsDetailsBadgeCount > 0 ? (
+            <span
+              data-testid="tab-needs-details-badge"
+              title={`${needsDetailsBadgeCount} needing details`}
+              className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/25 dark:text-amber-300"
+            >
+              {needsDetailsBadgeCount}
+            </span>
+          ) : (
+            <span
+              data-testid="tab-in-cart-badge"
+              className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300"
+            >
+              {readyCartCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "put-away"}
+          onClick={() => setActiveTab("put-away")}
+          className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+            activeTab === "put-away"
+              ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+              : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+          }`}
+        >
+          <span>Put Away</span>
+          <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+            {counts.put_away}
+          </span>
+        </button>
+      </div>
+
+      {/* Loading State */}
+      {loadingShopping && !shopping && (
+        <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+          Loading shopping list...
+        </div>
+      )}
+
+      {/* TAB 1: LIST */}
+      {shopping && activeTab === "list" && (
+        <div className="space-y-4">
+          {/* Action Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
-              onClick={handleCancelTrip}
-              disabled={cancelling}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-rose-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-rose-300"
+              onClick={() => setAddBarOpen((prev) => !prev)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
             >
-              <XCircle className="h-3.5 w-3.5" />
-              {cancelling ? "Cancelling..." : "Cancel Trip"}
+              <Plus className="h-4 w-4" />
+              Add to list
             </button>
+
+            <div className="hidden items-center gap-2 lg:flex">
+              <button
+                type="button"
+                onClick={() => openScanner("purchase", { purchaseDestination: "cart" })}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-sm font-semibold text-white hover:bg-indigo-700"
+              >
+                <ScanBarcode className="h-4 w-4" />
+                Scan to Cart
+              </button>
+            </div>
           </div>
 
-          {activeTab === "list" ? (
-            <div className="space-y-4">
-              {session.groups.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400">
-                  No remaining shopping list items for this store layout. Scan any item to add it to your cart.
+          {/* Inline + Add to list Panel */}
+          {addBarOpen && (
+            <form
+              onSubmit={handleCreateAndAddToList}
+              className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 dark:border-indigo-500/30 dark:bg-indigo-950/20"
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={addQuery}
+                  onChange={(e) => setAddQuery(e.target.value)}
+                  placeholder="Search product or enter a new item name..."
+                  aria-label="Add to list product name"
+                  className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddBarOpen(false);
+                    setAddQuery("");
+                  }}
+                  className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-400"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              {trimmedAddQuery && addSearchHits.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Existing Products
+                  </div>
+                  {addSearchHits.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      disabled={addingToList}
+                      onClick={() => void handleAddExistingToList(p.id)}
+                      className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-left text-sm hover:border-indigo-400 dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <span className="font-medium text-slate-900 dark:text-white">
+                        {p.name}
+                      </span>
+                      <span className="text-xs text-indigo-600 dark:text-indigo-400">
+                        + Pin to list
+                      </span>
+                    </button>
+                  ))}
                 </div>
-              ) : (
-                session.groups.map((grp) => (
-                  <div
-                    key={grp.category_id}
-                    className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900"
+              )}
+
+              {trimmedAddQuery && !exactNameMatch && (
+                <div className="space-y-2 border-t border-slate-200 pt-2 dark:border-slate-800">
+                  <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Create &ldquo;{trimmedAddQuery}&rdquo; and add to list:
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <HierarchySelect
+                      items={categories}
+                      value={newProdCatId || null}
+                      onChange={(id) => setNewProdCatId(id || 0)}
+                      placeholder="Select category"
+                      ariaLabel="New product category"
+                    />
+                    <HierarchySelect
+                      items={locations}
+                      value={newProdLocId || null}
+                      onChange={(id) => setNewProdLocId(id || 0)}
+                      placeholder="Default location"
+                      ariaLabel="New product location"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={addingToList || !newProdCatId || !newProdLocId}
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                   >
-                    <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-                      <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-                        {grp.category_name}
-                      </h2>
-                      {grp.unordered && (
-                        <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                          Unordered
-                        </span>
-                      )}
-                    </div>
-                    <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                      {grp.items.map((item) => (
+                    Create &amp; Add to List
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
+
+          {/* Category Groups */}
+          {groups.length === 0 ? (
+            <div
+              data-testid="list-empty-state"
+              className="rounded-2xl border border-dashed border-slate-200 px-6 py-16 text-center dark:border-slate-800"
+            >
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Nothing to buy on your shopping list right now.
+              </p>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openScanner("purchase", { purchaseDestination: "cart" })}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  <ScanBarcode className="h-3.5 w-3.5" />
+                  Scan Item to Cart
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddBarOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add to list
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {groups.map((group) => (
+                <section key={group.category_id} className="space-y-2.5">
+                  <div className="flex items-center justify-between px-1">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                      {group.category_name}
+                    </h3>
+                    {group.unordered && activeStoreLayout && (
+                      <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        Unordered
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-3">
+                    {group.items.map((item) => {
+                      const isCaptured =
+                        item.captured ||
+                        (item.needed_quantity > 0 &&
+                          item.in_cart_quantity >= item.needed_quantity);
+                      return (
                         <div
                           key={item.product_id}
-                          className={`flex items-center justify-between gap-3 px-4 py-3 ${
-                            item.captured ? "bg-emerald-50/50 dark:bg-emerald-500/5" : ""
+                          className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
+                            isCaptured
+                              ? "border-emerald-200/80 bg-emerald-50/30 opacity-80 dark:border-emerald-500/20 dark:bg-emerald-950/10"
+                              : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/70"
                           }`}
                         >
-                          <button
-                            type="button"
-                            onClick={() => setPurchaseTarget(targetFromListItem(item))}
-                            className="min-w-0 flex-1 text-left"
-                          >
-                            <div className="flex items-center gap-2">
-                              {item.captured && (
-                                <CheckCircle2
-                                  className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
-                                  aria-label="Captured"
-                                />
-                              )}
+                          <div>
+                            <div className="flex items-start justify-between gap-2">
                               <span
-                                className={`truncate text-sm font-medium ${
-                                  item.captured
-                                    ? "text-slate-500 line-through dark:text-slate-400"
+                                className={`font-semibold ${
+                                  isCaptured
+                                    ? "line-through text-slate-500 dark:text-slate-400"
                                     : "text-slate-900 dark:text-white"
                                 }`}
                               >
                                 {item.name}
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleHideForNow(item.product_id)}
+                                aria-label={`Hide ${item.name} for now`}
+                                title="Hide for now"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                              >
+                                <EyeOff className="h-3.5 w-3.5" />
+                                <span className="hidden sm:inline">Hide for now</span>
+                              </button>
                             </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                              <span>
-                                {item.in_cart_quantity} / {item.needed_quantity} in cart
-                              </span>
-                              <span>·</span>
-                              <span className="inline-flex items-center gap-1">
-                                {item.default_location_is_freezer ? (
-                                  <Snowflake className="h-3 w-3" />
-                                ) : (
-                                  <MapPin className="h-3 w-3" />
-                                )}
-                                {item.default_location_name}
-                              </span>
+                            <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                              {item.in_stock_count} in stock
+                              {item.default_location_name ? (
+                                <> &bull; {item.default_location_name}</>
+                              ) : null}
                             </div>
-                          </button>
+                          </div>
 
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setPurchaseTarget(targetFromListItem(item))}
-                              className="rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
-                            >
-                              {item.captured ? "Add more" : "Add"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDismiss(item.product_id)}
-                              aria-label={`Dismiss ${item.name}`}
-                              title="Hide for this trip (keeps on shopping list)"
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                            >
-                              <EyeOff className="h-4 w-4" />
-                            </button>
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {!isCaptured && item.needed_quantity > 0 && (
+                                <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                  Need {item.needed_quantity}
+                                </span>
+                              )}
+                              {item.in_cart_quantity > 0 && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                  <Check className="h-3 w-3" />
+                                  {item.in_cart_quantity} in cart
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReviewTarget({ kind: "add_from_list", item })
+                                }
+                                aria-label={`Customize ${item.name}`}
+                                className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                              >
+                                Details
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleOneTapAddToCart(item)}
+                                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                                  isCaptured
+                                    ? "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                                    : "bg-indigo-600 text-white hover:bg-indigo-700"
+                                }`}
+                              >
+                                <ShoppingCart className="h-3.5 w-3.5" />
+                                Add to Cart
+                              </button>
+                            </div>
                           </div>
                         </div>
-                      ))}
-                    </div>
+                      );
+                    })}
                   </div>
-                ))
-              )}
-
-              {session.dismissed_items.length > 0 && (
-                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-                  <button
-                    type="button"
-                    onClick={() => setDismissedOpen((v) => !v)}
-                    className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-800/60"
-                  >
-                    <span>Dismissed for this trip ({session.dismissed_items.length})</span>
-                    {dismissedOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                  </button>
-                  {dismissedOpen && (
-                    <div className="divide-y divide-slate-200 border-t border-slate-200 dark:divide-slate-800 dark:border-slate-800">
-                      {session.dismissed_items.map((d) => (
-                        <div key={d.product_id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
-                          <div className="min-w-0">
-                            <div className="truncate font-medium text-slate-600 dark:text-slate-300">{d.name}</div>
-                            <div className="text-xs text-slate-400">{d.category_name}</div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleUndismiss(d.product_id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                          >
-                            <RotateCcw className="h-3 w-3" /> Restore
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+                </section>
+              ))}
             </div>
-          ) : (
-            /* Running Cart Tab */
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-              {session.cart_items.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                  Your cart is empty. Scan a barcode or tap an item on your shopping list to add it.
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {session.cart_items.map((ci) => (
-                    <div key={ci.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                            {ci.product_name}
-                          </span>
-                          <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200">
-                            ×{ci.quantity}
-                          </span>
-                          {ci.going_to_freezer && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                              <Snowflake className="h-3 w-3" /> Freezer
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                          {ci.variant_name && <span>{ci.variant_name}</span>}
-                          {ci.effective_due_on_date && <span>Due {ci.effective_due_on_date}</span>}
-                          {ci.notes && <span>· {ci.notes}</span>}
-                        </div>
+          )}
+
+          {/* Hidden for now */}
+          {dismissedItems.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setHiddenExpanded((v) => !v)}
+                className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300"
+              >
+                <span className="flex items-center gap-1.5">
+                  {hiddenExpanded ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" />
+                  )}
+                  Hidden for now ({dismissedItems.length})
+                </span>
+              </button>
+              {hiddenExpanded && (
+                <ul className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+                  {dismissedItems.map((d) => (
+                    <li
+                      key={d.product_id}
+                      className="flex items-center justify-between px-3.5 py-2 text-sm"
+                    >
+                      <div>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">
+                          {d.name}
+                        </span>
+                        <span className="ml-2 text-xs text-slate-500 dark:text-slate-400">
+                          {d.category_name}
+                        </span>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setPurchaseTarget({ kind: "edit_cart", cartItem: ci })}
-                          aria-label={`Edit ${ci.product_name}`}
-                          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-                        >
-                          <Edit3 className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveCartItem(ci)}
-                          aria-label={`Remove ${ci.product_name}`}
-                          className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700 dark:text-slate-400 dark:hover:bg-rose-500/15 dark:hover:text-rose-300"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleRestoreDismissed(d.product_id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Restore
+                      </button>
+                    </li>
                   ))}
-                </div>
+                </ul>
               )}
             </div>
           )}
         </div>
       )}
 
-      {/* PHASE 2: TRANSFERRING */}
-      {session.phase === "transferring" && (
+      {/* TAB 2: IN CART */}
+      {shopping && activeTab === "cart" && (
         <div className="space-y-4">
-          {/* Untransferred Items List */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={allTransferChecked}
-                  onChange={(e) => {
-                    if (e.target.checked) {
-                      setSelectedTransferIds(session.transfer_items.map((t) => t.item_id));
-                    } else {
-                      setSelectedTransferIds([]);
-                    }
-                  }}
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                />
-                Items to put away ({session.transfer_items.length})
-              </label>
-              {printersEnabled && session.transfer_items.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              {cartItems.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => void handleReprintTransferLabels()}
-                  disabled={reprinting}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  disabled={clearingCart}
+                  onClick={() => void handleClearCart()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-rose-700 hover:bg-rose-50 dark:border-slate-700 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-500/10 disabled:opacity-50"
                 >
-                  <Printer className="h-3.5 w-3.5" />
-                  {reprinting
-                    ? "Printing..."
-                    : selectedTransferIds.length > 0
-                    ? `Reprint Labels (${selectedTransferIds.length})`
-                    : "Reprint Labels"}
+                  <Trash2 className="h-4 w-4" />
+                  Clear Cart
                 </button>
               )}
             </div>
 
-            <div className="divide-y divide-slate-200 dark:divide-slate-800">
-              {session.transfer_items.map((ti) => {
-                const checked = selectedTransferIds.includes(ti.item_id);
-                return (
-                  <div key={ti.item_id} className="flex items-center justify-between gap-3 px-4 py-3">
-                    <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          setSelectedTransferIds((prev) =>
-                            e.target.checked ? [...prev, ti.item_id] : prev.filter((x) => x !== ti.item_id)
-                          );
-                        }}
-                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-medium text-slate-900 dark:text-white">
-                            {ti.product_name}
+            <div className="hidden items-center gap-2 lg:flex">
+              <button
+                type="button"
+                onClick={() => openScanner("purchase", { purchaseDestination: "cart" })}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-sm font-semibold text-white hover:bg-indigo-700"
+              >
+                <ScanBarcode className="h-4 w-4" />
+                Scan to Cart
+              </button>
+              {cartItems.length > 0 && (
+                <button
+                  type="button"
+                  disabled={committing}
+                  onClick={handleFinishAndPrintClick}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {printersEnabled ? (
+                    <Printer className="h-4 w-4" />
+                  ) : (
+                    <PackageCheck className="h-4 w-4" />
+                  )}
+                  {committing
+                    ? "Finishing..."
+                    : printersEnabled
+                      ? "Finish & Print"
+                      : "Finish Shopping"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {cartItems.length === 0 ? (
+            <div
+              data-testid="cart-empty-state"
+              className="rounded-2xl border border-dashed border-slate-200 px-6 py-16 text-center dark:border-slate-800"
+            >
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Your cart is empty. Add items from the List tab or scan products in.
+              </p>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openScanner("purchase", { purchaseDestination: "cart" })}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  <ScanBarcode className="h-3.5 w-3.5" />
+                  Scan Item to Cart
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("list")}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Browse List
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Needs details group floating at top */}
+              {needsDetailsItems.length > 0 && (
+                <section
+                  data-testid="needs-details-section"
+                  className="space-y-2.5"
+                >
+                  <div className="flex items-center justify-between px-1">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                      <AlertCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                      Needs Details ({needsDetailsItems.length})
+                    </h3>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3">
+                    {needsDetailsItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-col justify-between rounded-2xl border border-amber-300/80 bg-white p-4 dark:border-amber-500/35 dark:bg-slate-900/70"
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {item.product_name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveCartItem(item.id)}
+                              aria-label={`Remove ${item.product_name} from cart`}
+                              className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                          <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                            Default due: {formatShortDate(item.effective_due_on_date)} &bull;{" "}
+                            {item.default_location_name}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                              Qty {item.quantity}
+                            </span>
+                            {item.going_to_freezer && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
+                                <Snowflake className="h-3 w-3" />
+                                Freezer
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReviewTarget({
+                                  kind: "single",
+                                  cartItem: item,
+                                  focusScan: true,
+                                })
+                              }
+                              aria-label={`Scan to enrich ${item.product_name}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                            >
+                              <ScanBarcode className="h-3.5 w-3.5" />
+                              Scan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReviewTarget({ kind: "single", cartItem: item })
+                              }
+                              className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
+                            >
+                              Review
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Confirmed Cart Items */}
+              {confirmedCartItems.length > 0 && (
+                <section
+                  data-testid="confirmed-cart-section"
+                  className="space-y-2.5"
+                >
+                  <div className="flex items-center justify-between px-1">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      Ready ({confirmedCartItems.length})
+                    </h3>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3">
+                    {confirmedCartItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/70"
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {item.product_name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveCartItem(item.id)}
+                              aria-label={`Remove ${item.product_name} from cart`}
+                              className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                          <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                            Due: {formatShortDate(item.effective_due_on_date || item.due_on_date)}
+                            {item.notes ? ` · ${item.notes}` : ""}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {item.variant_name && item.variant_name !== "Default" && (
+                              <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                {item.variant_name}
+                              </span>
+                            )}
+                            {item.going_to_freezer && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
+                                <Snowflake className="h-3 w-3" />
+                                Freezer
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                            <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700">
+                              <button
+                                type="button"
+                                onClick={() => void handleStepCartQty(item, -1)}
+                                aria-label={`Decrease ${item.product_name} quantity`}
+                                className="px-2 py-1 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <span className="px-2 text-xs font-semibold text-slate-900 dark:text-white">
+                                {item.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleStepCartQty(item, 1)}
+                                aria-label={`Increase ${item.product_name} quantity`}
+                                className="px-2 py-1 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReviewTarget({ kind: "single", cartItem: item })
+                              }
+                              aria-label={`Edit ${item.product_name}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: PUT AWAY */}
+      {shopping && activeTab === "put-away" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              {printersEnabled && putAwayItems.length > 0 && (
+                <button
+                  type="button"
+                  disabled={reprinting}
+                  onClick={() => void handleReprintLabels()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  {reprinting ? "Printing..." : "Reprint Labels"}
+                </button>
+              )}
+            </div>
+
+            {putAwayItems.length > 0 && (
+              <div className="hidden items-center gap-2 lg:flex">
+                <button
+                  type="button"
+                  disabled={transferring || selectedPutAwayIds.length === 0}
+                  onClick={() => {
+                    setPutAwayLocId(0);
+                    setLocationScanError(null);
+                    setLocationScanOpen(true);
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  <MapPin className="h-4 w-4" />
+                  Set Location
+                </button>
+                <button
+                  type="button"
+                  disabled={completingPutAway}
+                  onClick={() => void handleDonePutAway()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  Done
+                </button>
+              </div>
+            )}
+          </div>
+
+          {putAwayItems.length === 0 ? (
+            <div
+              data-testid="put-away-empty-state"
+              className="rounded-2xl border border-dashed border-slate-200 px-6 py-16 text-center dark:border-slate-800"
+            >
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                All purchased items have been put away.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab("list")}
+                className="mt-3 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+              >
+                Back to List
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3">
+              {putAwayGroups.map((group) => {
+                if (group.items.length === 1) {
+                  const item = group.items[0];
+                  const selected = selectedPutAwayIds.includes(item.item_id);
+                  const locLabel = item.location_name || item.default_location_name;
+                  return (
+                    <div
+                      key={item.item_id}
+                      onClick={() => togglePutAwaySelection(item.item_id)}
+                      className={`flex cursor-pointer flex-col justify-between rounded-2xl border p-4 transition ${
+                        selected
+                          ? "border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-500/10"
+                          : "border-slate-200 bg-white hover:border-indigo-500/60 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:bg-slate-900"
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {item.product_name}
                           </span>
-                          {ti.going_to_freezer && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                              <Snowflake className="h-3 w-3" /> Freezer
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => togglePutAwaySelection(item.item_id)}
+                            aria-label={`Select ${item.product_name}`}
+                            className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                          Due: {formatShortDate(item.due_on_date)} &bull; {locLabel}
+                        </div>
+                      </div>
+
+                      {(item.variant_name && item.variant_name !== "Default") ||
+                      item.going_to_freezer ? (
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                          {item.variant_name && item.variant_name !== "Default" && (
+                            <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                              {item.variant_name}
+                            </span>
+                          )}
+                          {item.going_to_freezer && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
+                              <Snowflake className="h-3 w-3" />
+                              Freezer
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                          {ti.variant_name && <span>{ti.variant_name}</span>}
-                          {ti.due_on_date && <span>Due {ti.due_on_date}</span>}
-                          <span>· Default: {ti.default_location_name}</span>
-                        </div>
-                      </div>
-                    </label>
+                      ) : null}
+                    </div>
+                  );
+                }
 
-                    <button
-                      type="button"
-                      onClick={() => handleTransferToLocation(ti.default_location_id, [ti.item_id])}
-                      disabled={transferring}
-                      title={`Place in ${ti.default_location_name}`}
-                      className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                    >
-                      Confirm Default
-                    </button>
+                const groupItemIds = group.items.map((i) => i.item_id);
+                const selectedCount = groupItemIds.filter((id) =>
+                  selectedPutAwayIds.includes(id)
+                ).length;
+                const allSelected = selectedCount === group.items.length;
+                const someSelected = selectedCount > 0 && !allSelected;
+                const isExpanded = Boolean(expandedPutAwayGroups[group.product_id]);
+                const uniqueDueDates = Array.from(
+                  new Set(group.items.map((i) => formatShortDate(i.due_on_date)))
+                );
+                const uniqueLocations = Array.from(
+                  new Set(group.items.map((i) => i.location_name || i.default_location_name))
+                );
+                const dueSummary =
+                  uniqueDueDates.length === 1 ? uniqueDueDates[0] : "Multiple due dates";
+                const locSummary =
+                  uniqueLocations.length === 1 ? uniqueLocations[0] : "Multiple locations";
+
+                return (
+                  <div
+                    key={`product-group-${group.product_id}`}
+                    data-testid={`put-away-group-${group.product_id}`}
+                    className={`rounded-2xl border transition ${
+                      allSelected
+                        ? "border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-500/10"
+                        : someSelected
+                          ? "border-indigo-300/80 bg-white dark:border-indigo-500/40 dark:bg-slate-900/70"
+                          : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/70"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2 p-4">
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        aria-label={`${isExpanded ? "Collapse" : "Expand"} ${group.product_name} (${group.items.length})`}
+                        onClick={() => togglePutAwayGroupExpanded(group.product_id)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {group.product_name}
+                          </span>
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                            {group.items.length} items
+                          </span>
+                          {someSelected && (
+                            <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                              {selectedCount} selected
+                            </span>
+                          )}
+                          {isExpanded ? (
+                            <ChevronDown className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                          )}
+                        </div>
+                        <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                          Due: {dueSummary} &bull; {locSummary}
+                        </div>
+                      </button>
+
+                      <input
+                        type="checkbox"
+                        checked={allSelected}
+                        ref={(el) => {
+                          if (el) {
+                            el.indeterminate = someSelected;
+                          }
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => togglePutAwayGroupSelection(groupItemIds)}
+                        aria-label={`Select all ${group.product_name}`}
+                        className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-950"
+                      />
+                    </div>
+
+                    {isExpanded && (
+                      <div className="space-y-2 border-t border-slate-200/80 px-4 pb-4 pt-3 dark:border-slate-800">
+                        {group.items.map((item, idx) => {
+                          const selected = selectedPutAwayIds.includes(item.item_id);
+                          const locLabel = item.location_name || item.default_location_name;
+                          return (
+                            <div
+                              key={item.item_id}
+                              onClick={() => togglePutAwaySelection(item.item_id)}
+                              className={`flex cursor-pointer flex-col justify-between rounded-xl border p-3 transition ${
+                                selected
+                                  ? "border-indigo-400 bg-indigo-50/70 dark:border-indigo-500/60 dark:bg-indigo-500/15"
+                                  : "border-slate-200/90 bg-slate-50/70 hover:border-indigo-500/60 dark:border-slate-800 dark:bg-slate-950/50"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                      #{idx + 1}
+                                    </span>
+                                    {item.variant_name && item.variant_name !== "Default" && (
+                                      <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                        {item.variant_name}
+                                      </span>
+                                    )}
+                                    {item.going_to_freezer && (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
+                                        <Snowflake className="h-3 w-3" />
+                                        Freezer
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                                    Due: {formatShortDate(item.due_on_date)} &bull; {locLabel}
+                                  </div>
+                                </div>
+
+                                <input
+                                  type="checkbox"
+                                  checked={selected}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={() => togglePutAwaySelection(item.item_id)}
+                                  aria-label={`Select ${item.product_name} #${idx + 1}`}
+                                  className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-950"
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
-          </div>
-
-          {/* Transfer Action Bar (at bottom below items) */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-              <div className="min-w-0 flex-1">
-                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Target Location ({selectedTransferIds.length} selected)
-                </label>
-                <HierarchySelect
-                  items={locations}
-                  value={targetLocationId}
-                  onChange={setTargetLocationId}
-                  placeholder="Select location..."
-                />
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (targetLocationId != null) {
-                      void handleTransferToLocation(targetLocationId);
-                    }
-                  }}
-                  disabled={transferring || selectedTransferIds.length === 0 || targetLocationId == null}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
-                >
-                  <Check className="h-4 w-4" />
-                  {transferring ? "Moving..." : "Transfer Selected"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBarcodeModalMode("transfer_location")}
-                  disabled={transferring || selectedTransferIds.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <ScanBarcode className="h-4 w-4" /> Scan Location
-                </button>
-              </div>
-            </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* Modals */}
-      {purchaseTarget && (
-        <ShoppingPurchaseModal
-          sessionId={session.id}
-          target={purchaseTarget}
+      {/* Soft Finish & Print Confirmation Sheet */}
+      {finishConfirmOpen && (
+        <ModalBackdrop
+          onClose={() => setFinishConfirmOpen(false)}
+          ariaLabel="Review items before finishing"
+          className="flex items-end justify-center sm:items-center"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-t-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+              {needsDetailsItems.length}{" "}
+              {needsDetailsItems.length === 1
+                ? "item still needs details"
+                : "items still need details"}
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              You have items in your cart checked off with defaults. Review their
+              variants, expiration dates, or freezer settings before labels print, or
+              use defaults anyway.
+            </p>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setFinishConfirmOpen(false);
+                  setReviewTarget({
+                    kind: "queue",
+                    cartItems: needsDetailsItems,
+                  });
+                }}
+                className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
+              >
+                Review items ({needsDetailsItems.length})
+              </button>
+              <button
+                type="button"
+                disabled={committing}
+                onClick={() => void commitCart()}
+                className="w-full rounded-lg border border-slate-300 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                Use defaults &amp; Print anyway
+              </button>
+            </div>
+          </div>
+        </ModalBackdrop>
+      )}
+
+      {/* Store Layout Editor Modal */}
+      {editorTarget && (
+        <StoreLayoutEditorModal
+          layout={editorTarget.layout}
           categories={categories}
-          locations={locations}
-          onClose={() => setPurchaseTarget(null)}
-          onSessionUpdated={(next) => {
-            syncSession(next);
-            void qc.invalidateQueries({ queryKey: ["products"] });
+          onClose={() => setEditorTarget(null)}
+          onSaved={(saved) => {
+            setEditorTarget(null);
+            selectStoreLayout(saved.id);
+            void qc.invalidateQueries({ queryKey: ["store-layouts"] });
+            void qc.invalidateQueries({ queryKey: ["shopping"] });
+          }}
+          onDeleted={(deletedId) => {
+            setEditorTarget(null);
+            if (selectedStoreId === deletedId) {
+              selectStoreLayout(null);
+            }
+            void qc.invalidateQueries({ queryKey: ["store-layouts"] });
+            void qc.invalidateQueries({ queryKey: ["shopping"] });
           }}
         />
       )}
 
-      <BarcodeScanModal
-        open={barcodeModalMode != null}
-        title={barcodeModalMode === "transfer_location" ? "Scan Location QR Code" : "Scan Item Barcode"}
-        subtitle={
-          barcodeModalMode === "transfer_location"
-            ? "Scan a location QR code to move selected items."
-            : undefined
-        }
-        allowQrCodes
-        defaultCameraEnabled={isMobileDevice()}
-        onCapture={(code) => void handleScanCapture(code)}
-        onClose={() => setBarcodeModalMode(null)}
-      />
+      {/* Cohesive Cart Review / Enrich Modal */}
+      {reviewTarget && (
+        <CartReviewModal
+          target={reviewTarget}
+          categories={categories}
+          locations={locations}
+          onClose={() => setReviewTarget(null)}
+          onShoppingUpdated={applyShoppingUpdate}
+          onFinishAndPrint={commitCart}
+        />
+      )}
+
+      {/* Set Location Modal (Scan Location QR or pick from HierarchySelect) */}
+      {locationScanOpen && (
+        <ModalBackdrop
+          onClose={() => {
+            setLocationScanError(null);
+            setLocationScanOpen(false);
+          }}
+          ariaLabel="Set Location"
+          className="flex items-end justify-center sm:items-center"
+        >
+          <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
+                  Set Location
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Scan a location QR label or choose a destination for{" "}
+                  {selectedPutAwayIds.length} selected item
+                  {selectedPutAwayIds.length === 1 ? "" : "s"}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setLocationScanError(null);
+                  setLocationScanOpen(false);
+                }}
+                aria-label="Close set location modal"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-4">
+              <BarcodeScanner
+                active={locationScanOpen}
+                allowQrCodes={true}
+                defaultCameraEnabled={isMobileDevice()}
+                placeholder="Scan location QR code..."
+                onScan={(code) => void handleLocationQrCapture(code)}
+              />
+
+              {locationScanError && (
+                <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200">
+                  {locationScanError}
+                </div>
+              )}
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                <span className="mx-3 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Or select a location
+                </span>
+                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+              </div>
+
+              <div className="space-y-3">
+                <HierarchySelect
+                  items={locations}
+                  value={putAwayLocId || null}
+                  onChange={(id) => setPutAwayLocId(id || 0)}
+                  placeholder="Select destination location..."
+                  ariaLabel="Put away location"
+                />
+                <button
+                  type="button"
+                  disabled={
+                    !putAwayLocId ||
+                    transferring ||
+                    selectedPutAwayIds.length === 0
+                  }
+                  onClick={async () => {
+                    if (!putAwayLocId || selectedPutAwayIds.length === 0) return;
+                    await handleTransferToLocation(selectedPutAwayIds, putAwayLocId);
+                    setLocationScanError(null);
+                    setLocationScanOpen(false);
+                  }}
+                  className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Move {selectedPutAwayIds.length} Item
+                  {selectedPutAwayIds.length === 1 ? "" : "s"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </ModalBackdrop>
+      )}
+
+      {/* Floating error & status toasts matching Inventory pages */}
+      {pageError && (
+        <div
+          role="alert"
+          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 shadow-2xl dark:border-rose-500/40 dark:bg-rose-950/95 dark:text-rose-200 lg:bottom-6"
+        >
+          <span>{pageError}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setPageError(null)}
+            className="rounded p-0.5 hover:bg-rose-200/60 dark:hover:bg-rose-900"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {statusNotice && !pageError && (
+        <div
+          role="status"
+          data-testid="shopping-status-toast"
+          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 lg:bottom-6"
+        >
+          <span className="truncate font-medium">{statusNotice}</span>
+          <button
+            type="button"
+            aria-label="Dismiss status toast"
+            onClick={dismissStatusNotice}
+            className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

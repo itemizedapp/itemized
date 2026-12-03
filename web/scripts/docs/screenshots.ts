@@ -141,96 +141,62 @@ async function main() {
       await snap("/", "inventory.png");
       await snap("/?status=due_soon", "due-soon.png");
 
-      // Stage one checked-off item so the Shopping List screenshot shows the
-      // Ready to put away queue. Use the page's authenticated request context.
-      let checkedOffId: number | null = null;
-      try {
-        const slRes = await page.request.get(`${baseUrl}/api/shopping-list`);
-        const slJson = (await slRes.json()) as {
-          items: Array<{ id: number; pending_quantity: number; checked?: boolean }>;
-        };
-        const candidate = slJson.items?.find(
-          (item) => item.pending_quantity === 0 && item.checked !== true
-        );
-        if (candidate) {
-          const putRes = await page.request.put(`${baseUrl}/api/shopping-list/${candidate.id}`, {
-            data: { checked: true },
-          });
-          if (putRes.ok()) {
-            checkedOffId = candidate.id;
-          } else {
-            console.warn(
-              `Shopping List staging failed for product ${candidate.id}: ${putRes.status()} ${await putRes.text()}`
-            );
-          }
-        } else {
-          console.warn("Shopping List staging: no unchecked candidate found");
-        }
-      } catch {
-        // Capture the normal list if the demo data cannot be staged.
-      }
-
-      try {
-        await snap("/?status=shopping_list", "shopping-list.png");
-      } finally {
-        if (checkedOffId != null) {
-          await page.request
-            .put(`${baseUrl}/api/shopping-list/${checkedOffId}`, {
-              data: { checked: false },
-            })
-            .catch(() => {});
-        }
-      }
-
-      // Shopping Mode (create a store layout, start a session, stage one item, capture shopping + transfer views)
-      const catsRes = await fetch(`${baseUrl}/api/categories`);
+      // Capture the unified Shopping workspace views:
+      // 1) List organized by Store Layout, 2) In Cart (Needs details + Ready), 3) Put Away.
+      const catsRes = await page.request.get(`${baseUrl}/api/categories`);
       const catsJson = (await catsRes.json()) as { categories: Array<{ id: number; name: string }> };
-      const layoutRes = await fetch(`${baseUrl}/api/store-layouts`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const layoutRes = await page.request.post(`${baseUrl}/api/store-layouts`, {
+        data: {
           name: "Neighborhood Market",
           categories: (catsJson.categories || []).map((c, idx) => ({
             category_id: c.id,
             sort_order: idx + 1,
             excluded: false,
           })),
-        }),
+        },
       });
-      if (layoutRes.ok) {
+      let storeIdQuery = "";
+      if (layoutRes.ok()) {
         const layoutJson = (await layoutRes.json()) as { store_layout: { id: number } };
-        const sessRes = await fetch(`${baseUrl}/api/shopping/sessions`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ store_layout_id: layoutJson.store_layout.id }),
-        });
-        if (sessRes.ok) {
-          const sessJson = (await sessRes.json()) as {
-            session: { id: number; groups: Array<{ items: Array<{ product_id: number }> }> };
-          };
-          const firstItem = sessJson.session.groups?.[0]?.items?.[0];
-          if (firstItem) {
-            await fetch(`${baseUrl}/api/shopping/sessions/${sessJson.session.id}/cart`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                product_id: firstItem.product_id,
-                quantity: 1,
-                label_print_mode: "none",
-              }),
-            });
-          }
-          await snap(`/shopping/${sessJson.session.id}`, "shopping-mode.png");
+        storeIdQuery = `?store=${layoutJson.store_layout.id}`;
+      }
 
-          await fetch(`${baseUrl}/api/shopping/sessions/${sessJson.session.id}/commit`, {
-            method: "POST",
-          });
-          await snap(`/shopping/${sessJson.session.id}`, "shopping-mode-transfer.png");
-
-          await fetch(`${baseUrl}/api/shopping/sessions/${sessJson.session.id}/complete`, {
-            method: "POST",
+      // Add a confirmed item and a 1-tap unreviewed item to Cart for rich screenshots.
+      const shopRes = await page.request.get(`${baseUrl}/api/shopping${storeIdQuery}`);
+      if (shopRes.ok()) {
+        const shopJson = (await shopRes.json()) as {
+          shopping: { groups: Array<{ items: Array<{ product_id: number }> }> };
+        };
+        const firstProduct = shopJson.shopping.groups?.[0]?.items?.[0];
+        const secondProduct =
+          shopJson.shopping.groups?.[0]?.items?.[1] ?? shopJson.shopping.groups?.[1]?.items?.[0];
+        if (firstProduct) {
+          await page.request.put(`${baseUrl}/api/shopping-list/${firstProduct.product_id}`, {
+            data: { checked: true },
           });
         }
+        await snap(`/shopping${storeIdQuery}`, "shopping-list.png");
+
+        if (secondProduct) {
+          await page.request.post(`${baseUrl}/api/shopping/cart`, {
+            data: {
+              product_id: secondProduct.product_id,
+              quantity: 1,
+              label_print_mode: "none",
+              details_confirmed: true,
+            },
+          });
+        }
+        await snap("/shopping?tab=cart", "shopping-mode.png");
+
+        await page.request.post(`${baseUrl}/api/shopping/cart/commit`);
+        await snap("/shopping?tab=put-away", "shopping-mode-transfer.png");
+
+        await page.request.post(`${baseUrl}/api/shopping/put-away/done`);
+      } else {
+        await snap("/shopping", "shopping-list.png");
+        await snap("/shopping?tab=cart", "shopping-mode.png");
+        await snap("/shopping?tab=put-away", "shopping-mode-transfer.png");
       }
 
       // Open first product detail

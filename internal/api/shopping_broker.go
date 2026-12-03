@@ -8,58 +8,49 @@ import (
 	"time"
 )
 
-// ShoppingEvent is broadcast over SSE whenever a shopping session changes.
+// ShoppingEvent is broadcast over SSE whenever household shopping state changes.
 type ShoppingEvent struct {
 	Type      string `json:"type"`
-	SessionID int64  `json:"session_id"`
-	Phase     string `json:"phase,omitempty"`
 	Timestamp string `json:"timestamp"`
 }
 
-// ShoppingBroker manages in-memory SSE subscribers keyed by shopping session ID.
+// ShoppingBroker manages in-memory household-wide SSE subscribers.
 type ShoppingBroker struct {
 	mu   sync.RWMutex
-	subs map[int64]map[chan ShoppingEvent]struct{}
+	subs map[chan ShoppingEvent]struct{}
 }
 
 func newShoppingBroker() *ShoppingBroker {
 	return &ShoppingBroker{
-		subs: make(map[int64]map[chan ShoppingEvent]struct{}),
+		subs: make(map[chan ShoppingEvent]struct{}),
 	}
 }
 
-func (b *ShoppingBroker) Subscribe(sessionID int64) chan ShoppingEvent {
+func (b *ShoppingBroker) Subscribe() chan ShoppingEvent {
 	ch := make(chan ShoppingEvent, 16)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.subs[sessionID] == nil {
-		b.subs[sessionID] = make(map[chan ShoppingEvent]struct{})
-	}
-	b.subs[sessionID][ch] = struct{}{}
+	b.subs[ch] = struct{}{}
 	return ch
 }
 
-func (b *ShoppingBroker) Unsubscribe(sessionID int64, ch chan ShoppingEvent) {
+func (b *ShoppingBroker) Unsubscribe(ch chan ShoppingEvent) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if m, ok := b.subs[sessionID]; ok {
-		delete(m, ch)
-		if len(m) == 0 {
-			delete(b.subs, sessionID)
-		}
-	}
+	delete(b.subs, ch)
 }
 
-func (b *ShoppingBroker) Publish(sessionID int64, eventType, phase string) {
+func (b *ShoppingBroker) Publish(eventType string) {
+	if b == nil {
+		return
+	}
 	ev := ShoppingEvent{
 		Type:      eventType,
-		SessionID: sessionID,
-		Phase:     phase,
 		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	for ch := range b.subs[sessionID] {
+	for ch := range b.subs {
 		select {
 		case ch <- ev:
 		default:
@@ -76,18 +67,7 @@ func (b *ShoppingBroker) Publish(sessionID int64, eventType, phase string) {
 	}
 }
 
-func (s *Server) handleShoppingSessionEvents(w http.ResponseWriter, r *http.Request) {
-	sessionID, err := parseIDParam(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session id")
-		return
-	}
-	var exists int
-	if err := s.DB.QueryRowContext(r.Context(), `SELECT COUNT(1) FROM shopping_sessions WHERE id = ?`, sessionID).Scan(&exists); err != nil || exists == 0 {
-		writeError(w, http.StatusNotFound, "shopping session not found")
-		return
-	}
-
+func (s *Server) handleShoppingEvents(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "streaming unsupported")
@@ -100,11 +80,11 @@ func (s *Server) handleShoppingSessionEvents(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	ch := s.ShoppingBroker.Subscribe(sessionID)
-	defer s.ShoppingBroker.Unsubscribe(sessionID, ch)
+	ch := s.ShoppingBroker.Subscribe()
+	defer s.ShoppingBroker.Unsubscribe(ch)
 
 	// Initial comment so clients and proxies establish the stream immediately.
-	_, _ = fmt.Fprintf(w, ": connected session=%d\n\n", sessionID)
+	_, _ = fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()
 
 	ticker := time.NewTicker(25 * time.Second)

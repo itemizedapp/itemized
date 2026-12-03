@@ -1002,6 +1002,17 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
         if (url === "/api/products/1" && init?.method === "DELETE") {
           return new Response(JSON.stringify({ ok: true }), { status: 200 });
         }
+        if (url.startsWith("/api/products?status=all")) {
+          return new Response(
+            JSON.stringify({
+              products: [
+                { ...SHOPPING_LIST_ITEMS[0], manually_added_to_shopping_list: true },
+                SHOPPING_LIST_ITEMS[1],
+              ],
+            }),
+            { status: 200 }
+          );
+        }
         if (url.startsWith("/api/products?")) {
           return new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 });
         }
@@ -1164,432 +1175,28 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     expect(screen.queryByRole("button", { name: "Quick consume Milk, Whole" })).not.toBeInTheDocument();
   });
 
-  it("preserves originating shopping list, filter, sort order, and scroll position when returning from ProductDetailPage", async () => {
-    clearSavedScrollPositions();
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      cb(0);
-      return 0;
-    });
+  it("redirects /?status=shopping_list to /shopping", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) => {
-        if (url === "/api/shopping-list") {
-          return new Response(JSON.stringify({ items: SHOPPING_LIST_ITEMS }), { status: 200 });
-        }
-        if (url.startsWith("/api/products?")) {
-          return new Response(JSON.stringify({ products: MOCK_PRODUCTS, status_counts: { all: 1 } }), { status: 200 });
-        }
-        if (url === "/api/products/1") {
-          return new Response(JSON.stringify({ product: MOCK_PRODUCTS[0], variants: [], items: [] }), { status: 200 });
-        }
-        if (url === "/api/auth/status") {
-          return new Response(JSON.stringify({ initialized: true, user: { id: 1, email: "a@b.com", role: "admin" } }), { status: 200 });
-        }
-        if (url === "/api/categories") {
-          return new Response(JSON.stringify({ categories: [] }), { status: 200 });
-        }
-        if (url === "/api/locations") {
-          return new Response(JSON.stringify({ locations: [] }), { status: 200 });
-        }
-        return new Response(JSON.stringify({}), { status: 200 });
-      })
+      vi.fn(async () => new Response(JSON.stringify({ categories: [], locations: [], products: [] }), { status: 200 }))
     );
-
-    const LocationReadout = () => {
-      const loc = useLocation();
-      return <div data-testid="current-location">{loc.pathname + loc.search}</div>;
-    };
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={["/?status=shopping_list&category_id=2"]}>
-          <LocationReadout />
-          <main id="main-content">
-            <Routes>
-              <Route path="/" element={<ProductsPage />} />
-              <Route path="/products/:id" element={<ProductDetailPage />} />
-            </Routes>
-          </main>
+        <MemoryRouter initialEntries={["/?status=shopping_list"]}>
+          <Routes>
+            <Route path="/" element={<ProductsPage />} />
+            <Route path="/shopping" element={<div data-testid="redirected-shopping">Shopping Workspace</div>} />
+          </Routes>
         </MemoryRouter>
       </QueryClientProvider>
     );
 
-    await screen.findByTestId("products-card-list");
-
-    // Apply text filter and sort order (synced into URL)
-    fireEvent.change(screen.getByPlaceholderText("Filter products..."), { target: { value: "bagel" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Sort products" }), { target: { value: "due_date" } });
-
-    const expectedUrl = "/?status=shopping_list&category_id=2&q=bagel&sort=due_date";
-    expect(screen.getByTestId("current-location").textContent).toBe(expectedUrl);
-
-    // Simulate scrolling down #main-content before clicking the product card
-    const mainEl = document.getElementById("main-content")!;
-    mainEl.scrollTop = 420;
-
-    const cardList = await screen.findByTestId("products-card-list");
-    fireEvent.click(within(cardList).getByRole("link", { name: /Test/i }));
-
-    await waitFor(() => expect(screen.getByTestId("current-location").textContent).toBe("/products/1"));
-
-    // Reset scrollTop as if user scrolled on detail page
-    mainEl.scrollTop = 0;
-
-    const backLink = await screen.findByRole("link", { name: "Back to inventory" });
-    fireEvent.click(backLink);
-
-    await waitFor(() => expect(screen.getByTestId("current-location").textContent).toBe(expectedUrl));
-    expect((screen.getByPlaceholderText("Filter products...") as HTMLInputElement).value).toBe("bagel");
-    expect((screen.getByRole("combobox", { name: "Sort products" }) as HTMLSelectElement).value).toBe("due_date");
-    await waitFor(() => expect(mainEl.scrollTop).toBe(420));
+    expect(await screen.findByTestId("redirected-shopping")).toBeInTheDocument();
   });
 
-  it("shows Start Shopping on Shopping List view and switches to Resume Shopping when an active session exists", async () => {
-    let activeSessions: unknown[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (url === "/api/shopping/sessions/active") {
-          return new Response(JSON.stringify({ sessions: activeSessions }), { status: 200 });
-        }
-        if (url === "/api/shopping-list") {
-          return new Response(JSON.stringify({ items: SHOPPING_LIST_ITEMS }), { status: 200 });
-        }
-        return new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 });
-      })
-    );
-
-    const { unmount } = renderProductsPage("/?status=shopping_list");
-    const startLink = await screen.findByRole("link", { name: /Start Shopping/i });
-    expect(startLink).toHaveAttribute("href", "/shopping");
-    unmount();
-
-    activeSessions = [
-      { id: 99, store_layout_id: 1, store_layout_name: "Costco", phase: "shopping", cart_count: 1, untransferred_count: 0, created_at: "", updated_at: "" },
-    ];
-    renderProductsPage("/?status=shopping_list");
-    const resumeLink = await screen.findByRole("link", { name: /Resume Shopping/i });
-    expect(resumeLink).toHaveAttribute("href", "/shopping/99");
-  });
-
-  it("loads the shopping list from the dedicated API and splits active and pending items", async () => {
-    const { fetchMock, calls } = createShoppingListFetch();
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderProductsPage("/?status=shopping_list");
-
-    const table = await screen.findByTestId("products-table");
-    expect(within(table).getByText("Test Bagel")).toBeInTheDocument();
-    expect(within(table).getByText("Eggs")).toBeInTheDocument();
-    expect(within(table).queryByText("Milk")).not.toBeInTheDocument();
-
-    const eggsRow = within(table).getByText("Eggs").closest("tr");
-    expect(eggsRow).not.toBeNull();
-    expect(within(eggsRow!).getByText("Low stock")).toBeInTheDocument();
-    expect(within(eggsRow!).queryByRole("button", { name: /Remove/i })).not.toBeInTheDocument();
-    expect(within(eggsRow!).getByRole("button", { name: "Mark Eggs as bought" })).toBeInTheDocument();
-
-    const bagelRow = within(table).getByText("Test Bagel").closest("tr");
-    expect(within(bagelRow!).queryByRole("button", { name: /Remove/i })).not.toBeInTheDocument();
-    expect(within(bagelRow!).getByRole("button", { name: "Mark Test Bagel as bought" })).toBeInTheDocument();
-
-    const pending = screen.getByTestId("shopping-pending-section");
-    expect(within(pending).getByText("Milk")).toBeInTheDocument();
-    expect(within(pending).getByText("Bagels")).toBeInTheDocument();
-    expect(within(pending).getByText("Butter")).toBeInTheDocument();
-    expect(within(pending).getByText("Still need 2")).toBeInTheDocument();
-    expect(within(pending).queryByText("Still need 0")).not.toBeInTheDocument();
-
-    expect(within(table).getByLabelText("Select all products")).toBeInTheDocument();
-    expect(calls.some((call) => call.url === "/api/shopping-list")).toBe(true);
-    expect(
-      calls.some((call) => call.url.startsWith("/api/products?status=shopping_list"))
-    ).toBe(false);
-    expect(calls.some((call) => call.url === "/api/store-layouts")).toBe(false);
-  });
-
-  it("selects shopping list items via checkboxes without mutating and marks bought via inline quick action", async () => {
-    const { fetchMock, calls } = createShoppingListFetch();
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderProductsPage("/?status=shopping_list");
-
-    const table = await screen.findByTestId("products-table");
-    const bagelRow = within(table).getByText("Test Bagel").closest("tr");
-    const checkbox = within(bagelRow!).getByRole("checkbox", { name: "Select Test Bagel" });
-
-    // Checking the box selects without calling PUT /api/shopping-list/1
-    fireEvent.click(checkbox);
-    expect(checkbox).toBeChecked();
-    expect(screen.getByTestId("products-bulk-bar")).toBeInTheDocument();
-    expect(calls.some((call) => call.url === "/api/shopping-list/1" && call.method === "PUT")).toBe(false);
-
-    // Inline Mark Bought moves item to Ready to put away without duplicating it
-    fireEvent.click(within(bagelRow!).getByRole("button", { name: "Mark Test Bagel as bought" }));
-
-    await waitFor(() => {
-      expect(
-        calls.some(
-          (call) =>
-            call.url === "/api/shopping-list/1" &&
-            call.method === "PUT" &&
-            (call.body as { checked?: boolean }).checked === true
-        )
-      ).toBe(true);
-    });
-    await waitFor(() =>
-      expect(screen.getByTestId("shopping-pending-section")).toHaveTextContent("Test Bagel")
-    );
-    expect(within(table).queryByText("Test Bagel")).not.toBeInTheDocument();
-    expect(screen.getAllByText("Test Bagel")).toHaveLength(1);
-    expect(screen.queryByText("Still need 0")).not.toBeInTheDocument();
-  });
-
-  it("undoes a manual check-off and removes a pending-only item with a notice", async () => {
-    const { fetchMock, calls } = createShoppingListFetch();
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderProductsPage("/?status=shopping_list");
-
-    await screen.findByTestId("shopping-pending-section");
-    const milkRow = screen.getByTestId("shopping-pending-3");
-    fireEvent.click(within(milkRow).getByRole("button", { name: /Undo/i }));
-
-    await waitFor(() => {
-      expect(
-        calls.some(
-          (call) =>
-            call.url === "/api/shopping-list/3" &&
-            call.method === "PUT" &&
-            (call.body as { checked?: boolean }).checked === false
-        )
-      ).toBe(true);
-    });
-    await waitFor(() =>
-      expect(within(screen.getByTestId("products-table")).getByText("Milk")).toBeInTheDocument()
-    );
-
-    const bagelsRow = screen.getByTestId("shopping-pending-4");
-    fireEvent.click(within(bagelsRow).getByRole("button", { name: /Undo/i }));
-
-    await waitFor(() =>
-      expect(
-        screen.getByText("Removed from the list because it is no longer needed.")
-      ).toBeInTheDocument()
-    );
-    expect(screen.queryByTestId("shopping-pending-4")).not.toBeInTheDocument();
-  });
-
-  it("saves a corrected pending quantity once instead of per keystroke", async () => {
-    const { fetchMock, calls } = createShoppingListFetch();
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderProductsPage("/?status=shopping_list");
-
-    const milkRow = await screen.findByTestId("shopping-pending-3");
-    const input = within(milkRow).getByLabelText("Pending quantity for Milk");
-    fireEvent.change(input, { target: { value: "3" } });
-    fireEvent.click(within(milkRow).getByRole("button", { name: "Save" }));
-
-    await waitFor(() => {
-      expect(
-        calls.filter(
-          (call) =>
-            call.url === "/api/shopping-list/3" &&
-            call.method === "PUT" &&
-            (call.body as { quantity?: number; checked?: boolean }).checked === true &&
-            (call.body as { quantity?: number }).quantity === 3
-        )
-      ).toHaveLength(1);
-    });
-    await waitFor(() => {
-      expect(screen.getByTestId("shopping-pending-3")).toHaveTextContent("Pending 3");
-      expect(
-        (within(screen.getByTestId("shopping-pending-3")).getByLabelText(
-          "Pending quantity for Milk"
-        ) as HTMLInputElement).value
-      ).toBe("3");
-    });
-  });
-
-  it("removes manual items via the bulk bar, omits Remove for low-stock-only selections, and reports still-on-list", async () => {
-    const { fetchMock, calls } = createShoppingListFetch({ deleteStillOnList: true });
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderProductsPage("/?status=shopping_list");
-
-    const table = await screen.findByTestId("products-table");
-
-    // Selecting only low-stock Eggs does not offer Remove from List
-    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Eggs" }));
-    const bulkBar = screen.getByTestId("products-bulk-bar");
-    expect(within(bulkBar).queryByRole("button", { name: "Remove from List" })).not.toBeInTheDocument();
-
-    // Unselect Eggs and select manual Test Bagel -> Remove from List appears and works
-    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Eggs" }));
-    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Test Bagel" }));
-    fireEvent.click(within(screen.getByTestId("products-bulk-bar")).getByRole("button", { name: "Remove from List" }));
-
-    await waitFor(() => {
-      expect(
-        calls.some(
-          (call) => call.url === "/api/shopping-list/1" && call.method === "DELETE"
-        )
-      ).toBe(true);
-    });
-    await waitFor(() =>
-      expect(
-        screen.getByText("Still on the list because stock is below its minimum.")
-      ).toBeInTheDocument()
-    );
-  });
-
-  it("puts an item away with the page-level warning and PDF handling when printers are disabled", async () => {
-    const pdfSpy = vi.mocked(openPDFForPrint);
-    pdfSpy.mockClear();
-    const { fetchMock, calls } = createShoppingListFetch({
-      printersEnabled: false,
-      putAwayResponse: {
-        items: [{ id: 900 }],
-        remaining_pending_quantity: 1,
-        print_warnings: ["Printer offline"],
-        pdf_urls: ["/api/labels/pdf/1"],
-      },
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderProductsPage("/?status=shopping_list");
-
-    const milkRow = await screen.findByTestId("shopping-pending-3");
-    fireEvent.click(within(milkRow).getByRole("button", { name: /Put away/i }));
-
-    const dialog = await screen.findByRole("dialog", { name: "Put away Milk" });
-    expect(within(dialog).queryByText("Label Mode")).not.toBeInTheDocument();
-
-    fireEvent.change(within(dialog).getByDisplayValue("2"), { target: { value: "1" } });
-    fireEvent.change(
-      within(dialog).getByPlaceholderText("e.g., Opened, split into containers"),
-      { target: { value: "freezer bag" } }
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "Put away" }));
-
-    await waitFor(() => {
-      const call = calls.find(
-        (candidate) =>
-          candidate.url === "/api/shopping-list/3/put-away" && candidate.method === "POST"
-      );
-      expect(call).toBeDefined();
-      expect(call!.body).toEqual(
-        expect.objectContaining({
-          quantity: 1,
-          location_id: 11,
-          purchased_on_date: "2026-11-29",
-          notes: "freezer bag",
-          label_print_mode: "per_item",
-        })
-      );
-    });
-    expect(pdfSpy).toHaveBeenCalledWith("/api/labels/pdf/1");
-    await waitFor(() => expect(screen.getByText("Printer offline")).toBeInTheDocument());
-    expect(screen.getByText("Put away 1 item; 1 still pending.")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-
-    const pendingMilk = await screen.findByTestId("shopping-pending-3");
-    expect(
-      (
-        within(pendingMilk).getByLabelText(
-          "Pending quantity for Milk"
-        ) as HTMLInputElement
-      ).value
-    ).toBe("1");
-  });
-
-  it("refreshes and shows a non-blocking notice on a put-away 409", async () => {
-    const { fetchMock, calls } = createShoppingListFetch({ putAwayStatus: 409 });
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderProductsPage("/?status=shopping_list");
-
-    const milkRow = await screen.findByTestId("shopping-pending-3");
-    fireEvent.click(within(milkRow).getByRole("button", { name: /Put away/i }));
-    const dialog = await screen.findByRole("dialog", { name: "Put away Milk" });
-    const before = calls.filter(
-      (call) => call.url === "/api/shopping-list" && call.method === "GET"
-    ).length;
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Put away" }));
-
-    await waitFor(() =>
-      expect(
-        screen.getByText(
-          "This item was already put away on another device. The list has been refreshed."
-        )
-      ).toBeInTheDocument()
-    );
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    await waitFor(() => {
-      const after = calls.filter(
-        (call) => call.url === "/api/shopping-list" && call.method === "GET"
-      ).length;
-      expect(after).toBeGreaterThan(before);
-    });
-  });
-
-  it("renders the three distinct shopping-list empty states", async () => {
-    const empty = createShoppingListFetch({ items: [] });
-    vi.stubGlobal("fetch", empty.fetchMock);
-    const emptyRender = renderProductsPage("/?status=shopping_list");
-    expect(await screen.findByText("Shopping list is empty.")).toBeInTheDocument();
-    expect(screen.queryByTestId("onboarding-card")).not.toBeInTheDocument();
-    emptyRender.unmount();
-
-    const filtered = createShoppingListFetch();
-    vi.stubGlobal("fetch", filtered.fetchMock);
-    const first = renderProductsPage("/?status=shopping_list&q=does-not-exist");
-    expect(await screen.findByText("No items match your filters.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    await waitFor(() => expect(screen.getByTestId("products-table")).toBeInTheDocument());
-    first.unmount();
-
-    const allChecked = createShoppingListFetch({
-      items: SHOPPING_LIST_ITEMS.filter((item) => item.checked),
-    });
-    vi.stubGlobal("fetch", allChecked.fetchMock);
-    renderProductsPage("/?status=shopping_list");
-    expect(await screen.findByText("Nothing left to buy")).toBeInTheDocument();
-    expect(screen.getByTestId("shopping-pending-section")).toBeInTheDocument();
-  });
-
-  it("hides inline Mark Bought on Shopping List when quick_actions_enabled is false", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (url === "/api/auth/status") {
-          return new Response(
-            JSON.stringify({
-              initialized: true,
-              oidc_enabled: false,
-              oidc_force: false,
-              llm_enabled: false,
-              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: false },
-            }),
-            { status: 200 }
-          );
-        }
-        if (url === "/api/shopping-list") {
-          return new Response(JSON.stringify({ items: SHOPPING_LIST_ITEMS }), { status: 200 });
-        }
-        return new Response(JSON.stringify({ categories: [], locations: [], sessions: [] }), { status: 200 });
-      })
-    );
-
-    renderProductsPage("/?status=shopping_list");
-    await screen.findByTestId("products-table");
-    expect(screen.queryByRole("button", { name: /Mark .* as bought/i })).not.toBeInTheDocument();
-  });
-
-  it("supports bulk Mark Bought on inventory lists with a View toast and on Shopping List", async () => {
+  it("supports bulk Add to Cart on inventory lists with a View toast linking to /shopping?tab=cart", async () => {
     const putCalls: Array<{ url: string; body: unknown }> = [];
     vi.stubGlobal(
       "fetch",
@@ -1602,6 +1209,17 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
               oidc_force: false,
               llm_enabled: false,
               user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?status=all")) {
+          return new Response(
+            JSON.stringify({
+              products: [
+                { ...SHOPPING_LIST_ITEMS[0], manually_added_to_shopping_list: true },
+                SHOPPING_LIST_ITEMS[1],
+              ],
             }),
             { status: 200 }
           );
@@ -1624,7 +1242,7 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     fireEvent.click(within(table).getByRole("checkbox", { name: "Select Yogurt" }));
 
     const bulkBar = screen.getByTestId("products-bulk-bar");
-    fireEvent.click(within(bulkBar).getByRole("button", { name: "Mark Bought" }));
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "Add to Cart" }));
 
     await waitFor(() => {
       expect(putCalls).toEqual([
@@ -1634,10 +1252,10 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     });
 
     const toast = await screen.findByTestId("bulk-status-toast");
-    expect(toast).toHaveTextContent("Marked 2 items bought — ready to put away");
+    expect(toast).toHaveTextContent("Added 2 items to Cart");
     expect(within(toast).getByRole("link", { name: "View" })).toHaveAttribute(
       "href",
-      "/?status=shopping_list"
+      "/shopping?tab=cart"
     );
     await waitFor(() => expect(screen.queryByTestId("products-bulk-bar")).not.toBeInTheDocument());
   });
@@ -1657,6 +1275,17 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
               oidc_force: false,
               llm_enabled: false,
               user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?status=all")) {
+          return new Response(
+            JSON.stringify({
+              products: [
+                { ...SHOPPING_LIST_ITEMS[0], manually_added_to_shopping_list: true },
+                SHOPPING_LIST_ITEMS[1],
+              ],
             }),
             { status: 200 }
           );
@@ -1736,6 +1365,17 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
             { status: 200 }
           );
         }
+        if (url.startsWith("/api/products?status=all")) {
+          return new Response(
+            JSON.stringify({
+              products: [
+                { ...SHOPPING_LIST_ITEMS[0], manually_added_to_shopping_list: true },
+                SHOPPING_LIST_ITEMS[1],
+              ],
+            }),
+            { status: 200 }
+          );
+        }
         if (url.startsWith("/api/products?")) {
           return new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 });
         }
@@ -1768,21 +1408,23 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     expect(await screen.findByTestId("bulk-status-toast")).toHaveTextContent("Added 1 item to Shopping List");
     invRender.unmount();
 
-    // 2. Mixed manual + low-stock Remove from List on Shopping List
-    renderProductsPage("/?status=shopping_list");
-    const shopTable = await screen.findByTestId("products-table");
-    fireEvent.click(within(shopTable).getByRole("checkbox", { name: "Select all products" }));
-    fireEvent.click(within(screen.getByTestId("products-bulk-bar")).getByRole("button", { name: "Remove from List" }));
+    // 2. Mixed manual + low-stock Remove from List on inventory view
+    renderProductsPage("/?status=all");
+    const invTable2 = await screen.findByTestId("products-table");
+    fireEvent.click(within(invTable2).getByRole("checkbox", { name: "Select all products" }));
+    const bulkBar2 = screen.getByTestId("products-bulk-bar");
+    fireEvent.click(within(bulkBar2).getByRole("button", { name: "More" }));
+    fireEvent.click(within(bulkBar2).getByRole("menuitem", { name: "Remove from List" }));
 
     await waitFor(() => {
       expect(deleteCalls).toEqual(["/api/shopping-list/1"]);
     });
-    expect(
-      await screen.findByText("Removed 1 manual item; 1 low-stock item stayed on the list.")
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId("bulk-status-toast")).toHaveTextContent(
+      "Removed 1 manual item; 1 low-stock item stayed on the list."
+    );
   });
 
-  it("takes over the mobile bottom dock during selection, promotes Mark Bought when 0 in stock, and restores dock on clear", async () => {
+  it("takes over the mobile bottom dock during selection, promotes Add to Cart when 0 in stock, and restores dock on clear", async () => {
     const outOfStockProducts = [
       { ...RICH_MOCK_PRODUCTS[0], id: 10, name: "Oat Milk", in_stock_count: 0 },
       { ...RICH_MOCK_PRODUCTS[1], id: 11, name: "Butter", in_stock_count: 2 },
@@ -1833,11 +1475,11 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
     expect(within(mobileNav).getByRole("link", { name: /Inventory/i })).toBeInTheDocument();
 
-    // Selecting out-of-stock Oat Milk takes over dock and promotes Mark Bought
+    // Selecting out-of-stock Oat Milk takes over dock and promotes Add to Cart
     fireEvent.click(within(cardList).getByRole("checkbox", { name: "Select Oat Milk" }));
     const dock = screen.getByTestId("products-mobile-bulk-dock");
     expect(within(dock).getByText("1 selected")).toBeInTheDocument();
-    expect(within(dock).getByRole("button", { name: "Mark Bought" })).toBeInTheDocument();
+    expect(within(dock).getByRole("button", { name: "Add to Cart" })).toBeInTheDocument();
     expect(within(mobileNav).queryByRole("link", { name: /Inventory/i })).not.toBeInTheDocument();
 
     // Open More sheet, select all (2 items) -> dock switches primary CTA to Consume

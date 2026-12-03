@@ -1,0 +1,86 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Streamlined Purchase workflow
+The Purchase workflow in `Scan / Action` SHALL include a destination toggle between **`Add to Cart`** and **`Put Away Immediately`**, defaulting to **`Add to Cart`** when opened from `/shopping` and **`Put Away Immediately`** when opened elsewhere (while letting the user flip between them without losing resolved product context). In both destinations, the Purchase form SHALL use one cohesive layout matching the Cart Enrichment sheet—displaying `Quantity`, `Purchased Date`, `Due Date`, conditional `Label Mode` (hidden when `printers_enabled` is `false`), a placement slot (**`Going to freezer`** checkbox when `Add to Cart` is active; freezer-aware **`Location`** selector when `Put Away Immediately` is active), optional `Notes`, and collapsible `Variant & Barcode Details` (including an existing-variant selector alongside barcode/pack-quantity/measurement controls).
+
+When **`Put Away Immediately`** is selected, submitting SHALL create items immediately via `/api/workflows/purchase`, clear manual shopping-list pins and any stale cart entries for that product, and trigger label printing per `label_print_mode`. When **`Add to Cart`** is selected, submitting SHALL stage into `shopping_cart_items` with `details_confirmed = true` (auto-merging into any existing unreviewed `details_confirmed = false` cart entries for the same product by replacing or decrementing their quantity, and pre-populating `Quantity` with the unreviewed count + banner when an unreviewed entry is detected), reset sub-state with a confirmation banner, and keep the scanner open for continuous scanning.
+
+All barcode resolution, OpenFoodFacts lookup, opt-in LLM classification (`matched_product_id` auto-selection with `"Create new product instead"`), live debounced similar-product suggestions, and required `Category` / `Location` validation for newly created products SHALL apply consistently across both destinations.
+
+#### Scenario: Opening Scan / Action from Shopping defaults Purchase to Add to Cart
+- **WHEN** a user opens `Scan / Action` while on `/shopping`
+- **THEN** `Purchase` mode defaults its destination toggle to **`Add to Cart`**, shows the `Going to freezer` placement slot, and keeps the toggle switchable to **`Put Away Immediately`**
+
+#### Scenario: Opening Scan / Action outside Shopping defaults Purchase to Put Away Immediately
+- **WHEN** a user opens `Scan / Action` from Inventory or another non-shopping route
+- **THEN** `Purchase` mode defaults its destination toggle to **`Put Away Immediately`**, shows the freezer-aware `Location` selector, and keeps the toggle switchable to **`Add to Cart`**
+
+#### Scenario: Scanning a barcode in Add to Cart auto-merges into an unreviewed cart item
+- **WHEN** `"Milk, Whole"` is already in `In Cart` with `quantity = 2` and `details_confirmed = false`, and the user scans a barcode for `"Milk, Whole"` in `Scan / Action` (`Purchase` -> `Add to Cart`)
+- **THEN** the Purchase form displays a banner indicating `"2 unreviewed in cart"`, pre-fills `Quantity` with `2` (or barcode pack quantity if larger), and submitting atomically replaces or decrements the unreviewed entry and stages the confirmed entry (`details_confirmed = true`) before resetting the scanner for the next scan
+
+#### Scenario: Purchasing a known barcode
+- **WHEN** a user scans a known retail barcode in Purchase mode for a product with `calculated_due_days = 34` (or `default_due_days = 34`)
+- **THEN** the UI proceeds directly to the Confirm & Add step pre-populated with the matched product, variant, default quantity, `Purchased Date` (today), `Due Date` set to `today + 34 days`, and either default `Location` (`Put Away Immediately`) or `Going to freezer` (`Add to Cart`), without calling `/api/upc/lookup` or `/api/upc/classify`
+
+#### Scenario: Known barcode scan cancels in-flight lookup and clears stale classification UI
+- **WHEN** an unknown barcode lookup or LLM classification is in flight (or its banner/search hits are visible) in Purchase mode and the user scans a barcode that resolves to an existing variant
+- **THEN** the UI immediately clears lookup/classification loading indicators, banners, warnings, and search hits, displays Confirm & Add for the matched product and variant, and discards any late response from the earlier lookup or classification request
+
+#### Scenario: Purchasing an unknown barcode
+- **WHEN** a user scans an unknown retail barcode in Purchase mode
+- **THEN** the system looks up the barcode via UPC lookup (and optional LLM classification), lets the user select or create a product, associates the barcode, and either creates items + triggers label printing (`Put Away Immediately`) or adds the confirmed entry to `In Cart` (`Add to Cart`)
+
+#### Scenario: Loading indicators during unknown barcode lookup and classification
+- **WHEN** a user scans an unknown retail barcode in Purchase mode
+- **THEN** the UI displays a loading indicator while querying OpenFoodFacts (`Looking up barcode in OpenFoodFacts...`), immediately displays the OpenFoodFacts title banner once returned, and displays a classification loading indicator (`Classifying product...`) while the optional LLM classifier runs in the background before clearing it on completion or failure
+
+#### Scenario: Variant name pre-filled from OpenFoodFacts title
+- **WHEN** OpenFoodFacts returns a product title (e.g., `"Pepsi Cola"`) for an unknown barcode in Purchase mode
+- **THEN** the `Variant name` input in `Variant & Barcode Details` is automatically pre-populated with that title while remaining editable by the user
+
+#### Scenario: LLM measurement pre-fill and persistence in Purchase workflow
+- **WHEN** the LLM classifier returns a measurement (`product_value`, `product_unit_type`, `product_unit`) for an unknown barcode in Purchase mode
+- **THEN** the collapsible optional measurement fields for both the new product and the variant are pre-populated with that measurement, can be expanded and adjusted or cleared by the user, and are persisted on the created product and variant when confirmed
+
+#### Scenario: Selecting an existing product from Purchase search pre-fills Due Date
+- **WHEN** a user searches for or selects an existing product in Purchase mode that has a rolling-average or fixed default due days
+- **THEN** the `Due Date` input is immediately pre-populated with `today + effectiveDueDays` while remaining editable before confirming
+
+#### Scenario: Unknown barcode auto-selects LLM-matched existing product
+- **WHEN** a user scans an unknown retail barcode in Purchase mode and `/api/upc/classify` returns `matched_product_id` for existing product `"Mustard, Dijon"`
+- **THEN** the UI automatically selects `"Mustard, Dijon"` in Confirm & Add with the scanned barcode and pre-filled variant name/measurement ready to attach, displays a banner indicating the matched existing product, and provides a `"Create new product instead"` button
+
+#### Scenario: Switching from auto-matched product to Create New
+- **WHEN** the Purchase workflow auto-selected an LLM-matched existing product and the user clicks `"Create new product instead"`
+- **THEN** the UI switches to the Create New Product form pre-filled with the LLM's suggested `product_name`, `category_id` (if returned), and measurements while preserving the scanned barcode and variant details, and resets `Location` to unselected so the user must choose a location before confirming
+
+#### Scenario: Unknown barcode with no LLM match or disabled LLM supports searching or creating
+- **WHEN** a user scans an unknown retail barcode in Purchase mode and LLM classification is disabled or returns `matched_product_id: null`
+- **THEN** the UI lets the user search existing products by search terms (and displays any fuzzy matches) to attach the barcode to an existing product, or proceed to create a new product
+
+#### Scenario: Typing a new product name in Purchase mode shows live similar products
+- **WHEN** a user types a product name in the Purchase Create New form that resembles existing catalog products
+- **THEN** the UI displays a debounced list of similar existing products and lets the user click one to switch to that existing product instead of creating a duplicate
+
+#### Scenario: New product without LLM category or default location leaves dropdowns unselected and blocks submission
+- **WHEN** a user enters the Purchase Create New Product form (via an unknown barcode when OpenFoodFacts has no match or LLM classification is disabled/returns `category_id: null`, or via a text search with zero results)
+- **THEN** neither `Category` nor `Location` defaults to the first item in its dropdown, both display unselected placeholders, and submission is prevented until the user explicitly selects both a `Category` and a `Location`
+
+#### Scenario: New product with LLM-classified category still requires explicit Location selection
+- **WHEN** a user scans an unknown barcode in Purchase mode and LLM classification returns a valid `category_id` with `matched_product_id: null`
+- **THEN** `Category` is pre-populated with the LLM-classified category (unless the user already manually selected a category while classification was in flight), `Location` remains unselected, and submission remains blocked until the user selects a `Location`
+
+#### Scenario: User-selected category is preserved when LLM classification completes later
+- **WHEN** a user manually selects a `Category` in the Purchase Create New Product form while LLM classification is still in flight, and classification later resolves with a different `category_id`
+- **THEN** the user's manually selected `Category` is preserved and not overwritten by the late LLM response
+
+#### Scenario: Quantity resets to 1 after submitting a purchase with a custom quantity
+- **WHEN** a user purchases a product in Purchase mode with `Quantity` set to `10` (and optionally custom primary/second pack quantities) and submits, and then starts a next purchase for a new product (via an unknown retail barcode or an unmatched text search) or selects an existing product from search results
+- **THEN** `Quantity` defaults to `1` (and primary/second pack quantities default to `1`) instead of retaining `10`
+
+#### Scenario: Quantity resets to 1 when starting a new unknown-barcode or text-search purchase before submitting
+- **WHEN** a user enters `Quantity` of `10` for a purchase in Purchase mode and then scans a different unknown retail barcode or submits a new unmatched text search without submitting the previous form
+- **THEN** `Quantity` resets to `1` for the newly initiated purchase

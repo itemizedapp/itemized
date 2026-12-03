@@ -147,34 +147,39 @@ func TestSeedPopulatesExpectedStatesAndFTS(t *testing.T) {
 	}
 
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	res, err := conn.Exec(`INSERT INTO store_layouts (name, created_at, updated_at) VALUES ('Custom Demo Store', ?, ?)`, nowStr, nowStr)
-	if err != nil {
+	if _, err := conn.Exec(`INSERT INTO store_layouts (name, created_at, updated_at) VALUES ('Custom Demo Store', ?, ?)`, nowStr, nowStr); err != nil {
 		t.Fatalf("insert custom store layout: %v", err)
 	}
-	customLayoutID, _ := res.LastInsertId()
-	res, err = conn.Exec(`INSERT INTO shopping_sessions (store_layout_id, phase, created_at, updated_at) VALUES (?, 'shopping', ?, ?)`, customLayoutID, nowStr, nowStr)
-	if err != nil {
-		t.Fatalf("insert custom shopping session: %v", err)
-	}
-	sessID, _ := res.LastInsertId()
-	var anyProductID int64
-	_ = conn.QueryRow(`SELECT id FROM products LIMIT 1`).Scan(&anyProductID)
-	if _, err := conn.Exec(`INSERT INTO shopping_cart_items (session_id, product_id, quantity, created_at, updated_at) VALUES (?, ?, 2, ?, ?)`, sessID, anyProductID, nowStr, nowStr); err != nil {
+	var anyProductID, anyLocID int64
+	_ = conn.QueryRow(`SELECT id, default_location_id FROM products LIMIT 1`).Scan(&anyProductID, &anyLocID)
+	if _, err := conn.Exec(`INSERT INTO shopping_cart_items (product_id, quantity, details_confirmed, created_at, updated_at) VALUES (?, 2, 1, ?, ?)`, anyProductID, nowStr, nowStr); err != nil {
 		t.Fatalf("insert custom cart item: %v", err)
+	}
+	if _, err := conn.Exec(`INSERT INTO shopping_dismissals (product_id, created_at) VALUES (?, ?)`, anyProductID, nowStr); err != nil {
+		t.Fatalf("insert custom dismissal: %v", err)
+	}
+	res, err := conn.Exec(`INSERT INTO items (product_id, location_id, purchased_on_date, created_at, updated_at) VALUES (?, ?, '2026-11-30', ?, ?)`, anyProductID, anyLocID, nowStr, nowStr)
+	if err != nil {
+		t.Fatalf("insert item for put-away: %v", err)
+	}
+	putAwayItemID, _ := res.LastInsertId()
+	if _, err := conn.Exec(`INSERT INTO shopping_put_away_items (item_id, going_to_freezer, created_at) VALUES (?, 0, ?)`, putAwayItemID, nowStr); err != nil {
+		t.Fatalf("insert put-away item: %v", err)
 	}
 
 	if err := mgr.Reset(context.Background()); err != nil {
 		t.Fatalf("Reset failed: %v", err)
 	}
 
-	var customLayoutCount, activeSessions, cartItems int
+	var customLayoutCount, dismissals, cartItems, putAwayItems int
 	_ = conn.QueryRow(`SELECT COUNT(1) FROM store_layouts WHERE name = 'Custom Demo Store'`).Scan(&customLayoutCount)
-	_ = conn.QueryRow(`SELECT COUNT(1) FROM shopping_sessions`).Scan(&activeSessions)
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM shopping_dismissals`).Scan(&dismissals)
 	_ = conn.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items`).Scan(&cartItems)
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM shopping_put_away_items`).Scan(&putAwayItems)
 	_ = conn.QueryRow(`SELECT COUNT(1) FROM store_layouts WHERE name = 'Neighborhood Market'`).Scan(&seededLayouts)
-	if customLayoutCount != 0 || activeSessions != 0 || cartItems != 0 || seededLayouts != 1 {
-		t.Fatalf("expected demo reset to wipe shopping mode data and restore sample layout; customLayouts=%d sessions=%d cart=%d seeded=%d",
-			customLayoutCount, activeSessions, cartItems, seededLayouts)
+	if customLayoutCount != 0 || dismissals != 0 || cartItems != 0 || putAwayItems != 0 || seededLayouts != 1 {
+		t.Fatalf("expected demo reset to wipe shopping data and restore sample layout; customLayouts=%d dismissals=%d cart=%d putAway=%d seeded=%d",
+			customLayoutCount, dismissals, cartItems, putAwayItems, seededLayouts)
 	}
 }
 

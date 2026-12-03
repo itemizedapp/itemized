@@ -247,8 +247,8 @@ func TestShoppingListPendingMigration(t *testing.T) {
 	}
 
 	var name string
-	if err := conn.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='shopping_list_pending'`).Scan(&name); err != nil {
-		t.Fatalf("expected shopping_list_pending table: %v", err)
+	if err := conn.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='shopping_cart_items'`).Scan(&name); err != nil {
+		t.Fatalf("expected shopping_cart_items table: %v", err)
 	}
 
 	now := NowUTC()
@@ -280,21 +280,21 @@ func TestShoppingListPendingMigration(t *testing.T) {
 	prodID, _ := res.LastInsertId()
 
 	if _, err := conn.Exec(`
-		INSERT INTO shopping_list_pending (product_id, quantity, purchased_on_date, created_by_user_id, created_at, updated_at)
-		VALUES (?, 2, '2026-11-30', ?, ?, ?)
+		INSERT INTO shopping_cart_items (product_id, quantity, purchased_on_date, details_confirmed, added_by_user_id, created_at, updated_at)
+		VALUES (?, 2, '2026-11-30', 0, ?, ?, ?)
 	`, prodID, userID, now, now); err != nil {
-		t.Fatalf("insert pending row: %v", err)
+		t.Fatalf("insert cart row: %v", err)
 	}
 
-	// One row per product.
+	// Multiple cart rows per product are allowed (e.g. distinct variants or confirmed vs unreviewed).
 	if _, err := conn.Exec(`
-		INSERT INTO shopping_list_pending (product_id, quantity, created_at, updated_at)
-		VALUES (?, 1, ?, ?)
-	`, prodID, now, now); err == nil {
-		t.Fatalf("expected primary-key violation for a second pending row per product")
+		INSERT INTO shopping_cart_items (product_id, quantity, details_confirmed, created_at, updated_at)
+		VALUES (?, 1, 1, ?, ?)
+	`, prodID, now, now); err != nil {
+		t.Fatalf("expected second cart row for same product to succeed: %v", err)
 	}
 
-	// Positive quantity enforcement (on a second, valid product so only the CHECK can fail).
+	// Positive quantity enforcement.
 	res, err = conn.Exec(`
 		INSERT INTO products (name, category_id, default_location_id, created_at, updated_at)
 		VALUES ('Pending Product 2', ?, ?, ?, ?)
@@ -304,99 +304,149 @@ func TestShoppingListPendingMigration(t *testing.T) {
 	}
 	prod2ID, _ := res.LastInsertId()
 	if _, err := conn.Exec(`
-		INSERT INTO shopping_list_pending (product_id, quantity, created_at, updated_at)
+		INSERT INTO shopping_cart_items (product_id, quantity, created_at, updated_at)
 		VALUES (?, 0, ?, ?)
 	`, prod2ID, now, now); err == nil {
-		t.Fatalf("expected CHECK violation for non-positive pending quantity")
+		t.Fatalf("expected CHECK violation for non-positive cart quantity")
 	}
-	if _, err := conn.Exec(`UPDATE shopping_list_pending SET quantity = 0 WHERE product_id = ?`, prodID); err == nil {
-		t.Fatalf("expected CHECK violation when updating pending quantity to zero")
+	if _, err := conn.Exec(`UPDATE shopping_cart_items SET quantity = 0 WHERE product_id = ?`, prodID); err == nil {
+		t.Fatalf("expected CHECK violation when updating cart quantity to zero")
 	}
 
-	// Product deletion cascades to pending state.
+	// Product deletion cascades to cart state.
 	if _, err := conn.Exec(`DELETE FROM products WHERE id = ?`, prodID); err != nil {
 		t.Fatalf("delete product: %v", err)
 	}
-	var pendingCount int
-	if err := conn.QueryRow(`SELECT COUNT(1) FROM shopping_list_pending WHERE product_id = ?`, prodID).Scan(&pendingCount); err != nil {
-		t.Fatalf("count pending after product delete: %v", err)
+	var cartCount int
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items WHERE product_id = ?`, prodID).Scan(&cartCount); err != nil {
+		t.Fatalf("count cart after product delete: %v", err)
 	}
-	if pendingCount != 0 {
-		t.Fatalf("expected pending row removed with product, got %d", pendingCount)
+	if cartCount != 0 {
+		t.Fatalf("expected cart rows removed with product, got %d", cartCount)
 	}
 
-	// User deletion keeps the pending row and nulls the creator.
+	// User deletion keeps the cart row and nulls added_by_user_id.
 	if _, err := conn.Exec(`
-		INSERT INTO shopping_list_pending (product_id, quantity, created_by_user_id, created_at, updated_at)
-		VALUES (?, 1, ?, ?, ?)
+		INSERT INTO shopping_cart_items (product_id, quantity, details_confirmed, added_by_user_id, created_at, updated_at)
+		VALUES (?, 1, 0, ?, ?, ?)
 	`, prod2ID, userID, now, now); err != nil {
-		t.Fatalf("insert pending row for second product: %v", err)
+		t.Fatalf("insert cart row for second product: %v", err)
 	}
 	if _, err := conn.Exec(`DELETE FROM users WHERE id = ?`, userID); err != nil {
 		t.Fatalf("delete user: %v", err)
 	}
 	var creator sql.NullInt64
-	if err := conn.QueryRow(`SELECT created_by_user_id FROM shopping_list_pending WHERE product_id = ?`, prod2ID).Scan(&creator); err != nil {
-		t.Fatalf("query pending creator after user delete: %v", err)
+	if err := conn.QueryRow(`SELECT added_by_user_id FROM shopping_cart_items WHERE product_id = ?`, prod2ID).Scan(&creator); err != nil {
+		t.Fatalf("query cart creator after user delete: %v", err)
 	}
 	if creator.Valid {
-		t.Fatalf("expected created_by_user_id to be NULL after creator deletion, got %d", creator.Int64)
+		t.Fatalf("expected added_by_user_id to be NULL after creator deletion, got %d", creator.Int64)
 	}
 }
 
-func TestShoppingModeMigration(t *testing.T) {
-	conn, err := Open(":memory:")
+func TestUnifiedShoppingMigration(t *testing.T) {
+	// Start with an in-memory DB running migrations 001..009 manually, seed both
+	// legacy shopping_sessions and shopping_list_pending rows, then run 010 and
+	// verify data preservation and cleanup.
+	conn, err := sql.Open("sqlite", ":memory:?_pragma=foreign_keys(1)")
 	if err != nil {
-		t.Fatalf("Open failed: %v", err)
+		t.Fatalf("sql.Open failed: %v", err)
 	}
 	defer conn.Close()
 
-	tables := []string{
-		"store_layouts",
-		"store_layout_categories",
-		"shopping_sessions",
-		"shopping_session_dismissals",
-		"shopping_cart_items",
-		"shopping_session_committed_items",
+	if _, err := conn.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
 	}
-	for _, tbl := range tables {
-		var name string
-		if err := conn.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&name); err != nil {
-			t.Fatalf("expected shopping mode table %q: %v", tbl, err)
+
+	pre010 := []string{
+		"001_initial.sql",
+		"002_product_merges.sql",
+		"003_user_theme.sql",
+		"004_user_quick_actions.sql",
+		"005_api_tokens.sql",
+		"006_notifications.sql",
+		"007_universal_label_printing.sql",
+		"008_shopping_mode.sql",
+		"009_shopping_list_pending.sql",
+	}
+	for _, name := range pre010 {
+		body, err := migrationsFS.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if _, err := conn.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", name, err)
+		}
+		if _, err := conn.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, name, NowUTC()); err != nil {
+			t.Fatalf("record %s: %v", name, err)
 		}
 	}
 
 	now := NowUTC()
-	res, err := conn.Exec(`INSERT INTO store_layouts (name, created_at, updated_at) VALUES ('Costco', ?, ?)`, now, now)
-	if err != nil {
-		t.Fatalf("insert store layout: %v", err)
-	}
-	layoutID, _ := res.LastInsertId()
+	res, _ := conn.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Dairy', ?, ?)`, now, now)
+	catID, _ := res.LastInsertId()
+	res, _ = conn.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Freezer', 1, ?, ?)`, now, now)
+	freezerID, _ := res.LastInsertId()
+	res, _ = conn.Exec(`INSERT INTO products (name, category_id, default_location_id, label_print_mode, created_at, updated_at) VALUES ('Ice Cream', ?, ?, 'single', ?, ?)`, catID, freezerID, now, now)
+	p1, _ := res.LastInsertId()
+	res, _ = conn.Exec(`INSERT INTO products (name, category_id, default_location_id, label_print_mode, created_at, updated_at) VALUES ('Milk', ?, ?, 'per_item', ?, ?)`, catID, freezerID, now, now)
+	p2, _ := res.LastInsertId()
+	res, _ = conn.Exec(`INSERT INTO products (name, category_id, default_location_id, label_print_mode, created_at, updated_at) VALUES ('Butter', ?, ?, 'per_item', ?, ?)`, catID, freezerID, now, now)
+	p3, _ := res.LastInsertId()
+	res, _ = conn.Exec(`INSERT INTO items (product_id, location_id, purchased_on_date, created_at, updated_at) VALUES (?, ?, '2026-11-30', ?, ?)`, p3, freezerID, now, now)
+	itemID, _ := res.LastInsertId()
 
-	// Insert first active session.
-	if _, err := conn.Exec(`
-		INSERT INTO shopping_sessions (store_layout_id, phase, created_at, updated_at)
-		VALUES (?, 'shopping', ?, ?)
-	`, layoutID, now, now); err != nil {
-		t.Fatalf("insert first active session: %v", err)
+	res, _ = conn.Exec(`INSERT INTO store_layouts (name, created_at, updated_at) VALUES ('Costco', ?, ?)`, now, now)
+	layout1, _ := res.LastInsertId()
+	res, _ = conn.Exec(`INSERT INTO store_layouts (name, created_at, updated_at) VALUES ('Aldi', ?, ?)`, now, now)
+	layout2, _ := res.LastInsertId()
+
+	res, _ = conn.Exec(`INSERT INTO shopping_sessions (store_layout_id, phase, created_at, updated_at) VALUES (?, 'shopping', ?, ?)`, layout1, now, now)
+	sessShopping, _ := res.LastInsertId()
+	res, _ = conn.Exec(`INSERT INTO shopping_sessions (store_layout_id, phase, committed_at, created_at, updated_at) VALUES (?, 'transferring', ?, ?, ?)`, layout2, now, now, now)
+	sessTransfer, _ := res.LastInsertId()
+
+	// Seed active cart row, pending check-off row, active dismissal, and untransferred item.
+	if _, err := conn.Exec(`INSERT INTO shopping_cart_items (session_id, product_id, quantity, going_to_freezer, label_print_mode, created_at, updated_at) VALUES (?, ?, 3, 1, 'single', ?, ?)`, sessShopping, p1, now, now); err != nil {
+		t.Fatalf("seed cart: %v", err)
+	}
+	if _, err := conn.Exec(`INSERT INTO shopping_list_pending (product_id, quantity, purchased_on_date, created_at, updated_at) VALUES (?, 2, '2026-11-30', ?, ?)`, p2, now, now); err != nil {
+		t.Fatalf("seed pending: %v", err)
+	}
+	if _, err := conn.Exec(`INSERT INTO shopping_session_dismissals (session_id, product_id, created_at) VALUES (?, ?, ?)`, sessShopping, p3, now); err != nil {
+		t.Fatalf("seed dismissal: %v", err)
+	}
+	if _, err := conn.Exec(`INSERT INTO shopping_session_committed_items (session_id, item_id, going_to_freezer) VALUES (?, ?, 1)`, sessTransfer, itemID); err != nil {
+		t.Fatalf("seed committed item: %v", err)
 	}
 
-	// Second active session for the same layout must fail unique partial index.
-	if _, err := conn.Exec(`
-		INSERT INTO shopping_sessions (store_layout_id, phase, created_at, updated_at)
-		VALUES (?, 'transferring', ?, ?)
-	`, layoutID, now, now); err == nil {
-		t.Fatalf("expected partial unique index violation for second active session on same layout")
+	if err := Migrate(conn); err != nil {
+		t.Fatalf("Migrate 010 failed: %v", err)
 	}
 
-	// Completing the first session allows starting a new active session on the same layout.
-	if _, err := conn.Exec(`UPDATE shopping_sessions SET phase = 'completed', completed_at = ? WHERE store_layout_id = ?`, now, layoutID); err != nil {
-		t.Fatalf("complete first session: %v", err)
+	for _, removed := range []string{"shopping_sessions", "shopping_session_dismissals", "shopping_session_committed_items", "shopping_list_pending"} {
+		var count int
+		_ = conn.QueryRow(`SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name=?`, removed).Scan(&count)
+		if count != 0 {
+			t.Fatalf("expected legacy table %q to be dropped", removed)
+		}
 	}
-	if _, err := conn.Exec(`
-		INSERT INTO shopping_sessions (store_layout_id, phase, created_at, updated_at)
-		VALUES (?, 'shopping', ?, ?)
-	`, layoutID, now, now); err != nil {
-		t.Fatalf("expected new active session after completing previous one: %v", err)
+
+	var confirmed int
+	var qty int
+	if err := conn.QueryRow(`SELECT quantity, details_confirmed FROM shopping_cart_items WHERE product_id = ?`, p1).Scan(&qty, &confirmed); err != nil || qty != 3 || confirmed != 1 {
+		t.Fatalf("expected migrated cart row qty=3 details_confirmed=1, got qty=%d confirmed=%d err=%v", qty, confirmed, err)
+	}
+	var freezer int
+	if err := conn.QueryRow(`SELECT quantity, details_confirmed, going_to_freezer FROM shopping_cart_items WHERE product_id = ?`, p2).Scan(&qty, &confirmed, &freezer); err != nil || qty != 2 || confirmed != 0 || freezer != 1 {
+		t.Fatalf("expected migrated pending row qty=2 confirmed=0 freezer=1, got qty=%d confirmed=%d freezer=%d err=%v", qty, confirmed, freezer, err)
+	}
+	var dismissCount int
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM shopping_dismissals WHERE product_id = ?`, p3).Scan(&dismissCount); err != nil || dismissCount != 1 {
+		t.Fatalf("expected migrated dismissal, got %d err=%v", dismissCount, err)
+	}
+	var putAwayCount int
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM shopping_put_away_items WHERE item_id = ? AND going_to_freezer = 1`, itemID).Scan(&putAwayCount); err != nil || putAwayCount != 1 {
+		t.Fatalf("expected migrated put-away item, got %d err=%v", putAwayCount, err)
 	}
 }

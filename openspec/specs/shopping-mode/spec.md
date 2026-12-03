@@ -6,91 +6,113 @@ Provides a shared, multi-device synced Shopping Mode that combines store-layout-
 
 ## Requirements
 
-### Requirement: Shared store layouts with hierarchical category ordering and exclusions
-The system SHALL allow any authenticated user to create, list, view, update, and delete shared Store Layouts specifying a unique name, an ordered list of categories, and excluded categories across the category hierarchy. Deleting a Store Layout with an active shopping session SHALL be rejected with HTTP 409.
+### Requirement: Unified Shopping workspace with Store Layout view organizer
+The system SHALL provide a single `/shopping` workspace organized into three independent, household-shared tabs (**`List`**, **`In Cart`**, **`Put Away`**) without requiring shopping sessions or trip creation. The top store bar SHALL display `All Stores` (default zero-setup view) plus saved Store Layouts with **`Edit Store`** (when a store is selected) and **`New Store`** controls (without `Manage Stores` or `Live` header clutter), persisted via URL/`localStorage`. On `List`, users SHALL be able to add products via inline `+ Add to list`, 1-tap `Add to Cart`, open `Details` for custom staging, or temporarily hide items via `Hide for now` with undo in a collapsible `Hidden for now` section; once an item's cart quantity meets its `needed_quantity`, `List` SHALL keep it visible crossed off (`line-through`, muted emerald styling, omitted `Need N` badge, and secondary `Add to Cart` button). Across all three tabs, cards SHALL use consistent two-tier `rounded-2xl` bottom-aligned layouts, top-left secondary buttons (`Add to list`, `Clear Cart`, `Reprint Labels`) SHALL share uniform `h-9` sizing/placement, status/error notifications SHALL use app-consistent floating bottom toasts, and empty states SHALL use dashed transparent placeholders (`border-dashed`, no card background) with **`Scan Item to Cart`** as the leftmost button on `List` and `In Cart`.
 
-#### Scenario: Member creates and updates a shared store layout
-- **WHEN** an authenticated `member` user creates a Store Layout named "Costco" with ordered categories and excluded categories, and another user updates its order
-- **THEN** both users see the updated shared Store Layout via `GET /api/store-layouts`
+#### Scenario: Zero-setup All Stores view and Store Layout switching
+- **WHEN** a user opens `/shopping` with `All Stores` selected (or no Store Layout configured)
+- **THEN** all non-hidden shopping list products appear grouped by category without starting a session
+- **AND** selecting a saved Store Layout reorders categories by aisle and hides excluded categories while preserving the same `In Cart` and `Put Away` queues
 
-#### Scenario: Excluding a parent category hides its descendants
-- **WHEN** a Store Layout marks a parent category `Dairy` as excluded
-- **THEN** products in `Dairy` and any descendant category such as `Dairy > Cheese` are excluded from the Shopping Mode list for that layout
+#### Scenario: Partial and met quantity progress on List
+- **WHEN** a product has `minimum_value = 4` and `in_stock_count = 1` (needed = 3), and `quantity = 1` is in `In Cart`
+- **THEN** the `List` tab displays progress (`Need 3` and `1 in cart`) and keeps the product active
+- **AND** once `in_cart_quantity` reaches `3`, the product's title is crossed off (`line-through`) with muted emerald card styling, no `Need 3` badge, and a secondary `Add to Cart` action while decrementing the `List` tab badge count
 
-#### Scenario: Newly created categories remain visible at the bottom
-- **WHEN** a new category is created after a Store Layout was saved and is not listed in that layout
-- **THEN** shopping list products in that new category appear at the bottom of the Shopping Mode list rather than being hidden
+#### Scenario: Hiding and restoring an item for now
+- **WHEN** a user clicks `Hide for now` on a product in `List`
+- **THEN** it moves into a collapsible `Hidden for now` section without altering `manually_added_to_shopping_list`, and clicking `Restore` returns it to `List`
 
-#### Scenario: Deleting a layout with an active session is blocked
-- **WHEN** a user attempts to delete a Store Layout that currently has an active `shopping` or `transferring` session
-- **THEN** the system rejects the request with HTTP 409
+#### Scenario: Deleting a Store Layout falls back to All Stores
+- **WHEN** a user deletes a Store Layout while another device has it selected on `/shopping`
+- **THEN** `DELETE /api/store-layouts/{id}` succeeds with HTTP 200 and connected clients fall back to `All Stores` without losing `In Cart` or `Put Away` items
 
-### Requirement: Auto-joined shared shopping sessions per store layout
-The system SHALL allow at most one active session (`shopping` or `transferring`) per Store Layout. Entering Shopping Mode with a Store Layout SHALL automatically join its existing active session if one exists, or create a new `shopping` session otherwise, without requiring session codes.
+#### Scenario: Empty-state placeholders match inventory empty views with Scan Item to Cart leftmost
+- **WHEN** the `List`, `In Cart`, or `Put Away` tab has no items to display
+- **THEN** the placeholder container uses a dashed border (`border-dashed`) with no opaque background color
+- **AND** `List` and `In Cart` place **`Scan Item to Cart`** as the leftmost action button (ahead of `Add to list` and `Browse List`, respectively)
 
-#### Scenario: Second user auto-joins active session for the same layout
-- **WHEN** User A starts a Shopping Mode session for layout "Trader Joe's" and User B selects "Trader Joe's" in Shopping Mode
-- **THEN** User B joins the same active session ID and sees User A's current phase, dismissals, and cart
+### Requirement: Real-time household shopping synchronization via SSE
+The system SHALL stream household-wide shopping updates over `GET /api/shopping/events` using Go stdlib HTTP streaming so all connected devices stay synchronized across `List` dismissals, `In Cart` mutations, `Put Away` transfers, Store Layout edits, and `/api/shopping-list` integration calls.
 
-#### Scenario: Different layouts run independent sessions
-- **WHEN** User A has an active session for "Trader Joe's" and User B enters Shopping Mode for "Costco"
-- **THEN** the system creates a separate active session for "Costco" without affecting the "Trader Joe's" session
+#### Scenario: Cart or Home Assistant mutation propagates across devices
+- **WHEN** Device A or an external integration mutates `In Cart` or `/api/shopping-list`
+- **THEN** the server emits an update event on `/api/shopping/events` and connected devices refresh without a manual reload
 
-### Requirement: Real-time multi-device synchronization via SSE
-The system SHALL stream session change events over Server-Sent Events (`GET /api/shopping/sessions/{id}/events`) using Go stdlib HTTP streaming so all connected devices on the same session stay synchronized on dismissals, cart changes, phase transitions, and transfers.
+#### Scenario: Checkout commit and Put Away transfer propagate across devices
+- **WHEN** Device A commits `In Cart` or transfers items in `Put Away`
+- **THEN** connected devices receive the SSE event and immediately update their `In Cart` and `Put Away` tabs
 
-#### Scenario: Cart mutation propagates to another connected device
-- **WHEN** Device A and Device B are connected to the same active session's SSE stream and Device A adds or removes a staged cart item
-- **THEN** the server emits a session update event on the SSE stream and Device B refreshes to reflect the change without a manual reload
+### Requirement: Unified cart staging with auto-merge on scan
+Both 1-tap `Add to Cart` (`details_confirmed = false`) and `Scan / Action` `Purchase -> Add to Cart` (`details_confirmed = true`) SHALL write to household-wide `shopping_cart_items` without creating inventory items or printing labels yet. Confirming a scanned/full-form `Add to Cart` submission for a product with unreviewed (`details_confirmed = false`) cart row(s) SHALL auto-merge by replacing or decrementing unreviewed quantity rather than creating duplicates. Users SHALL also be able to remove entries or clear all entries via `Clear Cart`.
 
-#### Scenario: Phase transition propagates to connected devices
-- **WHEN** Device A commits the shopping cart and transitions the session to `transferring`
-- **THEN** Device B receives the SSE update and transitions into Transfer Mode for the same session
+#### Scenario: Scanning a barcode adds a confirmed cart entry without committing inventory
+- **WHEN** a user scans a known barcode and submits `Add to Cart` in `Scan / Action`
+- **THEN** a `details_confirmed = true` entry is added to `shopping_cart_items`, no inventory item or label is created, and the scanner resets for the next scan
 
-### Requirement: Grouped shopping list with progress and per-session dismissal
-In `shopping` phase, the system SHALL display non-excluded shopping list products grouped by Store Layout category order, showing cart progress against needed quantities and supporting per-session dismissal with undo without modifying the underlying product shopping-list state.
+#### Scenario: Scanning a barcode auto-merges into an unreviewed cart entry
+- **WHEN** `"Milk, Whole"` has `quantity = 2` (`details_confirmed = false`) in `In Cart` and the user scans a `"Milk, Whole"` barcode in `Add to Cart`
+- **THEN** the form displays an unreviewed-cart banner and pre-fills `Quantity = 2`
+- **AND** submitting `2` replaces the unreviewed entry with the confirmed entry, while submitting `1` decrements the unreviewed entry to `1` alongside the new confirmed entry
 
-#### Scenario: Partial quantity progress for low-stock product
-- **WHEN** a product has `minimum_value = 4` and `in_stock_count = 1` (needed = 3), and a user stages `quantity = 1` in the shopping cart
-- **THEN** the shopping list displays progress (`1 / 3`) and keeps the product active until staged quantity reaches 3
+#### Scenario: Clearing or removing cart items leaves inventory untouched
+- **WHEN** a user removes a cart entry or activates `Clear Cart`
+- **THEN** inventory items and `manually_added_to_shopping_list` flags remain unchanged
 
-#### Scenario: Dismissing an item hides it only for the current session
-- **WHEN** a user dismisses a product in Shopping Mode
-- **THEN** the product moves out of the active grouped list into a collapsible dismissed section for that session
-- **AND** the product's `manually_added_to_shopping_list` flag and normal Shopping List view remain unchanged
+### Requirement: Cart item enrichment and step-through review
+In `In Cart`, unreviewed entries (`details_confirmed = false`) SHALL appear under a minimal **`Needs Details (X)`** heading above **`Ready (Y)`** with per-card **`Scan`** and **`Review`** actions (without a cluttered inline menu banner or `Confirm defaults` button), while confirmed entries under `Ready (Y)` provide quantity steppers and `Edit`. The `In Cart` tab badge SHALL count `Needs Details` entries on the amber left and `Ready` entries on the indigo right (omitting whichever side is zero when only one bucket is non-zero, and showing indigo `0` when both are empty) without double-counting unreviewed entries into `Ready` or subtracting entry counts from multi-unit quantities. Triggering `Finish & Print` (or `Finish Shopping`) while unreviewed entries remain SHALL display a soft confirmation prompt offering **`Review items (N)`** (a `Review 1 of N` step-through queue using the cohesive enrichment sheet with `Skip`, `Save & Next`, and `Save & Finish & Print`) or **`Use defaults & Print anyway`**.
 
-#### Scenario: Undoing a dismissal restores the product to the session list
-- **WHEN** a user restores a dismissed product from the session's dismissed section
-- **THEN** the product reappears in its Store Layout category group for all synced devices
+#### Scenario: Quick-added or Home Assistant item appears under Needs Details in In Cart
+- **WHEN** an item enters `In Cart` via 1-tap `Add to Cart` or `PUT /api/shopping-list/{id}`
+- **THEN** it appears under the `Needs Details (X)` section in `In Cart` with per-card `Scan` and `Review` actions
+- **AND** scanning its package barcode in the Review sheet sends `{"input": "<code>"}` to `/api/scan/resolve` and saves with `details_confirmed = true` via `PATCH /api/shopping/cart/{id}`
 
-### Requirement: Staged cart purchasing via Scan / Add drawer or list tap
-In `shopping` phase, the system SHALL provide a Scan / Add modal matching `Scan / Action` Purchase mode—with a persistent `"Scan barcode or type to search..."` scanner above inline matching and purchase forms—plus tap-to-buy on list rows, staging items in the cart without committing inventory or printing labels yet. Submitting in Scan / Add mode SHALL reset sub-state with a status banner and stay open, while tap-to-buy and cart edits SHALL close the modal.
+#### Scenario: In Cart tab badge reflects exact Needs Details and Ready entry counts without zero sides
+- **WHEN** `In Cart` contains 2 `Needs Details` entries (e.g., quantities 1 and 2) and 0 `Ready` entries
+- **THEN** the `In Cart` tab renders only the amber `Needs Details` pill showing `2` and hides the `Ready` side
+- **AND** when `In Cart` contains 1 `Needs Details` entry (`quantity = 2`) and 2 `Ready` entries, the `In Cart` tab renders a split pill (`1` amber left | `2` indigo right) without double-counting or mismatching the section headings
 
-#### Scenario: Scanning a known barcode stages an item without committing inventory
-- **WHEN** a user scans a known retail barcode and confirms the purchase form in the Shopping Mode Scan / Add modal
-- **THEN** a staged entry is added to `shopping_cart_items`
-- **AND** no row is inserted into `items`, no label is printed, and `manually_added_to_shopping_list` is not cleared yet
-- **AND** the modal resets to its ready-to-scan state with a confirmation status message so the user can immediately scan the next item
+#### Scenario: Soft checkout prompt offers step-through review or immediate print
+- **WHEN** a user clicks `Finish & Print` while 2 items have `details_confirmed = false`
+- **THEN** a confirmation dialog offers **`Review items (2)`** (stepping through `Review 1 of 2` -> `Review 2 of 2`) and **`Use defaults & Print anyway`**
 
-#### Scenario: Searching by name adds an unbarcoded product to the cart
-- **WHEN** a user types a product name such as "Bananas" into `"Scan barcode or type to search..."` in the Shopping Mode Scan / Add modal and selects the matching catalog product (or creates a new product)
-- **THEN** the inline purchase form opens for that product below the scanner and stages the confirmed quantity in `shopping_cart_items`
+### Requirement: Unified Put Away queue with freeze-baseline protection and Done
+On the `/shopping` **`Put Away`** tab, the system SHALL list unplaced committed items from `shopping_put_away_items` unchecked by default with default location hints. When multiple items share the same `product_id`, `Put Away` SHALL group them inside a collapsible group container (collapsed by default, with an expand/collapse chevron positioned to the right of the product name and count/selection badges so titles left-align flush with single-item cards) featuring a **`Select all`** parent checkbox (supporting indeterminate state on partial child selection) and selectable `#1`, `#2` child rows when expanded. Desktop action bars (top-right, hidden on mobile) and mobile bottom docks SHALL provide **`Set Location`** (opening a `max-w-2xl` modal combining QR scanning via `/api/scan/resolve` `{"input": "<code>"}` with inline modal errors and `<HierarchySelect>` + `Move N Item(s)`) and **`Done`**. Transferring SHALL use each item's staged `going_to_freezer` flag as its freeze baseline and remove placed items from `shopping_put_away_items`, while `Done` clears remaining entries at their default locations. Users MAY add new items to `In Cart` independently while items remain in `Put Away`.
 
-#### Scenario: Scanning an unknown barcode creates catalog product and stages purchase
-- **WHEN** a user scans an unknown barcode in Shopping Mode and creates a new product via the inline purchase form
-- **THEN** the new product, variant, and barcode are saved to the catalog immediately
-- **AND** the purchased quantity is staged in `shopping_cart_items` rather than committed to `items`
+#### Scenario: Unchecked default and Set Location QR or hierarchy transfer removes items from Put Away
+- **WHEN** a user opens `Put Away`, checks one or more items, opens **`Set Location`**, and either scans a location QR (`{"input": "..."}`) or selects a location from the hierarchy tree and activates `Move N Item(s)`
+- **THEN** items start unchecked by default, selected items move to the destination location and are removed from `shopping_put_away_items`, and any invalid location scan error is displayed inline inside the `Set Location` modal
 
-#### Scenario: Removing a staged item or cancelling a trip leaves inventory untouched
-- **WHEN** a user deletes a staged cart entry or cancels an uncommitted `shopping` session
-- **THEN** the staged entry or session is discarded and household inventory and shopping-list flags remain unchanged
+#### Scenario: Collapsible grouping for duplicate products on Put Away
+- **WHEN** `Put Away` contains 2 committed items for `"Water, Sparkling"` alongside a single `"Coffee, Whole Bean"` item
+- **THEN** `"Water, Sparkling"` renders inside a collapsed group container showing `2 items` with its chevron to the right of the badges so its title left-aligns with `"Coffee, Whole Bean"`
+- **AND** toggling the parent checkbox selects or deselects both child items, while expanding the group reveals `#1` and `#2` child cards whose partial selection marks the parent checkbox indeterminate
+
+#### Scenario: Freeze baseline prevents spurious thaw or freeze reprints
+- **WHEN** a freezer-default product had `going_to_freezer = false` in `In Cart` and is transferred to a non-freezer location in `Put Away`
+- **THEN** the system does not apply `default_due_days_on_thaw` and does not trigger a label reprint
+
+#### Scenario: Clicking Done clears Put Away and keeps remaining items in default locations
+- **WHEN** a user clicks `Done` with items remaining in `Put Away`
+- **THEN** `shopping_put_away_items` is cleared and remaining items stay in their assigned `default_location_id`
+
+### Requirement: Unified Shopping navigation and context-aware mobile dock
+The web application SHALL expose one **`Shopping`** sidebar link (`/shopping`) showing the to-buy count badge and `In Cart` / `Put Away` indicator, redirect `/?status=shopping_list` and `/shopping/:id` to `/shopping`, preserve uninterrupted tab and sidebar navigation, hide duplicate desktop primary actions on mobile viewports, and replace the mobile bottom dock while on `/shopping` with a flush 2-column `grid-cols-2` icon-over-label dock matching the app's default dock style and progressing left-to-right from indigo to emerald (`List`: `Scan to Cart` | `In Cart (N)`; `In Cart`: `Scan to Cart` | `Finish & Print` [or `Finish Shopping`]; `Put Away`: `Set Location` | `Done`), restoring the default dock when leaving `/shopping`.
+
+#### Scenario: Unified Shopping link and legacy redirects
+- **WHEN** a user views the sidebar or navigates to `/?status=shopping_list` or `/shopping/42`
+- **THEN** the sidebar shows one `Shopping` link with live counts and legacy URLs redirect cleanly to `/shopping`
+
+#### Scenario: Mobile bottom dock adapts to the active Shopping tab without blocking navigation
+- **WHEN** a user switches between `List`, `In Cart`, and `Put Away` on `/shopping` on a mobile viewport
+- **THEN** the mobile bottom dock renders a flush 2-column grid with indigo left (`Scan to Cart` on `List`/`In Cart`, `Set Location` on `Put Away`) and emerald/secondary right (`In Cart (N)` on `List`, `Finish & Print` on `In Cart`, `Done` on `Put Away`), hides duplicate top-right desktop `Set Location`/`Done` buttons on mobile, restores the default dock when navigating away, and never freezes tab or sidebar navigation
 
 ### Requirement: Upfront going-to-freezer flag and pre-populated default due date
-Each staged cart entry SHALL include a `going_to_freezer` boolean defaulting to the product's `default_location.is_freezer` and overridable by the user. Opening the purchase form for a product SHALL pre-populate the Due Date input with the product's computed default due date. When `going_to_freezer` is `true` and `default_due_days_on_freeze` is set, the effective due date SHALL use `default_due_days_on_freeze`, overriding any entered non-freezer due date.
+Each `shopping_cart_items` entry SHALL include a `going_to_freezer` boolean defaulting to `default_location.is_freezer` and overridable by the user. Opening Purchase or Cart Enrichment SHALL pre-populate `Due Date` with the computed default due date; when `going_to_freezer` is `true` and `default_due_days_on_freeze` is set, the effective due date SHALL use `default_due_days_on_freeze`.
 
 #### Scenario: Purchase form pre-populates computed default due date
-- **WHEN** a user scans or selects a product with `default_due_days = 14` (or a positive rolling average) and `going_to_freezer = false`
-- **THEN** the Due Date input in the Shopping Mode purchase form is pre-populated to 14 days from the purchase date so the calendar picker opens near the expected expiration date
+- **WHEN** a user scans, selects, or enriches a product with `default_due_days = 14` (or a positive rolling average) and `going_to_freezer = false`
+- **THEN** the Due Date input in the Purchase or Cart Enrichment form is pre-populated to 14 days from the purchase date so the calendar picker opens near the expected expiration date
 
 #### Scenario: Going-to-freezer overrides manually entered non-freezer due date
 - **WHEN** a product has `default_due_days_on_freeze = 365`, the user enters a due date 10 days from purchase, and sets `going_to_freezer = true`
@@ -98,141 +120,75 @@ Each staged cart entry SHALL include a `going_to_freezer` boolean defaulting to 
 
 #### Scenario: Freezer-default product defaults going_to_freezer to true and can be unchecked
 - **WHEN** a product's default location has `is_freezer = true`
-- **THEN** the Shopping Mode purchase form defaults `going_to_freezer` to `true`
+- **THEN** the Purchase / Enrichment form defaults `going_to_freezer` to `true`
 - **AND** unchecking `going_to_freezer` computes the effective due date using the non-freezer entered or default due date instead of `default_due_days_on_freeze`
 
 ### Requirement: Atomic checkout commit and deferred batch label printing
-When a user finishes shopping (`POST /api/shopping/sessions/{id}/commit`), the system SHALL atomically create all real `items` rows (assigned each product's `default_location_id`), clear `manually_added_to_shopping_list` on purchased products, transition the session to `transferring`, and batch-print labels for enabled network printers (detached from client cancellation with a bounded timeout) and/or return a consolidated `browser_pdf` URL. Concurrent commits SHALL return HTTP 409.
+`POST /api/shopping/cart/commit` SHALL atomically create all `items` rows (at each product's `default_location_id`), append them to `shopping_put_away_items`, clear `manually_added_to_shopping_list` and `shopping_dismissals`, delete committed `shopping_cart_items`, batch-print labels detached from client disconnect, and broadcast on `/api/shopping/events`. Empty/concurrent commits SHALL return HTTP 409.
 
 #### Scenario: Commit creates items, clears manual shopping pins, and prints labels once
-- **WHEN** a user clicks Finish Shopping on a session with staged cart items and an enabled printer
-- **THEN** all staged quantities are committed to `items` with their `default_location_id` and effective due dates
-- **AND** `manually_added_to_shopping_list` is cleared on all purchased products
+- **WHEN** a user finishes checkout on a non-empty cart with an enabled printer
+- **THEN** all cart quantities are committed to `items` with their `default_location_id` and effective due dates
+- **AND** `manually_added_to_shopping_list` is cleared on all purchased products and `shopping_dismissals` is cleared
 - **AND** labels are printed honoring each cart entry's `label_print_mode` (or returned as a consolidated `browser_pdf`)
-- **AND** the session phase transitions to `transferring`
+- **AND** committed items appear in the `Put Away` tab
 
 #### Scenario: Post-commit batch printing survives client disconnect
-- **WHEN** a client disconnects or cancels the HTTP request after `POST /api/shopping/sessions/{id}/commit` has committed the database transaction while network labels are still printing
+- **WHEN** a client disconnects or cancels the HTTP request after `POST /api/shopping/cart/commit` has committed the database transaction while network labels are still printing
 - **THEN** the server continues printing the remaining committed labels up to its bounded server-side timeout rather than aborting with `context canceled`
 
 #### Scenario: Printers disabled omits label controls and skips printing
 - **WHEN** `printers_enabled` is `false`
-- **THEN** Shopping Mode hides label print mode controls and labels the checkout button "Finish Shopping" without attempting to print labels
+- **THEN** Shopping hides label print mode controls and labels the checkout button "Finish Shopping" without attempting to print labels
 
 #### Scenario: Duplicate concurrent commit is rejected
-- **WHEN** two devices submit commit requests for the same `shopping` session concurrently
+- **WHEN** two devices submit commit requests concurrently for the same cart
 - **THEN** only one commit succeeds and prints labels, and the second receives HTTP 409
 
-### Requirement: Post-checkout transfer mode with freeze-baseline protection
-In `transferring` phase, the system SHALL list committed session items not yet marked transferred with default location hints, placing the target location picker and scan/transfer controls below the items list so users check items first and assign a destination at the bottom. Transferring SHALL use each item's staged `going_to_freezer` flag as its starting freeze state and SHALL automatically complete the session when all items are transferred, or allow early completion via a Done button.
-
-#### Scenario: Transferring checked items clears them and auto-completes session
-- **WHEN** a user checks remaining untransferred items and scans a location QR code (or selects a location)
-- **THEN** those items are moved to the chosen location and cleared from the Transfer Mode list
-- **AND** when zero untransferred items remain, the session transitions to `completed` and exits Shopping Mode
-
-#### Scenario: Freeze baseline prevents spurious thaw or freeze reprints
-- **WHEN** a freezer-default product had `going_to_freezer = false` in the cart and is transferred to a non-freezer location in Transfer Mode
-- **THEN** the system does not apply `default_due_days_on_thaw` and does not trigger a label reprint
-
-#### Scenario: Early exit leaves remaining items in default locations
-- **WHEN** a user clicks "Done" while some items remain untransferred in Transfer Mode
-- **THEN** the session transitions to `completed` and remaining items stay in their assigned `default_location_id`
-
-### Requirement: Intuitive Shopping Mode navigation entry points
-The web application SHALL provide entry into Shopping Mode via a prominent "Start Shopping" / "Resume Shopping" button on the Shopping List view and a sidebar navigation link positioned between "Scan / Action" and "Quick Search" (visible on both desktop sidebar and mobile drawer) displaying a live badge when one or more shopping sessions are active.
-
-#### Scenario: Active trip indicator appears in sidebar and Shopping List view
-- **WHEN** an active shopping session exists for any Store Layout
-- **THEN** the sidebar Shopping Mode link between "Scan / Action" and "Quick Search" displays an active-session badge and the Shopping List view shows a "Resume Shopping" button
-
-### Requirement: Mobile bottom dock takeover in Shopping Mode
-On mobile viewports during an active Shopping Mode session, the web application SHALL replace the default mobile bottom navigation bar with Shopping Mode actions ("Scan / Add Item" and "Finish Shopping & Print" or "Finish Shopping" in `shopping` phase; "Scan Location" and "Done" in `transferring` phase) and SHALL restore the default bottom navigation bar upon exiting Shopping Mode.
-
-#### Scenario: Active shopping session replaces mobile bottom dock
-- **WHEN** a user opens an active `shopping` session on a mobile viewport
-- **THEN** the mobile bottom navigation bar displays "Scan / Add Item" and "Finish Shopping & Print" (or "Finish Shopping" when printers are disabled) instead of the standard Inventory / Scan / Search tabs
-- **AND** navigating back out of Shopping Mode restores the standard bottom navigation bar
-
-### Requirement: Demo mode reset and sample store layout
-When Demo Mode resets the database, the system SHALL clear all store layouts, layout category rules, shopping sessions, dismissals, staged cart items, and committed transfer records, and SHALL re-seed a fresh sample Store Layout.
-
-#### Scenario: Demo reset wipes custom store layouts and active shopping sessions
-- **WHEN** a user creates a custom Store Layout and starts an active shopping session with staged cart items in Demo Mode, and a demo reset occurs
-- **THEN** the custom Store Layout and active shopping session are removed and only the freshly seeded sample Store Layout remains
-
 ### Requirement: Mobile auto-started live camera in Shopping Mode scanners
-Matching `Scan / Action`, opening the Shopping Mode **Scan / Add Item** drawer (`shopping` phase) or Transfer Mode **Scan Location** scanner (`transferring` phase) SHALL auto-start the live camera viewfinder by default on mobile viewports or coarse-pointer touch devices (while allowing the user to toggle the camera off or enter/search manually) and SHALL keep the live camera hidden by default on non-mobile desktop devices.
+Matching `Scan / Action`, opening `Scan to Cart` (`Purchase` -> `Add to Cart`) from `/shopping`, scanning inside Cart Enrichment, or opening `Put Away` **`Set Location`** SHALL auto-start the live camera on mobile/coarse-pointer devices and keep it hidden by default on desktop.
 
 #### Scenario: Scan / Add Item auto-starts live camera on mobile devices
-- **WHEN** a user opens **Scan / Add Item** in Shopping Mode (for example, from the mobile bottom dock) on a mobile viewport or coarse-pointer touch device
+- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` (or scans inside Cart Enrichment) on a mobile viewport or coarse-pointer touch device
 - **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off or type to search
 
 #### Scenario: Scan / Add Item keeps camera hidden by default on desktop
-- **WHEN** a user opens **Scan / Add Item** in Shopping Mode on a non-mobile desktop viewport
+- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` on a non-mobile desktop viewport
 - **THEN** the live camera viewfinder remains hidden by default until the user clicks the Camera button
 
 #### Scenario: Scan Location auto-starts live camera on mobile devices
-- **WHEN** a user checks one or more items and opens **Scan Location** in Transfer Mode (from the mobile bottom dock or the bottom transfer action bar) on a mobile viewport or coarse-pointer touch device
-- **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off or enter a code manually
+- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` (from the mobile bottom dock or desktop action bar) on a mobile viewport or coarse-pointer touch device
+- **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off, enter a QR code manually, or pick a destination from the hierarchy selector
 
 #### Scenario: Scan Location keeps camera hidden by default on desktop
-- **WHEN** a user checks one or more items and opens **Scan Location** in Transfer Mode on a non-mobile desktop viewport
+- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` on a non-mobile desktop viewport
 - **THEN** the live camera viewfinder remains hidden by default until the user clicks the Camera button
 
 ### Requirement: Consistent modal presentation for Shopping Mode scanners
-The Transfer Mode **Scan Location QR Code** scanner modal SHALL match the visual presentation of the **Scan & Add to Cart** modal: a full-width bottom-docked sheet on mobile viewports (centered up to `max-w-2xl` on larger viewports) with a bordered header, matching title font size, helper subtitle, and close button sizing.
+`Scan & Action`, Cart Enrichment / Edit (single and `Review 1 of N`), and **`Set Location`** SHALL share the same cohesive `max-w-2xl` bottom-docked mobile / centered desktop sheet chrome, bordered header typography, close button sizing, inline error presentation, and unified form layout.
 
 #### Scenario: Scan Location modal matches Scan & Add to Cart layout and typography
-- **WHEN** a user opens **Scan Location** in Transfer Mode
-- **THEN** the modal renders as a full-width bottom-docked sheet on mobile (without floating outer mobile margins), displays a bordered header with the title and helper subtitle in the same typography as **Scan & Add to Cart**, and provides a matching close button and scanner body padding
-
-### Requirement: OpenFoodFacts UPC lookup and opt-in LLM classification in Shopping Mode
-When an unrecognized numeric barcode is scanned in Shopping Mode **Scan / Add Item**, the system SHALL look up the barcode via OpenFoodFacts (`POST /api/upc/lookup`) and, when a result is found, invoke opt-in LLM classification (`POST /api/upc/classify`) using the returned title, description, and measurement—matching `Scan / Action` Purchase mode status banners, auto-matching to an existing household product when `matched_product` is returned, and respecting user edits and request ordering.
-
-#### Scenario: Unknown barcode matches an existing household product via LLM classification
-- **WHEN** a user scans an unknown retail barcode in Shopping Mode, OpenFoodFacts returns a product title/measurement, and LLM classification returns a `matched_product`
-- **THEN** the modal displays the OpenFoodFacts hint banner and a `"Matched existing product: <name>"` banner with a `"Create new product instead"` button
-- **AND** the inline form defaults to confirming and staging that matched existing product with the scanned barcode and variant details ready to attach
-
-#### Scenario: User overrides an LLM match to create a new product instead
-- **WHEN** the LLM auto-matched an existing product and the user clicks `"Create new product instead"`
-- **THEN** the inline form switches to creating a new product pre-populated with the classified product name, category, measurement, and scanned barcode details
-
-#### Scenario: OpenFoodFacts lookup succeeds without LLM match or with LLM disabled
-- **WHEN** OpenFoodFacts returns product data and LLM classification is disabled or returns no `matched_product`
-- **THEN** the modal displays the OpenFoodFacts hint banner, pre-fills the new-product and variant fields (applying LLM standardized name, category, and measurement when available without overwriting user-edited fields), and lists matching existing products above the form
-
-#### Scenario: Barcode not found in OpenFoodFacts still allows manual attachment or creation
-- **WHEN** OpenFoodFacts returns no match for a scanned barcode
-- **THEN** the modal displays a not-found hint banner and opens the inline new-product form alongside an inline search input to attach the barcode to an existing product
-
-### Requirement: Purchase-mode inline matching, measurements, and variant/barcode controls in Shopping Mode
-The Shopping Mode **Scan / Add Item** inline form SHALL match `Scan / Action` Purchase mode controls—inline existing-product search, live similar-product suggestions, inline category/location creation, due-days/rolling-average settings, product and variant measurements, and collapsible `Variant & Barcode Details`—while keeping Shopping Mode's `Purchased Date`, `Going to freezer`, `Label Mode`, and `Notes`.
-
-#### Scenario: Attaching an unknown barcode to an existing product via inline search
-- **WHEN** a user scans an unknown barcode that did not auto-match an existing product and searches for and selects an existing product using `"Search existing products to attach this barcode..."` (or from `Matching Products` / `Similar existing products`)
-- **THEN** the inline form switches to confirming that existing product while preserving the scanned barcode and variant details so submitting stages the cart item and links the barcode to that product
-
-#### Scenario: Expanding Variant & Barcode Details captures pack quantity, second barcode, and variant measurement
-- **WHEN** a user expands `Variant & Barcode Details` (or scans an unknown barcode, which auto-expands it), sets a variant name, primary barcode pack quantity, optional second barcode, and variant measurement, and submits `Add to Cart`
-- **THEN** the staged cart request (`POST /api/shopping/sessions/{id}/cart`) includes those variant, barcode, pack-quantity, and measurement fields alongside the Shopping Mode `going_to_freezer`, `purchased_on_date`, `due_on_date`, `label_print_mode`, and `notes` fields
-
-#### Scenario: Creating a category or location inline during new-product entry
-- **WHEN** a user is creating a new product in Shopping Mode **Scan / Add Item** and creates a new category or default location inline from the hierarchy selector
-- **THEN** the new category or location is created and immediately selected on the form, and selecting a freezer location updates the `Going to freezer` default accordingly
+- **WHEN** a user opens **Set Location** in `Put Away` or **Review / Edit** in `In Cart`
+- **THEN** the modal renders as a full-width bottom-docked sheet on mobile (centered `max-w-2xl` on larger viewports), displays a bordered header matching `Scan & Action`, surfaces scan errors inline inside the modal, and uses consistent typography, spacing, and form layout
 
 ### Requirement: Transfer Mode label reprint recovery
-In Shopping Mode `transferring` phase when `printers_enabled` is `true`, the system SHALL provide a **Reprint Labels** action that reprints item labels for the currently selected untransferred items (or all untransferred committed items when none are selected), surfacing any `print_warnings` and opening consolidated `pdf_urls` for `browser_pdf` printers.
+On the `/shopping` **`Put Away`** tab when `printers_enabled` is `true`, the system SHALL provide a **`Reprint Labels`** action that reprints item labels for selected unplaced items (or all unplaced items when none are selected), surfacing `print_warnings` and opening `pdf_urls`.
 
 #### Scenario: Reprinting labels for selected items in Transfer Mode
-- **WHEN** a user in `transferring` phase selects 2 untransferred items and clicks **Reprint Labels**
+- **WHEN** a user in `Put Away` selects 2 unplaced items and clicks **Reprint Labels**
 - **THEN** the system triggers label printing for only those 2 item IDs, displays any returned `print_warnings`, and opens any returned `pdf_urls`
 
 #### Scenario: Reprinting all untransferred items when none are selected
-- **WHEN** a user in `transferring` phase clicks **Reprint Labels** with zero items selected
-- **THEN** the system triggers label printing for all untransferred items in the session, displays any returned `print_warnings`, and opens any returned `pdf_urls`
+- **WHEN** a user in `Put Away` clicks **Reprint Labels** with zero items selected
+- **THEN** the system triggers label printing for all unplaced items in `Put Away`, displays any returned `print_warnings`, and opens any returned `pdf_urls`
 
 #### Scenario: Reprint Labels hidden when printers are disabled
-- **WHEN** `printers_enabled` is `false` in `transferring` phase
+- **WHEN** `printers_enabled` is `false` on the `Put Away` tab
 - **THEN** the **Reprint Labels** control is not displayed
+
+### Requirement: Demo mode reset and sample store layout
+When Demo Mode resets the database, the system SHALL clear `shopping_put_away_items`, `shopping_cart_items`, `shopping_dismissals`, `store_layout_categories`, and `store_layouts`, and SHALL re-seed a fresh sample Store Layout.
+
+#### Scenario: Demo reset wipes custom store layouts and active shopping sessions
+- **WHEN** a user creates a custom Store Layout and adds items to `In Cart` or `Put Away` in Demo Mode, and a demo reset occurs
+- **THEN** the custom Store Layout, dismissals, cart items, and put-away items are removed and only the freshly seeded sample Store Layout remains

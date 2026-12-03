@@ -307,53 +307,23 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	variantID := req.VariantID
-	primaryBarcode := strings.TrimSpace(req.Barcode)
-	secondBarcode := strings.TrimSpace(req.SecondBarcode)
-
-	hasVariantMeasurement := req.VariantVolumeValue != nil || req.VariantWeightValue != nil || req.VariantLengthValue != nil
-	if variantID == nil && (primaryBarcode != "" || secondBarcode != "" || strings.TrimSpace(req.VariantName) != "" || hasVariantMeasurement) {
-		vName := strings.TrimSpace(req.VariantName)
-		if vName == "" {
-			vName = "Default"
-		}
-		res, err := tx.ExecContext(r.Context(), `
-			INSERT INTO variants (product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, productID, vName, req.VariantVolumeValue, req.VariantVolumeUnit, req.VariantWeightValue, req.VariantWeightUnit, req.VariantLengthValue, req.VariantLengthUnit, now, now)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "unable to create variant")
-			return
-		}
-		vid, _ := res.LastInsertId()
-		variantID = &vid
-	}
-
-	if variantID != nil && primaryBarcode != "" {
-		qty := req.BarcodeQuantity
-		if qty <= 0 {
-			qty = 1
-		}
-		if _, err := tx.ExecContext(r.Context(), `
-			INSERT OR IGNORE INTO barcodes (variant_id, barcode, default_quantity, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?)
-		`, *variantID, primaryBarcode, qty, now, now); err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "unable to save barcode")
-			return
-		}
-	}
-	if variantID != nil && secondBarcode != "" {
-		qty := req.SecondBarcodeQty
-		if qty <= 0 {
-			qty = 1
-		}
-		if _, err := tx.ExecContext(r.Context(), `
-			INSERT OR IGNORE INTO barcodes (variant_id, barcode, default_quantity, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?)
-		`, *variantID, secondBarcode, qty, now, now); err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "unable to save barcode")
-			return
-		}
+	variantID, err := resolveOrCreateVariantAndBarcodesTx(r.Context(), tx, productID, variantBarcodeInput{
+		VariantID:          req.VariantID,
+		VariantName:        req.VariantName,
+		VariantVolumeValue: req.VariantVolumeValue,
+		VariantVolumeUnit:  req.VariantVolumeUnit,
+		VariantWeightValue: req.VariantWeightValue,
+		VariantWeightUnit:  req.VariantWeightUnit,
+		VariantLengthValue: req.VariantLengthValue,
+		VariantLengthUnit:  req.VariantLengthUnit,
+		Barcode:            req.Barcode,
+		BarcodeQuantity:    req.BarcodeQuantity,
+		SecondBarcode:      req.SecondBarcode,
+		SecondBarcodeQty:   req.SecondBarcodeQty,
+	}, now)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
 	}
 
 	// Determine location and dates
@@ -394,8 +364,8 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		writeInternalError(w, "purchase clear shopping list", err)
 		return
 	}
-	if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_list_pending WHERE product_id = ?`, productID); err != nil {
-		writeInternalError(w, "purchase clear pending shopping list", err)
+	if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_cart_items WHERE product_id = ?`, productID); err != nil {
+		writeInternalError(w, "purchase clear cart shopping list", err)
 		return
 	}
 
@@ -403,6 +373,7 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		writeInternalError(w, "purchase commit", err)
 		return
 	}
+	s.ShoppingBroker.Publish("shopping_updated")
 
 	p, _ := s.getProductByID(r.Context(), productID)
 	// Fill auto due date if none was supplied explicitly.

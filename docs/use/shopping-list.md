@@ -1,6 +1,6 @@
 ---
 title: Shopping list and minimum stock
-summary: Surface low-stock items automatically, check items off, and put purchases away with or without a store layout.
+summary: Surface low-stock items automatically, add items with Add to Cart, and keep household inventory synced.
 audience: user
 entry_point: use
 order: 5
@@ -9,40 +9,34 @@ capabilities:
 screens: []
 ---
 
-![Shopping List view showing the active to-buy list and the Ready to put away section](../assets/shopping-list.png)
+![Shopping List view showing store-organized categories and Add to Cart actions](../assets/shopping-list.png)
 
-Itemized maintains an automatic **Shopping List** so you never have to copy low-stock items into a separate grocery app.
+Itemized maintains an automatic shopping list inside the unified **Shopping** workspace (`/shopping`, shortcut `g s`), so you never have to copy low-stock items into a separate app.
 
 ## Automatic low-stock triggers
 
-Set a **Minimum Stock** count on any product (for example, `2` for milk or `4` for diced tomatoes). Whenever the number of unconsumed items drops below that minimum, the product appears automatically on the **Shopping List** (`g s`) and updates the sidebar badge count.
+Set a **Minimum Stock** count on any product (for example, `2` for milk or `4` for diced tomatoes). Whenever the number of unconsumed items drops below that minimum, the product appears automatically on the **List** tab in **Shopping** and updates the sidebar badge count.
 
-## Checking items off
+## Adding items manually
 
-Click the **Mark Bought** quick-action button beside an item when you buy it (when **Quick Actions** are enabled), or select one or more items via their checkboxes and click **Mark Bought** in the bulk action bar. This marks the full needed amount as bought and moves the selected items into **Ready to put away**. Checking off works without a store layout, so it is useful for quick trips, Home Assistant grocery alerts, or a household that has not set up Shopping Mode.
+Even if a product has no minimum stock set (or is still above its minimum), you can add items to your list in three ways:
 
-If you bought a different amount, open the **Ready to put away** section and change the quantity there. Press **Save** to correct the pending amount without creating a second entry. **Undo** returns a manual or low-stock item to the to-buy list; an item that is no longer needed disappears from the list.
+- Click **+ Add to list** at the top of the **List** tab in **Shopping** to search existing products or create a new catalog item on the spot.
+- Toggle a product onto the list with one click from its product detail page.
+- Select products on any inventory list and choose **Add to Shopping List** from **More** in the bulk action bar.
 
-## Putting items away
+To remove a manually pinned item, select it in any inventory list and click **Remove from List** in the bulk bar. Low-stock items show a **Low stock** indicator instead and stay on the list until stock meets the minimum or you adjust the minimum.
 
-Open **Put away** on a pending item and choose the quantity, location, purchase date, due date, and optional notes. The due date follows the product's due-day settings and the selected location, including freezer-specific days, until you edit it yourself.
+## Adding to cart and enrichment
 
-A partial put-away stores only the quantity you choose and leaves the rest pending, so you can put a large purchase away in batches. If a printer is configured, labels print or open as a PDF after saving; printer problems appear as warnings without losing the put-away.
+On the **List** tab in **Shopping**—or in the bulk action bar on any inventory view—click **Add to Cart** to stage the needed quantity directly into your household **In Cart** queue. Checking items off via Home Assistant or the `/api/shopping-list` integration also adds them to **In Cart**.
 
-If the same item was already put away on another device, the list refreshes and shows a short notice instead of duplicating it.
+Because one-tap check-offs skip barcode scanning, those cart entries appear at the top of **In Cart** under **Needs details**. You can:
 
-## Shopping Mode or the Shopping List?
-
-**Shopping Mode** (`/shopping`) keeps its store-layout shopping list, cart, batch checkout, and Transfer Mode. It is the best fit for a full grocery trip through a known store layout.
-
-The **Shopping List** check-off is the lighter path: one item or batch at a time, no cart, and no store layout required. Both paths add items to your inventory and clear them from the shopping list, so use whichever matches the trip rather than running both for the same purchase.
-
-## Adding or removing items manually
-
-Even if a product has no minimum stock set (or is still above its minimum), you can toggle it onto the Shopping List with one click from its product detail page or select products on any inventory list and choose **Add to Shopping List** from **More** in the bulk action bar.
-
-On the Shopping List, select one or more manual items and click **Remove from List** in the bulk action bar (or in **More** on mobile) to remove them without deleting the product. Low-stock items show a **Low stock** badge instead and remain until stock meets the minimum or you change the minimum.
+- Tap **Review** or **Scan** on an item (or use **Review items** on **Finish & Print**) to confirm its variant, expiration date, freezer storage, or barcode using the same unified form as **Scan / Action**.
+- Scan that same product later with **Scan / Action** (`Add to Cart`) to automatically enrich and replace the unreviewed cart row without creating duplicates.
+- Tap **Use defaults & Print anyway** when prompted by **Finish & Print** to proceed immediately with each product's default due-date and printer settings.
 
 ## Automatic clearing on restock
 
-When you record a **Purchase** (via **Scan / Action** or by adding items on the product page) and the product's in-stock count meets or exceeds its minimum stock, itemized automatically clears its manual shopping-list flag so it disappears from your Shopping List without extra taps.
+When you commit items via **Finish & Print** (or log a **Purchase** directly via **Scan / Action** or the product detail page) and stock reaches or exceeds the product's minimum, itemized automatically clears its manual shopping-list flag so it leaves your **List**.

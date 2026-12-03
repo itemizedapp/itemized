@@ -40,9 +40,9 @@ Itemized is designed to make tracking everything in your pantry, fridge, freezer
 - **[Locations and categories](docs/use/locations-and-categories.md)**: Organize storage areas and product categories in nested trees, mark freezers, and print location QR labels.
 - **[Barcode scanning and workflows](docs/use/barcode-scanning.md)**: Use your phone camera, native QR quick actions, or a USB/Bluetooth scanner to Purchase, Consume, Open, Transfer, and Audit stock.
 - **[Variants and barcodes](docs/use/variants-and-barcodes.md)**: Group brands and package sizes under one product, attach multiple barcodes, and merge duplicate products.
-- **[Shopping list and minimum stock](docs/use/shopping-list.md)**: Surface low-stock items automatically, check items off, and put purchases away with or without a store layout.
+- **[Shopping list and minimum stock](docs/use/shopping-list.md)**: Surface low-stock items automatically, add items with Add to Cart, and keep household inventory synced.
 - **[Search and keyboard shortcuts](docs/use/search-and-shortcuts.md)**: Find products instantly with typo-tolerant FTS5 search and navigate desktop views with Gmail-style shortcuts.
-- **[Shopping mode and store layouts](docs/use/shopping-mode.md)**: Shop together with shared store layouts, staged cart scanning, deferred batch label printing, and put-away transfers.
+- **[Shopping workspace and store layouts](docs/use/shopping-mode.md)**: Organize your shopping list by store aisles, stage purchases into In Cart, batch-print labels, and Put Away groceries.
 - **[Label printing and visual label designer](docs/configure/label-printing.md)**: Print scannable QR labels to Zebra, Brother QL, TSPL, CUPS/IPP, or local browser printers at any label size with the visual label designer.
 - **[UPC lookup and AI classification](docs/configure/upc-and-ai.md)**: Automatically look up unknown retail barcodes via OpenFoodFacts and optionally normalize names with an LLM.
 - **[Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md)**: Manage household users, Admin and Member roles, passwords, appearance, quick actions, and optional OpenID Connect single sign-on.
@@ -62,7 +62,7 @@ Itemized is designed to make tracking everything in your pantry, fridge, freezer
       <strong><a href="docs/use/barcode-scanning.md">Barcode scanning and workflows</a></strong>
     </td>
     <td align="center" width="50%">
-      <a href="docs/use/shopping-list.md"><img src="docs/assets/shopping-list.png" alt="Shopping List view showing the active to-buy list and the Ready to put away section" width="440" /></a><br />
+      <a href="docs/use/shopping-list.md"><img src="docs/assets/shopping-list.png" alt="Shopping List view showing store-organized categories and Add to Cart actions" width="440" /></a><br />
       <strong><a href="docs/use/shopping-list.md">Shopping list and minimum stock</a></strong>
     </td>
   </tr>

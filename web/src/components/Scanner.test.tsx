@@ -2970,4 +2970,227 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       createObjectURLSpy.mockRestore();
     }
   });
+
+  it("defaults purchase destination from defaultPurchaseDestination and submits cart staging without closing scanner", async () => {
+    const onClose = vi.fn();
+    let cartPayload: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/shopping") {
+        return new Response(
+          JSON.stringify({
+            shopping: {
+              store_layout: null,
+              groups: [],
+              dismissed_items: [],
+              cart_items: [],
+              put_away_items: [],
+              counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 0 },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/scan/resolve") {
+        return new Response(
+          JSON.stringify({
+            kind: "barcode",
+            barcode: { id: 9, barcode: "012345678905", variant_id: 21, default_quantity: 1 },
+            variant_id: 21,
+            variant_name: "16 oz Box",
+            product: {
+              id: 5,
+              name: "Spaghetti",
+              default_location_id: 1,
+              default_due_days: 365,
+              default_due_days_on_freeze: 730,
+              label_print_mode: "per_item",
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/products/5/variants") {
+        return new Response(JSON.stringify({ variants: [] }), { status: 200 });
+      }
+      if (url === "/api/shopping/cart" && init?.method === "POST") {
+        cartPayload = JSON.parse(String(init.body));
+        return new Response(
+          JSON.stringify({
+            cart_item_id: 77,
+            shopping: {
+              store_layout: null,
+              groups: [],
+              dismissed_items: [],
+              cart_items: [],
+              put_away_items: [],
+              counts: { to_buy: 0, in_cart: 1, needs_details: 0, put_away: 0 },
+            },
+          }),
+          { status: 201 }
+        );
+      }
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          defaultPurchaseDestination="cart"
+          onClose={onClose}
+          categories={[{ id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry" }]}
+          locations={[{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }]}
+        />
+      </QueryClientProvider>
+    );
+
+    const destGroup = screen.getByRole("radiogroup", { name: "Purchase destination" });
+    expect(destGroup).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Add to Cart" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "Put Away Immediately" })).toHaveAttribute("aria-checked", "false");
+
+    const input = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(input, { target: { value: "012345678905" } });
+    fireEvent.submit(input.closest("form")!);
+
+    await screen.findByLabelText(/Going to freezer/i);
+    expect(screen.queryByLabelText("Purchase location")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText(/Going to freezer/i));
+    fireEvent.change(screen.getByLabelText(/Notes/i), { target: { value: "Bronze die" } });
+    fireEvent.click(screen.getByRole("button", { name: /Add to Cart \(1\)/i }));
+
+    await waitFor(() => expect(cartPayload).not.toBeNull());
+    const submittedPayload = cartPayload!;
+    expect(submittedPayload).toMatchObject({
+      product_id: 5,
+      variant_id: 21,
+      quantity: 1,
+      going_to_freezer: true,
+      notes: "Bronze die",
+      details_confirmed: true,
+    });
+    expect(typeof submittedPayload.purchased_on_date).toBe("string");
+    expect(submittedPayload.purchased_on_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByLabelText(/Going to freezer/i)).not.toBeInTheDocument());
+  });
+
+  it("defaults purchase destination to Put Away Immediately when defaultPurchaseDestination is omitted", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 200 }))
+    );
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry" }]}
+          locations={[{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }]}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByRole("radio", { name: "Put Away Immediately" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "Add to Cart" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("shows unreviewed cart match banner and pre-fills unreviewed quantity when staging to cart", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/shopping") {
+        return new Response(
+          JSON.stringify({
+            shopping: {
+              store_layout: null,
+              groups: [],
+              dismissed_items: [],
+              cart_items: [
+                {
+                  id: 301,
+                  product_id: 8,
+                  product_name: "Greek Yogurt",
+                  category_name: "Dairy",
+                  variant_id: null,
+                  variant_name: "Default",
+                  default_location_id: 2,
+                  default_location_name: "Fridge",
+                  default_location_is_freezer: false,
+                  default_due_days: 14,
+                  calculated_due_days: null,
+                  default_due_days_on_freeze: null,
+                  quantity: 3,
+                  purchased_on_date: "2026-12-01",
+                  due_on_date: null,
+                  effective_due_on_date: "2026-12-15",
+                  going_to_freezer: false,
+                  notes: null,
+                  label_print_mode: "per_item",
+                  details_confirmed: false,
+                  added_by_user_id: null,
+                  created_at: "2026-12-01T00:00:00Z",
+                  updated_at: "2026-12-01T00:00:00Z",
+                },
+              ],
+              put_away_items: [],
+              counts: { to_buy: 0, in_cart: 1, needs_details: 1, put_away: 0 },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/scan/resolve") {
+        return new Response(
+          JSON.stringify({
+            kind: "product",
+            product: {
+              id: 8,
+              name: "Greek Yogurt",
+              default_location_id: 2,
+              default_due_days: 14,
+              label_print_mode: "per_item",
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/products/8/variants") {
+        return new Response(JSON.stringify({ variants: [] }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          defaultPurchaseDestination="cart"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy" }]}
+          locations={[{ id: 2, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }]}
+        />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() =>
+      expect(qc.getQueryData(["shopping"])).toBeTruthy()
+    );
+
+    const input = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(input, { target: { value: "https://itemized.local/go/p/8" } });
+    fireEvent.submit(input.closest("form")!);
+
+    const banner = await screen.findByTestId("unreviewed-cart-match-banner");
+    expect(banner).toHaveTextContent(/Greek Yogurt/);
+    expect(banner).toHaveTextContent(/3 needing details/);
+    expect(screen.getByLabelText(/Quantity/i)).toHaveValue("3");
+  });
 });

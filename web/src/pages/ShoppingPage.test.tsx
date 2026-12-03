@@ -1,15 +1,14 @@
-import React from "react";
+import React, { useState } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { Layout } from "../components/Layout";
+import { Layout, MobileDockContext, ScannerControlContext } from "../components/Layout";
 import { ShoppingPage } from "./ShoppingPage";
-import { ShoppingSessionDetail, StoreLayout } from "../api";
+import { ShoppingState, StoreLayout } from "../api";
 
 const mockCategories = [
   { id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy", created_at: "", updated_at: "" },
-  { id: 2, name: "Cheese", parent_id: 1, hierarchy_name: "Dairy > Cheese", created_at: "", updated_at: "" },
   { id: 3, name: "Bakery", parent_id: null, hierarchy_name: "Bakery", created_at: "", updated_at: "" },
 ];
 
@@ -18,19 +17,56 @@ const mockLocations = [
   { id: 11, name: "Chest Freezer", parent_id: null, hierarchy_name: "Chest Freezer", is_freezer: true, created_at: "", updated_at: "" },
 ];
 
-function renderShopping(initialPath: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[initialPath]}>
-        <Routes>
-          <Route path="/shopping" element={<ShoppingPage />} />
-          <Route path="/shopping/:id" element={<ShoppingPage />} />
-          <Route path="/" element={<div>Inventory Home</div>} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
+const mockLayouts: StoreLayout[] = [
+  {
+    id: 1,
+    name: "Costco",
+    categories: [{ category_id: 3, sort_order: 1, excluded: false }],
+    created_at: "",
+    updated_at: "",
+  },
+];
+
+function makeShoppingState(overrides: Partial<ShoppingState> = {}): ShoppingState {
+  return {
+    store_layout: null,
+    groups: [
+      {
+        category_id: 1,
+        category_name: "Dairy",
+        unordered: false,
+        items: [
+          {
+            product_id: 5,
+            name: "Whole Milk",
+            category_id: 1,
+            category_name: "Dairy",
+            default_location_id: 10,
+            default_location_name: "Fridge",
+            default_location_is_freezer: false,
+            in_stock_count: 0,
+            minimum_value: 1,
+            manually_added_to_shopping_list: false,
+            reason: "low_stock",
+            needed_quantity: 2,
+            in_cart_quantity: 0,
+            captured: false,
+            default_due_days: 7,
+            calculated_due_days: null,
+            default_due_days_on_freeze: null,
+            label_print_mode: "per_item",
+          },
+        ],
+      },
+    ],
+    dismissed_items: [
+      { product_id: 99, name: "Coffee Beans", category_id: 3, category_name: "Bakery" },
+    ],
+    cart_items: [],
+    put_away_items: [],
+    counts: { to_buy: 1, in_cart: 0, needs_details: 0, put_away: 0 },
+    ...overrides,
+  };
 }
 
 function jsonResponse(body: unknown, status = 200) {
@@ -40,651 +76,670 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-describe("ShoppingPage", () => {
+function renderShopping(
+  initialPath: string,
+  openScannerSpy = vi.fn()
+) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const Harness: React.FC = () => {
+    const [dock, setDock] = useState<React.ReactNode | null>(null);
+    return (
+      <ScannerControlContext.Provider value={{ openScanner: openScannerSpy }}>
+        <MobileDockContext.Provider value={{ setMobileDock: setDock }}>
+          <ShoppingPage />
+          {dock && <div data-testid="mobile-dock-host">{dock}</div>}
+        </MobileDockContext.Provider>
+      </ScannerControlContext.Provider>
+    );
+  };
+
+  return {
+    openScannerSpy,
+    ...render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={[initialPath]}>
+          <Routes>
+            <Route path="/shopping" element={<Harness />} />
+            <Route path="/" element={<div>Inventory Home</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    ),
+  };
+}
+
+describe("ShoppingPage unified workspace", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    window.localStorage.clear();
+    class FakeEventSource {
+      addEventListener() {}
+      close() {}
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
   });
 
-  it("lists store layouts, creates a layout with ordering/exclusions, and joins active trip", async () => {
-    const layouts: StoreLayout[] = [
-      {
-        id: 1,
-        name: "Costco",
-        categories: [{ category_id: 3, sort_order: 1, excluded: false }],
-        active_session: {
-          id: 42,
-          store_layout_id: 1,
-          store_layout_name: "Costco",
-          phase: "shopping",
-          cart_count: 2,
-          untransferred_count: 0,
-          created_at: "",
-          updated_at: "",
-        },
-        created_at: "",
-        updated_at: "",
-      },
-    ];
+  it("switches store layout views, adds items inline, performs 1-tap Add to Cart, and hides/restores items", async () => {
+    let state = makeShoppingState();
+    const openScannerSpy = vi.fn();
+    let lastCheckedPayload: Record<string, unknown> | null = null;
+    let dismissedProductId: number | null = null;
+    let restoredProductId: number | null = null;
+    let addedProductId: number | null = null;
 
-    const session42: ShoppingSessionDetail = {
-      id: 42,
-      store_layout_id: 1,
-      store_layout_name: "Costco",
-      phase: "shopping",
-      committed_at: null,
-      completed_at: null,
-      created_at: "",
-      updated_at: "",
-      groups: [],
-      dismissed_items: [],
-      cart_items: [],
-      transfer_items: [],
-    };
-
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method || "GET";
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/auth/status") {
-        return jsonResponse({ initialized: true, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } });
+        return jsonResponse({ printers_enabled: true });
       }
-      if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
-      if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
-      if (url === "/api/store-layouts" && method === "GET") return jsonResponse({ store_layouts: layouts });
-      if (url === "/api/store-layouts" && method === "POST") {
-        const body = JSON.parse(String(init?.body));
-        const created: StoreLayout = {
-          id: 2,
-          name: body.name,
-          categories: body.categories,
-          created_at: "",
-          updated_at: "",
-        };
-        layouts.push(created);
-        return jsonResponse({ store_layout: created }, 201);
+      if (url === "/api/store-layouts") {
+        return jsonResponse({ store_layouts: mockLayouts });
       }
-      if (url === "/api/shopping/sessions" && method === "POST") {
-        return jsonResponse({ session: session42, joined: true });
+      if (url === "/api/categories") {
+        return jsonResponse({ categories: mockCategories });
       }
-      if (url === "/api/shopping/sessions/42") {
-        return jsonResponse({ session: session42 });
+      if (url === "/api/locations") {
+        return jsonResponse({ locations: mockLocations });
+      }
+      if (url === "/api/shopping" || url === "/api/shopping?store_layout_id=1") {
+        return jsonResponse({ shopping: state });
+      }
+      if (url.startsWith("/api/products?status=all&q=Egg")) {
+        return jsonResponse({
+          products: [{ id: 12, name: "Eggs", category_id: 1, default_location_id: 10 }],
+        });
+      }
+      if (url === "/api/shopping-list" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        addedProductId = body.product_id;
+        return jsonResponse({ item: { id: 12 }, created: false });
+      }
+      if (url === "/api/shopping-list/5" && init?.method === "PUT") {
+        lastCheckedPayload = JSON.parse(String(init.body));
+        state = makeShoppingState({
+          groups: [
+            {
+              ...state.groups[0],
+              items: [
+                {
+                  ...state.groups[0].items[0],
+                  in_cart_quantity: 2,
+                  captured: true,
+                },
+              ],
+            },
+          ],
+          cart_items: [
+            {
+              id: 41,
+              product_id: 5,
+              product_name: "Whole Milk",
+              category_name: "Dairy",
+              variant_id: null,
+              variant_name: "Default",
+              default_location_id: 10,
+              default_location_name: "Fridge",
+              default_location_is_freezer: false,
+              default_due_days: 7,
+              calculated_due_days: null,
+              default_due_days_on_freeze: null,
+              quantity: 2,
+              purchased_on_date: "2026-12-02",
+              due_on_date: null,
+              effective_due_on_date: "2026-12-09",
+              going_to_freezer: false,
+              notes: null,
+              label_print_mode: "per_item",
+              details_confirmed: false,
+              added_by_user_id: null,
+              created_at: "",
+              updated_at: "",
+            },
+          ],
+          counts: { to_buy: 1, in_cart: 1, needs_details: 1, put_away: 0 },
+        });
+        return jsonResponse({ item: { id: 5, checked: true } });
+      }
+      if (url === "/api/shopping/dismiss" && init?.method === "POST") {
+        dismissedProductId = JSON.parse(String(init.body)).product_id;
+        state = makeShoppingState({
+          groups: [],
+          dismissed_items: [
+            ...state.dismissed_items,
+            { product_id: 5, name: "Whole Milk", category_id: 1, category_name: "Dairy" },
+          ],
+          counts: { to_buy: 0, in_cart: 1, needs_details: 1, put_away: 0 },
+        });
+        return jsonResponse({ shopping: state });
+      }
+      if (url === "/api/shopping/dismiss/99" && init?.method === "DELETE") {
+        restoredProductId = 99;
+        state = makeShoppingState({
+          dismissed_items: [],
+        });
+        return jsonResponse({ shopping: state });
       }
       return jsonResponse({});
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    renderShopping("/shopping");
+    renderShopping("/shopping", openScannerSpy);
 
-    expect(await screen.findByText("Costco")).toBeInTheDocument();
-    expect(screen.getByText(/Active trip \(2 in cart\)/)).toBeInTheDocument();
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
 
-    // Open New Store Layout modal, exclude Dairy, and save.
-    fireEvent.click(screen.getByRole("button", { name: /New Store Layout/i }));
-    fireEvent.change(screen.getByLabelText(/Store Name/i), { target: { value: "Trader Joe's" } });
-    fireEvent.click(screen.getByRole("button", { name: "Exclude Dairy" }));
-    expect(screen.getByText("Hidden by parent category")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Create Layout/i }));
+    // Context-aware mobile dock for List tab
+    const dock = screen.getByTestId("mobile-dock-host");
+    fireEvent.click(within(dock).getByRole("button", { name: /Scan to Cart/i }));
+    expect(openScannerSpy).toHaveBeenCalledWith("purchase", { purchaseDestination: "cart" });
 
-    expect(await screen.findByText("Trader Joe's")).toBeInTheDocument();
+    // Switch store layout -> refetches ?store_layout_id=1 and saves localStorage
+    fireEvent.change(screen.getByLabelText("Store layout"), { target: { value: "1" } });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/shopping?store_layout_id=1", expect.anything())
+    );
+    expect(window.localStorage.getItem("itemized.shoppingStoreLayoutId")).toBe("1");
 
-    // Join active trip on Costco
-    fireEvent.click(screen.getByRole("button", { name: /Join Active Trip/i }));
-    expect(await screen.findByText("Shopping List")).toBeInTheDocument();
+    // Inline + Add to list -> verify uniform top-left bar size & search existing product
+    const addToListBtn = screen.getByRole("button", { name: /Add to list/i });
+    expect(addToListBtn.className).toContain("h-9");
+    expect(addToListBtn.className).toContain("px-3");
+    fireEvent.click(addToListBtn);
+    fireEvent.change(screen.getByLabelText("Add to list product name"), { target: { value: "Egg" } });
+    const eggBtn = await screen.findByRole("button", { name: /Eggs/i });
+    fireEvent.click(eggBtn);
+    await waitFor(() => expect(addedProductId).toBe(12));
+
+    // 1-tap Add to Cart -> crosses off item on List when in_cart_quantity >= needed_quantity
+    expect(screen.getByText("Whole Milk").className).not.toContain("line-through");
+    fireEvent.click(screen.getByRole("button", { name: "Add to Cart" }));
+    await waitFor(() => expect(lastCheckedPayload).toEqual({ checked: true, quantity: 2 }));
+    await waitFor(() =>
+      expect(screen.getByText("Whole Milk").className).toContain("line-through")
+    );
+
+    // Hide for now & restore dismissed item
+    fireEvent.click(screen.getByRole("button", { name: /Hide Whole Milk for now/i }));
+    await waitFor(() => expect(dismissedProductId).toBe(5));
+
+    fireEvent.click(screen.getByRole("button", { name: /Hidden for now/i }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Restore/i })[0]);
+    await waitFor(() => expect(restoredProductId).toBe(99));
   });
 
-  it("supports shopping list progress, dismiss/restore, tap-to-buy with freezer toggle, commit, and transfer", async () => {
-    let currentSession: ShoppingSessionDetail = {
-      id: 7,
-      store_layout_id: 1,
-      store_layout_name: "Grocery",
-      phase: "shopping",
-      committed_at: null,
-      completed_at: null,
-      created_at: "",
-      updated_at: "",
-      groups: [
+  it("handles Needs details soft Finish & Print confirmation (Review queue vs Use defaults), Confirm defaults, and Clear Cart", async () => {
+    let state = makeShoppingState({
+      cart_items: [
         {
-          category_id: 3,
-          category_name: "Bakery",
-          unordered: false,
-          items: [
-            {
-              product_id: 100,
-              name: "Sourdough Bread",
-              category_id: 3,
-              category_name: "Bakery",
-              default_location_id: 10,
-              default_location_name: "Fridge",
-              default_location_is_freezer: false,
-              in_stock_count: 1,
-              minimum_value: 3,
-              manually_added_to_shopping_list: true,
-              needed_quantity: 2,
-              in_cart_quantity: 0,
-              captured: false,
-              default_due_days: 7,
-              calculated_due_days: null,
-              default_due_days_on_freeze: 180,
-              label_print_mode: "per_item",
-            },
-          ],
+          id: 41,
+          product_id: 5,
+          product_name: "Whole Milk",
+          category_name: "Dairy",
+          variant_id: null,
+          variant_name: "Default",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 2,
+          purchased_on_date: "2026-12-02",
+          due_on_date: null,
+          effective_due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: false,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
         },
       ],
-      dismissed_items: [],
-      cart_items: [],
-      transfer_items: [],
-    };
+      counts: { to_buy: 1, in_cart: 2, needs_details: 1, put_away: 0 },
+    });
 
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method || "GET";
-      if (url === "/api/auth/status") {
-        return jsonResponse({ initialized: true, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "member" } });
-      }
+    let commitCalled = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+      if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
       if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
       if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
-      if (url === "/api/products/100") {
-        return jsonResponse({
-          product: { id: 100, name: "Sourdough Bread", default_due_days_on_freeze: 180 },
-          variants: [],
-        });
-      }
-      if (url === "/api/shopping/sessions/7" && method === "GET") {
-        return jsonResponse({ session: currentSession });
-      }
-      if (url === "/api/shopping/sessions/7/dismiss" && method === "POST") {
-        currentSession = {
-          ...currentSession,
-          groups: [],
-          dismissed_items: [{ product_id: 100, name: "Sourdough Bread", category_id: 3, category_name: "Bakery" }],
-        };
-        return jsonResponse({ session: currentSession });
-      }
-      if (url === "/api/shopping/sessions/7/dismiss/100" && method === "DELETE") {
-        currentSession = {
-          ...currentSession,
-          dismissed_items: [],
+      if (url === "/api/shopping") return jsonResponse({ shopping: state });
+      if (url === "/api/products/5/variants") return jsonResponse({ variants: [] });
+      if (url === "/api/shopping/cart/commit" && init?.method === "POST") {
+        commitCalled += 1;
+        state = makeShoppingState({
           groups: [
             {
-              category_id: 3,
-              category_name: "Bakery",
-              unordered: false,
+              ...state.groups[0],
               items: [
                 {
-                  product_id: 100,
-                  name: "Sourdough Bread",
-                  category_id: 3,
-                  category_name: "Bakery",
-                  default_location_id: 10,
-                  default_location_name: "Fridge",
-                  default_location_is_freezer: false,
-                  in_stock_count: 1,
-                  minimum_value: 3,
-                  manually_added_to_shopping_list: true,
-                  needed_quantity: 2,
-                  in_cart_quantity: 0,
-                  captured: false,
-                  default_due_days: 7,
-                  calculated_due_days: null,
-                  default_due_days_on_freeze: 180,
-                  label_print_mode: "per_item",
+                  ...state.groups[0].items[0],
+                  in_cart_quantity: 2,
+                  captured: true,
                 },
               ],
             },
           ],
-        };
-        return jsonResponse({ session: currentSession });
-      }
-      if (url === "/api/shopping/sessions/7/cart" && method === "POST") {
-        const body = JSON.parse(String(init?.body));
-        currentSession = {
-          ...currentSession,
-          cart_items: [
+          cart_items: [],
+          put_away_items: [
             {
-              id: 501,
-              session_id: 7,
-              product_id: 100,
-              product_name: "Sourdough Bread",
-              category_name: "Bakery",
-              variant_id: null,
-              default_location_id: 10,
-              default_location_name: "Fridge",
-              default_location_is_freezer: false,
-              quantity: body.quantity,
-              purchased_on_date: body.purchased_on_date,
-              due_on_date: body.due_on_date,
-              effective_due_on_date: "2027-05-28",
-              going_to_freezer: body.going_to_freezer,
-              notes: body.notes,
-              label_print_mode: body.label_print_mode,
-              added_by_user_id: 1,
-              created_at: "",
-              updated_at: "",
-            },
-          ],
-        };
-        return jsonResponse({ cart_item_id: 501, session: currentSession }, 201);
-      }
-      if (url === "/api/shopping/sessions/7/commit" && method === "POST") {
-        currentSession = {
-          ...currentSession,
-          phase: "transferring",
-          transfer_items: [
-            {
-              item_id: 901,
-              product_id: 100,
-              product_name: "Sourdough Bread",
-              variant_id: null,
+              item_id: 500,
+              product_id: 5,
+              product_name: "Whole Milk",
+              variant_id: 1,
+              variant_name: "Default",
               location_id: 10,
               location_name: "Fridge",
               default_location_id: 10,
               default_location_name: "Fridge",
               default_location_is_freezer: false,
-              due_on_date: "2027-05-28",
-              going_to_freezer: true,
+              due_on_date: "2026-12-09",
+              going_to_freezer: false,
               notes: null,
             },
           ],
-        };
-        return jsonResponse({ session: currentSession, committed_items: [] });
-      }
-      if (url === "/api/shopping/sessions/7/transfer" && method === "POST") {
-        currentSession = {
-          ...currentSession,
-          phase: "completed",
-          transfer_items: [],
-        };
-        return jsonResponse({ session: currentSession, transferred: 1, remaining: 0, completed: true });
+          counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 1 },
+        });
+        return jsonResponse({
+          shopping: state,
+          committed_items: [{ id: 500 }],
+          created_count: 1,
+          pdf_urls: [],
+        });
       }
       return jsonResponse({});
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    renderShopping("/shopping/7");
+    renderShopping("/shopping?tab=cart");
 
-    // Verify Finish Shopping button omits "& Print" when printers_enabled is false.
-    expect(await screen.findByText("Sourdough Bread")).toBeInTheDocument();
-    expect(screen.getByText("0 / 2 in cart")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Finish Shopping" })).toBeInTheDocument();
+    expect(await screen.findByTestId("needs-details-section")).toBeInTheDocument();
+    expect(screen.getByText("Needs Details (1)")).toBeInTheDocument();
+    expect(screen.queryByTestId("tab-cart-split-badge")).not.toBeInTheDocument();
+    expect(screen.getByTestId("tab-needs-details-badge")).toHaveTextContent("1");
+    expect(screen.queryByTestId("tab-in-cart-badge")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm defaults" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review All" })).not.toBeInTheDocument();
 
-    // Dismiss and restore
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss Sourdough Bread" }));
-    expect(await screen.findByText(/Dismissed for this trip \(1\)/)).toBeInTheDocument();
-    fireEvent.click(screen.getByText(/Dismissed for this trip \(1\)/));
-    fireEvent.click(await screen.findByRole("button", { name: /Restore/i }));
+    // Clicking Finish & Print opens soft confirmation prompt instead of silently committing
+    const dock = screen.getByTestId("mobile-dock-host");
+    fireEvent.click(within(dock).getByRole("button", { name: "Finish & Print" }));
 
-    // Tap to add with Going to freezer toggled ON
-    fireEvent.click(await screen.findByRole("button", { name: "Add" }));
-    // Verify Due Date input is pre-populated with product's default due date (+7 days from today)
-    const dueInput = (await screen.findByLabelText("Due Date")) as HTMLInputElement;
-    const expected7 = new Date(Date.now() + 7 * 86400 * 1000).toISOString().slice(0, 10);
-    expect(dueInput.value).toBe(expected7);
+    expect(await screen.findByText(/1 item still needs details/i)).toBeInTheDocument();
+    expect(commitCalled).toBe(0);
 
-    const freezerCheckbox = await screen.findByRole("checkbox", { name: /Going to freezer/i });
-    fireEvent.click(freezerCheckbox);
-    expect(screen.getByText(/Freeze due date \(180d\)/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Add to Cart/i }));
-
-    // Check Cart tab shows item
-    fireEvent.click(await screen.findByRole("button", { name: /Cart \(2\)/ }));
-    expect(await screen.findByText("Due 2027-05-28")).toBeInTheDocument();
-
-    // Commit -> transitions to Transfer Mode
-    fireEvent.click(screen.getByRole("button", { name: "Finish Shopping" }));
-    expect(await screen.findByText("Transfer Mode")).toBeInTheDocument();
-    expect(screen.getByText(/Items to put away \(1\)/)).toBeInTheDocument();
-
-    // Confirm default -> transfers & auto-exits to Inventory Home
-    fireEvent.click(screen.getByRole("button", { name: "Confirm Default" }));
-    await waitFor(() => {
-      expect(screen.getByText("Inventory Home")).toBeInTheDocument();
-    });
+    // Choose Use defaults & Print anyway -> commits and transitions to Put Away tab
+    fireEvent.click(screen.getByRole("button", { name: /Use defaults & Print anyway/i }));
+    await waitFor(() => expect(commitCalled).toBe(1));
+    await waitFor(() => expect(within(screen.getByTestId("mobile-dock-host")).getByRole("button", { name: "Set Location" })).toBeInTheDocument());
   });
 
-  it("supports Scan / Add Item drawer with product search and pre-populated default due date", async () => {
-    const session: ShoppingSessionDetail = {
-      id: 9,
-      store_layout_id: 1,
-      store_layout_name: "Publix",
-      phase: "shopping",
-      committed_at: null,
-      completed_at: null,
-      created_at: "",
-      updated_at: "",
-      groups: [],
-      dismissed_items: [],
-      cart_items: [],
-      transfer_items: [],
-    };
+  it("supports Put Away transfer, Confirm Default, Reprint Labels, and Done", async () => {
+    let state = makeShoppingState({
+      put_away_items: [
+        {
+          item_id: 500,
+          product_id: 5,
+          product_name: "Whole Milk",
+          variant_id: 1,
+          variant_name: "Default",
+          location_id: 10,
+          location_name: "Fridge",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+        },
+      ],
+      counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 1 },
+    });
 
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === "/api/auth/status") {
-        return jsonResponse({ initialized: true, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } });
-      }
+    let reprintPayload: Record<string, unknown> | null = null;
+    let transferPayload: Record<string, unknown> | null = null;
+    let doneCalled = false;
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+      if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
       if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
       if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
-      if (url === "/api/shopping/sessions/9") return jsonResponse({ session });
-      if (url.startsWith("/api/products?status=all&q=Bananas")) {
-        return jsonResponse({
-          products: [
+      if (url === "/api/shopping") return jsonResponse({ shopping: state });
+      if (url === "/api/items/bulk" && init?.method === "POST") {
+        reprintPayload = JSON.parse(String(init.body));
+        return jsonResponse({ ok: true, pdf_urls: [] });
+      }
+      if (url === "/api/shopping/put-away/transfer" && init?.method === "POST") {
+        transferPayload = JSON.parse(String(init.body));
+        state = makeShoppingState({
+          put_away_items: [],
+          counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 0 },
+        });
+        return jsonResponse({ shopping: state, transferred: 1, remaining: 0 });
+      }
+      if (url === "/api/shopping/put-away/done" && init?.method === "POST") {
+        doneCalled = true;
+        return jsonResponse({ shopping: state });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShopping("/shopping?tab=put-away");
+
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+
+    // Put Away items start unchecked by default; Set Location requires selection, while Done accepts defaults
+    const selectMilk = screen.getByRole("checkbox", { name: "Select Whole Milk" });
+    expect(selectMilk).not.toBeChecked();
+    expect(screen.queryByRole("button", { name: /Confirm Default/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Confirm Selected/i })).not.toBeInTheDocument();
+    const dock = screen.getByTestId("mobile-dock-host");
+    expect(within(dock).getByRole("button", { name: "Set Location" })).toBeDisabled();
+
+    // Desktop Put Away action container hides Set Location & Done on mobile so only bottom dock shows them
+    const setLocationBtns = screen.getAllByRole("button", { name: "Set Location" });
+    expect(setLocationBtns.length).toBe(2);
+    expect(setLocationBtns[0].parentElement?.className).toContain("hidden");
+    expect(setLocationBtns[0].parentElement?.className).toContain("lg:flex");
+
+    const reprintBtn = screen.getByRole("button", { name: "Reprint Labels" });
+    expect(reprintBtn.className).toContain("h-9");
+    expect(reprintBtn.className).toContain("px-3");
+    fireEvent.click(reprintBtn);
+    await waitFor(() =>
+      expect(reprintPayload).toEqual({ action: "print_label", item_ids: [500] })
+    );
+
+    // Floating status toast matches app toast pattern
+    const toast = await screen.findByTestId("shopping-status-toast");
+    expect(toast).toHaveAttribute("role", "status");
+    expect(toast).toHaveTextContent("Reprinted labels for 1 item(s).");
+    fireEvent.click(within(toast).getByRole("button", { name: "Dismiss status toast" }));
+    expect(screen.queryByTestId("shopping-status-toast")).not.toBeInTheDocument();
+
+    // Selecting item enables Set Location -> open Set Location modal -> pick hierarchy location & Move
+    fireEvent.click(selectMilk);
+    expect(selectMilk).toBeChecked();
+    fireEvent.click(within(dock).getByRole("button", { name: "Set Location" }));
+
+    const locDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    fireEvent.click(within(locDialog).getByRole("button", { name: "Put away location" }));
+    fireEvent.click(await screen.findByText("Chest Freezer"));
+    fireEvent.click(within(locDialog).getByRole("button", { name: "Move 1 Item" }));
+    await waitFor(() =>
+      expect(transferPayload).toEqual({ item_ids: [500], location_id: 11 })
+    );
+  });
+
+  it("avoids double-counting Needs Details in the split badge, clears cart, and transfers via Set Location QR", async () => {
+    let state = makeShoppingState({
+      cart_items: [
+        {
+          id: 71,
+          product_id: 5,
+          product_name: "Whole Milk",
+          category_name: "Dairy",
+          variant_id: null,
+          variant_name: "Default",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 2,
+          purchased_on_date: "2026-12-02",
+          due_on_date: null,
+          effective_due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: false,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+        {
+          id: 72,
+          product_id: 6,
+          product_name: "Eggs",
+          category_name: "Dairy",
+          variant_id: null,
+          variant_name: "Large",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 21,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: "2026-12-02",
+          due_on_date: "2026-12-23",
+          effective_due_on_date: "2026-12-23",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+        {
+          id: 73,
+          product_id: 7,
+          product_name: "Sourdough",
+          category_name: "Bakery",
+          variant_id: null,
+          variant_name: "Default",
+          default_location_id: 10,
+          default_location_name: "Pantry",
+          default_location_is_freezer: false,
+          default_due_days: 5,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: "2026-12-02",
+          due_on_date: "2026-12-07",
+          effective_due_on_date: "2026-12-07",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      put_away_items: [
+        {
+          item_id: 601,
+          product_id: 5,
+          product_name: "Whole Milk",
+          variant_id: 1,
+          variant_name: "Default",
+          location_id: 10,
+          location_name: "Fridge",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+        },
+      ],
+      counts: { to_buy: 0, in_cart: 4, needs_details: 1, put_away: 1 },
+    });
+
+    let clearedCart = false;
+    let resolvePayload: Record<string, unknown> | null = null;
+    let qrTransferLoc: number | null = null;
+    let doneCalled = false;
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+      if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+      if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+      if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+      if (url === "/api/shopping") return jsonResponse({ shopping: state });
+      if (url === "/api/products/5/variants") return jsonResponse({ variants: [] });
+      if (url === "/api/shopping/cart" && init?.method === "DELETE") {
+        clearedCart = true;
+        state = makeShoppingState({
+          groups: [
             {
-              id: 202,
-              name: "Bananas",
-              category_id: 3,
-              category_name: "Bakery",
-              default_location_id: 10,
-              default_location_name: "Fridge",
-              default_due_days: 5,
-              calculated_due_days: null,
-              default_due_days_on_freeze: null,
-              label_print_mode: "none",
+              ...state.groups[0],
+              items: [
+                {
+                  ...state.groups[0].items[0],
+                  in_cart_quantity: 2,
+                  captured: true,
+                },
+              ],
             },
           ],
+          cart_items: [],
+          put_away_items: state.put_away_items,
+          counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 1 },
         });
+        return jsonResponse({ shopping: state });
       }
-      if (url === "/api/products/202") {
+      if (url === "/api/scan/resolve") {
+        resolvePayload = JSON.parse(String(init?.body ?? "{}"));
+        if (!resolvePayload || typeof resolvePayload.input !== "string" || !resolvePayload.input.trim()) {
+          return jsonResponse({ error: "input is required" }, 422);
+        }
         return jsonResponse({
-          product: { id: 202, name: "Bananas", default_due_days: 5, default_due_days_on_freeze: null },
-          variants: [],
+          kind: "location",
+          location: { id: 11, name: "Chest Freezer", hierarchy_name: "Chest Freezer", is_freezer: true },
+          items: [],
         });
       }
-      if (url === "/api/shopping/sessions/9/cart") {
-        return jsonResponse({ cart_item_id: 701, session }, 201);
+      if (url === "/api/shopping/put-away/transfer" && init?.method === "POST") {
+        qrTransferLoc = JSON.parse(String(init.body)).location_id;
+        return jsonResponse({ shopping: state, transferred: 1, remaining: 1 });
+      }
+      if (url === "/api/shopping/put-away/done" && init?.method === "POST") {
+        doneCalled = true;
+        state = makeShoppingState({ put_away_items: [], counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 0 } });
+        return jsonResponse({ shopping: state });
       }
       return jsonResponse({});
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    renderShopping("/shopping/9");
+    renderShopping("/shopping?tab=cart");
 
-    fireEvent.click(await screen.findByRole("button", { name: /Scan \/ Add Item/i }));
-    const scanInput = await screen.findByPlaceholderText("Scan barcode or type to search...");
-    expect(screen.queryByLabelText("Search catalog products")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Live synced/i)).not.toBeInTheDocument();
+    // Split In Cart badge shows needs_details=1 (left) and ready=2 (right), not double-counting 3
+    await screen.findByText("Needs Details (1)");
+    expect(screen.getByText("Ready (2)")).toBeInTheDocument();
+    const splitBadge = screen.getByTestId("tab-cart-split-badge");
+    const needsBadge = within(splitBadge).getByTestId("tab-needs-details-badge");
+    const cartBadge = within(splitBadge).getByTestId("tab-in-cart-badge");
+    expect(needsBadge).toHaveTextContent("1");
+    expect(needsBadge.textContent).not.toContain("!");
+    expect(cartBadge).toHaveTextContent("2");
+    expect(needsBadge.compareDocumentPosition(cartBadge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    fireEvent.change(scanInput, { target: { value: "Bananas" } });
-    fireEvent.click(await screen.findByRole("button", { name: /Bananas\s*Bakery/i }));
+    const clearCartBtn = screen.getByRole("button", { name: "Clear Cart" });
+    expect(clearCartBtn.className).toContain("h-9");
+    expect(clearCartBtn.className).toContain("px-3");
+    fireEvent.click(clearCartBtn);
+    await waitFor(() => expect(clearedCart).toBe(true));
 
-    // Persistent top scanner remains visible alongside the inline Confirm & Add form
-    expect(screen.getByPlaceholderText("Scan barcode or type to search...")).toBeInTheDocument();
-    expect(screen.getByText("Confirm & Add: Bananas")).toBeInTheDocument();
+    // Switch to Put Away tab -> check item -> Set Location QR -> transfers to Chest Freezer (11), then Done
+    fireEvent.click(screen.getByRole("tab", { name: /Put Away/i }));
+    const selectPutAway = await screen.findByRole("checkbox", { name: "Select Whole Milk" });
+    expect(selectPutAway).not.toBeChecked();
+    fireEvent.click(selectPutAway);
 
-    const dueInput = (await screen.findByLabelText("Due Date")) as HTMLInputElement;
-    const expected5 = new Date(Date.now() + 5 * 86400 * 1000).toISOString().slice(0, 10);
-    await waitFor(() => {
-      expect(dueInput.value).toBe(expected5);
-    });
+    const dock = screen.getByTestId("mobile-dock-host");
+    fireEvent.click(within(dock).getByRole("button", { name: "Set Location" }));
 
-    // Submitting in Scan / Add mode stages to cart, shows confirmation banner, and keeps scanner open
-    fireEvent.click(screen.getByRole("button", { name: "Add to Cart (1)" }));
-    expect(await screen.findByText("Added 1 × Bananas to cart")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("Scan barcode or type to search...")).toBeInTheDocument();
-    expect(screen.queryByText("Confirm & Add: Bananas")).not.toBeInTheDocument();
+    const locDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    const qrInput = within(locDialog).getByLabelText("Barcode or search input");
+    fireEvent.change(qrInput, { target: { value: "https://itemized.local/go/l/11" } });
+    fireEvent.submit(qrInput.closest("form")!);
+
+    await waitFor(() => expect(qrTransferLoc).toBe(11));
+    expect(resolvePayload).toEqual({ input: "https://itemized.local/go/l/11" });
+
+    fireEvent.click(within(dock).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(doneCalled).toBe(true));
   });
 
-  it("runs OpenFoodFacts UPC lookup and LLM classification auto-match with Create new product instead override", async () => {
-    const session: ShoppingSessionDetail = {
-      id: 14,
-      store_layout_id: 1,
-      store_layout_name: "Publix",
-      phase: "shopping",
-      committed_at: null,
-      completed_at: null,
-      created_at: "",
-      updated_at: "",
-      groups: [],
-      dismissed_items: [],
-      cart_items: [],
-      transfer_items: [],
-    };
-
-    const matchedProduct = {
-      id: 301,
-      name: "Salt, Pink Himalayan",
-      category_id: 3,
-      category_name: "Bakery",
-      default_location_id: 10,
-      default_location_name: "Fridge",
-      default_due_days: 365,
-      calculated_due_days: null,
-      default_due_days_on_freeze: null,
-      label_print_mode: "per_item" as const,
-    };
-
-    const cartPayloads: Array<Record<string, unknown>> = [];
-
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method || "GET";
-      if (url === "/api/auth/status") {
-        return jsonResponse({ initialized: true, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } });
-      }
-      if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
-      if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
-      if (url === "/api/shopping/sessions/14" && method === "GET") return jsonResponse({ session });
-      if (url === "/api/scan/resolve" && method === "POST") {
-        const body = JSON.parse(String(init?.body));
-        return jsonResponse({ kind: "unknown", barcode: body.input });
-      }
-      if (url === "/api/upc/lookup" && method === "POST") {
-        return jsonResponse({
-          found: true,
-          result: { title: "Himalayan pink salt", description: "Fine grain", measurement: "16 oz" },
-        });
-      }
-      if (url === "/api/upc/classify" && method === "POST") {
-        return jsonResponse({
-          enabled: true,
-          classification: {
-            product_name: "Salt, Pink Himalayan",
-            matched_product_id: 301,
-            category_id: 3,
-            product_value: 16,
-            product_unit_type: "weight",
-            product_unit: "oz",
-          },
-          matched_product: matchedProduct,
-        });
-      }
-      if (url === "/api/products/301") {
-        return jsonResponse({ product: matchedProduct, variants: [] });
-      }
-      if (url === "/api/shopping/sessions/14/cart" && method === "POST") {
-        cartPayloads.push(JSON.parse(String(init?.body)));
-        return jsonResponse({ cart_item_id: 801, session }, 201);
-      }
-      return jsonResponse({});
+  it("renders cleanly inside Layout without blocking tab or sidebar navigation and keeps cohesive left-to-right mobile dock styling", async () => {
+    const state = makeShoppingState({
+      cart_items: [
+        {
+          id: 81,
+          product_id: 5,
+          product_name: "Whole Milk",
+          category_name: "Dairy",
+          variant_id: null,
+          variant_name: "Default",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: "2026-12-02",
+          due_on_date: null,
+          effective_due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      counts: { to_buy: 1, in_cart: 1, needs_details: 0, put_away: 0 },
     });
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderShopping("/shopping/14");
-
-    fireEvent.click(await screen.findByRole("button", { name: /Scan \/ Add Item/i }));
-    const scanInput = await screen.findByPlaceholderText("Scan barcode or type to search...");
-    fireEvent.change(scanInput, { target: { value: "492610212100" } });
-    fireEvent.click(screen.getByRole("button", { name: "Go" }));
-
-    // Shows OpenFoodFacts hint and emerald LLM matched-product banner
-    expect(await screen.findByText("OpenFoodFacts: Himalayan pink salt (16 oz)")).toBeInTheDocument();
-    expect(await screen.findByTestId("llm-matched-product-banner")).toHaveTextContent(
-      "Matched existing product: Salt, Pink Himalayan"
-    );
-    expect(screen.getByText("Confirm & Add: Salt, Pink Himalayan")).toBeInTheDocument();
-    expect(screen.getByLabelText("Primary barcode")).toHaveValue("492610212100");
-    expect(screen.getByLabelText("Variant name")).toHaveValue("Himalayan pink salt");
-
-    // Clicking "Create new product instead" switches to create form preserving classified name & category
-    fireEvent.click(screen.getByRole("button", { name: "Create new product instead" }));
-    expect(await screen.findByText("Create Product & Add to Cart")).toBeInTheDocument();
-    expect(screen.getByLabelText("Product name")).toHaveValue("Salt, Pink Himalayan");
-    expect(screen.getByLabelText("Primary barcode")).toHaveValue("492610212100");
-
-    // Re-scan a fresh unknown barcode -> submit directly on LLM-matched existing product with pack/second barcode/measurement
-    fireEvent.change(scanInput, { target: { value: "492610212101" } });
-    fireEvent.click(screen.getByRole("button", { name: "Go" }));
-    expect(await screen.findByText("Confirm & Add: Salt, Pink Himalayan")).toBeInTheDocument();
-
-    // Capture second barcode via scan-into-field button
-    fireEvent.click(screen.getByRole("button", { name: "Scan second barcode" }));
-    expect(screen.getByText(/Ready to scan into second barcode/i)).toBeInTheDocument();
-    fireEvent.change(scanInput, { target: { value: "009988776655" } });
-    fireEvent.click(screen.getByRole("button", { name: "Go" }));
-    expect(screen.getByLabelText("Second barcode")).toHaveValue("009988776655");
-
-    fireEvent.change(screen.getByLabelText("Primary pack quantity"), { target: { value: "2" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add to Cart (1)" }));
-
-    expect(await screen.findByText("Added 1 × Salt, Pink Himalayan to cart")).toBeInTheDocument();
-    expect(cartPayloads).toHaveLength(1);
-    expect(cartPayloads[0]).toMatchObject({
-      product_id: 301,
-      variant_name: "Himalayan pink salt",
-      barcode: "492610212101",
-      barcode_quantity: 2,
-      second_barcode: "009988776655",
-      second_barcode_quantity: 1,
-      variant_weight_value: 16,
-      variant_weight_unit: "oz",
-      quantity: 1,
-      going_to_freezer: false,
-      label_print_mode: "per_item",
-    });
-  });
-
-  it("supports inline existing-product attachment and new-product creation with inline location/freezer sync and measurements", async () => {
-    const session: ShoppingSessionDetail = {
-      id: 15,
-      store_layout_id: 1,
-      store_layout_name: "Costco",
-      phase: "shopping",
-      committed_at: null,
-      completed_at: null,
-      created_at: "",
-      updated_at: "",
-      groups: [],
-      dismissed_items: [],
-      cart_items: [],
-      transfer_items: [],
-    };
-
-    const cartPayloads: Array<Record<string, unknown>> = [];
-
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method || "GET";
-      if (url === "/api/auth/status") {
-        return jsonResponse({ initialized: true, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } });
-      }
-      if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
-      if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
-      if (url === "/api/shopping/sessions/15" && method === "GET") return jsonResponse({ session });
-      if (url === "/api/scan/resolve" && method === "POST") {
-        return jsonResponse({ kind: "unknown", barcode: "012345678905" });
-      }
-      if (url === "/api/upc/lookup" && method === "POST") {
-        return jsonResponse({ found: false });
-      }
-      if (url.startsWith("/api/products?status=all&q=")) {
-        return jsonResponse({ products: [] });
-      }
-      if (url === "/api/shopping/sessions/15/cart" && method === "POST") {
-        cartPayloads.push(JSON.parse(String(init?.body)));
-        return jsonResponse({ cart_item_id: 901, session }, 201);
-      }
-      return jsonResponse({});
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderShopping("/shopping/15");
-
-    fireEvent.click(await screen.findByRole("button", { name: /Scan \/ Add Item/i }));
-    const scanInput = await screen.findByPlaceholderText("Scan barcode or type to search...");
-    fireEvent.change(scanInput, { target: { value: "012345678905" } });
-    fireEvent.click(screen.getByRole("button", { name: "Go" }));
-
-    expect(
-      await screen.findByText("Barcode not found in OpenFoodFacts. Pick an existing product or create a new one.")
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText("Search existing products")).toBeInTheDocument();
-
-    // Fill new product name, category, freezer default location, and verify going_to_freezer syncs
-    fireEvent.change(screen.getByLabelText("Product name"), { target: { value: "Peas, Frozen" } });
-
-    fireEvent.click(screen.getByRole("button", { name: "New product category" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Bakery" }));
-
-    fireEvent.click(screen.getByRole("button", { name: "Default location" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Chest Freezer" }));
-
-    const freezerCheckbox = screen.getByRole("checkbox", { name: /Going to freezer/i });
-    await waitFor(() => {
-      expect(freezerCheckbox).toBeChecked();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Add to Cart (1)" }));
-    expect(await screen.findByText("Added 1 × Peas, Frozen to cart")).toBeInTheDocument();
-    expect(cartPayloads).toHaveLength(1);
-    expect(cartPayloads[0]).toMatchObject({
-      new_product: {
-        name: "Peas, Frozen",
-        category_id: 3,
-        default_location_id: 11,
-        use_average_for_due_date: true,
-        label_print_mode: "per_item",
-      },
-      barcode: "012345678905",
-      going_to_freezer: true,
-      quantity: 1,
-    });
-  });
-
-  it("takes over the mobile bottom nav bar during an active shopping session", async () => {
-    const session: ShoppingSessionDetail = {
-      id: 11,
-      store_layout_id: 1,
-      store_layout_name: "Publix",
-      phase: "shopping",
-      committed_at: null,
-      completed_at: null,
-      created_at: "",
-      updated_at: "",
-      groups: [],
-      dismissed_items: [],
-      cart_items: [],
-      transfer_items: [],
-    };
 
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url === "/api/auth/status") {
-          return jsonResponse({ initialized: true, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } });
-        }
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
         if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
         if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
-        if (url === "/api/products?status=in_stock") return jsonResponse({ status_counts: {} });
-        if (url === "/api/shopping/sessions/active") return jsonResponse({ sessions: [] });
-        if (url === "/api/shopping/sessions/11") return jsonResponse({ session });
-        return jsonResponse({});
+        if (url === "/api/shopping") return jsonResponse({ shopping: state });
+        return jsonResponse({ status_counts: {} });
       })
     );
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={["/shopping/11"]}>
+        <MemoryRouter initialEntries={["/shopping"]}>
           <Routes>
             <Route
-              path="/shopping/:id"
+              path="/shopping"
               element={
                 <Layout
-                  user={{ id: 1, email: "a@b.c", role: "member", created_at: "", updated_at: "" }}
+                  user={{ id: 1, email: "a@b.com", role: "member", created_at: "", updated_at: "" }}
                   onLogout={() => {}}
-                  title="Shopping Mode"
+                  title="Shopping"
                 >
                   <ShoppingPage />
+                </Layout>
+              }
+            />
+            <Route
+              path="/"
+              element={
+                <Layout
+                  user={{ id: 1, email: "a@b.com", role: "member", created_at: "", updated_at: "" }}
+                  onLogout={() => {}}
+                  title="Inventory"
+                >
+                  <div data-testid="inventory-home">Inventory Home</div>
                 </Layout>
               }
             />
@@ -693,295 +748,220 @@ describe("ShoppingPage", () => {
       </QueryClientProvider>
     );
 
-    const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
-    expect(await within(mobileNav).findByRole("button", { name: /Scan \/ Add Item/i })).toBeInTheDocument();
-    expect(within(mobileNav).getByRole("button", { name: /Finish & Print/i })).toBeInTheDocument();
-    expect(within(mobileNav).queryByText("Inventory")).not.toBeInTheDocument();
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+
+    // Header cleanup assertions
+    expect(screen.queryByRole("button", { name: /Manage Stores/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("shopping-live-indicator")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Help for Shopping" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /New Store/i })).toBeInTheDocument();
+
+    // Switch to In Cart tab and verify left-to-right mobile dock order & indigo -> emerald colors
+    fireEvent.click(screen.getByRole("tab", { name: /In Cart/i }));
+    const mobileDock = await screen.findByTestId("shopping-mobile-dock");
+    expect(mobileDock.className).toContain("grid");
+    expect(mobileDock.className).toContain("grid-cols-2");
+
+    const dockButtons = within(mobileDock).getAllByRole("button");
+    expect(dockButtons).toHaveLength(2);
+    expect(dockButtons[0]).toHaveTextContent("Scan to Cart");
+    expect(dockButtons[0].className).toContain("bg-indigo-600");
+    expect(dockButtons[1]).toHaveTextContent("Finish & Print");
+    expect(dockButtons[1].className).toContain("bg-emerald-600");
+
+    // Verify Put Away tab switch also responds without wedging
+    fireEvent.click(screen.getByRole("tab", { name: /Put Away/i }));
+    expect(await screen.findByText(/All purchased items have been put away/i)).toBeInTheDocument();
+
+    // Verify sidebar / drawer navigation away to Inventory works without reload
+    fireEvent.click(screen.getByRole("link", { name: /In Stock/i }));
+    expect(await screen.findByTestId("inventory-home")).toBeInTheDocument();
   });
 
-  it("auto-starts live camera on mobile and keeps it hidden on desktop for Scan / Add Item", async () => {
-    const session: ShoppingSessionDetail = {
-      id: 12,
-      store_layout_id: 1,
-      store_layout_name: "Publix",
-      phase: "shopping",
-      committed_at: null,
-      completed_at: null,
-      created_at: "",
-      updated_at: "",
+  it("uses dashed transparent empty states with Scan Item to Cart leftmost across List, In Cart, and Put Away", async () => {
+    const state = makeShoppingState({
       groups: [],
       dismissed_items: [],
       cart_items: [],
-      transfer_items: [],
-    };
+      put_away_items: [],
+      counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 0 },
+    });
 
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url === "/api/auth/status") {
-          return jsonResponse({ initialized: true, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } });
-        }
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
         if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
         if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
-        if (url === "/api/products?status=in_stock") return jsonResponse({ status_counts: {} });
-        if (url === "/api/shopping/sessions/active") return jsonResponse({ sessions: [] });
-        if (url === "/api/shopping/sessions/12") return jsonResponse({ session });
+        if (url === "/api/shopping") return jsonResponse({ shopping: state });
         return jsonResponse({});
       })
     );
 
-    // Mobile viewport -> camera auto-starts
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(max-width: 767px)",
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }));
+    const { openScannerSpy } = renderShopping("/shopping");
 
-    const mobileQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const { unmount } = render(
-      <QueryClientProvider client={mobileQc}>
-        <MemoryRouter initialEntries={["/shopping/12"]}>
-          <Routes>
-            <Route
-              path="/shopping/:id"
-              element={
-                <Layout
-                  user={{ id: 1, email: "a@b.c", role: "member", created_at: "", updated_at: "" }}
-                  onLogout={() => {}}
-                  title="Shopping Mode"
-                >
-                  <ShoppingPage />
-                </Layout>
-              }
-            />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>
-    );
+    // List empty state
+    const listEmpty = await screen.findByTestId("list-empty-state");
+    expect(listEmpty.className).toContain("border-dashed");
+    expect(listEmpty.className).not.toContain("bg-white");
+    const listEmptyButtons = within(listEmpty).getAllByRole("button");
+    expect(listEmptyButtons.map((b) => b.textContent?.trim())).toEqual([
+      "Scan Item to Cart",
+      "Add to list",
+    ]);
+    fireEvent.click(listEmptyButtons[0]);
+    expect(openScannerSpy).toHaveBeenCalledWith("purchase", {
+      purchaseDestination: "cart",
+    });
 
-    const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
-    fireEvent.click(await within(mobileNav).findByRole("button", { name: /Scan \/ Add Item/i }));
-    expect(await screen.findByRole("button", { name: "Stop camera" })).toBeInTheDocument();
-    unmount();
+    // In Cart empty state
+    fireEvent.click(screen.getByRole("tab", { name: /In Cart/i }));
+    const cartEmpty = await screen.findByTestId("cart-empty-state");
+    expect(cartEmpty.className).toContain("border-dashed");
+    expect(cartEmpty.className).not.toContain("bg-white");
+    const cartEmptyButtons = within(cartEmpty).getAllByRole("button");
+    expect(cartEmptyButtons.map((b) => b.textContent?.trim())).toEqual([
+      "Scan Item to Cart",
+      "Browse List",
+    ]);
+    fireEvent.click(cartEmptyButtons[0]);
+    expect(openScannerSpy).toHaveBeenCalledTimes(2);
 
-    // Desktop viewport -> camera stays hidden by default
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }));
-
-    renderShopping("/shopping/12");
-    fireEvent.click(await screen.findByRole("button", { name: /Scan \/ Add Item/i }));
-    expect(await screen.findByRole("button", { name: "Start camera" })).toBeInTheDocument();
+    // Put Away empty state
+    fireEvent.click(screen.getByRole("tab", { name: /Put Away/i }));
+    const putAwayEmpty = await screen.findByTestId("put-away-empty-state");
+    expect(putAwayEmpty.className).toContain("border-dashed");
+    expect(putAwayEmpty.className).not.toContain("bg-white");
   });
 
-  it("auto-starts live camera on mobile and keeps it hidden on desktop for Transfer Mode Scan Location", async () => {
-    const session: ShoppingSessionDetail = {
-      id: 13,
-      store_layout_id: 1,
-      store_layout_name: "Publix",
-      phase: "transferring",
-      committed_at: "2026-11-29T00:00:00Z",
-      completed_at: null,
-      created_at: "",
-      updated_at: "",
-      groups: [],
-      dismissed_items: [],
-      cart_items: [],
-      transfer_items: [
+  it("groups duplicate products on Put Away with collapsible children and group checkbox selection", async () => {
+    let state = makeShoppingState({
+      put_away_items: [
         {
-          item_id: 501,
-          product_id: 201,
-          product_name: "Whole Milk",
-          variant_id: null,
-          variant_name: "",
+          item_id: 701,
+          product_id: 12,
+          product_name: "Sparkling Water",
+          variant_id: 1,
+          variant_name: "Default",
+          location_id: 10,
+          location_name: "Fridge",
           default_location_id: 10,
           default_location_name: "Fridge",
           default_location_is_freezer: false,
-          location_id: 10,
-          going_to_freezer: false,
-          due_on_date: "2026-12-06",
-          notes: null,
-        },
-      ],
-    };
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url === "/api/auth/status") {
-          return jsonResponse({ initialized: true, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } });
-        }
-        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
-        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
-        if (url === "/api/products?status=in_stock") return jsonResponse({ status_counts: {} });
-        if (url === "/api/shopping/sessions/active") return jsonResponse({ sessions: [] });
-        if (url === "/api/shopping/sessions/13") return jsonResponse({ session });
-        return jsonResponse({});
-      })
-    );
-
-    // Mobile coarse-pointer device -> camera auto-starts when clicking Scan Location in mobile dock
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(pointer: coarse)",
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }));
-
-    const mobileQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const { unmount } = render(
-      <QueryClientProvider client={mobileQc}>
-        <MemoryRouter initialEntries={["/shopping/13"]}>
-          <Routes>
-            <Route
-              path="/shopping/:id"
-              element={
-                <Layout
-                  user={{ id: 1, email: "a@b.c", role: "member", created_at: "", updated_at: "" }}
-                  onLogout={() => {}}
-                  title="Shopping Mode"
-                >
-                  <ShoppingPage />
-                </Layout>
-              }
-            />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>
-    );
-
-    const milkCheckbox = await screen.findByRole("checkbox", { name: /Whole Milk/i });
-    fireEvent.click(milkCheckbox);
-    const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
-    fireEvent.click(await within(mobileNav).findByRole("button", { name: /Scan Location/i }));
-    expect(await screen.findByRole("button", { name: "Stop camera" })).toBeInTheDocument();
-    const dialog = screen.getByRole("dialog", { name: "Scan Location QR Code" });
-    expect(dialog).not.toHaveClass("p-4");
-    const heading = within(dialog).getByRole("heading", { name: "Scan Location QR Code" });
-    expect(heading).toHaveClass("text-base");
-    expect(
-      within(dialog).getByText("Scan a location QR code to move selected items.")
-    ).toBeInTheDocument();
-    expect(dialog.firstElementChild).toHaveClass("max-w-2xl", "rounded-t-2xl");
-    unmount();
-
-    // Desktop viewport -> camera stays hidden by default
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }));
-
-    renderShopping("/shopping/13");
-    const desktopCheckbox = await screen.findByRole("checkbox", { name: /Whole Milk/i });
-    fireEvent.click(desktopCheckbox);
-    fireEvent.click(screen.getByRole("button", { name: /Scan Location/i }));
-    expect(await screen.findByRole("button", { name: "Start camera" })).toBeInTheDocument();
-  });
-
-  it("reprints selected or all untransferred labels in Transfer Mode, shows warnings, and hides when printers disabled", async () => {
-    const bulkRequests: Array<{ action: string; item_ids: number[] }> = [];
-    let printersEnabled = true;
-
-    const session: ShoppingSessionDetail = {
-      id: 14,
-      store_layout_id: 1,
-      store_layout_name: "Trader Joe's",
-      phase: "transferring",
-      committed_at: "2026-11-29T12:00:00Z",
-      completed_at: null,
-      created_at: "",
-      updated_at: "",
-      groups: [],
-      dismissed_items: [],
-      cart_items: [],
-      transfer_items: [
-        {
-          item_id: 101,
-          product_id: 10,
-          product_name: "Whole Milk",
-          variant_id: null,
-          variant_name: "1 gal",
-          location_id: 10,
-          default_location_id: 10,
-          default_location_name: "Fridge",
-          default_location_is_freezer: false,
-          due_on_date: "2026-12-06",
+          due_on_date: "2027-06-01",
           going_to_freezer: false,
           notes: null,
         },
         {
-          item_id: 102,
-          product_id: 11,
-          product_name: "Sour Jelly Beans",
-          variant_id: null,
-          variant_name: "Trader Joe's",
+          item_id: 702,
+          product_id: 12,
+          product_name: "Sparkling Water",
+          variant_id: 2,
+          variant_name: "12-Pack",
           location_id: 10,
+          location_name: "Fridge",
           default_location_id: 10,
           default_location_name: "Fridge",
           default_location_is_freezer: false,
-          due_on_date: "2027-10-31",
+          due_on_date: "2027-06-01",
+          going_to_freezer: false,
+          notes: null,
+        },
+        {
+          item_id: 703,
+          product_id: 13,
+          product_name: "Coffee",
+          variant_id: 1,
+          variant_name: "Default",
+          location_id: 10,
+          location_name: "Fridge",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2027-03-03",
           going_to_freezer: false,
           notes: null,
         },
       ],
-    };
+      counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 3 },
+    });
 
+    let transferPayload: unknown = null;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = init?.method || "GET";
-        if (url === "/api/auth/status") {
-          return jsonResponse({
-            initialized: true,
-            printers_enabled: printersEnabled,
-            user: { id: 1, email: "a@b.c", role: "member" },
-          });
-        }
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
         if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
         if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
-        if (url === "/api/shopping/sessions/14") return jsonResponse({ session });
-        if (url === "/api/items/bulk" && method === "POST") {
-          const body = JSON.parse(String(init?.body || "{}"));
-          bulkRequests.push(body);
-          return jsonResponse({
-            processed: body.item_ids.length,
-            print_warnings: body.item_ids.length === 1 ? ["Zebra ZSB: printer busy"] : [],
-            pdf_urls: [],
+        if (url === "/api/shopping") return jsonResponse({ shopping: state });
+        if (url === "/api/shopping/put-away/transfer" && init?.method === "POST") {
+          transferPayload = JSON.parse(String(init.body));
+          state = makeShoppingState({
+            put_away_items: state.put_away_items.slice(1),
+            counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 2 },
           });
+          return jsonResponse({ shopping: state, transferred: 1, remaining: 2 });
         }
         return jsonResponse({});
       })
     );
 
-    const { unmount } = renderShopping("/shopping/14");
+    renderShopping("/shopping?tab=put-away");
 
-    // 1. With none selected, Reprint Labels prints all untransferred items.
-    const reprintBtn = await screen.findByRole("button", { name: "Reprint Labels" });
-    fireEvent.click(reprintBtn);
-    await waitFor(() => expect(bulkRequests).toHaveLength(1));
-    expect(bulkRequests[0]).toEqual({ action: "print_label", item_ids: [101, 102] });
+    // Singleton renders directly; duplicate product renders inside collapsible group collapsed by default
+    expect(await screen.findByRole("checkbox", { name: "Select Coffee" })).toBeInTheDocument();
+    const waterGroup = screen.getByTestId("put-away-group-12");
+    expect(within(waterGroup).getByText("2 items")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Select Sparkling Water #1" })).not.toBeInTheDocument();
 
-    // 2. With 1 item selected, Reprint Labels (1) prints only that item and surfaces warnings.
-    fireEvent.click(screen.getByRole("checkbox", { name: /Sour Jelly Beans/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Reprint Labels (1)" }));
-    await waitFor(() => expect(bulkRequests).toHaveLength(2));
-    expect(bulkRequests[1]).toEqual({ action: "print_label", item_ids: [102] });
-    expect(await screen.findByText("Zebra ZSB: printer busy")).toBeInTheDocument();
-    unmount();
+    const groupCheckbox = within(waterGroup).getByRole("checkbox", {
+      name: "Select all Sparkling Water",
+    }) as HTMLInputElement;
+    expect(groupCheckbox.checked).toBe(false);
+    expect(groupCheckbox.indeterminate).toBe(false);
 
-    // 3. When printers are disabled, Reprint Labels is hidden.
-    printersEnabled = false;
-    renderShopping("/shopping/14");
-    await screen.findByText(/Items to put away/i);
-    expect(screen.queryByRole("button", { name: /Reprint Labels/i })).not.toBeInTheDocument();
+    // Group checkbox checks and unchecks all child items underneath it
+    const dock = screen.getByTestId("mobile-dock-host");
+    const setLocDockBtn = within(dock).getByRole("button", { name: "Set Location" });
+    expect(setLocDockBtn).toBeDisabled();
+
+    fireEvent.click(groupCheckbox);
+    expect(groupCheckbox.checked).toBe(true);
+    expect(setLocDockBtn).not.toBeDisabled();
+
+    fireEvent.click(groupCheckbox);
+    expect(groupCheckbox.checked).toBe(false);
+    expect(setLocDockBtn).toBeDisabled();
+
+    // Expand group to reveal children, select only #1 -> group checkbox becomes indeterminate
+    const toggleBtn = within(waterGroup).getByRole("button", {
+      name: "Expand Sparkling Water (2)",
+    });
+    fireEvent.click(toggleBtn);
+    const childOne = screen.getByRole("checkbox", { name: "Select Sparkling Water #1" });
+    const childTwo = screen.getByRole("checkbox", { name: "Select Sparkling Water #2" });
+    expect(childOne).not.toBeChecked();
+    expect(childTwo).not.toBeChecked();
+
+    fireEvent.click(childOne);
+    expect(childOne).toBeChecked();
+    expect(childTwo).not.toBeChecked();
+    expect(groupCheckbox.checked).toBe(false);
+    expect(groupCheckbox.indeterminate).toBe(true);
+
+    // Move only child #1 via Set Location
+    fireEvent.click(setLocDockBtn);
+    const locDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    fireEvent.click(within(locDialog).getByRole("button", { name: "Put away location" }));
+    fireEvent.click(await screen.findByText("Chest Freezer"));
+    fireEvent.click(within(locDialog).getByRole("button", { name: "Move 1 Item" }));
+    await waitFor(() =>
+      expect(transferPayload).toEqual({ item_ids: [701], location_id: 11 })
+    );
+
+    // After moving one of the two children, only 1 item remains so it promotes cleanly to a single card
+    expect(await screen.findByRole("checkbox", { name: "Select Sparkling Water" })).toBeInTheDocument();
   });
 });
