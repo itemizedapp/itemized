@@ -869,6 +869,19 @@ type variantBarcodeInput struct {
 
 func resolveOrCreateVariantAndBarcodesTx(ctx context.Context, tx *sql.Tx, productID int64, in variantBarcodeInput, now string) (*int64, error) {
 	variantID := in.VariantID
+	if variantID != nil {
+		var variantProductID int64
+		err := tx.QueryRowContext(ctx, `SELECT product_id FROM variants WHERE id = ?`, *variantID).Scan(&variantProductID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errors.New("variant not found")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if variantProductID != productID {
+			return nil, errors.New("variant does not belong to product")
+		}
+	}
 	primaryBarcode := strings.TrimSpace(in.Barcode)
 	secondBarcode := strings.TrimSpace(in.SecondBarcode)
 	hasVariantMeasurement := in.VariantVolumeValue != nil || in.VariantWeightValue != nil || in.VariantLengthValue != nil
