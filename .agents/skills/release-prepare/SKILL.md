@@ -1,6 +1,6 @@
 ---
 name: release-prepare
-description: Prepares a new itemized release PR by assembling changelog.d fragments, bumping version references, rebuilding docs, running verification checks, and executing a pre-release security review. Use when cutting a release or release candidate (e.g., /release-prepare 0.16.0).
+description: Prepares a new itemized release PR by assembling changelog.d fragments, bumping version references, rebuilding docs, running verification checks, and executing a pre-release security review. After the PR is merged, tags the release, monitors publishing, and deletes the release branch. Use when cutting a release or release candidate (e.g., /release-prepare 0.16.0).
 ---
 
 # Prepare an itemized Release
@@ -9,7 +9,7 @@ Prepare a release pull request for the requested semantic version (`VERSION`, e.
 
 ## Hard Guardrails
 
-- **Never create or push Git tags.** Tagging (`git tag -a v<VERSION>`) happens only after the human merges the preparation PR.
+- **Tag only after merge.** Never create or push a Git tag before the human merges the preparation PR. Once the user confirms the merge, create and push `v<VERSION>` and monitor the publish workflow as described in Step 7.
 - **Never bypass failing checks or security findings.** If `make check`, `make docs-a11y`, or `security-reviewer` surfaces a real issue, stop and report it so it can be fixed in its own PR before restarting release prep.
 - **Do not manually search-and-replace version numbers** outside `make release-prepare`; if a version reference is missed, flag it so `scripts/release` can be updated instead.
 
@@ -56,7 +56,7 @@ Delegate to the `security-reviewer` subagent via `invoke_subagent`:
 - Wait for the subagent's report.
 - **If any Critical, High, or Medium finding is confirmed:** stop the workflow, present the findings to the user, and do not commit or open a PR.
 
-### 6. Human Review Gate (Stop Before Commit / PR)
+### 6. Human Review Gate (Prepare PR)
 Produce a concise release walkthrough summarizing:
 - Target version and previous tag (`PREV_TAG -> v<VERSION>`)
 - Drafted `CHANGELOG.md` summary and upgrade notes
@@ -68,3 +68,41 @@ Produce a concise release walkthrough summarizing:
 1. `git add -A && git commit -m "Prepare <VERSION>"`
 2. `git push -u origin release/v<VERSION>`
 3. `gh pr create --title "Prepare <VERSION>" --body "<walkthrough including Security review verdict>"`
+
+Share the PR URL and stop until the user confirms the PR is merged.
+
+### 7. Post-Merge Release & Cleanup
+Once the user confirms the preparation PR is merged:
+
+1. Sync and verify `main`:
+   ```bash
+   git checkout main
+   git pull --ff-only origin main
+   make release-check
+   ```
+   Confirm `CHANGELOG.md` contains `## [<VERSION>]` and `web/package.json` matches `<VERSION>`.
+2. Confirm the tag does not already exist locally or on `origin`:
+   ```bash
+   git tag -l "v<VERSION>"
+   git ls-remote --tags origin "v<VERSION>"
+   ```
+3. Create and push the annotated tag:
+   ```bash
+   git tag -a v<VERSION> -m "v<VERSION>"
+   git push origin v<VERSION>
+   ```
+   This triggers `.github/workflows/docker-publish.yml`, which publishes the container images and creates/updates the GitHub Release.
+4. Monitor the triggered workflow and verify the release is live:
+   ```bash
+   gh run list --workflow docker-publish.yml --limit 3
+   gh run watch <run-id> --exit-status
+   gh release view v<VERSION>
+   ```
+   If the workflow fails, stop and report the failure. Do not delete the release branch until the release is live.
+5. After the release is live, delete the release branch locally and remotely:
+   ```bash
+   git push origin --delete release/v<VERSION>
+   git branch -D release/v<VERSION>
+   ```
+   For a `-rc.N` pre-release, keep the branch if a follow-up RC on the same branch is planned; otherwise delete it.
+6. Report the tag, GitHub Release URL, workflow result, and branch cleanup to the user.
