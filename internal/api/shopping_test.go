@@ -628,6 +628,97 @@ func TestShoppingClearCartAndEnrichWithScan(t *testing.T) {
 	}
 }
 
+func TestShoppingCartRejectsVariantFromAnotherProduct(t *testing.T) {
+	srv, h, adminToken, _ := setupShoppingTestEnv(t)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, adminToken)
+	var catOut struct{ Category struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Shelf"}, adminToken)
+	var locOut struct{ Location struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locOut)
+
+	createProduct := func(name string) int64 {
+		rec := doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+			"name":                name,
+			"category_id":         catOut.Category.ID,
+			"default_location_id": locOut.Location.ID,
+		}, adminToken)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create product %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct{ Product Product }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Product.ID
+	}
+	productA := createProduct("Oats")
+	productB := createProduct("Flour")
+
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", productB), map[string]any{"name": "1 kg"}, adminToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create variant: %d %s", rec.Code, rec.Body.String())
+	}
+	var variantOut struct{ Variant Variant }
+	_ = json.Unmarshal(rec.Body.Bytes(), &variantOut)
+	variantB := variantOut.Variant.ID
+
+	// Adding a cart row for product A with product B's variant must be rejected before any write.
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
+		"product_id": productA,
+		"variant_id": variantB,
+		"barcode":    "0123456789012",
+	}, adminToken)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for mismatched variant, got %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "variant does not belong to product") {
+		t.Fatalf("expected mismatched variant error, got %s", rec.Body.String())
+	}
+	var cartCount, barcodeCount int
+	_ = srv.DB.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items`).Scan(&cartCount)
+	if cartCount != 0 {
+		t.Fatalf("expected no cart rows written for rejected add, got %d", cartCount)
+	}
+	_ = srv.DB.QueryRow(`SELECT COUNT(1) FROM barcodes WHERE barcode = ?`, "0123456789012").Scan(&barcodeCount)
+	if barcodeCount != 0 {
+		t.Fatalf("expected no barcode written for rejected add, got %d", barcodeCount)
+	}
+
+	// The update path must reject the same mismatch and leave the cart row untouched.
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
+		"product_id":        productA,
+		"quantity":          1,
+		"details_confirmed": false,
+	}, adminToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("add cart item: %d %s", rec.Code, rec.Body.String())
+	}
+	var cartResp struct{ CartItemID int64 `json:"cart_item_id"` }
+	_ = json.Unmarshal(rec.Body.Bytes(), &cartResp)
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/shopping/cart/%d", cartResp.CartItemID), map[string]any{
+		"variant_id":        variantB,
+		"barcode":           "0123456789013",
+		"details_confirmed": true,
+	}, adminToken)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for mismatched variant update, got %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodGet, "/api/shopping", nil, adminToken)
+	var stateResp struct{ Shopping ShoppingState `json:"shopping"` }
+	_ = json.Unmarshal(rec.Body.Bytes(), &stateResp)
+	if len(stateResp.Shopping.CartItems) != 1 {
+		t.Fatalf("expected 1 cart item, got %d", len(stateResp.Shopping.CartItems))
+	}
+	item := stateResp.Shopping.CartItems[0]
+	if item.VariantID != nil || item.DetailsConfirmed {
+		t.Fatalf("expected cart item unchanged after rejected update, got %+v", item)
+	}
+	_ = srv.DB.QueryRow(`SELECT COUNT(1) FROM barcodes WHERE barcode = ?`, "0123456789013").Scan(&barcodeCount)
+	if barcodeCount != 0 {
+		t.Fatalf("expected no barcode written for rejected update, got %d", barcodeCount)
+	}
+}
+
 type cancelOnFirstPrintDriver struct {
 	cancel     context.CancelFunc
 	printCalls int
