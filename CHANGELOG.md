@@ -7,6 +7,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.4.0] - 2026-12-02
+
+1.4.0 brings the Shopping List and Shopping Mode views together into one synced `/shopping` workspace with **List**, **In Cart**, and **Put Away** stages, one-tap **Add to Cart** check-offs, and automatic scan-to-enrich merging. It also adds direct removal of manually added list items, makes In Cart counts consistent across the tab header, mobile dock, and sidebar, and hardens cart writes against mismatched product variants. Self-hosters should note that startup runs an automatic SQLite migration and that the legacy `/api/shopping/sessions/*` endpoints are removed.
+
+### Upgrade notes
+
+- Runs SQLite migration `010_unify_shopping.sql` to migrate active session carts, `shopping_list_pending` rows, dismissals, and untransferred committed items into unified household tables, and removes the legacy `/api/shopping/sessions/*` endpoints (`/api/shopping-list*` remains compatible for Home Assistant and shortcuts). This migration is irreversible, so back up your SQLite database file before upgrading.
+
+### Added
+
+- **Remove manual items from Shopping List.** Manually added items on the Shopping **List** tab now display a delete icon right next to the compact hide icon in the top-right corner of the card, matching **In Cart** card controls so you can unpin them directly without leaving Shopping.
+
+### Changed
+
+- **Unified `/shopping` workflow, `Add to Cart` staging, and cart enrichment.** Combined the Shopping List and Shopping Mode views into one synced `/shopping` workspace (`List`, `In Cart`, `Put Away`) with store layout sorting, one-tap **Add to Cart** check-offs flagged as **Needs details**, automatic scan-to-enrich merging, and a context-aware **Scan / Action** purchase destination toggle.
+
+### Fixed
+
+- **Consistent In Cart navigation counts.** Count staged cart entries rather than summed unit quantities in `/api/shopping` `counts.in_cart`, the Shopping mobile bottom dock (`In Cart (N)`), and the sidebar `Shopping` badge so they match the top `In Cart` tab header for multi-unit items.
+- **Reject mismatched cart variants.** Staging or editing an In Cart item now rejects a `variant_id` that belongs to a different product, preventing items from being linked to another product's variant before they are committed to inventory.
+
 ## [1.3.0] - 2026-12-02
 
 This release unifies list actions across desktop and mobile with consistent multi-select checkboxes, context-aware inline Quick Actions (`Consume` and `Mark Bought`), a `More`-grouped bulk action bar, and a mobile bottom dock takeover. It also introduces layout-less Shopping List check-off and `"Ready to put away"` staging, alongside reverse-proxy subpath and Home Assistant Ingress deployment support. For automations and integrations, 1.3.0 adds Home Assistant blueprints plus new shopping-list, item-listing, product-name resolution, and integration-discovery API endpoints.
@@ -238,6 +259,7 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/itemizedapp/itemized/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/itemizedapp/itemized/compare/v1.2.5...v1.3.0
 [1.2.5]: https://github.com/itemizedapp/itemized/compare/v1.2.4...v1.2.5
