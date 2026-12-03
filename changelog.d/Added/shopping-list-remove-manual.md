@@ -1,1 +1,0 @@
-- **Remove manual items from Shopping List.** Manually added items on the Shopping **List** tab now display a delete icon right next to the compact hide icon in the top-right corner of the card, matching **In Cart** card controls so you can unpin them directly without leaving Shopping.

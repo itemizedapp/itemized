@@ -1,1 +1,0 @@
-- **Consistent In Cart navigation counts.** Count staged cart entries rather than summed unit quantities in `/api/shopping` `counts.in_cart`, the Shopping mobile bottom dock (`In Cart (N)`), and the sidebar `Shopping` badge so they match the top `In Cart` tab header for multi-unit items.
