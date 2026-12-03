@@ -34,6 +34,7 @@ import {
   ScanResolution,
   ShoppingCartItem,
   ShoppingCommitResponse,
+  ShoppingListDeleteResponse,
   ShoppingListItemView,
   ShoppingPutAwayItem,
   ShoppingState,
@@ -115,6 +116,7 @@ export const ShoppingPage: React.FC = () => {
   const [newProdCatId, setNewProdCatId] = useState<number>(0);
   const [newProdLocId, setNewProdLocId] = useState<number>(0);
   const [addingToList, setAddingToList] = useState<boolean>(false);
+  const [removingProductId, setRemovingProductId] = useState<number | null>(null);
 
   // Modals & action feedback state
   const [editorTarget, setEditorTarget] = useState<null | { layout: StoreLayout | null }>(null);
@@ -433,6 +435,34 @@ export const ShoppingPage: React.FC = () => {
       applyShoppingUpdate(res.shopping);
     } catch (err) {
       setPageError(err instanceof Error ? err.message : "Failed to hide item");
+    }
+  };
+
+  const handleRemoveFromList = async (item: ShoppingListItemView) => {
+    if (removingProductId === item.product_id) return;
+    setRemovingProductId(item.product_id);
+    setPageError(null);
+    try {
+      const res = await apiFetch<ShoppingListDeleteResponse>(
+        `/api/shopping-list/${item.product_id}`,
+        { method: "DELETE" }
+      );
+      if (res.still_on_list) {
+        showStatusNotice(
+          `${item.name} stayed on the list because stock is below its minimum.`
+        );
+      } else {
+        showStatusNotice(`Removed ${item.name} from shopping list.`);
+      }
+      void qc.invalidateQueries({ queryKey: ["shopping"] });
+      void qc.invalidateQueries({ queryKey: ["shopping-list"] });
+      invalidateInventoryQueries(qc);
+    } catch (err) {
+      setPageError(
+        err instanceof Error ? err.message : "Failed to remove item from list"
+      );
+    } finally {
+      setRemovingProductId(null);
     }
   };
 
@@ -1097,6 +1127,11 @@ export const ShoppingPage: React.FC = () => {
                         item.captured ||
                         (item.needed_quantity > 0 &&
                           item.in_cart_quantity >= item.needed_quantity);
+                      const isLowStock =
+                        item.minimum_value != null &&
+                        item.in_stock_count < item.minimum_value;
+                      const canRemoveFromList =
+                        item.manually_added_to_shopping_list && !isLowStock;
                       return (
                         <div
                           key={item.product_id}
@@ -1117,16 +1152,29 @@ export const ShoppingPage: React.FC = () => {
                               >
                                 {item.name}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => void handleHideForNow(item.product_id)}
-                                aria-label={`Hide ${item.name} for now`}
-                                title="Hide for now"
-                                className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                              >
-                                <EyeOff className="h-3.5 w-3.5" />
-                                <span className="hidden sm:inline">Hide for now</span>
-                              </button>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleHideForNow(item.product_id)}
+                                  aria-label={`Hide ${item.name} for now`}
+                                  title="Hide for now"
+                                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                >
+                                  <EyeOff className="h-4 w-4" />
+                                </button>
+                                {canRemoveFromList && (
+                                  <button
+                                    type="button"
+                                    disabled={removingProductId === item.product_id}
+                                    onClick={() => void handleRemoveFromList(item)}
+                                    aria-label={`Remove ${item.name} from list`}
+                                    title="Remove from list"
+                                    className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 disabled:opacity-50"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
+                                )}
+                              </div>
                             </div>
                             <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                               {item.in_stock_count} in stock
@@ -1339,6 +1387,7 @@ export const ShoppingPage: React.FC = () => {
                               type="button"
                               onClick={() => void handleRemoveCartItem(item.id)}
                               aria-label={`Remove ${item.product_name} from cart`}
+                              title="Remove from cart"
                               className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -1423,6 +1472,7 @@ export const ShoppingPage: React.FC = () => {
                               type="button"
                               onClick={() => void handleRemoveCartItem(item.id)}
                               aria-label={`Remove ${item.product_name} from cart`}
+                              title="Remove from cart"
                               className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10"
                             >
                               <Trash2 className="h-4 w-4" />

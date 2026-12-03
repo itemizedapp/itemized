@@ -25,7 +25,7 @@ Even if a product has no minimum stock set (or is still above its minimum), you 
 - Toggle a product onto the list with one click from its product detail page.
 - Select products on any inventory list and choose **Add to Shopping List** from **More** in the bulk action bar.
 
-To remove a manually pinned item, select it in any inventory list and click **Remove from List** in the bulk bar. Low-stock items show a **Low stock** indicator instead and stay on the list until stock meets the minimum or you adjust the minimum.
+To remove a manually pinned item, click the trash icon (**Remove from list**) next to the hide icon in the top-right corner of its card on the **List** tab in **Shopping**, or select it in any inventory list and click **Remove from List** in the bulk bar. Low-stock items show a **Low stock** indicator instead and stay on the list until stock meets the minimum or you adjust the minimum.
 
 ## Adding to cart and enrichment
 

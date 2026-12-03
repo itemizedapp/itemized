@@ -31,7 +31,8 @@ All household devices share the same live **List**, **In Cart**, and **Put Away*
 On the **List** tab:
 
 - Tap **Add to Cart** for instant 1-tap staging (`Needs details`), or **Details** to set quantity, freezer status, variant, and expiration upfront.
-- Tap **Hide for now** to tuck an item into the collapsible **Hidden for now** section for the current trip without removing it from your underlying Shopping List.
+- Tap the eye-off icon (**Hide for now**) in the top-right corner of any card to tuck it into the collapsible **Hidden for now** section for the current trip without removing it from your underlying Shopping List.
+- For manually added items that are not low stock, tap the adjacent trash icon (**Remove from list**) next to the hide icon to unpin the item from your Shopping List (and clear any staged cart entries for it).
 - On mobile, the bottom dock highlights **Scan to Cart** (opening **Scan / Action** defaulted to **Add to Cart**) and an **In Cart** shortcut.
 
 On the **In Cart** tab:

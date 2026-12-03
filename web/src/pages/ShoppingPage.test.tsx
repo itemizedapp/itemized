@@ -1196,4 +1196,218 @@ describe("ShoppingPage unified workspace", () => {
     expect(within(splitBadge).getByTestId("tab-needs-details-badge")).toHaveTextContent("1");
     expect(within(splitBadge).getByTestId("tab-in-cart-badge")).toHaveTextContent("2");
   });
+
+  it("shows cohesive icon-only Hide and Remove buttons for removable manual items on List and omits Remove for low-stock items", async () => {
+    const manualItem = {
+      ...makeShoppingState().groups[0].items[0],
+      product_id: 21,
+      name: "Olive Oil",
+      in_stock_count: 1,
+      minimum_value: null,
+      manually_added_to_shopping_list: true,
+      reason: "manual" as const,
+      needed_quantity: 1,
+      in_cart_quantity: 0,
+      captured: false,
+    };
+    const manualInCartItem = {
+      ...manualItem,
+      product_id: 22,
+      name: "Balsamic Vinegar",
+      in_cart_quantity: 1,
+      captured: true,
+    };
+    const lowStockOnlyItem = {
+      ...makeShoppingState().groups[0].items[0],
+      product_id: 23,
+      name: "Whole Milk",
+      in_stock_count: 0,
+      minimum_value: 2,
+      manually_added_to_shopping_list: false,
+      reason: "low_stock" as const,
+      needed_quantity: 2,
+    };
+    const manualAndLowStockItem = {
+      ...makeShoppingState().groups[0].items[0],
+      product_id: 24,
+      name: "Butter",
+      in_stock_count: 1,
+      minimum_value: 2,
+      manually_added_to_shopping_list: true,
+      reason: "manual" as const,
+      needed_quantity: 1,
+    };
+
+    let state = makeShoppingState({
+      groups: [
+        {
+          category_id: 1,
+          category_name: "Dairy",
+          unordered: false,
+          items: [manualItem, manualInCartItem, lowStockOnlyItem, manualAndLowStockItem],
+        },
+      ],
+      dismissed_items: [],
+      cart_items: [
+        {
+          id: 95,
+          product_id: 22,
+          product_name: "Balsamic Vinegar",
+          category_name: "Dairy",
+          variant_id: null,
+          variant_name: "Default",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: "2026-12-02",
+          due_on_date: null,
+          effective_due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      counts: { to_buy: 3, in_cart: 1, needs_details: 0, put_away: 0 },
+    });
+
+    const deleteCalls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url === "/api/shopping") return jsonResponse({ shopping: state });
+        if (url === "/api/shopping-list/21" && init?.method === "DELETE") {
+          deleteCalls.push(url);
+          state = {
+            ...state,
+            groups: [
+              {
+                ...state.groups[0],
+                items: state.groups[0].items.filter((i) => i.product_id !== 21),
+              },
+            ],
+            counts: { ...state.counts, to_buy: 2 },
+          };
+          return jsonResponse({ ok: true, still_on_list: false, reason: null });
+        }
+        if (url === "/api/shopping-list/22" && init?.method === "DELETE") {
+          deleteCalls.push(url);
+          state = {
+            ...state,
+            groups: [
+              {
+                ...state.groups[0],
+                items: state.groups[0].items.filter((i) => i.product_id !== 22),
+              },
+            ],
+            cart_items: [],
+            counts: { ...state.counts, in_cart: 0 },
+          };
+          return jsonResponse({ ok: true, still_on_list: false, reason: null });
+        }
+        return jsonResponse({});
+      })
+    );
+
+    renderShopping("/shopping");
+
+    expect(await screen.findByText("Olive Oil")).toBeInTheDocument();
+
+    // Hide button is icon-only (no visible label) and sits right beside Remove with cohesive p-1 / h-4 w-4 styling
+    const hideOliveBtn = screen.getByRole("button", { name: "Hide Olive Oil for now" });
+    const removeOliveBtn = screen.getByRole("button", { name: "Remove Olive Oil from list" });
+    expect(hideOliveBtn).toHaveTextContent("");
+    expect(hideOliveBtn).toHaveAttribute("title", "Hide for now");
+    expect(hideOliveBtn.className).toContain("p-1");
+    expect(hideOliveBtn.className).toContain("text-slate-400");
+    expect(hideOliveBtn.querySelector("svg")?.getAttribute("class")).toContain("h-4 w-4");
+
+    expect(removeOliveBtn).toHaveTextContent("");
+    expect(removeOliveBtn).toHaveAttribute("title", "Remove from list");
+    expect(removeOliveBtn.className).toContain("p-1");
+    expect(removeOliveBtn.className).toContain("text-slate-400");
+    expect(removeOliveBtn.className).toContain("hover:text-rose-600");
+    expect(removeOliveBtn.querySelector("svg")?.getAttribute("class")).toContain("h-4 w-4");
+    expect(hideOliveBtn.parentElement).toBe(removeOliveBtn.parentElement);
+
+    // Manually added item already staged in In Cart still exposes Remove from list
+    expect(
+      screen.getByRole("button", { name: "Remove Balsamic Vinegar from list" })
+    ).toBeInTheDocument();
+
+    // Low-stock-only and manual+low-stock items keep Hide but omit Remove from list
+    expect(screen.getByRole("button", { name: "Hide Whole Milk for now" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Remove Whole Milk from list" })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide Butter for now" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Remove Butter from list" })
+    ).not.toBeInTheDocument();
+
+    // Remove Olive Oil -> calls DELETE /api/shopping-list/21, removes card, shows toast
+    fireEvent.click(removeOliveBtn);
+    await waitFor(() => expect(deleteCalls).toContain("/api/shopping-list/21"));
+    expect(await screen.findByText("Removed Olive Oil from shopping list.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Olive Oil")).not.toBeInTheDocument());
+
+    // Remove Balsamic Vinegar -> calls DELETE /api/shopping-list/22 and clears it from List & Cart
+    fireEvent.click(screen.getByRole("button", { name: "Remove Balsamic Vinegar from list" }));
+    await waitFor(() => expect(deleteCalls).toContain("/api/shopping-list/22"));
+    await waitFor(() => expect(screen.queryByText("Balsamic Vinegar")).not.toBeInTheDocument());
+  });
+
+  it("shows fallback notice when DELETE /api/shopping-list/{id} returns still_on_list: true", async () => {
+    const manualItem = {
+      ...makeShoppingState().groups[0].items[0],
+      product_id: 31,
+      name: "Oat Milk",
+      in_stock_count: 1,
+      minimum_value: null,
+      manually_added_to_shopping_list: true,
+      reason: "manual" as const,
+      needed_quantity: 1,
+    };
+
+    const state = makeShoppingState({
+      groups: [{ category_id: 1, category_name: "Dairy", unordered: false, items: [manualItem] }],
+      dismissed_items: [],
+      counts: { to_buy: 1, in_cart: 0, needs_details: 0, put_away: 0 },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url === "/api/shopping") return jsonResponse({ shopping: state });
+        if (url === "/api/shopping-list/31" && init?.method === "DELETE") {
+          return jsonResponse({ ok: true, still_on_list: true, reason: "low_stock" });
+        }
+        return jsonResponse({});
+      })
+    );
+
+    renderShopping("/shopping");
+
+    const removeBtn = await screen.findByRole("button", { name: "Remove Oat Milk from list" });
+    fireEvent.click(removeBtn);
+
+    expect(
+      await screen.findByText("Oat Milk stayed on the list because stock is below its minimum.")
+    ).toBeInTheDocument();
+  });
 });
