@@ -840,10 +840,13 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(within(bulkBar).getByRole("button", { name: "Consume" })).toBeInTheDocument();
       expect(within(bulkBar).queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
 
-      // Selecting unopened item #51 as well shows bulk Open button.
+      // Selecting unopened item #51 as well shows bulk Open button with semantic amber color tokens.
       fireEvent.click(screen.getByLabelText("Select item #51"));
       const mixedBulkBar = screen.getByText("2 selected:").parentElement!;
-      expect(within(mixedBulkBar).getByRole("button", { name: "Open" })).toBeInTheDocument();
+      expect(within(mixedBulkBar).getByRole("button", { name: "Consume" }).className).toContain("bg-amber-600");
+      const bulkOpenBtn = within(mixedBulkBar).getByRole("button", { name: "Open" });
+      expect(bulkOpenBtn.className).toContain("bg-amber-50");
+      expect(bulkOpenBtn.className).toContain("border-amber-300");
 
       unmount();
     };

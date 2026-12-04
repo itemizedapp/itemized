@@ -12,9 +12,9 @@ screens:
   - qr-action
 ---
 
-![Scan / Action drawer showing camera scanner and workflow mode tabs](../assets/scanner.png)
+![Scan drawer showing camera scanner and workflow mode tabs](../assets/scanner.png)
 
-The **Scan / Action** drawer is the fastest way to update inventory using either your phone's camera or a USB/Bluetooth barcode scanner.
+The **Scan** drawer is the fastest way to update inventory using either your phone's camera or a USB/Bluetooth barcode scanner.
 
 ## Supported barcodes
 
@@ -30,7 +30,7 @@ Pointing your phone's native camera app at any printed itemized QR code opens a 
 
 ## Five scanning workflows
 
-Open **Scan / Action** from the sidebar or mobile bottom dock and select a mode:
+Open **Scan** from the sidebar or mobile bottom dock and select a mode (color-coded so **Purchase** is emerald, **Consume** / **Open** are amber, and **Transfer** / **Inventory Audit** are indigo):
 
 - **Purchase**: Scan a retail barcode or product QR to buy items, set quantity, freezer or location destination, due date, and optional label printing. Unknown retail barcodes automatically query OpenFoodFacts (see [UPC lookup and AI classification](../configure/upc-and-ai.md)). Use the **Add to Cart** / **Put Away Immediately** toggle in the header to stage items in your shared cart (the default when opened from **Shopping**) or create in-stock inventory immediately (the default elsewhere). Scanning a product that is already in **In Cart** with **Needs details** shows a match banner and automatically enriches and replaces it on submit.
 - **Consume**: Scan an item QR or retail barcode to mark the soonest-due matching item as consumed.
@@ -40,4 +40,4 @@ Open **Scan / Action** from the sidebar or mobile bottom dock and select a mode:
 
 ## Using a USB or Bluetooth scanner
 
-With **Scan / Action** open, focus the manual barcode field and scan. Most HID scanners type the barcode followed by `Enter`, which resolves immediately without touching the camera.
+With **Scan** open, focus the manual barcode field and scan. Most HID scanners type the barcode followed by `Enter`, which resolves immediately without touching the camera.

@@ -19,7 +19,7 @@ Itemized uses SQLite FTS5 trigram indexing so you can find products even with pa
 ## Quick Search and mobile Search
 
 - **Desktop**: Click **Quick Search** in the sidebar to open the search modal, type a partial product name, and click a result to jump directly to its detail page.
-- **Mobile**: Tap **Search** in the bottom dock to open the dedicated `/search` view. Navigating back from a product detail page restores your previous query and results automatically.
+- **Mobile**: Use the inline **Filter products...** input at the top of any inventory list, or navigate directly to `/search` for cross-status search (navigating back from a product detail page restores your previous query and results automatically).
 
 ## Keyboard shortcuts
 

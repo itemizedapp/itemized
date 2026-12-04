@@ -419,9 +419,9 @@ export const ProductDetailPage: React.FC = () => {
         {selectedIds.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/10 p-3 text-xs">
             <span className="font-semibold text-indigo-800 dark:text-indigo-200">{selectedIds.length} selected:</span>
-            <button type="button" onClick={() => runBulk("consume")} className="inline-flex h-8 items-center rounded-lg bg-rose-600 px-2.5 font-medium text-white">Consume</button>
+            <button type="button" onClick={() => runBulk("consume")} className="inline-flex h-8 items-center rounded-lg bg-amber-600 px-2.5 font-medium text-white hover:bg-amber-700">Consume</button>
             {selectedIds.some((id) => !items.find((it) => it.id === id)?.opened_on_date) && (
-              <button type="button" onClick={() => runBulk("open")} className="inline-flex h-8 items-center rounded-lg bg-amber-600 px-2.5 font-medium text-white">Open</button>
+              <button type="button" onClick={() => runBulk("open")} className="inline-flex h-8 items-center rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 px-2.5 font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25">Open</button>
             )}
             {printersEnabled && (
               <button type="button" onClick={() => runBulk("print_label")} className="inline-flex h-8 items-center rounded-lg bg-slate-200 dark:bg-slate-700 px-2.5 font-medium text-slate-900 dark:text-white">Reprint Labels</button>
@@ -591,7 +591,7 @@ export const ProductDetailPage: React.FC = () => {
                                 }
                                 refresh();
                               }}
-                              className="rounded-lg bg-slate-100 dark:bg-slate-800 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+                              className="rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 py-1.5 text-xs font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25"
                             >
                               Open
                             </button>
@@ -599,7 +599,7 @@ export const ProductDetailPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={async () => { await apiFetch(`/api/items/${it.id}/consume`, { method: "POST" }); refresh(); }}
-                            className="rounded-lg bg-rose-100 dark:bg-rose-500/20 py-1.5 text-xs font-medium text-rose-800 dark:text-rose-200 hover:bg-rose-200 dark:hover:bg-rose-500/30"
+                            className="rounded-lg bg-amber-600 py-1.5 text-xs font-medium text-white hover:bg-amber-700"
                           >
                             Consume
                           </button>
@@ -732,9 +732,9 @@ export const ProductDetailPage: React.FC = () => {
                                 await openPDFForPrint(pdfUrl);
                               }
                               refresh();
-                            }} className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-1 text-xs hover:bg-slate-200 dark:hover:bg-slate-700">Open</button>
+                            }} className="rounded border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 px-2 py-1 text-xs font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25">Open</button>
                           )}
-                          <button type="button" onClick={async () => { await apiFetch(`/api/items/${it.id}/consume`, { method: "POST" }); refresh(); }} className="rounded bg-rose-100 dark:bg-rose-500/20 px-2 py-1 text-xs text-rose-800 dark:text-rose-200 hover:bg-rose-200 dark:hover:bg-rose-500/30">Consume</button>
+                          <button type="button" onClick={async () => { await apiFetch(`/api/items/${it.id}/consume`, { method: "POST" }); refresh(); }} className="rounded bg-amber-600 px-2 py-1 text-xs font-medium text-white hover:bg-amber-700">Consume</button>
                           {printersEnabled && (
                             <button type="button" onClick={async () => {
                               const res = await apiFetch<PrintLabelResponse>(`/api/items/${it.id}/print-label`, { method: "POST" });

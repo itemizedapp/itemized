@@ -21,9 +21,9 @@ Set a **Minimum Stock** count on any product (for example, `2` for milk or `4` f
 
 Even if a product has no minimum stock set (or is still above its minimum), you can add items to your list in three ways:
 
-- Click **+ Add to list** at the top of the **List** tab in **Shopping** to search existing products or create a new catalog item on the spot.
+- Click **+ Add to List** at the top of the **List** tab in **Shopping** to search existing products or create a new catalog item on the spot.
 - Toggle a product onto the list with one click from its product detail page.
-- Select products on any inventory list and choose **Add to Shopping List** from **More** in the bulk action bar.
+- Select products on any inventory list and click **Add to List** in the bulk action bar.
 
 To remove a manually pinned item, click the trash icon (**Remove from list**) next to the hide icon in the top-right corner of its card on the **List** tab in **Shopping**, or select it in any inventory list and click **Remove from List** in the bulk bar. Low-stock items show a **Low stock** indicator instead and stay on the list until stock meets the minimum or you adjust the minimum.
 
@@ -33,10 +33,10 @@ On the **List** tab in **Shopping**, tap **Add to Cart** to set quantity, varian
 
 Because one-tap check-offs skip barcode scanning, those cart entries appear at the top of **In Cart** under **Needs details**. You can:
 
-- Tap **Add Details** on an item (or use **Review items** on **Finish & Print**) to confirm its variant, expiration date, freezer storage, or scan a barcode using the same unified form as **Scan / Action**.
-- Scan that same product later with **Scan / Action** (`Add to Cart`) to automatically enrich and replace the unreviewed cart row without creating duplicates.
+- Tap **Add Details** on an item (or use **Review items** on **Finish & Print**) to confirm its variant, expiration date, freezer storage, or scan a barcode using the same unified form as **Scan**.
+- Scan that same product later with **Scan** (`Add to Cart`) to automatically enrich and replace the unreviewed cart row without creating duplicates.
 - Tap **Use defaults & Print anyway** when prompted by **Finish & Print** to proceed immediately with each product's default due-date and printer settings.
 
 ## Automatic clearing on restock
 
-When you commit items via **Finish & Print** (or log a **Purchase** directly via **Scan / Action** or the product detail page) and stock reaches or exceeds the product's minimum, itemized automatically clears its manual shopping-list flag so it leaves your **List**.
+When you commit items via **Finish & Print** (or log a **Purchase** directly via **Scan** or the product detail page) and stock reaches or exceeds the product's minimum, itemized automatically clears its manual shopping-list flag so it leaves your **List**.

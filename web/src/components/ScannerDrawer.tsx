@@ -58,12 +58,12 @@ interface InventorySummary {
 
 export const SCAN_MODE_STORAGE_KEY = "itemized.scanMode";
 
-const MODES: Array<{ id: ScanMode; label: string }> = [
-  { id: "purchase", label: "Purchase" },
-  { id: "consume", label: "Consume" },
-  { id: "open", label: "Open" },
-  { id: "transfer", label: "Transfer" },
-  { id: "inventory", label: "Inventory" },
+const MODES: Array<{ id: ScanMode; label: string; activeClass: string }> = [
+  { id: "purchase", label: "Purchase", activeClass: "bg-emerald-600 text-white shadow" },
+  { id: "consume", label: "Consume", activeClass: "bg-amber-600 text-white shadow" },
+  { id: "open", label: "Open", activeClass: "bg-amber-600 text-white shadow" },
+  { id: "transfer", label: "Transfer", activeClass: "bg-indigo-600 text-white shadow" },
+  { id: "inventory", label: "Inventory", activeClass: "bg-indigo-600 text-white shadow" },
 ];
 
 function isValidScanMode(value: string | null): value is ScanMode {
@@ -1245,12 +1245,12 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         {/* Header & Mode Switcher */}
         <div className="border-b border-slate-200 dark:border-slate-800 px-4 py-3">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Scan &amp; Action</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Scan</h2>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => openHelpForScreen("dialog/scanner")}
-                aria-label="Help for Scan and Action"
+                aria-label="Help for Scan"
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-200"
               >
                 <HelpCircle className="h-4 w-4" /> Help
@@ -1270,7 +1270,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   resetSubState();
                 }}
                 className={`rounded-lg py-1.5 text-xs font-medium transition ${
-                  mode === m.id ? "bg-indigo-600 text-white shadow" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                  mode === m.id ? m.activeClass : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
                 {m.label}
@@ -1290,7 +1290,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                 onClick={() => onPurchaseDestinationChange("cart")}
                 className={`rounded-lg py-1.5 text-xs font-medium transition ${
                   purchaseDestination === "cart"
-                    ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+                    ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-800 dark:text-emerald-300"
                     : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
                 }`}
               >
@@ -1303,7 +1303,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                 onClick={() => onPurchaseDestinationChange("immediate")}
                 className={`rounded-lg py-1.5 text-xs font-medium transition ${
                   purchaseDestination === "immediate"
-                    ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+                    ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-800 dark:text-emerald-300"
                     : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
                 }`}
               >
@@ -1555,6 +1555,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                       : `Confirm & Add (${purchaseQty})`
                   }
                   submitDisabled={purchaseMissingRequired}
+                  submitTone="emerald"
                 />
               )}
             </div>
@@ -1753,7 +1754,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                 <button
                   type="button"
                   onClick={applyCandidateItems}
-                  className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
+                  className="w-full rounded-lg bg-amber-600 py-2 text-sm font-semibold text-white hover:bg-amber-700 dark:hover:bg-amber-500"
                 >
                   Apply {mode} ({selectedItemIds.length})
                 </button>

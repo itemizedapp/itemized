@@ -628,7 +628,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     );
 
     const dialog = screen.getByRole("dialog", { name: "Scanner" });
-    const heading = screen.getByText("Scan & Action");
+    const heading = screen.getByRole("heading", { name: "Scan" });
 
     fireEvent.mouseDown(heading);
     fireEvent.click(heading);
@@ -905,27 +905,28 @@ describe("BarcodeScanner and ScannerDrawer", () => {
   it("persists chosen scan mode in localStorage across remounts and falls back to Purchase on invalid or unavailable storage", () => {
     const qc = new QueryClient();
 
-    // Invalid stored value falls back to Purchase
+    // Invalid stored value falls back to Purchase (emerald active tab; inactive tabs muted slate)
     window.localStorage.setItem(SCAN_MODE_STORAGE_KEY, "invalid-mode");
     const { unmount } = render(
       <QueryClientProvider client={qc}>
         <ScannerDrawer open={true} onClose={() => {}} categories={[]} locations={[]} />
       </QueryClientProvider>
     );
-    expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("bg-indigo-600");
+    expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("bg-emerald-600");
+    expect(screen.getByRole("button", { name: "Consume" }).className).not.toContain("bg-amber-600");
 
-    // Switch to Consume -> persisted to localStorage
+    // Switch to Consume -> amber active tab and persisted to localStorage
     fireEvent.click(screen.getByRole("button", { name: "Consume" }));
     expect(window.localStorage.getItem(SCAN_MODE_STORAGE_KEY)).toBe("consume");
     unmount();
 
-    // Fresh mount (simulating browser reload) opens directly in Consume
+    // Fresh mount (simulating browser reload) opens directly in Consume (amber)
     const remounted = render(
       <QueryClientProvider client={qc}>
         <ScannerDrawer open={true} onClose={() => {}} categories={[]} locations={[]} />
       </QueryClientProvider>
     );
-    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("bg-indigo-600");
+    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("bg-amber-600");
     remounted.unmount();
 
     // Storage methods throwing fall back safely to Purchase without crashing on mode switch
@@ -953,9 +954,9 @@ describe("BarcodeScanner and ScannerDrawer", () => {
           <ScannerDrawer open={true} onClose={() => {}} categories={[]} locations={[]} />
         </QueryClientProvider>
       );
-      expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("bg-indigo-600");
+      expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("bg-emerald-600");
       fireEvent.click(screen.getByRole("button", { name: "Open" }));
-      expect(screen.getByRole("button", { name: "Open" }).className).toContain("bg-indigo-600");
+      expect(screen.getByRole("button", { name: "Open" }).className).toContain("bg-amber-600");
       throwingMethodsRender.unmount();
 
       // Accessing window.localStorage itself throwing (e.g. restricted private browsing) also falls back safely
@@ -971,9 +972,9 @@ describe("BarcodeScanner and ScannerDrawer", () => {
           <ScannerDrawer open={true} onClose={() => {}} categories={[]} locations={[]} />
         </QueryClientProvider>
       );
-      expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("bg-indigo-600");
+      expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("bg-emerald-600");
       fireEvent.click(screen.getByRole("button", { name: "Open" }));
-      expect(screen.getByRole("button", { name: "Open" }).className).toContain("bg-indigo-600");
+      expect(screen.getByRole("button", { name: "Open" }).className).toContain("bg-amber-600");
     } finally {
       if (originalLocalStorage) {
         Object.defineProperty(window, "localStorage", originalLocalStorage);
@@ -3061,7 +3062,9 @@ describe("BarcodeScanner and ScannerDrawer", () => {
 
     fireEvent.click(screen.getByLabelText(/Going to freezer/i));
     fireEvent.change(screen.getByLabelText(/Notes/i), { target: { value: "Bronze die" } });
-    fireEvent.click(screen.getByRole("button", { name: /Add to Cart \(1\)/i }));
+    const submitBtn = screen.getByRole("button", { name: /Add to Cart \(1\)/i });
+    expect(submitBtn.className).toContain("bg-emerald-600");
+    fireEvent.click(submitBtn);
 
     await waitFor(() => expect(cartPayload).not.toBeNull());
     const submittedPayload = cartPayload!;

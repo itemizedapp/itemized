@@ -34,4 +34,4 @@ Switch between the **Locations** and **Categories** tabs in the sidebar and clic
 
 ## Printing location QR labels
 
-Open any location's detail page (`/locations/:id`) and select **Print Label** to print a scannable location QR code. Scanning that QR code in **Scan / Action** sets the target location for **Transfer** or **Location Inventory Audit** workflows.
+Open any location's detail page (`/locations/:id`) and select **Print Label** to print a scannable location QR code. Scanning that QR code in **Scan** sets the target location for **Transfer** or **Location Inventory Audit** workflows.

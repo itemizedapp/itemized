@@ -413,7 +413,11 @@ describe("QrActionPage", () => {
       renderQrRoute("/go/i/42");
       expect(await screen.findByRole("heading", { name: "Milk, Whole" })).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole("button", { name: /^Open$/i }));
+      const openBtn = screen.getByRole("button", { name: /^Open$/i });
+      expect(screen.getByRole("button", { name: /^Consume$/i }).className).toContain("bg-amber-600");
+      expect(openBtn.className).toContain("bg-amber-50");
+      expect(openBtn.className).toContain("border-amber-300");
+      fireEvent.click(openBtn);
       await waitFor(() =>
         expect(fetchMock).toHaveBeenCalledWith(openPdfUrl, expect.objectContaining({ credentials: "include" }))
       );

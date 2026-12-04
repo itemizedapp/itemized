@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -17,6 +17,7 @@ import {
   Printer,
   RotateCcw,
   ScanBarcode,
+  Settings,
   ShoppingCart,
   Snowflake,
   Trash2,
@@ -46,7 +47,6 @@ import { HierarchySelect } from "../components/HierarchySelect";
 import { useMobileDock, useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
 import { CartReviewModal, CartReviewTarget } from "../components/shopping/CartReviewModal";
-import { StoreLayoutEditorModal } from "../components/shopping/StoreLayoutEditorModal";
 import { ShoppingStreamEvent, useShoppingStream } from "../hooks/useShoppingSessionStream";
 
 type WorkspaceTab = "list" | "cart" | "put-away";
@@ -118,7 +118,6 @@ export const ShoppingPage: React.FC = () => {
   const [removingProductId, setRemovingProductId] = useState<number | null>(null);
 
   // Modals & action feedback state
-  const [editorTarget, setEditorTarget] = useState<null | { layout: StoreLayout | null }>(null);
   const [reviewTarget, setReviewTarget] = useState<CartReviewTarget | null>(null);
   const [finishConfirmOpen, setFinishConfirmOpen] = useState<boolean>(false);
   const [locationScanOpen, setLocationScanOpen] = useState<boolean>(false);
@@ -725,7 +724,7 @@ export const ShoppingPage: React.FC = () => {
             className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white transition active:bg-indigo-700"
           >
             <ScanBarcode className="h-5 w-5" />
-            <span>Scan to Cart</span>
+            <span>Scan</span>
           </button>
           <button
             type="button"
@@ -736,8 +735,18 @@ export const ShoppingPage: React.FC = () => {
                 : "text-slate-500 active:bg-slate-100 dark:text-slate-400 dark:active:bg-slate-800"
             }`}
           >
-            <ShoppingCart className="h-5 w-5" />
-            <span>In Cart ({inCartCount})</span>
+            <span className="relative inline-flex">
+              <ShoppingCart className="h-5 w-5" />
+              {inCartCount > 0 && (
+                <span
+                  data-testid="mobile-dock-in-cart-badge"
+                  className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[10px] font-bold leading-none text-emerald-700 shadow-xs"
+                >
+                  {inCartCount}
+                </span>
+              )}
+            </span>
+            <span>In Cart</span>
           </button>
         </div>
       );
@@ -755,7 +764,7 @@ export const ShoppingPage: React.FC = () => {
             className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white transition active:bg-indigo-700"
           >
             <ScanBarcode className="h-5 w-5" />
-            <span>Scan to Cart</span>
+            <span>Scan</span>
           </button>
           <button
             type="button"
@@ -827,52 +836,6 @@ export const ShoppingPage: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
-      {/* Header Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex w-full items-center gap-2">
-          <label className="sr-only" htmlFor="store-layout-select">
-            Store layout
-          </label>
-          <select
-            id="store-layout-select"
-            aria-label="Store layout"
-            value={selectedStoreId != null ? String(selectedStoreId) : ""}
-            onChange={(e) =>
-              selectStoreLayout(e.target.value ? Number(e.target.value) : null)
-            }
-            className="min-w-0 flex-1 truncate rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white sm:flex-initial"
-          >
-            <option value="">All Stores</option>
-            {layouts.map((layout) => (
-              <option key={layout.id} value={String(layout.id)}>
-                {layout.name}
-              </option>
-            ))}
-          </select>
-
-          {activeStoreLayout && (
-            <button
-              type="button"
-              onClick={() => setEditorTarget({ layout: activeStoreLayout })}
-              aria-label="Edit Store"
-              title="Edit Store"
-              className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 sm:px-2.5"
-            >
-              <Pencil className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-              <span className="hidden sm:inline">Edit Store</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setEditorTarget({ layout: null })}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New Store
-          </button>
-        </div>
-      </div>
-
       {printWarnings.length > 0 && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
           <div className="font-semibold">Label printer warnings:</div>
@@ -895,7 +858,7 @@ export const ShoppingPage: React.FC = () => {
           role="tab"
           aria-selected={activeTab === "list"}
           onClick={() => setActiveTab("list")}
-          className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+          className={`flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium transition ${
             activeTab === "list"
               ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
               : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
@@ -912,7 +875,7 @@ export const ShoppingPage: React.FC = () => {
           role="tab"
           aria-selected={activeTab === "cart"}
           onClick={() => setActiveTab("cart")}
-          className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+          className={`flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium transition ${
             activeTab === "cart"
               ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
               : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
@@ -961,7 +924,7 @@ export const ShoppingPage: React.FC = () => {
           role="tab"
           aria-selected={activeTab === "put-away"}
           onClick={() => setActiveTab("put-away")}
-          className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+          className={`flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium transition ${
             activeTab === "put-away"
               ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
               : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
@@ -984,25 +947,48 @@ export const ShoppingPage: React.FC = () => {
       {/* TAB 1: LIST */}
       {shopping && activeTab === "list" && (
         <div className="space-y-4">
-          {/* Action Row */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setAddBarOpen((prev) => !prev)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-            >
-              <Plus className="h-4 w-4" />
-              Add to list
-            </button>
+          {/* Unified Store Filter + Manage + Add to List Toolbar */}
+          <div data-testid="shopping-list-toolbar" className="@container">
+            <div data-testid="shopping-store-bar" className="flex flex-nowrap items-center gap-2">
+              <label className="sr-only" htmlFor="store-layout-select">
+                Store layout
+              </label>
+              <select
+                id="store-layout-select"
+                aria-label="Store layout"
+                value={selectedStoreId != null ? String(selectedStoreId) : ""}
+                onChange={(e) =>
+                  selectStoreLayout(e.target.value ? Number(e.target.value) : null)
+                }
+                className="min-h-[38px] min-w-0 flex-1 truncate rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+              >
+                <option value="">All Stores</option>
+                {layouts.map((layout) => (
+                  <option key={layout.id} value={String(layout.id)}>
+                    {layout.name}
+                  </option>
+                ))}
+              </select>
 
-            <div className="hidden items-center gap-2 lg:flex">
+              <Link
+                to="/shopping/stores"
+                aria-label="Manage Store Layouts"
+                title="Manage Store Layouts"
+                className="flex min-h-[38px] min-w-[38px] shrink-0 self-stretch items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 @[540px]:min-w-0 @[540px]:self-auto @[540px]:px-3 @[540px]:py-2"
+              >
+                <Settings className="h-4 w-4 shrink-0" />
+                <span className="hidden @[540px]:inline">Manage Stores</span>
+              </Link>
+
               <button
                 type="button"
-                onClick={() => openScanner("purchase", { purchaseDestination: "cart" })}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-sm font-semibold text-white hover:bg-indigo-700"
+                onClick={() => setAddBarOpen((prev) => !prev)}
+                aria-label="Add to List"
+                title="Add to List"
+                className="flex min-h-[38px] min-w-[38px] shrink-0 self-stretch items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 @[540px]:min-w-0 @[540px]:self-auto @[540px]:px-3.5 @[540px]:py-2"
               >
-                <ScanBarcode className="h-4 w-4" />
-                Scan to Cart
+                <Plus className="h-4 w-4 shrink-0" />
+                <span className="hidden @[540px]:inline">Add to List</span>
               </button>
             </div>
           </div>
@@ -1115,7 +1101,7 @@ export const ShoppingPage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Add to list
+                  Add to List
                 </button>
               </div>
             </div>
@@ -1310,7 +1296,7 @@ export const ShoppingPage: React.FC = () => {
                   type="button"
                   disabled={clearingCart}
                   onClick={() => void handleClearCart()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-rose-700 hover:bg-rose-50 dark:border-slate-700 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-500/10 disabled:opacity-50"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50 dark:border-slate-700 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-500/10 disabled:opacity-50"
                 >
                   <Trash2 className="h-4 w-4" />
                   Clear Cart
@@ -1322,7 +1308,7 @@ export const ShoppingPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => openScanner("purchase", { purchaseDestination: "cart" })}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-sm font-semibold text-white hover:bg-indigo-700"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
               >
                 <ScanBarcode className="h-4 w-4" />
                 Scan to Cart
@@ -1332,7 +1318,7 @@ export const ShoppingPage: React.FC = () => {
                   type="button"
                   disabled={committing}
                   onClick={handleFinishAndPrintClick}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   {printersEnabled ? (
                     <Printer className="h-4 w-4" />
@@ -1558,7 +1544,7 @@ export const ShoppingPage: React.FC = () => {
                   type="button"
                   disabled={reprinting}
                   onClick={() => void handleReprintLabels()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
                 >
                   <RotateCcw className="h-4 w-4" />
                   {reprinting ? "Printing..." : "Reprint Labels"}
@@ -1576,7 +1562,7 @@ export const ShoppingPage: React.FC = () => {
                     setLocationScanError(null);
                     setLocationScanOpen(true);
                   }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
                   <MapPin className="h-4 w-4" />
                   Set Location
@@ -1585,7 +1571,7 @@ export const ShoppingPage: React.FC = () => {
                   type="button"
                   disabled={completingPutAway}
                   onClick={() => void handleDonePutAway()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   <CheckCircle2 className="h-4 w-4" />
                   Done
@@ -1846,29 +1832,6 @@ export const ShoppingPage: React.FC = () => {
             </div>
           </div>
         </ModalBackdrop>
-      )}
-
-      {/* Store Layout Editor Modal */}
-      {editorTarget && (
-        <StoreLayoutEditorModal
-          layout={editorTarget.layout}
-          categories={categories}
-          onClose={() => setEditorTarget(null)}
-          onSaved={(saved) => {
-            setEditorTarget(null);
-            selectStoreLayout(saved.id);
-            void qc.invalidateQueries({ queryKey: ["store-layouts"] });
-            void qc.invalidateQueries({ queryKey: ["shopping"] });
-          }}
-          onDeleted={(deletedId) => {
-            setEditorTarget(null);
-            if (selectedStoreId === deletedId) {
-              selectStoreLayout(null);
-            }
-            void qc.invalidateQueries({ queryKey: ["store-layouts"] });
-            void qc.invalidateQueries({ queryKey: ["shopping"] });
-          }}
-        />
       )}
 
       {/* Cohesive Cart Review / Enrich Modal */}

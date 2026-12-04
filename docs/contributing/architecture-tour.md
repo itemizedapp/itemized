@@ -10,7 +10,7 @@ capabilities:
 screens: []
 ---
 
-Follow what happens when a household member scans a UPC barcode in **Scan / Action** to record a purchase.
+Follow what happens when a household member scans a UPC barcode in **Scan** to record a purchase.
 
 ## 1. Camera or HID barcode scan (`web/src/components/ScannerDrawer.tsx`)
 

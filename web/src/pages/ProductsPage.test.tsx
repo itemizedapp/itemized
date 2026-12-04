@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProductsPage } from "./ProductsPage";
 import { ProductDetailPage } from "./ProductDetailPage";
 import { openPDFForPrint } from "../api";
 import { Layout, ScannerControlContext } from "../components/Layout";
-import { clearSavedScrollPositions } from "../scrollRestore";
+import { clearListSelection, clearSavedScrollPositions } from "../scrollRestore";
 
 vi.mock("../api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api")>();
@@ -329,6 +329,8 @@ function createShoppingListFetch(options: ShoppingListFetchOptions = {}) {
 describe("ProductsPage responsive index toolbar", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    clearSavedScrollPositions();
+    clearListSelection();
   });
 
   it("renders a single-row container-query toolbar with compact sort dropdown button and icon-only + link", async () => {
@@ -451,6 +453,8 @@ describe("ProductsPage responsive index toolbar", () => {
 describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    clearSavedScrollPositions();
+    clearListSelection();
   });
 
   it("renders a desktop table (hidden md:block) with columns and badges and a mobile card list (md:hidden) with top-right selection checkboxes", async () => {
@@ -894,7 +898,7 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     await waitFor(() => expect(screen.queryByTestId("products-bulk-bar")).not.toBeInTheDocument());
   });
 
-  it("renders the Get Started onboarding card on a truly empty catalog, loads starter setup, triggers Scan / Action, and shows conditional HTTPS warning", async () => {
+  it("renders the Get Started onboarding card on a truly empty catalog, loads starter setup, triggers Scan, and shows conditional HTTPS warning", async () => {
     let categories: Array<{ id: number; name: string; parent_id: number | null; hierarchy_name: string }> = [];
     let locations: Array<{ id: number; name: string; parent_id: number | null; is_freezer: boolean; hierarchy_name: string }> = [];
     const starterPayloads: unknown[] = [];
@@ -957,8 +961,8 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     await waitFor(() => expect(starterPayloads).toEqual([{ categories: true, locations: true }]));
     await waitFor(() => expect(screen.getByLabelText("Completed")).toBeInTheDocument());
 
-    // Scan / Action button opens scanner in purchase mode
-    fireEvent.click(within(card).getByRole("button", { name: /Scan \/ Action/i }));
+    // Scan button opens scanner in purchase mode
+    fireEvent.click(within(card).getByRole("button", { name: "Scan" }));
     expect(openScanner).toHaveBeenCalledWith("purchase");
     unmount();
 
@@ -1242,7 +1246,10 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     fireEvent.click(within(table).getByRole("checkbox", { name: "Select Yogurt" }));
 
     const bulkBar = screen.getByTestId("products-bulk-bar");
-    fireEvent.click(within(bulkBar).getByRole("button", { name: "Add to Cart" }));
+    expect(within(bulkBar).getByRole("button", { name: "Consume" }).className).toContain("bg-amber-600");
+    expect(within(bulkBar).getByRole("button", { name: "Add to List" }).className).toContain("bg-indigo-600");
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
+    fireEvent.click(within(bulkBar).getByRole("menuitem", { name: "Add to Cart" }));
 
     await waitFor(() => {
       expect(putCalls).toEqual([
@@ -1394,13 +1401,14 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
       })
     );
 
-    // 1. Add to Shopping List from inventory view
+    // 1. Add to Shopping List from inventory view (promoted directly on the bulk bar)
     const invRender = renderProductsPage("/?status=in_stock");
     const invTable = await screen.findByTestId("products-table");
     fireEvent.click(within(invTable).getByRole("checkbox", { name: "Select Yogurt" }));
     const bulkBar = screen.getByTestId("products-bulk-bar");
-    fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
-    fireEvent.click(within(bulkBar).getByRole("menuitem", { name: "Add to Shopping List" }));
+    const addToListBtn = within(bulkBar).getByRole("button", { name: "Add to List" });
+    expect(addToListBtn.className).toContain("bg-indigo-600");
+    fireEvent.click(addToListBtn);
 
     await waitFor(() => {
       expect(addCalls).toEqual([{ body: { product_id: 2 } }]);
@@ -1424,10 +1432,11 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     );
   });
 
-  it("takes over the mobile bottom dock during selection, promotes Add to Cart when 0 in stock, and restores dock on clear", async () => {
+  it("takes over the mobile bottom dock with stacked two-action tiles during selection and restores dock on clear", async () => {
     const outOfStockProducts = [
-      { ...RICH_MOCK_PRODUCTS[0], id: 10, name: "Oat Milk", in_stock_count: 0 },
-      { ...RICH_MOCK_PRODUCTS[1], id: 11, name: "Butter", in_stock_count: 2 },
+      { ...RICH_MOCK_PRODUCTS[0], id: 10, name: "Oat Milk", in_stock_count: 0, manually_added_to_shopping_list: false },
+      { ...RICH_MOCK_PRODUCTS[1], id: 11, name: "Butter", in_stock_count: 2, manually_added_to_shopping_list: false },
+      { ...RICH_MOCK_PRODUCTS[1], id: 12, name: "Cream", in_stock_count: 1, manually_added_to_shopping_list: true },
     ];
     vi.stubGlobal(
       "fetch",
@@ -1446,7 +1455,7 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
         }
         if (url.startsWith("/api/products?")) {
           return new Response(
-            JSON.stringify({ products: outOfStockProducts, status_counts: { all: 2 } }),
+            JSON.stringify({ products: outOfStockProducts, status_counts: { all: 3 } }),
             { status: 200 }
           );
         }
@@ -1473,30 +1482,204 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
 
     const cardList = await screen.findByTestId("products-card-list");
     const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
-    expect(within(mobileNav).getByRole("link", { name: /Inventory/i })).toBeInTheDocument();
+    expect(within(mobileNav).getByRole("button", { name: "Scan" })).toBeInTheDocument();
+    expect(within(mobileNav).queryByRole("link", { name: /Shopping/i })).not.toBeInTheDocument();
 
-    // Selecting out-of-stock Oat Milk takes over dock and promotes Add to Cart
+    // Selecting out-of-stock Oat Milk takes over dock with stacked Clear (1) | Add to List (indigo) | Add to Cart (emerald) | More
     fireEvent.click(within(cardList).getByRole("checkbox", { name: "Select Oat Milk" }));
     const dock = screen.getByTestId("products-mobile-bulk-dock");
-    expect(within(dock).getByText("1 selected")).toBeInTheDocument();
-    expect(within(dock).getByRole("button", { name: "Add to Cart" })).toBeInTheDocument();
-    expect(within(mobileNav).queryByRole("link", { name: /Inventory/i })).not.toBeInTheDocument();
+    expect(dock.className).toContain("grid-cols-[4.5rem_1fr_1fr_4.5rem]");
+    expect(within(dock).getByText("Clear (1)")).toBeInTheDocument();
+    expect(within(dock).getByRole("button", { name: "Add to List" }).className).toContain("bg-indigo-600");
+    expect(within(dock).getByRole("button", { name: "Add to Cart" }).className).toContain("bg-emerald-600");
+    expect(within(mobileNav).queryByRole("link", { name: /Shopping/i })).not.toBeInTheDocument();
 
-    // Open More sheet, select all (2 items) -> dock switches primary CTA to Consume
+    // Open More sheet, select all (3 items) -> dock switches primary tiles to Consume (amber) + Add to List (indigo)
     fireEvent.click(within(dock).getByRole("button", { name: "More bulk actions" }));
     const sheet = screen.getByTestId("bulk-mobile-sheet");
-    fireEvent.click(within(sheet).getByRole("button", { name: "Select all (2)" }));
-    expect(within(screen.getByTestId("products-mobile-bulk-dock")).getByText("2 selected")).toBeInTheDocument();
-    expect(within(screen.getByTestId("products-mobile-bulk-dock")).getByRole("button", { name: "Consume" })).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "Delete Product" })).toBeInTheDocument();
+    expect(within(sheet).queryByRole("button", { name: "Add to Cart" })).not.toBeInTheDocument();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Select all (3)" }));
+
+    const updatedDock = screen.getByTestId("products-mobile-bulk-dock");
+    expect(within(updatedDock).getByText("Clear (3)")).toBeInTheDocument();
+    expect(within(updatedDock).getByRole("button", { name: "Consume" }).className).toContain("bg-amber-600");
+    expect(within(updatedDock).getByRole("button", { name: "Add to List" }).className).toContain("bg-indigo-600");
+    expect(within(screen.getByTestId("bulk-mobile-sheet")).getByRole("button", { name: "Add to Cart" })).toBeInTheDocument();
 
     // Escape closes the sheet without clearing selection
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByTestId("bulk-mobile-sheet")).not.toBeInTheDocument();
     expect(screen.getByTestId("products-mobile-bulk-dock")).toBeInTheDocument();
 
-    // Clear selection restores the default mobile navigation dock
+    // Clear selection restores the default pure-action Scan dock
     fireEvent.click(within(screen.getByTestId("products-mobile-bulk-dock")).getByRole("button", { name: "Clear selection" }));
     expect(screen.queryByTestId("products-mobile-bulk-dock")).not.toBeInTheDocument();
-    expect(within(mobileNav).getByRole("link", { name: /Inventory/i })).toBeInTheDocument();
+    expect(within(mobileNav).getByRole("button", { name: "Scan" })).toBeInTheDocument();
+    expect(within(mobileNav).queryByRole("link", { name: /Shopping/i })).not.toBeInTheDocument();
+
+    // Selecting only an in-stock item already manually on the Shopping List promotes Consume (amber) + Add to Cart (emerald)
+    fireEvent.click(within(cardList).getByRole("checkbox", { name: "Select Cream" }));
+    const creamDock = screen.getByTestId("products-mobile-bulk-dock");
+    expect(within(creamDock).getByRole("button", { name: "Consume" }).className).toContain("bg-amber-600");
+    expect(within(creamDock).getByRole("button", { name: "Add to Cart" }).className).toContain("bg-emerald-600");
+  });
+
+  it("preserves checked selections across drilling into a product detail view and returning back, and uses a padded mobile checkbox target", async () => {
+    let currentProducts = [...RICH_MOCK_PRODUCTS.slice(0, 2)];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(
+            JSON.stringify({ products: currentProducts, status_counts: { in_stock: currentProducts.length } }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const BackTarget = () => {
+      const loc = useLocation();
+      const from = (loc.state as { from?: string } | null)?.from || "/";
+      return (
+        <div data-testid="product-detail-route">
+          <Link to={from}>Back</Link>
+        </div>
+      );
+    };
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/?status=in_stock"]}>
+          <Routes>
+            <Route path="/" element={<ProductsPage />} />
+            <Route path="/products/:id" element={<BackTarget />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const cardList = await screen.findByTestId("products-card-list");
+    const milkCheckbox = within(cardList).getByRole("checkbox", { name: "Select Milk" });
+    const milkLabel = milkCheckbox.closest("label");
+    expect(milkLabel).not.toBeNull();
+    expect(milkLabel?.className).toContain("-m-2");
+    expect(milkLabel?.className).toContain("p-2");
+
+    // Clicking the padded label toggles Milk without navigating
+    fireEvent.click(milkLabel!);
+    expect(milkCheckbox).toBeChecked();
+    expect(screen.queryByTestId("product-detail-route")).not.toBeInTheDocument();
+
+    // Also select Yogurt
+    fireEvent.click(within(cardList).getByRole("checkbox", { name: "Select Yogurt" }));
+    expect(within(cardList).getByRole("checkbox", { name: "Select Yogurt" })).toBeChecked();
+
+    // Drill into Milk via card link; simulate Milk leaving the visible list (e.g. consumed) before returning
+    fireEvent.click(within(cardList).getByRole("link", { name: "Milk" }));
+    expect(await screen.findByTestId("product-detail-route")).toBeInTheDocument();
+
+    currentProducts = [RICH_MOCK_PRODUCTS[1]]; // Only Yogurt remains visible
+    await qc.invalidateQueries({ queryKey: ["products"] });
+    fireEvent.click(screen.getByRole("link", { name: "Back" }));
+
+    const restoredCards = await screen.findByTestId("products-card-list");
+    await waitFor(() => {
+      expect(within(restoredCards).getByRole("checkbox", { name: "Select Yogurt" })).toBeChecked();
+    });
+    expect(within(restoredCards).queryByRole("checkbox", { name: "Select Milk" })).not.toBeInTheDocument();
+  });
+
+  it("grounds mobile inventory views with segmented status pills and named removable filter chips", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories") {
+          return new Response(
+            JSON.stringify({ categories: [{ id: 10, name: "Dairy", hierarchy_name: "Dairy" }] }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/locations") {
+          return new Response(
+            JSON.stringify({ locations: [{ id: 2, name: "Fridge", hierarchy_name: "Kitchen > Fridge" }] }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(
+            JSON.stringify({
+              products: [RICH_MOCK_PRODUCTS[0]],
+              status_counts: { in_stock: 4, due_soon: 2, overdue: 1, all: 6 },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/?status=in_stock&location_id=2"]}>
+          <Routes>
+            <Route path="/" element={<ProductsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const statusTabs = await screen.findByTestId("products-mobile-status-tabs");
+    const inStockTab = within(statusTabs).getByRole("tab", { name: /In Stock/i });
+    expect(inStockTab).toHaveAttribute("aria-selected", "true");
+    expect(inStockTab.className).toContain("h-9");
+    expect(await within(statusTabs).findByTestId("status-pill-count-due_soon")).toHaveTextContent("2");
+    expect(within(statusTabs).getByTestId("status-pill-count-overdue")).toHaveTextContent("1");
+
+    const filterChips = await screen.findByTestId("products-mobile-filter-chips");
+    const fridgeChip = within(filterChips).getByRole("button", { name: "Remove Kitchen > Fridge filter" });
+    expect(fridgeChip).toHaveTextContent("Kitchen > Fridge");
+
+    // Switching status tab preserves active location filter and highlights Overdue
+    fireEvent.click(within(statusTabs).getByRole("tab", { name: /Overdue/i }));
+    await waitFor(() => {
+      expect(within(statusTabs).getByRole("tab", { name: /Overdue/i })).toHaveAttribute("aria-selected", "true");
+    });
+    expect(screen.getByTestId("products-mobile-filter-chips")).toBeInTheDocument();
+
+    // Dismissing the named location chip clears it while staying on Overdue
+    fireEvent.click(within(screen.getByTestId("products-mobile-filter-chips")).getByRole("button", { name: "Remove Kitchen > Fridge filter" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("products-mobile-filter-chips")).not.toBeInTheDocument();
+    });
+    expect(within(statusTabs).getByRole("tab", { name: /Overdue/i })).toHaveAttribute("aria-selected", "true");
   });
 });

@@ -18,7 +18,7 @@ Products represent the generic household item you track (such as *Tomatoes, Dice
 
 1. Open any product's detail page (`/products/:id`).
 2. Under **Variants**, add a variant name (brand, flavor, or size).
-3. Attach one or more retail UPC/EAN barcodes to that variant. When you scan any attached barcode in **Scan / Action**, itemized automatically selects both the product and the exact variant.
+3. Attach one or more retail UPC/EAN barcodes to that variant. When you scan any attached barcode in **Scan**, itemized automatically selects both the product and the exact variant.
 
 You can also assign or change the variant on existing in-stock items using the bulk selection bar on the Product detail page.
 

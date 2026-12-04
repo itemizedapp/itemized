@@ -80,6 +80,7 @@ export interface PurchaseItemFormProps {
   // Submit / footer
   submitLabel: string;
   submitDisabled?: boolean;
+  submitTone?: "indigo" | "emerald";
   footer?: React.ReactNode;
 }
 
@@ -144,6 +145,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   onToggleScanTarget,
   submitLabel,
   submitDisabled = false,
+  submitTone = "indigo",
   footer,
 }) => {
   return (
@@ -511,7 +513,11 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         <button
           type="submit"
           disabled={submitDisabled}
-          className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
+          className={`w-full rounded-lg py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 ${
+            submitTone === "emerald"
+              ? "bg-emerald-600 hover:bg-emerald-700 dark:hover:bg-emerald-500"
+              : "bg-indigo-600 hover:bg-indigo-700 dark:hover:bg-indigo-500"
+          }`}
         >
           {submitLabel}
         </button>

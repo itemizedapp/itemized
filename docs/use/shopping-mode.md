@@ -8,6 +8,7 @@ capabilities:
   - shopping-mode
 screens:
   - shopping
+  - shopping-stores
 ---
 
 ![Shopping workspace showing the In Cart tab with Needs details enrichment and ready items](../assets/shopping-mode.png)
@@ -16,7 +17,7 @@ Itemized brings your shopping list, barcode purchasing, label printing, and pant
 
 ## Shared store layouts
 
-Any household member can create or edit shared **Store Layouts** using the **Store** selector (`All Stores` or a saved store) and **New Store** / **Edit Store** controls—no separate shopping sessions needed. Each layout defines:
+On the **List** tab (in the single-row toolbar directly below **List**, **In Cart**, and **Put Away**), pick a saved layout from the **Store** selector (`All Stores` or a saved store), tap the gear button (**Manage Store Layouts**) to open **Store Layouts** (`/shopping/stores`) where you can add, edit, or delete shared layouts, and tap **+ Add to List** to add items to your list. Each layout defines:
 
 - **Category order** matching the aisles of that store.
 - **Excluded categories** you prefer to buy elsewhere (excluding a parent category automatically hides its subcategories).
@@ -33,7 +34,7 @@ On the **List** tab:
 - Tap **Add to Cart** to set quantity, freezer status, variant, and expiration upfront (staging directly into **Ready**), or **Quick +N** for instant 1-tap staging of the remaining needed quantity (`Needs Details`).
 - Tap the eye-off icon (**Hide for now**) in the top-right corner of any card to tuck it into the collapsible **Hidden for now** section for the current trip without removing it from your underlying Shopping List.
 - For manually added items that are not low stock, tap the adjacent trash icon (**Remove from list**) next to the hide icon to unpin the item from your Shopping List (and clear any staged cart entries for it).
-- On mobile, the bottom dock highlights **Scan to Cart** (opening **Scan / Action** defaulted to **Add to Cart**) and an **In Cart** shortcut.
+- On mobile, the bottom dock highlights **Scan** (defaulted to **Add to Cart**) and an **In Cart** shortcut with a cart count badge, while the **Inventory** tab in the top header returns to your last inventory list view.
 
 On the **In Cart** tab:
 

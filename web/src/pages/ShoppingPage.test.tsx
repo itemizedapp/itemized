@@ -5,7 +5,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { Layout, MobileDockContext, ScannerControlContext } from "../components/Layout";
 import { ShoppingPage } from "./ShoppingPage";
+import { StoreLayoutsPage } from "./StoreLayoutsPage";
 import { ShoppingState, StoreLayout } from "../api";
+import { resetLastInventoryUrl, setLastInventoryUrl } from "../scrollRestore";
 
 const mockCategories = [
   { id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy", created_at: "", updated_at: "" },
@@ -100,6 +102,7 @@ function renderShopping(
         <MemoryRouter initialEntries={[initialPath]}>
           <Routes>
             <Route path="/shopping" element={<Harness />} />
+            <Route path="/shopping/stores" element={<h2>Store Layouts</h2>} />
             <Route path="/" element={<div>Inventory Home</div>} />
           </Routes>
         </MemoryRouter>
@@ -229,7 +232,9 @@ describe("ShoppingPage unified workspace", () => {
 
     // Context-aware mobile dock for List tab
     const dock = screen.getByTestId("mobile-dock-host");
-    fireEvent.click(within(dock).getByRole("button", { name: /Scan to Cart/i }));
+    expect(within(dock).queryByTestId("mobile-dock-in-cart-badge")).not.toBeInTheDocument();
+    expect(within(dock).getByRole("button", { name: "In Cart" })).toBeInTheDocument();
+    fireEvent.click(within(dock).getByRole("button", { name: "Scan" }));
     expect(openScannerSpy).toHaveBeenCalledWith("purchase", { purchaseDestination: "cart" });
 
     // Switch store layout -> refetches ?store_layout_id=1 and saves localStorage
@@ -239,10 +244,11 @@ describe("ShoppingPage unified workspace", () => {
     );
     expect(window.localStorage.getItem("itemized.shoppingStoreLayoutId")).toBe("1");
 
-    // Inline + Add to list -> verify uniform top-left bar size & search existing product
-    const addToListBtn = screen.getByRole("button", { name: /Add to list/i });
-    expect(addToListBtn.className).toContain("h-9");
-    expect(addToListBtn.className).toContain("px-3");
+    // Inline + Add to List -> verify cohesive toolbar size & search existing product
+    const addToListBtn = screen.getByRole("button", { name: "Add to List" });
+    expect(addToListBtn.className).toContain("min-h-[38px]");
+    expect(addToListBtn.className).toContain("rounded-xl");
+    expect(addToListBtn.className).toContain("bg-indigo-600");
     fireEvent.click(addToListBtn);
     fireEvent.change(screen.getByLabelText("Add to list product name"), { target: { value: "Egg" } });
     const eggBtn = await screen.findByRole("button", { name: /Eggs/i });
@@ -467,7 +473,8 @@ describe("ShoppingPage unified workspace", () => {
     expect(setLocationBtns[0].parentElement?.className).toContain("lg:flex");
 
     const reprintBtn = screen.getByRole("button", { name: "Reprint Labels" });
-    expect(reprintBtn.className).toContain("h-9");
+    expect(reprintBtn.className).toContain("min-h-[38px]");
+    expect(reprintBtn.className).toContain("rounded-xl");
     expect(reprintBtn.className).toContain("px-3");
     fireEvent.click(reprintBtn);
     await waitFor(() =>
@@ -665,7 +672,8 @@ describe("ShoppingPage unified workspace", () => {
     expect(needsBadge.compareDocumentPosition(cartBadge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const clearCartBtn = screen.getByRole("button", { name: "Clear Cart" });
-    expect(clearCartBtn.className).toContain("h-9");
+    expect(clearCartBtn.className).toContain("min-h-[38px]");
+    expect(clearCartBtn.className).toContain("rounded-xl");
     expect(clearCartBtn.className).toContain("px-3");
     fireEvent.click(clearCartBtn);
     await waitFor(() => expect(clearedCart).toBe(true));
@@ -753,6 +761,18 @@ describe("ShoppingPage unified workspace", () => {
               }
             />
             <Route
+              path="/shopping/stores"
+              element={
+                <Layout
+                  user={{ id: 1, email: "a@b.com", role: "member", created_at: "", updated_at: "" }}
+                  onLogout={() => {}}
+                  title="Store Layouts"
+                >
+                  <StoreLayoutsPage />
+                </Layout>
+              }
+            />
+            <Route
               path="/"
               element={
                 <Layout
@@ -771,32 +791,48 @@ describe("ShoppingPage unified workspace", () => {
 
     expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
 
-    // Header cleanup assertions
+    // Header cleanup assertions & unified List toolbar (Store select | gear -> /shopping/stores | solid indigo + Add to List)
     expect(screen.queryByRole("button", { name: /Manage Stores/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId("shopping-live-indicator")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Help for Shopping" })).not.toBeInTheDocument();
-    const newStoreBtn = screen.getByRole("button", { name: /New Store/i });
-    expect(newStoreBtn).toBeInTheDocument();
-    expect(newStoreBtn.className).not.toContain("border-dashed");
-    expect(newStoreBtn.className).toContain("border-slate-300");
-    expect(newStoreBtn.className).toContain("text-slate-700");
 
-    // Switch to In Cart tab and verify left-to-right mobile dock order & indigo -> emerald colors
+    const workspaceTabs = screen.getByRole("tablist", { name: "Shopping workspace sections" });
+    expect(within(workspaceTabs).getByRole("tab", { name: /List/i }).className).toContain("h-9");
+    const storeBar = screen.getByTestId("shopping-store-bar");
+    expect(workspaceTabs.compareDocumentPosition(storeBar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const manageStoresLink = within(storeBar).getByRole("link", { name: "Manage Store Layouts" });
+    expect(manageStoresLink).toHaveAttribute("href", "/shopping/stores");
+    const addToListToolbarBtn = within(storeBar).getByRole("button", { name: "Add to List" });
+    expect(addToListToolbarBtn.className).toContain("bg-indigo-600");
+    expect(screen.queryByRole("button", { name: /Scan to Cart/i })).not.toBeInTheDocument();
+
+    // Switch to In Cart tab and verify Store layout bar is hidden and 50/50 grid-cols-2 mobile dock renders
+    setLastInventoryUrl("/?status=overdue");
     fireEvent.click(screen.getByRole("tab", { name: /In Cart/i }));
     const mobileDock = await screen.findByTestId("shopping-mobile-dock");
     expect(mobileDock.className).toContain("grid");
     expect(mobileDock.className).toContain("grid-cols-2");
+    expect(screen.queryByTestId("shopping-store-bar")).not.toBeInTheDocument();
+    expect(within(mobileDock).queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
 
     const dockButtons = within(mobileDock).getAllByRole("button");
     expect(dockButtons).toHaveLength(2);
-    expect(dockButtons[0]).toHaveTextContent("Scan to Cart");
+    expect(dockButtons[0]).toHaveTextContent("Scan");
     expect(dockButtons[0].className).toContain("bg-indigo-600");
     expect(dockButtons[1]).toHaveTextContent("Finish & Print");
     expect(dockButtons[1].className).toContain("bg-emerald-600");
 
-    // Verify Put Away tab switch also responds without wedging
+    // Verify Put Away tab also hides Store layout bar and keeps top-header Inventory return link
     fireEvent.click(screen.getByRole("tab", { name: /Put Away/i }));
     expect(await screen.findByText(/All purchased items have been put away/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("shopping-store-bar")).not.toBeInTheDocument();
+    const headerNav = screen.getByRole("navigation", { name: "Workspace navigation" });
+    expect(within(headerNav).getByRole("link", { name: "Inventory" })).toHaveAttribute(
+      "href",
+      "/?status=overdue"
+    );
+    resetLastInventoryUrl();
 
     // Verify sidebar / drawer navigation away to Inventory works without reload
     fireEvent.click(screen.getByRole("link", { name: /In Stock/i }));
@@ -833,7 +869,7 @@ describe("ShoppingPage unified workspace", () => {
     const listEmptyButtons = within(listEmpty).getAllByRole("button");
     expect(listEmptyButtons.map((b) => b.textContent?.trim())).toEqual([
       "Scan Item to Cart",
-      "Add to list",
+      "Add to List",
     ]);
     fireEvent.click(listEmptyButtons[0]);
     expect(openScannerSpy).toHaveBeenCalledWith("purchase", {
@@ -1207,15 +1243,21 @@ describe("ShoppingPage unified workspace", () => {
 
     const dock = screen.getByTestId("shopping-mobile-dock");
     const inCartDockBtn = within(dock).getByRole("button", { name: /In Cart/i });
-    expect(inCartDockBtn).toHaveTextContent("In Cart (1)");
+    expect(within(inCartDockBtn).getByText("In Cart")).toBeInTheDocument();
+    expect(within(inCartDockBtn).queryByText(/In Cart \(/)).not.toBeInTheDocument();
+    expect(within(inCartDockBtn).getByTestId("mobile-dock-in-cart-badge")).toHaveTextContent("1");
     expect(inCartDockBtn.className).toContain("bg-emerald-600");
 
-    // Mixed Needs Details (qty=2) + 2 Ready entries (qty=3, qty=1): bottom dock shows 3 entries, not 6 units
+    // Mixed Needs Details (qty=2) + 2 Ready entries (qty=3, qty=1): bottom dock shows 3 entries on icon badge, not 6 units
     activeState = mixedMultiUnitState;
     await qc.invalidateQueries({ queryKey: ["shopping"] });
 
     await waitFor(() =>
-      expect(within(screen.getByTestId("shopping-mobile-dock")).getByRole("button", { name: /In Cart/i })).toHaveTextContent("In Cart (3)")
+      expect(
+        within(within(screen.getByTestId("shopping-mobile-dock")).getByRole("button", { name: /In Cart/i })).getByTestId(
+          "mobile-dock-in-cart-badge"
+        )
+      ).toHaveTextContent("3")
     );
     const splitBadge = screen.getByTestId("tab-cart-split-badge");
     expect(within(splitBadge).getByTestId("tab-needs-details-badge")).toHaveTextContent("1");
@@ -1530,7 +1572,7 @@ describe("ShoppingPage unified workspace", () => {
     expect(await screen.findByRole("heading", { name: "Review Greek Yogurt" })).toBeInTheDocument();
   });
 
-  it("uses Pencil icon and responsive icon-only collapse on Edit Store while keeping New Store spelled out on one row", async () => {
+  it("renders a single-row container-query List toolbar with Store select, gear link to /shopping/stores, and indigo Add to List button", async () => {
     const state = makeShoppingState();
     vi.stubGlobal(
       "fetch",
@@ -1552,36 +1594,34 @@ describe("ShoppingPage unified workspace", () => {
     await screen.findByRole("option", { name: "Costco" });
     fireEvent.change(storeSelect, { target: { value: "1" } });
 
-    const editStoreBtn = await screen.findByRole("button", { name: "Edit Store" });
-    expect(editStoreBtn).toHaveAttribute("aria-label", "Edit Store");
-    expect(editStoreBtn).toHaveAttribute("title", "Edit Store");
-    expect(editStoreBtn.className).toContain("shrink-0");
+    const toolbar = screen.getByTestId("shopping-list-toolbar");
+    expect(toolbar.className).toContain("@container");
+    const barRow = screen.getByTestId("shopping-store-bar");
+    expect(barRow.className).toContain("flex-nowrap");
 
-    const editSvg = editStoreBtn.querySelector("svg");
-    expect(editSvg).not.toBeNull();
-    expect(editSvg?.getAttribute("class")).toContain("lucide-pencil");
-    expect(editSvg?.getAttribute("class")).not.toContain("lucide-settings-2");
-
-    const editLabel = within(editStoreBtn).getByText("Edit Store");
-    expect(editLabel.className).toContain("hidden");
-    expect(editLabel.className).toContain("sm:inline");
-
-    const newStoreBtn = screen.getByRole("button", { name: /New Store/i });
-    expect(newStoreBtn.className).toContain("shrink-0");
-    expect(newStoreBtn.className).toContain("whitespace-nowrap");
-    expect(newStoreBtn.querySelector(".hidden")).toBeNull();
-    expect(newStoreBtn).toHaveTextContent("New Store");
-
-    const barRow = storeSelect.parentElement!;
-    expect(barRow.className).toContain("flex");
-    expect(barRow.className).toContain("w-full");
-    expect(barRow.className).toContain("items-center");
-    expect(barRow.className).toContain("gap-2");
-    expect(barRow.className).not.toContain("flex-wrap");
-
+    expect(storeSelect.className).toContain("min-h-[38px]");
     expect(storeSelect.className).toContain("min-w-0");
     expect(storeSelect.className).toContain("flex-1");
-    expect(storeSelect.className).toContain("truncate");
-    expect(storeSelect.className).toContain("sm:flex-initial");
+    expect(storeSelect.className).toContain("rounded-xl");
+
+    const manageLink = within(barRow).getByRole("link", { name: "Manage Store Layouts" });
+    expect(manageLink).toHaveAttribute("href", "/shopping/stores");
+    expect(manageLink.className).toContain("min-h-[38px]");
+    expect(manageLink.className).toContain("min-w-[38px]");
+    expect(manageLink.className).toContain("rounded-xl");
+    expect(within(manageLink).getByText("Manage Stores").className).toContain("hidden");
+    expect(within(manageLink).getByText("Manage Stores").className).toContain("@[540px]:inline");
+    expect(manageLink.querySelector("svg")?.getAttribute("class")).toContain("lucide-settings");
+
+    const addBtn = within(barRow).getByRole("button", { name: "Add to List" });
+    expect(addBtn.className).toContain("min-h-[38px]");
+    expect(addBtn.className).toContain("rounded-xl");
+    expect(addBtn.className).toContain("bg-indigo-600");
+    expect(within(addBtn).getByText("Add to List").className).toContain("hidden");
+    expect(within(addBtn).getByText("Add to List").className).toContain("@[540px]:inline");
+
+    // Clicking the gear button navigates to /shopping/stores management route
+    fireEvent.click(manageLink);
+    expect(await screen.findByRole("heading", { name: "Store Layouts" })).toBeInTheDocument();
   });
 });

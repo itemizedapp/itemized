@@ -15,9 +15,8 @@ import {
   ScanBarcode,
   Search,
   Settings,
-  ShoppingBag,
-  ShoppingCart,
   Snowflake,
+  Store,
   X,
 } from "lucide-react";
 import { apiFetch, Category, Location, Product, ShoppingState, User } from "../api";
@@ -27,6 +26,7 @@ import { buildHierarchyTree, flattenHierarchyTree } from "./HierarchySelect";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { ScanMode, ScannerDrawer } from "./ScannerDrawer";
 import { PurchaseDestination } from "./shopping/PurchaseItemForm";
+import { getLastInventoryUrl, saveMainScrollPosition, setLastInventoryUrl } from "../scrollRestore";
 import { screenIdForPathname } from "../screens";
 import { KEYBOARD_SHORTCUTS } from "../shortcuts";
 
@@ -185,6 +185,12 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
   const activeCatId = searchParams.get("category_id");
   const activeLocId = searchParams.get("location_id");
 
+  useEffect(() => {
+    if (loc.pathname === "/") {
+      setLastInventoryUrl(`${loc.pathname}${loc.search}`);
+    }
+  }, [loc.pathname, loc.search]);
+
   // Gmail-style keyboard shortcuts (g+i, g+s, g+d, g+o, g+a, n, Esc, ?)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -300,7 +306,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             onClick={() => openScanner()}
             className="hidden w-full items-center gap-2.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 lg:flex"
           >
-            <ScanBarcode className="h-4 w-4" /> Scan / Action
+            <ScanBarcode className="h-4 w-4" /> Scan
           </button>
           <Link
             to="/shopping"
@@ -312,7 +318,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             }`}
           >
             <span className="flex items-center gap-2.5">
-              <ShoppingCart className="h-4 w-4" />
+              <Store className="h-4 w-4" />
               Shopping
             </span>
             {activeShoppingCount > 0 ? (
@@ -472,104 +478,148 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
       )}
 
       {/* Main column */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden pt-[calc(4rem+env(safe-area-inset-top))] lg:pt-0">
-        <header className="fixed inset-x-0 top-0 z-30 flex h-[calc(4rem+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 pt-[env(safe-area-inset-top)] dark:border-slate-800 dark:bg-slate-900 lg:static">
-          <div className="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation"
-              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 lg:hidden"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <h1 className="truncate text-lg font-semibold text-slate-900 dark:text-white">{title}</h1>
-          </div>
-          <div className="flex items-center gap-2">
-            {headerActions}
-            <button
-              type="button"
-              onClick={() => openHelpForScreen(screenIdForPathname(loc.pathname))}
-              aria-label="Help for this screen"
-              title="Help"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
-            >
-              <HelpCircle className="h-4 w-4 text-indigo-600 dark:text-indigo-300" />
-              <span className="hidden sm:inline">Help</span>
-            </button>
-          </div>
-        </header>
+      {(() => {
+        const showWorkspaceHeaderTabs = loc.pathname === "/" || loc.pathname === "/shopping";
+        const hideMobileBottomDock =
+          loc.pathname === "/settings" ||
+          loc.pathname === "/shopping/stores" ||
+          loc.pathname === "/help" ||
+          loc.pathname.startsWith("/help/");
+        const saveInventoryScrollIfOnList = () => {
+          if (loc.pathname === "/") {
+            saveMainScrollPosition(`${loc.pathname}${loc.search}`);
+          }
+        };
 
-        {demoMode && (
-          <div
-            role="status"
-            data-testid="demo-banner"
-            className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs font-medium text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200"
-          >
-            <RefreshCw className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
-            <span>
-              <strong className="font-semibold text-amber-950 dark:text-amber-100">Demo Mode</strong> — {formatDemoCountdown(demoResetAt, nowMs)}
-            </span>
-          </div>
-        )}
-
-        <main
-          id="main-content"
-          tabIndex={-1}
-          className={`flex-1 overflow-x-hidden overflow-y-auto p-4 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-6 ${
-            splitPane ? "md:overflow-hidden md:p-0 lg:pb-0" : "[scrollbar-gutter:stable]"
-          }`}
-        >
-          <ScannerControlContext.Provider value={scannerControlValue}>
-            <MobileDockContext.Provider value={mobileDockValue}>
-              {children}
-            </MobileDockContext.Provider>
-          </ScannerControlContext.Provider>
-        </main>
-      </div>
-
-      {/* Mobile Bottom Dock */}
-      <nav
-        aria-label="Mobile navigation"
-        className={`fixed inset-x-0 bottom-0 z-40 grid h-[calc(4rem+env(safe-area-inset-bottom))] ${
-          mobileDock ? "grid-cols-1" : "grid-cols-3"
-        } border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden`}
-      >
-        {mobileDock ? (
-          mobileDock
-        ) : (
+        return (
           <>
-            <Link
-              to="/"
-              aria-current={loc.pathname === "/" ? "page" : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 text-xs transition ${
-                loc.pathname === "/" ? "font-semibold text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"
-              }`}
-            >
-              <Box className="h-5 w-5" />
-              <span>Inventory</span>
-            </Link>
-            <button
-              type="button"
-              onClick={() => setScannerOpen(true)}
-              className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 text-xs font-semibold text-white"
-            >
-              <ScanBarcode className="h-5 w-5" />
-              <span>Scan / Action</span>
-            </button>
-            <Link
-              to="/search"
-              aria-current={loc.pathname === "/search" ? "page" : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 text-xs transition ${
-                loc.pathname === "/search" ? "font-semibold text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"
-              }`}
-            >
-              <Search className="h-5 w-5" />
-              <span>Search</span>
-            </Link>
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden pt-[calc(4rem+env(safe-area-inset-top))] lg:pt-0">
+              <header className="fixed inset-x-0 top-0 z-30 flex h-[calc(4rem+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 pt-[env(safe-area-inset-top)] dark:border-slate-800 dark:bg-slate-900 lg:static">
+                <div className="flex h-full min-w-0 items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(true)}
+                    aria-label="Open navigation"
+                    className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 lg:hidden"
+                  >
+                    <Menu className="h-5 w-5" />
+                  </button>
+                  {showWorkspaceHeaderTabs ? (
+                    <>
+                      <h1 className="hidden truncate text-lg font-semibold text-slate-900 dark:text-white lg:block">
+                        {title}
+                      </h1>
+                      <nav
+                        aria-label="Workspace navigation"
+                        className="flex h-full items-stretch gap-5 lg:hidden"
+                      >
+                        <Link
+                          to={loc.pathname === "/" ? `${loc.pathname}${loc.search}` : getLastInventoryUrl()}
+                          aria-current={loc.pathname === "/" ? "page" : undefined}
+                          className={`-mb-px inline-flex items-center border-b-2 text-base font-semibold transition ${
+                            loc.pathname === "/"
+                              ? "border-indigo-600 text-slate-900 dark:border-indigo-400 dark:text-white"
+                              : "border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                          }`}
+                        >
+                          Inventory
+                        </Link>
+                        <Link
+                          to="/shopping"
+                          onClick={saveInventoryScrollIfOnList}
+                          aria-current={loc.pathname === "/shopping" ? "page" : undefined}
+                          className={`-mb-px inline-flex items-center gap-1.5 border-b-2 text-base font-semibold transition ${
+                            loc.pathname === "/shopping"
+                              ? "border-emerald-600 text-slate-900 dark:border-emerald-400 dark:text-white"
+                              : "border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                          }`}
+                        >
+                          <span>Shopping</span>
+                          {activeShoppingCount > 0 ? (
+                            <span
+                              data-testid="mobile-header-shopping-badge"
+                              className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-xs font-semibold leading-none text-emerald-800 dark:bg-emerald-500/25 dark:text-emerald-200"
+                            >
+                              {activeShoppingCount}
+                            </span>
+                          ) : null}
+                        </Link>
+                      </nav>
+                    </>
+                  ) : (
+                    <h1 className="truncate text-lg font-semibold text-slate-900 dark:text-white">{title}</h1>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {headerActions}
+                  <button
+                    type="button"
+                    onClick={() => openHelpForScreen(screenIdForPathname(loc.pathname))}
+                    aria-label="Help for this screen"
+                    title="Help"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
+                  >
+                    <HelpCircle className="h-4 w-4 text-indigo-600 dark:text-indigo-300" />
+                    <span className="hidden sm:inline">Help</span>
+                  </button>
+                </div>
+              </header>
+
+              {demoMode && (
+                <div
+                  role="status"
+                  data-testid="demo-banner"
+                  className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs font-medium text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
+                  <span>
+                    <strong className="font-semibold text-amber-950 dark:text-amber-100">Demo Mode</strong> — {formatDemoCountdown(demoResetAt, nowMs)}
+                  </span>
+                </div>
+              )}
+
+              <main
+                id="main-content"
+                tabIndex={-1}
+                className={`flex-1 overflow-x-hidden overflow-y-auto p-4 ${
+                  hideMobileBottomDock
+                    ? "pb-[calc(1rem+env(safe-area-inset-bottom))]"
+                    : "pb-[calc(5rem+env(safe-area-inset-bottom))]"
+                } lg:pb-6 ${
+                  splitPane ? "md:overflow-hidden md:p-0 lg:pb-0" : "[scrollbar-gutter:stable]"
+                }`}
+              >
+                <ScannerControlContext.Provider value={scannerControlValue}>
+                  <MobileDockContext.Provider value={mobileDockValue}>
+                    {children}
+                  </MobileDockContext.Provider>
+                </ScannerControlContext.Provider>
+              </main>
+            </div>
+
+            {/* Mobile Bottom Dock (pure actions; omitted on Settings & Help) */}
+            {!hideMobileBottomDock && (
+              <nav
+                aria-label="Mobile navigation"
+                className="fixed inset-x-0 bottom-0 z-40 grid h-[calc(4rem+env(safe-area-inset-bottom))] grid-cols-1 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden"
+              >
+                {mobileDock ? (
+                  mobileDock
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setScannerOpen(true)}
+                    className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-1 text-xs font-semibold text-white transition active:bg-indigo-700"
+                  >
+                    <ScanBarcode className="h-5 w-5" />
+                    <span>Scan</span>
+                  </button>
+                )}
+              </nav>
+            )}
           </>
-        )}
-      </nav>
+        );
+      })()}
 
       {/* Unified Scanner Drawer */}
       <ScannerDrawer

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Layout, useMobileDock } from "./Layout";
+import { clearSavedScrollPositions, resetLastInventoryUrl } from "../scrollRestore";
 
 const LocationEcho = () => {
   const loc = useLocation();
@@ -13,6 +14,8 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();
+    clearSavedScrollPositions();
+    resetLastInventoryUrl();
   });
 
   it("renders indented short names and toggles off an already-selected location filter", async () => {
@@ -164,7 +167,7 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     expect(screen.queryByRole("dialog", { name: "Keyboard Shortcuts" })).not.toBeInTheDocument();
   });
 
-  it("highlights active Inventory and Search tabs in mobile bottom dock and links Search to /search", async () => {
+  it("renders grounded header underline tabs on / and /shopping, pure-action bottom docks, and omits the dock on /settings and /help", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
@@ -174,6 +177,21 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
         if (url === "/api/categories") {
           return new Response(JSON.stringify({ categories: [] }), { status: 200 });
         }
+        if (url === "/api/shopping") {
+          return new Response(
+            JSON.stringify({
+              shopping: {
+                store_layout: null,
+                groups: [],
+                dismissed_items: [],
+                cart_items: [],
+                put_away_items: [],
+                counts: { to_buy: 2, in_cart: 1, needs_details: 0, put_away: 0 },
+              },
+            }),
+            { status: 200 }
+          );
+        }
         return new Response(JSON.stringify({ status_counts: {} }), { status: 200 });
       })
     );
@@ -181,7 +199,7 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { unmount } = render(
       <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={["/"]}>
+        <MemoryRouter initialEntries={["/?status=overdue"]}>
           <Layout
             user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
             onLogout={() => {}}
@@ -193,40 +211,68 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
       </QueryClientProvider>
     );
 
+    const workspaceNav = screen.getByRole("navigation", { name: "Workspace navigation" });
     const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
-    const inventoryLink = mobileNav.querySelector('a[href="/"]') as HTMLAnchorElement;
-    const searchLink = mobileNav.querySelector('a[href="/search"]') as HTMLAnchorElement;
 
-    expect(inventoryLink).not.toBeNull();
-    expect(searchLink).not.toBeNull();
+    // On "/": top header shows Inventory (indigo underline) | Shopping (badge 3); bottom dock is pure full-width Scan
+    const badge = await within(workspaceNav).findByTestId("mobile-header-shopping-badge");
+    expect(badge).toHaveTextContent("3");
+    const headerInventoryOnList = within(workspaceNav).getByRole("link", { name: "Inventory" });
+    const headerShoppingOnList = within(workspaceNav).getByRole("link", { name: /Shopping/i });
+    expect(headerInventoryOnList).toHaveAttribute("aria-current", "page");
+    expect(headerInventoryOnList.className).toContain("border-indigo-600");
+    expect(headerShoppingOnList).not.toHaveAttribute("aria-current");
+    expect(headerShoppingOnList.className).toContain("border-transparent");
+    expect(headerShoppingOnList).toHaveAttribute("href", "/shopping");
 
-    // On "/": Inventory is active via foreground color (no background fill), Search is inactive
-    expect(inventoryLink).toHaveAttribute("aria-current", "page");
-    expect(inventoryLink.className).toContain("text-indigo-400");
-    expect(inventoryLink.className).toContain("font-semibold");
-    expect(inventoryLink.className).not.toContain("bg-indigo-600/20");
-    expect(searchLink).not.toHaveAttribute("aria-current");
-    expect(searchLink.className).toContain("text-slate-400");
-    expect(searchLink.className).not.toContain("text-indigo-400");
-    expect(searchLink.className).not.toContain("bg-indigo-600/20");
+    expect(mobileNav).toHaveClass("grid-cols-1");
+    expect(within(mobileNav).getByRole("button", { name: "Scan" }).className).toContain("bg-indigo-600");
+    expect(within(mobileNav).queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
+    expect(within(mobileNav).queryByRole("link", { name: /Shopping/i })).not.toBeInTheDocument();
+    expect(within(mobileNav).queryByRole("link", { name: "Search" })).not.toBeInTheDocument();
 
-    // Clicking Search navigates to /search without opening a modal and highlights Search via foreground color
-    fireEvent.click(searchLink);
-    expect(screen.getByTestId("current-url").textContent).toBe("/search");
-    expect(screen.queryByRole("dialog", { name: "Quick Search" })).not.toBeInTheDocument();
-    expect(searchLink).toHaveAttribute("aria-current", "page");
-    expect(searchLink.className).toContain("text-indigo-400");
-    expect(searchLink.className).toContain("font-semibold");
-    expect(searchLink.className).not.toContain("bg-indigo-600/20");
-    expect(inventoryLink).not.toHaveAttribute("aria-current");
-    expect(inventoryLink.className).toContain("text-slate-400");
-    expect(inventoryLink.className).not.toContain("text-indigo-400");
-    expect(inventoryLink.className).not.toContain("bg-indigo-600/20");
+    // Clicking Shopping in the mobile top header navigates to /shopping and activates emerald underline; Inventory remembers /?status=overdue
+    fireEvent.click(headerShoppingOnList);
+    expect(screen.getByTestId("current-url").textContent).toBe("/shopping");
+    const shoppingNav = screen.getByRole("navigation", { name: "Workspace navigation" });
+    const headerShoppingActive = within(shoppingNav).getByRole("link", { name: /Shopping/i });
+    const headerInventoryReturn = within(shoppingNav).getByRole("link", { name: "Inventory" });
+    expect(headerShoppingActive).toHaveAttribute("aria-current", "page");
+    expect(headerShoppingActive.className).toContain("border-emerald-600");
+    expect(headerInventoryReturn).toHaveAttribute("href", "/?status=overdue");
+
+    // Tapping top-header Inventory returns to /?status=overdue
+    fireEvent.click(headerInventoryReturn);
+    expect(screen.getByTestId("current-url").textContent).toBe("/?status=overdue");
 
     unmount();
 
-    // On "/settings": neither Inventory nor Search is active
-    render(
+    // On "/locations": header shows title (no Workspace navigation tabs) and bottom dock stays full-width Scan
+    const { unmount: unmountLocations } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/locations"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Locations"
+          >
+            <LocationEcho />
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.queryByRole("navigation", { name: "Workspace navigation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Locations" })).toBeInTheDocument();
+    const locBottomNav = screen.getByRole("navigation", { name: "Mobile navigation" });
+    expect(locBottomNav).toHaveClass("grid-cols-1");
+    expect(within(locBottomNav).getByRole("button", { name: "Scan" }).className).toContain("bg-indigo-600");
+    expect(within(locBottomNav).queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
+    expect(within(locBottomNav).queryByRole("link", { name: "Search" })).not.toBeInTheDocument();
+    unmountLocations();
+
+    // On "/settings": header shows title, bottom dock is omitted completely, and main omits extra bottom dock clearance padding
+    const { unmount: unmountSettings } = render(
       <QueryClientProvider client={qc}>
         <MemoryRouter initialEntries={["/settings"]}>
           <Layout
@@ -240,18 +286,54 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
       </QueryClientProvider>
     );
 
-    const settingsNav = screen.getByRole("navigation", { name: "Mobile navigation" });
-    const settingsInventory = settingsNav.querySelector('a[href="/"]') as HTMLAnchorElement;
-    const settingsSearch = settingsNav.querySelector('a[href="/search"]') as HTMLAnchorElement;
-    expect(settingsInventory).not.toHaveAttribute("aria-current");
-    expect(settingsInventory.className).not.toContain("text-indigo-400");
-    expect(settingsInventory.className).not.toContain("bg-indigo-600/20");
-    expect(settingsSearch).not.toHaveAttribute("aria-current");
-    expect(settingsSearch.className).not.toContain("text-indigo-400");
-    expect(settingsSearch.className).not.toContain("bg-indigo-600/20");
+    expect(screen.queryByRole("navigation", { name: "Workspace navigation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Mobile navigation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("main").className).not.toContain("pb-[calc(5rem+env(safe-area-inset-bottom))]");
+    unmountSettings();
+
+    // On "/shopping/stores": header shows title and bottom dock is omitted completely
+    const { unmount: unmountStores } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/shopping/stores"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Store Layouts"
+          >
+            <LocationEcho />
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.queryByRole("navigation", { name: "Workspace navigation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Store Layouts" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Mobile navigation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("main").className).not.toContain("pb-[calc(5rem+env(safe-area-inset-bottom))]");
+    unmountStores();
+
+    // On "/help": bottom dock is also omitted completely
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/help"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Help"
+          >
+            <LocationEcho />
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByRole("heading", { name: "Help" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Mobile navigation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("main").className).not.toContain("pb-[calc(5rem+env(safe-area-inset-bottom))]");
   });
 
-  it("retains the chosen Scan / Action mode across closes and reloads while resetting transient state", async () => {
+  it("retains the chosen Scan mode across closes and reloads while resetting transient state", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
@@ -288,8 +370,8 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
       </QueryClientProvider>
     );
 
-    // Open Scan / Action, switch to Consume, trigger unknown barcode association state
-    const scanButtons = screen.getAllByRole("button", { name: /Scan \/ Action/i });
+    // Open Scan, switch to Consume, trigger unknown barcode association state
+    const scanButtons = screen.getAllByRole("button", { name: "Scan" });
     fireEvent.click(scanButtons[0]);
     fireEvent.click(screen.getByRole("button", { name: "Consume" }));
 
@@ -298,14 +380,14 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     fireEvent.submit(scanInput.closest("form")!);
     await waitFor(() => expect(screen.getByText(/Unrecognized barcode 049000028904/)).toBeInTheDocument());
 
-    // Close and reopen via Scan / Action -> stays in Consume mode, transient banner/association cleared
+    // Close and reopen via Scan -> stays in Consume mode, transient banner/association cleared
     fireEvent.click(screen.getByRole("button", { name: "Close scanner" }));
     fireEvent.click(scanButtons[0]);
 
-    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("bg-indigo-600");
+    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("bg-amber-600");
     expect(screen.queryByText(/Unrecognized barcode 049000028904/)).not.toBeInTheDocument();
 
-    // Unmount and remount Layout (simulating browser reload) -> Scan / Action still opens in Consume mode
+    // Unmount and remount Layout (simulating browser reload) -> Scan still opens in Consume mode
     unmount();
     render(
       <QueryClientProvider client={qc}>
@@ -321,8 +403,8 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
       </QueryClientProvider>
     );
 
-    fireEvent.click(screen.getAllByRole("button", { name: /Scan \/ Action/i })[0]);
-    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("bg-indigo-600");
+    fireEvent.click(screen.getAllByRole("button", { name: "Scan" })[0]);
+    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("bg-amber-600");
   });
 
   it("renders demo banner with reset countdown and hides logout button when demoMode is active", async () => {
@@ -515,19 +597,20 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
       </QueryClientProvider>
     );
 
-    const badge = await screen.findByTestId("active-shopping-badge");
+    const sidebar = screen.getByRole("complementary");
+    const badge = await within(sidebar).findByTestId("active-shopping-badge");
     expect(badge).toHaveTextContent("3");
     expect(screen.queryByRole("link", { name: /Shopping List/i })).not.toBeInTheDocument();
-    const shoppingLink = screen.getByRole("link", { name: /Shopping/i });
+    const shoppingLink = within(sidebar).getByRole("link", { name: /Shopping/i });
     expect(shoppingLink).toHaveAttribute("href", "/shopping");
 
-    // Verify Shopping sits between Scan / Action and Quick Search in the sidebar
-    const scanBtn = screen.getAllByRole("button", { name: /Scan \/ Action/i })[0];
-    const quickSearchBtn = screen.getByRole("button", { name: /Quick Search/i });
+    // Verify Shopping sits between Scan and Quick Search in the sidebar
+    const scanBtn = within(sidebar).getByRole("button", { name: "Scan" });
+    const quickSearchBtn = within(sidebar).getByRole("button", { name: /Quick Search/i });
     expect(scanBtn.compareDocumentPosition(shoppingLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(shoppingLink.compareDocumentPosition(quickSearchBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // Opening Scan / Action on /shopping defaults Purchase destination to Add to Cart
+    // Opening Scan on /shopping defaults Purchase destination to Add to Cart
     fireEvent.click(scanBtn);
     expect(await screen.findByRole("radio", { name: "Add to Cart" })).toHaveAttribute("aria-checked", "true");
   });
@@ -575,8 +658,8 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     );
 
     const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
-    expect(mobileNav).toHaveClass("grid-cols-3");
-    expect(screen.getByRole("link", { name: /Inventory/i })).toBeInTheDocument();
+    expect(mobileNav).toHaveClass("grid-cols-1");
+    expect(within(mobileNav).getByRole("button", { name: "Scan" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Take over dock" }));
     expect(mobileNav).toHaveClass("grid-cols-1");
@@ -584,7 +667,8 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     expect(screen.getByTestId("custom-dock")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Restore dock" }));
-    expect(mobileNav).toHaveClass("grid-cols-3");
+    expect(mobileNav).toHaveClass("grid-cols-1");
+    expect(within(mobileNav).getByRole("button", { name: "Scan" })).toBeInTheDocument();
     expect(screen.queryByTestId("custom-dock")).not.toBeInTheDocument();
   });
 });

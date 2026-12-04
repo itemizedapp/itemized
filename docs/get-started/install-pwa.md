@@ -9,7 +9,7 @@ capabilities:
 screens: []
 ---
 
-![Itemized running on a mobile phone with the bottom Inventory, Scan / Action, and Search dock](../assets/mobile-pwa.png)
+![Itemized running on a mobile phone with top Inventory and Shopping tabs and bottom Scan dock](../assets/mobile-pwa.png)
 
 Itemized ships as an installable Progressive Web App (PWA) designed for one-handed use at the grocery store or in front of your pantry.
 

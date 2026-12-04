@@ -58,7 +58,7 @@ Itemized is designed to make tracking everything in your pantry, fridge, freezer
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/use/barcode-scanning.md"><img src="docs/assets/scanner.png" alt="Scan / Action drawer showing camera scanner and workflow mode tabs" width="440" /></a><br />
+      <a href="docs/use/barcode-scanning.md"><img src="docs/assets/scanner.png" alt="Scan drawer showing camera scanner and workflow mode tabs" width="440" /></a><br />
       <strong><a href="docs/use/barcode-scanning.md">Barcode scanning and workflows</a></strong>
     </td>
     <td align="center" width="50%">
@@ -79,7 +79,7 @@ Itemized is designed to make tracking everything in your pantry, fridge, freezer
 </table>
 
 <p align="center">
-  <a href="docs/get-started/install-pwa.md"><img src="docs/assets/mobile-pwa.png" alt="Itemized running on a mobile phone with the bottom Inventory, Scan / Action, and Search dock" width="260" /></a><br />
+  <a href="docs/get-started/install-pwa.md"><img src="docs/assets/mobile-pwa.png" alt="Itemized running on a mobile phone with top Inventory and Shopping tabs and bottom Scan dock" width="260" /></a><br />
   <strong><a href="docs/get-started/install-pwa.md">Install itemized on your phone</a></strong>
 </p>
 

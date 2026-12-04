@@ -7,7 +7,7 @@ import { useHelp } from "../components/HelpContext";
 import { useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
 import { BulkBusyAction, ProductsBulkBar } from "../components/ProductsBulkBar";
-import { restoreMainScrollPosition, saveMainScrollPosition } from "../scrollRestore";
+import { clearListSelection, consumeListSelection, restoreMainScrollPosition, saveListSelection, saveMainScrollPosition } from "../scrollRestore";
 
 interface ReclassifyRow {
   productId: number;
@@ -86,7 +86,8 @@ export const ProductsPage: React.FC = () => {
     }
     setSearchParams(next, { replace: true });
   };
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const initialListUrl = `${location.pathname}${location.search}`;
+  const [selectedIds, setSelectedIds] = useState<number[]>(() => consumeListSelection(initialListUrl) ?? []);
   const [bulkAction, setBulkAction] = useState<BulkBusyAction>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
@@ -133,8 +134,12 @@ export const ProductsPage: React.FC = () => {
     ...(sort ? { sort } : {}),
   }).toString();
 
+  const prevQueryStrRef = useRef(queryStr);
   useEffect(() => {
+    if (prevQueryStrRef.current === queryStr) return;
+    prevQueryStrRef.current = queryStr;
     setSelectedIds([]);
+    clearListSelection();
     setBulkError(null);
     setMergeModalOpen(false);
     setMergeTargetId(null);
@@ -368,6 +373,31 @@ export const ProductsPage: React.FC = () => {
     setSearchParams(next);
     setQ("");
   };
+
+  const setStatusFilter = (nextStatus: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("status", nextStatus);
+    setSearchParams(next);
+  };
+
+  const clearLocationFilter = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("location_id");
+    setSearchParams(next);
+  };
+
+  const clearCategoryFilter = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("category_id");
+    setSearchParams(next);
+  };
+
+  const activeLocation = locationId
+    ? locations.find((l) => String(l.id) === locationId) ?? null
+    : null;
+  const activeCategory = categoryId
+    ? categories.find((c) => String(c.id) === categoryId) ?? null
+    : null;
 
   const toggleSelectProduct = (productId: number) => {
     setSelectedIds((prev) =>
@@ -948,20 +978,24 @@ export const ProductsPage: React.FC = () => {
     }
   }, [listIsLoading, listData, currentListUrl]);
 
+  const navigateToProduct = (productId: number) => {
+    saveMainScrollPosition(currentListUrl);
+    saveListSelection(currentListUrl, activeSelectedIds);
+    navigate(`/products/${productId}`, { state: { from: currentListUrl } });
+  };
+
   const handleRowClick = (e: React.MouseEvent<HTMLTableRowElement>, productId: number) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("a, button, input, label")) return;
-    saveMainScrollPosition(currentListUrl);
-    navigate(`/products/${productId}`, { state: { from: currentListUrl } });
+    navigateToProduct(productId);
   };
 
   const handleCardClick = (e: React.MouseEvent<HTMLDivElement>, productId: number) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("a, button, input, label")) return;
-    saveMainScrollPosition(currentListUrl);
-    navigate(`/products/${productId}`, { state: { from: currentListUrl } });
+    navigateToProduct(productId);
   };
 
   if (status === "shopping_list") {
@@ -970,6 +1004,56 @@ export const ProductsPage: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <div
+        data-testid="products-mobile-status-tabs"
+        role="tablist"
+        aria-label="Inventory status views"
+        className="grid grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900 lg:hidden"
+      >
+        {[
+          { value: "in_stock", label: "In Stock", badgeColor: "" },
+          {
+            value: "due_soon",
+            label: "Due Soon",
+            count: data?.status_counts?.due_soon ?? 0,
+            badgeColor: "bg-amber-100 text-amber-800 dark:bg-amber-500/25 dark:text-amber-300",
+          },
+          {
+            value: "overdue",
+            label: "Overdue",
+            count: data?.status_counts?.overdue ?? 0,
+            badgeColor: "bg-rose-100 text-rose-800 dark:bg-rose-500/25 dark:text-rose-300",
+          },
+          { value: "all", label: "All", badgeColor: "" },
+        ].map((tab) => {
+          const active = status === tab.value;
+          return (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setStatusFilter(tab.value)}
+              className={`flex h-9 items-center justify-center gap-1 rounded-lg px-1.5 text-xs font-medium transition sm:text-sm ${
+                active
+                  ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+              }`}
+            >
+              <span className="truncate">{tab.label}</span>
+              {tab.count != null && tab.count > 0 && (
+                <span
+                  data-testid={`status-pill-count-${tab.value}`}
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ${tab.badgeColor}`}
+                >
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
       <div data-testid="products-toolbar" className="@container">
         <div data-testid="products-toolbar-row" className="flex flex-nowrap items-center gap-2">
           <div className="relative min-w-0 flex-1">
@@ -1062,6 +1146,33 @@ export const ProductsPage: React.FC = () => {
             <span className="hidden @[540px]:inline">New Product</span>
           </Link>
         </div>
+
+        {(activeLocation || activeCategory) && (
+          <div data-testid="products-mobile-filter-chips" className="mt-2 flex flex-wrap items-center gap-1.5 lg:hidden">
+            {activeLocation && (
+              <button
+                type="button"
+                onClick={clearLocationFilter}
+                aria-label={`Remove ${activeLocation.hierarchy_name || activeLocation.name} filter`}
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-800 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+              >
+                <span>{activeLocation.hierarchy_name || activeLocation.name}</span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+            {activeCategory && (
+              <button
+                type="button"
+                onClick={clearCategoryFilter}
+                aria-label={`Remove ${activeCategory.hierarchy_name || activeCategory.name} filter`}
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-800 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+              >
+                <span>{activeCategory.hierarchy_name || activeCategory.name}</span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        )}
 
         {hasActiveFilters && (
           <div className="mt-2 flex @[640px]:hidden">
@@ -1164,7 +1275,7 @@ export const ProductsPage: React.FC = () => {
                     onClick={() => openScanner("purchase")}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
                   >
-                    <ScanBarcode className="h-3.5 w-3.5" /> Scan / Action
+                    <ScanBarcode className="h-3.5 w-3.5" /> Scan
                   </button>
                   <Link
                     to="/products/new"
@@ -1218,18 +1329,26 @@ export const ProductsPage: React.FC = () => {
                       <Link
                         to={`/products/${p.id}`}
                         state={{ from: currentListUrl }}
-                        onClick={() => saveMainScrollPosition(currentListUrl)}
+                        onClick={() => {
+                          saveMainScrollPosition(currentListUrl);
+                          saveListSelection(currentListUrl, activeSelectedIds);
+                        }}
                         className="font-semibold text-slate-900 group-hover:text-indigo-700 dark:text-white dark:group-hover:text-indigo-300"
                       >
                         {p.name}
                       </Link>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        aria-label={`Select ${p.name}`}
-                        onChange={() => toggleSelectProduct(p.id)}
-                        className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
-                      />
+                      <label
+                        onClick={(e) => e.stopPropagation()}
+                        className="-m-2 inline-flex shrink-0 cursor-pointer items-center justify-center p-2"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          aria-label={`Select ${p.name}`}
+                          onChange={() => toggleSelectProduct(p.id)}
+                          className="h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
+                        />
+                      </label>
                     </div>
                     <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                       {p.category_name}
@@ -1268,7 +1387,7 @@ export const ProductsPage: React.FC = () => {
                         disabled={consumingIds.includes(p.id)}
                         aria-label={`Quick consume ${p.name}`}
                         onClick={() => void handleQuickConsume(p)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500/60 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
                       >
                         <Check className="h-3 w-3" />
                         <span>Consume</span>
@@ -1422,7 +1541,10 @@ export const ProductsPage: React.FC = () => {
                         <Link
                           to={`/products/${p.id}`}
                           state={{ from: currentListUrl }}
-                          onClick={() => saveMainScrollPosition(currentListUrl)}
+                          onClick={() => {
+                            saveMainScrollPosition(currentListUrl);
+                            saveListSelection(currentListUrl, activeSelectedIds);
+                          }}
                           className="text-slate-900 dark:text-white transition group-hover:text-indigo-700 dark:group-hover:text-indigo-300"
                         >
                           {p.name}
@@ -1473,7 +1595,7 @@ export const ProductsPage: React.FC = () => {
                               disabled={consumingIds.includes(p.id)}
                               aria-label={`Quick consume ${p.name}`}
                               onClick={() => void handleQuickConsume(p)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500/60 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-200"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
                             >
                               <Check className="h-3 w-3" />
                               <span>Consume</span>
@@ -1499,7 +1621,10 @@ export const ProductsPage: React.FC = () => {
         addableToListCount={addableToListCount}
         llmEnabled={llmEnabled}
         busyAction={effectiveBusyAction}
-        onClearSelection={() => setSelectedIds([])}
+        onClearSelection={() => {
+          setSelectedIds([]);
+          clearListSelection(currentListUrl);
+        }}
         onToggleSelectAll={toggleSelectAll}
         onConsume={() => void handleBulkConsume()}
         onMarkBought={() => void handleBulkMarkBought()}

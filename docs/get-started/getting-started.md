@@ -30,9 +30,9 @@ On a fresh instance, the home page displays a **Get Started** card with a 1-clic
 4. Leave **Calculate due date from rolling average of recent purchases** checked, or uncheck it to set a fixed number of days.
 5. Select **Save Product**.
 
-## Record stock with Scan / Action
+## Record stock with Scan
 
-Select **Scan / Action** from the sidebar (or the bottom dock on mobile), stay in **Purchase** mode, and scan a retail barcode or pick your product. Enter the quantity, confirm the location and due date, and submit.
+Select **Scan** from the sidebar (or the bottom dock on mobile), stay in **Purchase** mode, and scan a retail barcode or pick your product. Enter the quantity, confirm the location and due date, and submit.
 
 ## Review your dashboard
 

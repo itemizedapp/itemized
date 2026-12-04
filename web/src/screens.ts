@@ -10,6 +10,7 @@ export const APP_SCREENS: AppScreen[] = [
   { id: "inventory", kind: "route", label: "Inventory", routePath: "/" },
   { id: "search", kind: "route", label: "Search", routePath: "/search" },
   { id: "shopping", kind: "route", label: "Shopping", routePath: "/shopping" },
+  { id: "shopping-stores", kind: "route", label: "Store Layouts", routePath: "/shopping/stores" },
   { id: "product-new", kind: "route", label: "New Product", routePath: "/products/new" },
   { id: "product-detail", kind: "route", label: "Product Detail", routePath: "/products/:id" },
   { id: "product-edit", kind: "route", label: "Edit Product", routePath: "/products/:id/edit" },
@@ -33,7 +34,7 @@ export const APP_SCREENS: AppScreen[] = [
   { id: "settings/label-templates", kind: "settings", label: "ZPL Label Templates" },
 
   // Dialogs and drawers with contextual Help
-  { id: "dialog/scanner", kind: "dialog", label: "Scan / Action Drawer" },
+  { id: "dialog/scanner", kind: "dialog", label: "Scan Drawer" },
   { id: "dialog/merge-products", kind: "dialog", label: "Merge Products" },
   { id: "dialog/reclassify-products", kind: "dialog", label: "Reclassify Products" },
 ];
@@ -43,6 +44,7 @@ export const APP_SCREEN_IDS = APP_SCREENS.map((s) => s.id);
 export function screenIdForPathname(pathname: string): string {
   if (pathname === "/") return "inventory";
   if (pathname === "/search") return "search";
+  if (pathname === "/shopping/stores") return "shopping-stores";
   if (pathname === "/shopping" || pathname.startsWith("/shopping/")) return "shopping";
   if (pathname === "/products/new") return "product-new";
   if (/^\/products\/[^/]+\/edit$/.test(pathname)) return "product-edit";
