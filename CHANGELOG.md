@@ -7,6 +7,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.5.1] - 2026-12-03
+
+1.5.1 is a small mobile polish release that fixes truncation in the Inventory status tabs on narrow phones. The `In Stock | Due Soon | Overdue | All` strip now uses proportional sizing with compact indicator dots, upgrading to numeric count pills on wider screens. No migration or configuration changes are required.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+
+### Fixed
+
+- **Mobile inventory status tab truncation.** Replaced equal-width columns on the mobile `In Stock | Due Soon | Overdue | All` tab strip with proportional flex sizing and compact amber/rose indicator dots on narrow phones (upgrading to numeric count pills on wider screens) so labels no longer truncate.
+
 ## [1.5.0] - 2026-12-03
 
 1.5.0 focuses on navigation and shopping clarity: mobile Inventory and Shopping switches now live in the top header, contextual actions move to a dedicated bottom dock, and Inventory status filters gain removable chips. The Shopping **List** tab gains a unified toolbar with Store Layouts management, while **Add to Cart**, **Quick +N**, **Needs Details**, and **New/Edit Store** controls are clearer and more responsive. Self-hosters can upgrade in place; no migration or new environment variables are required.
@@ -273,7 +285,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/itemizedapp/itemized/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/itemizedapp/itemized/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/itemizedapp/itemized/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/itemizedapp/itemized/compare/v1.2.5...v1.3.0
