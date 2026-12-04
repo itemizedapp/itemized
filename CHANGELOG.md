@@ -7,6 +7,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.5.0] - 2026-12-03
+
+1.5.0 focuses on navigation and shopping clarity: mobile Inventory and Shopping switches now live in the top header, contextual actions move to a dedicated bottom dock, and Inventory status filters gain removable chips. The Shopping **List** tab gains a unified toolbar with Store Layouts management, while **Add to Cart**, **Quick +N**, **Needs Details**, and **New/Edit Store** controls are clearer and more responsive. Self-hosters can upgrade in place; no migration or new environment variables are required.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+
+### Changed
+
+- **Grounded mobile navigation, List-focused docks, Store Layouts management, Scan naming, and semantic action colors.** Replaced the mobile bottom-left navigation toggle with text-only `Inventory` (indigo underline) and `Shopping` (emerald underline with active count pill) tabs inside the mobile top header on Inventory and Shopping Mode, added mobile status pills (`In Stock`, `Due Soon`, `Overdue`, `All`) matched in height to Shopping Mode's tabs plus removable filter chips on Inventory lists, unified Shopping Mode's `List` tab into one filter + gear (`/shopping/stores` Store Layouts management screen) + solid indigo `+ Add to List` toolbar alongside cohesive `In Cart` and `Put Away` toolbars, dedicated the mobile bottom dock purely to contextual actions (full-width `Scan` on Inventory/subpages, 50/50 `Scan` + `In Cart`/`Finish`/`Done` on Shopping Mode, stacked 2-action tiles on bulk selection, and hidden on Settings, Store Layouts, and Help), preserved last inventory views, scroll offsets, and list checkboxes across product drill-ins, renamed `Scan / Action` to **Scan**, and unified emerald, amber, indigo, and rose action colors app-wide.
+- **Clearer Shopping List and In Cart actions.** On `/shopping`, **Add to Cart** is now the primary action opening the upfront details modal, **Quick +N** stages the remaining needed quantity with defaults (hidden once captured), **Needs Details** cards use a single **Add Details** button, and **New Store** uses a solid secondary border matching **Edit Store**.
+- **Responsive Shopping store bar and Edit Store icon.** **Edit Store** now uses a pencil icon matching other edit buttons and collapses to an icon-only button on smaller screens so **New Store** stays spelled out on a single row.
+
 ## [1.4.0] - 2026-12-02
 
 1.4.0 brings the Shopping List and Shopping Mode views together into one synced `/shopping` workspace with **List**, **In Cart**, and **Put Away** stages, one-tap **Add to Cart** check-offs, and automatic scan-to-enrich merging. It also adds direct removal of manually added list items, makes In Cart counts consistent across the tab header, mobile dock, and sidebar, and hardens cart writes against mismatched product variants. Self-hosters should note that startup runs an automatic SQLite migration and that the legacy `/api/shopping/sessions/*` endpoints are removed.
@@ -259,7 +273,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/itemizedapp/itemized/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/itemizedapp/itemized/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/itemizedapp/itemized/compare/v1.2.5...v1.3.0
 [1.2.5]: https://github.com/itemizedapp/itemized/compare/v1.2.4...v1.2.5
