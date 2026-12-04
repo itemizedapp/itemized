@@ -1004,54 +1004,68 @@ export const ProductsPage: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div
-        data-testid="products-mobile-status-tabs"
-        role="tablist"
-        aria-label="Inventory status views"
-        className="grid grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900 lg:hidden"
-      >
-        {[
-          { value: "in_stock", label: "In Stock", badgeColor: "" },
-          {
-            value: "due_soon",
-            label: "Due Soon",
-            count: data?.status_counts?.due_soon ?? 0,
-            badgeColor: "bg-amber-100 text-amber-800 dark:bg-amber-500/25 dark:text-amber-300",
-          },
-          {
-            value: "overdue",
-            label: "Overdue",
-            count: data?.status_counts?.overdue ?? 0,
-            badgeColor: "bg-rose-100 text-rose-800 dark:bg-rose-500/25 dark:text-rose-300",
-          },
-          { value: "all", label: "All", badgeColor: "" },
-        ].map((tab) => {
-          const active = status === tab.value;
-          return (
-            <button
-              key={tab.value}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setStatusFilter(tab.value)}
-              className={`flex h-9 items-center justify-center gap-1 rounded-lg px-1.5 text-xs font-medium transition sm:text-sm ${
-                active
-                  ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-              }`}
-            >
-              <span className="truncate">{tab.label}</span>
-              {tab.count != null && tab.count > 0 && (
-                <span
-                  data-testid={`status-pill-count-${tab.value}`}
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ${tab.badgeColor}`}
-                >
-                  {tab.count}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      <div className="@container lg:hidden">
+        <div
+          data-testid="products-mobile-status-tabs"
+          role="tablist"
+          aria-label="Inventory status views"
+          className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900"
+        >
+          {[
+            { value: "in_stock", label: "In Stock", badgeColor: "", dotColor: "" },
+            {
+              value: "due_soon",
+              label: "Due Soon",
+              count: data?.status_counts?.due_soon ?? 0,
+              badgeColor: "bg-amber-100 text-amber-800 dark:bg-amber-500/25 dark:text-amber-300",
+              dotColor: "bg-amber-500 dark:bg-amber-400",
+            },
+            {
+              value: "overdue",
+              label: "Overdue",
+              count: data?.status_counts?.overdue ?? 0,
+              badgeColor: "bg-rose-100 text-rose-800 dark:bg-rose-500/25 dark:text-rose-300",
+              dotColor: "bg-rose-500 dark:bg-rose-400",
+            },
+            { value: "all", label: "All", badgeColor: "", dotColor: "" },
+          ].map((tab) => {
+            const active = status === tab.value;
+            const hasCount = tab.count != null && tab.count > 0;
+            return (
+              <button
+                key={tab.value}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                title={hasCount ? `${tab.label}: ${tab.count}` : undefined}
+                onClick={() => setStatusFilter(tab.value)}
+                className={`flex h-9 flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition @[420px]:px-2.5 sm:text-sm ${
+                  active
+                    ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                <span>{tab.label}</span>
+                {hasCount && (
+                  <>
+                    <span
+                      data-testid={`status-pill-dot-${tab.value}`}
+                      aria-hidden="true"
+                      className={`h-2 w-2 shrink-0 rounded-full @[420px]:hidden ${tab.dotColor}`}
+                    />
+                    <span className="sr-only @[420px]:hidden"> ({tab.count})</span>
+                    <span
+                      data-testid={`status-pill-count-${tab.value}`}
+                      className={`hidden shrink-0 items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none @[420px]:inline-flex ${tab.badgeColor}`}
+                    >
+                      {tab.count}
+                    </span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div data-testid="products-toolbar" className="@container">

@@ -65,7 +65,18 @@ The navigation sidebar SHALL provide inventory status views (`In Stock`, `Due So
 - **THEN** one `Shopping` link (`/shopping`) is rendered with live shopping badges instead of separate `Shopping List` and `Shopping Mode` links
 
 ### Requirement: Products list, sorting, and quick search
-The Products view SHALL display matching inventory list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location views) with stock counts, next-due item location, next due date, and status badges in a responsive table (desktop) / card layout (mobile) with selection checkboxes, bulk `Delete Product`, `Merge`, `Reclassify`, `Consume`, **`Add to Cart`**, `Add to Shopping List`, and `Remove from List`, column/mobile sorting, filter/scroll restoration, and Quick Search / `/search`. `/?status=shopping_list` SHALL redirect to `/shopping`.
+The Products view SHALL display matching inventory list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location views) with stock counts, next-due item location, next due date, and status badges in a responsive table (desktop) / card layout (mobile with a padded checkbox tap target) with selection checkboxes, a mobile-only segmented status strip (`In Stock | Due Soon | Overdue | All`, using proportional tab widths without label truncation, matching Shopping Mode's tab height, and displaying responsive amber/rose indicator dots on narrow phones that upgrade to numeric count pills on wider mobile/tablet containers when counts `> 0`) and named removable Location/Category filter chips, bulk `Delete Product`, `Merge`, `Reclassify`, `Consume` (`amber`), `Add to Shopping List` / `Add to List` (`indigo`), `Add to Cart` (`emerald`), and `Remove from List`, column/mobile sorting, filter/scroll/selection restoration across `/products/:id` drill-in, and Quick Search / `/search`. `/?status=shopping_list` SHALL redirect to `/shopping`.
+
+#### Scenario: Mobile inventory view displays segmented status pills and active filter chips
+- **WHEN** a user opens an inventory list page (`/`) on a mobile viewport (optionally filtered by a location or category)
+- **THEN** a segmented `In Stock | Due Soon | Overdue | All` tab strip with proportional tab widths (no label truncation) and matching Shopping Mode tab height highlights the active inventory slice while preserving active filters when switching views
+- **AND** any active `location_id` or `category_id` filter displays a named removable chip (`×`) below the toolbar showing the active location or category name
+
+#### Scenario: Mobile status tabs adapt indicator dots and numeric count pills to container width
+- **WHEN** `Due Soon` or `Overdue` has a status count greater than `0` on a mobile or tablet viewport (`< 1024px`)
+- **THEN** on narrow mobile containers (`< 420px`), `Due Soon` (`amber`) and `Overdue` (`rose`) display a compact semantic indicator dot beside the untruncated tab label with the exact count exposed to assistive technologies and hover/long-press tooltips
+- **AND** on wider mobile and tablet containers (`>= 420px` and `< 1024px`), those tabs display the numeric count pill instead of the indicator dot
+- **AND** when a status count is `0` (or on `In Stock` and `All`), neither an indicator dot nor a count pill is rendered
 
 #### Scenario: Desktop viewports display inventory list pages as a compact table
 - **WHEN** a user views an inventory list page (`In Stock`, `Due Soon`, `Overdue`, `All Items`, or a filtered category/location view) on a desktop viewport (`>= 768px`)
@@ -73,7 +84,7 @@ The Products view SHALL display matching inventory list views (`In Stock`, `Due 
 
 #### Scenario: Mobile viewports retain the single-column card view
 - **WHEN** a user views any list page (`In Stock`, `Due Soon`, `Overdue`, `All Items`, or a filtered category/location view) on a mobile viewport (`< 768px`)
-- **THEN** the desktop table is hidden and matching products render in the single-column card layout with a selection checkbox in the top-right corner of each card, displaying product name, stock count pill in the badge row, category, next-due item location, due-date status, and shopping-list indicator, and tapping the card outside interactive controls navigates to `/products/:id`
+- **THEN** the desktop table is hidden and matching products render in the single-column card layout with a selection checkbox (with an expanded touch target) in the top-right corner of each card, displaying product name, stock count pill in the badge row, category, next-due item location, due-date status, and shopping-list indicator, and tapping the card outside interactive controls navigates to `/products/:id`
 
 #### Scenario: Selecting products and bulk deleting from the desktop table
 - **WHEN** a user selects one or more products using row checkboxes, card checkboxes, the desktop header select-all checkbox, or the mobile `Select all` option in any list view
@@ -81,21 +92,27 @@ The Products view SHALL display matching inventory list views (`In Stock`, `Due 
 
 #### Scenario: Mobile and tablet viewports take over the bottom dock during selection
 - **WHEN** a user selects one or more products on a mobile or tablet viewport (`< 1024px`)
-- **THEN** the default bottom navigation dock (`Inventory`, `Scan / Action`, `Search`) is replaced by the bulk action dock displaying a clear-selection control with the selected count, one primary workflow button (promoting **`Add to Cart`** on inventory lists when none of the selected products have `in_stock_count > 0`), and a `More` button that opens an upward sheet containing `Select all` / `Deselect all`, secondary workflow actions, `Merge`, `Reclassify`, and `Delete Product`
-- **AND** clearing the selection or finishing a bulk action restores the default bottom navigation dock
+- **THEN** the default bottom navigation dock is replaced by a stacked icon-over-label 4-slot bulk action dock displaying `Clear (N)` (`slate`, left), two full-bleed colored primary action tiles in the center, and `More` (`slate`, right) opening an upward sheet containing `Select all` / `Deselect all`, secondary workflow actions not promoted to the dock, `Merge`, `Reclassify`, and `Delete Product`
+- **AND** when selected items include in-stock units and at least one item can be added to the shopping list, the two primary tiles display **`Consume`** (`amber`) and **`Add to List`** (`indigo`) (falling back to **`Add to Cart`** in `emerald` in the second slot if all selected items are already manually on the shopping list)
+- **AND** when selected items have zero in-stock units, the primary tiles promote **`Add to List`** (`indigo`, when addable) alongside **`Add to Cart`** (`emerald`)
+- **AND** clearing the selection or finishing a bulk action restores the context-aware bottom navigation dock
 
 #### Scenario: Bulk consuming selected in-stock products with batch Undo
 - **WHEN** a user selects one or more products that include in-stock units and activates `Consume` in the bulk action bar (or `More` menu)
 - **THEN** the application calls `POST /api/products/{id}/consume-next` for each selected product with `in_stock_count > 0`, clears the selection on full success (retaining only failed IDs on partial failure), refreshes the product list and sidebar counts, and displays a toast with an `Undo` action that restores all consumed items in the batch via `PATCH /api/items/{id}` with `{"consumed_on_date": null}`
 
 #### Scenario: Bulk marking selected products as bought across list views
-- **WHEN** a user selects one or more products on any inventory list view and activates **`Add to Cart`** in the bulk action bar (or `More` menu)
-- **THEN** the application calls `PUT /api/shopping-list/{id}` with `{"checked": true}` for each selected product, clears the selection on full success, refreshes inventory and shopping queries, and displays a status toast confirming the added items with a `View` link to `/shopping`
+- **WHEN** a user selects one or more products on any inventory list view and activates **`Add to Cart`** in the bulk action bar (or `More` menu/sheet)
+- **THEN** the application calls `PUT /api/shopping-list/{id}` with `{"checked": true}` for each selected product, clears the selection on full success, refreshes inventory and shopping queries, and displays a status toast confirming the added items with a `View` link to `/shopping?tab=cart`
 
 #### Scenario: Bulk adding to and removing from the shopping list
-- **WHEN** a user selects one or more products and activates `Add to Shopping List` from the `More` menu/sheet
+- **WHEN** a user selects one or more products and activates **`Add to List`** (or `Add to Shopping List` from the `More` menu/sheet)
 - **THEN** the application calls `POST /api/shopping-list` with `{"product_id": id}` for selected products not already manually pinned and refreshes inventory and shopping queries
 - **AND** when the user activates `Remove from List` (shown when selected items include removable manual items), the application calls `DELETE /api/shopping-list/{id}` for each selected manual item, refreshes queries, and displays a non-blocking notice if any selected low-stock items remained on the list
+
+#### Scenario: Navigating back from a product detail page preserves checked list selections
+- **WHEN** a user checks one or more products on an inventory list view, navigates to `/products/:id` (e.g., by tapping a card or link), and returns back to that list view
+- **THEN** the previously checked products that remain visible in the list stay selected (while any product no longer in the visible list is dropped) and the prior scroll position is restored
 
 #### Scenario: Merge bulk action appears only when at least two products are selected on desktop
 - **WHEN** a user selects 1 product in a list view and opens the `More` menu/sheet in the bulk action bar
@@ -150,8 +167,8 @@ The Products view SHALL display matching inventory list views (`In Stock`, `Due 
 - **THEN** the application navigates directly to that product's detail view
 
 #### Scenario: Mobile dock Search opens dedicated search page with identical behavior
-- **WHEN** a user taps `Search` in the mobile bottom navigation dock
-- **THEN** the application navigates to `/search` (instead of opening a modal dialog), displays an auto-focused `"Search products..."` input box with the same height, vertical padding (`py-2`), icon inset (`left-3` / `pl-9`), and corner radius (`rounded-xl`) as the `"Filter products..."` input box on the Inventory tab and no divider or empty results space while the query is empty, queries `GET /api/products?status=all&q=...` as the user types, and displays a divider followed by matching products with their name and in-stock count identically to the Quick Search modal
+- **WHEN** a user visits `/search` directly on a mobile viewport (without a `Search` button in the bottom dock)
+- **THEN** the page displays an auto-focused `"Search products..."` input box with the same height, vertical padding (`py-2`), icon inset (`left-3` / `pl-9`), and corner radius (`rounded-xl`) as the `"Filter products..."` input box on the Inventory tab and no divider or empty results space while the query is empty, queries `GET /api/products?status=all&q=...` as the user types, and displays a divider followed by matching products with their name and in-stock count identically to the Quick Search modal
 
 #### Scenario: Mobile search page displays empty-results message when no products match
 - **WHEN** a user enters a non-empty search query on `/search` that matches no products

@@ -1658,11 +1658,50 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     );
 
     const statusTabs = await screen.findByTestId("products-mobile-status-tabs");
+    expect(statusTabs.parentElement?.className).toContain("@container");
+    expect(statusTabs.parentElement?.className).toContain("lg:hidden");
+    expect(statusTabs.className).toContain("flex");
+    expect(statusTabs.className).not.toContain("grid-cols-4");
+
     const inStockTab = within(statusTabs).getByRole("tab", { name: /In Stock/i });
+    const dueSoonTab = within(statusTabs).getByRole("tab", { name: /Due Soon/i });
+    const overdueTab = within(statusTabs).getByRole("tab", { name: /Overdue/i });
+    const allTab = within(statusTabs).getByRole("tab", { name: /^All$/i });
+
     expect(inStockTab).toHaveAttribute("aria-selected", "true");
-    expect(inStockTab.className).toContain("h-9");
-    expect(await within(statusTabs).findByTestId("status-pill-count-due_soon")).toHaveTextContent("2");
-    expect(within(statusTabs).getByTestId("status-pill-count-overdue")).toHaveTextContent("1");
+    for (const tab of [inStockTab, dueSoonTab, overdueTab, allTab]) {
+      expect(tab.className).toContain("h-9");
+      expect(tab.className).toContain("flex-auto");
+      expect(tab.className).toContain("whitespace-nowrap");
+      expect(tab.querySelector("span")?.className ?? "").not.toContain("truncate");
+    }
+
+    const dueSoonDot = await within(statusTabs).findByTestId("status-pill-dot-due_soon");
+    const overdueDot = within(statusTabs).getByTestId("status-pill-dot-overdue");
+    expect(dueSoonDot).toHaveAttribute("aria-hidden", "true");
+    expect(dueSoonDot.className).toContain("@[420px]:hidden");
+    expect(dueSoonDot.className).toContain("bg-amber-500");
+    expect(overdueDot).toHaveAttribute("aria-hidden", "true");
+    expect(overdueDot.className).toContain("@[420px]:hidden");
+    expect(overdueDot.className).toContain("bg-rose-500");
+
+    const dueSoonCount = within(statusTabs).getByTestId("status-pill-count-due_soon");
+    const overdueCount = within(statusTabs).getByTestId("status-pill-count-overdue");
+    expect(dueSoonCount).toHaveTextContent("2");
+    expect(dueSoonCount.className).toContain("hidden");
+    expect(dueSoonCount.className).toContain("@[420px]:inline-flex");
+    expect(overdueCount).toHaveTextContent("1");
+    expect(overdueCount.className).toContain("hidden");
+    expect(overdueCount.className).toContain("@[420px]:inline-flex");
+
+    expect(dueSoonTab).toHaveAttribute("title", "Due Soon: 2");
+    expect(dueSoonTab).toHaveAccessibleName(/Due Soon.*2/);
+    expect(overdueTab).toHaveAttribute("title", "Overdue: 1");
+    expect(overdueTab).toHaveAccessibleName(/Overdue.*1/);
+    expect(inStockTab).not.toHaveAttribute("title");
+    expect(allTab).not.toHaveAttribute("title");
+    expect(within(statusTabs).queryByTestId("status-pill-dot-in_stock")).not.toBeInTheDocument();
+    expect(within(statusTabs).queryByTestId("status-pill-dot-all")).not.toBeInTheDocument();
 
     const filterChips = await screen.findByTestId("products-mobile-filter-chips");
     const fridgeChip = within(filterChips).getByRole("button", { name: "Remove Kitchen > Fridge filter" });
@@ -1681,5 +1720,63 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
       expect(screen.queryByTestId("products-mobile-filter-chips")).not.toBeInTheDocument();
     });
     expect(within(statusTabs).getByRole("tab", { name: /Overdue/i })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("omits mobile status tab dots and count pills when due soon and overdue counts are zero", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(
+            JSON.stringify({
+              products: [RICH_MOCK_PRODUCTS[0]],
+              status_counts: { in_stock: 4, due_soon: 0, overdue: 0, all: 4 },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/?status=in_stock"]}>
+          <Routes>
+            <Route path="/" element={<ProductsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const statusTabs = await screen.findByTestId("products-mobile-status-tabs");
+    const dueSoonTab = within(statusTabs).getByRole("tab", { name: "Due Soon" });
+    const overdueTab = within(statusTabs).getByRole("tab", { name: "Overdue" });
+
+    expect(dueSoonTab).not.toHaveAttribute("title");
+    expect(overdueTab).not.toHaveAttribute("title");
+    expect(within(statusTabs).queryByTestId("status-pill-dot-due_soon")).not.toBeInTheDocument();
+    expect(within(statusTabs).queryByTestId("status-pill-count-due_soon")).not.toBeInTheDocument();
+    expect(within(statusTabs).queryByTestId("status-pill-dot-overdue")).not.toBeInTheDocument();
+    expect(within(statusTabs).queryByTestId("status-pill-count-overdue")).not.toBeInTheDocument();
   });
 });

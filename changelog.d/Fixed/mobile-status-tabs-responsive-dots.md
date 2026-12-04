@@ -1,0 +1,1 @@
+- **Mobile inventory status tab truncation.** Replaced equal-width columns on the mobile `In Stock | Due Soon | Overdue | All` tab strip with proportional flex sizing and compact amber/rose indicator dots on narrow phones (upgrading to numeric count pills on wider screens) so labels no longer truncate.
