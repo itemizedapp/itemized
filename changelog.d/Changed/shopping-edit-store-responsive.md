@@ -1,1 +1,0 @@
-- **Responsive Shopping store bar and Edit Store icon.** **Edit Store** now uses a pencil icon matching other edit buttons and collapses to an icon-only button on smaller screens so **New Store** stays spelled out on a single row.
