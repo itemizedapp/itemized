@@ -17,7 +17,6 @@ import {
   Printer,
   RotateCcw,
   ScanBarcode,
-  Settings2,
   ShoppingCart,
   Snowflake,
   Trash2,
@@ -409,15 +408,26 @@ export const ShoppingPage: React.FC = () => {
     }
   };
 
-  const handleOneTapAddToCart = async (item: ShoppingListItemView) => {
+  const handleQuickAddToCart = async (item: ShoppingListItemView, qty: number) => {
     setPageError(null);
     try {
-      const qty = Math.max(1, item.needed_quantity || 1);
-      await apiFetch(`/api/shopping-list/${item.product_id}`, {
-        method: "PUT",
-        body: JSON.stringify({ checked: true, quantity: qty }),
-      });
-      showStatusNotice(`Added ${item.name} to cart.`);
+      const res = await apiFetch<{ cart_item_id: number; shopping: ShoppingState }>(
+        "/api/shopping/cart",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            product_id: item.product_id,
+            quantity: qty,
+            details_confirmed: false,
+          }),
+        }
+      );
+      if (res.shopping) {
+        applyShoppingUpdate(res.shopping);
+      }
+      showStatusNotice(
+        qty > 1 ? `Added ${qty} × ${item.name} to cart.` : `Added ${item.name} to cart.`
+      );
       void qc.invalidateQueries({ queryKey: ["shopping"] });
       void qc.invalidateQueries({ queryKey: ["shopping-list"] });
     } catch (err) {
@@ -819,7 +829,7 @@ export const ShoppingPage: React.FC = () => {
     <div className="mx-auto max-w-4xl space-y-4">
       {/* Header Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full items-center gap-2">
           <label className="sr-only" htmlFor="store-layout-select">
             Store layout
           </label>
@@ -830,7 +840,7 @@ export const ShoppingPage: React.FC = () => {
             onChange={(e) =>
               selectStoreLayout(e.target.value ? Number(e.target.value) : null)
             }
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            className="min-w-0 flex-1 truncate rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white sm:flex-initial"
           >
             <option value="">All Stores</option>
             {layouts.map((layout) => (
@@ -844,16 +854,18 @@ export const ShoppingPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setEditorTarget({ layout: activeStoreLayout })}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label="Edit Store"
+              title="Edit Store"
+              className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 sm:px-2.5"
             >
-              <Settings2 className="h-3.5 w-3.5" />
-              Edit Store
+              <Pencil className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+              <span className="hidden sm:inline">Edit Store</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setEditorTarget({ layout: null })}
-            className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-indigo-400 hover:text-indigo-700 dark:border-slate-700 dark:text-slate-400"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <Plus className="h-3.5 w-3.5" />
             New Store
@@ -1132,6 +1144,10 @@ export const ShoppingPage: React.FC = () => {
                         item.in_stock_count < item.minimum_value;
                       const canRemoveFromList =
                         item.manually_added_to_shopping_list && !isLowStock;
+                      const remainingNeeded = Math.max(
+                        1,
+                        (item.needed_quantity || 1) - item.in_cart_quantity
+                      );
                       return (
                         <div
                           key={item.product_id}
@@ -1200,19 +1216,21 @@ export const ShoppingPage: React.FC = () => {
                             </div>
 
                             <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                              {!isCaptured && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleQuickAddToCart(item, remainingNeeded)}
+                                  title="Stage with defaults (Needs details)"
+                                  className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                                >
+                                  Quick +{remainingNeeded}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
                                   setReviewTarget({ kind: "add_from_list", item })
                                 }
-                                aria-label={`Customize ${item.name}`}
-                                className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                              >
-                                Details
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleOneTapAddToCart(item)}
                                 className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                                   isCaptured
                                     ? "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
@@ -1416,26 +1434,11 @@ export const ShoppingPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() =>
-                                setReviewTarget({
-                                  kind: "single",
-                                  cartItem: item,
-                                  focusScan: true,
-                                })
-                              }
-                              aria-label={`Scan to enrich ${item.product_name}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
-                            >
-                              <ScanBarcode className="h-3.5 w-3.5" />
-                              Scan
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
                                 setReviewTarget({ kind: "single", cartItem: item })
                               }
                               className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
                             >
-                              Review
+                              Add Details
                             </button>
                           </div>
                         </div>

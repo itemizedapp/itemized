@@ -13,7 +13,7 @@ import {
   usePrintersEnabled,
   Variant,
 } from "../../api";
-import { BarcodeScanner, isMobileDevice } from "../BarcodeScanner";
+import { BarcodeScanner } from "../BarcodeScanner";
 import {
   EMPTY_MEASUREMENT,
   MeasurementDraft,
@@ -27,9 +27,9 @@ import { classifyUpcProduct, formatUpcHint, lookupUpcBarcode } from "../../utils
 import { PurchaseItemForm } from "./PurchaseItemForm";
 
 export type CartReviewTarget =
-  | { kind: "single"; cartItem: ShoppingCartItem; focusScan?: boolean }
-  | { kind: "queue"; cartItems: ShoppingCartItem[]; initialIndex?: number; focusScan?: boolean }
-  | { kind: "add_from_list"; item: ShoppingListItemView; focusScan?: boolean };
+  | { kind: "single"; cartItem: ShoppingCartItem }
+  | { kind: "queue"; cartItems: ShoppingCartItem[]; initialIndex?: number }
+  | { kind: "add_from_list"; item: ShoppingListItemView };
 
 interface CartReviewModalProps {
   target: CartReviewTarget;
@@ -213,7 +213,9 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
           )
       );
     } else if (activeListItem) {
-      setQuantity(Math.max(1, activeListItem.needed_quantity || 1));
+      setQuantity(
+        Math.max(1, (activeListItem.needed_quantity || 1) - activeListItem.in_cart_quantity)
+      );
       setPurchasedOn(today);
       setGoingToFreezer(activeListItem.default_location_is_freezer);
       setDueOn(
@@ -578,7 +580,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
           <BarcodeScanner
             active={true}
-            defaultCameraEnabled={Boolean(target.focusScan) && isMobileDevice()}
+            defaultCameraEnabled={false}
             allowQrCodes={false}
             placeholder="Scan package barcode to enrich variant & dates..."
             onScan={handleBarcodeScan}

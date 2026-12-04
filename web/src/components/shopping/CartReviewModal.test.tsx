@@ -258,4 +258,47 @@ describe("CartReviewModal", () => {
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("pre-fills remaining quantity when partially in cart and defaults to 1 when captured", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/variants")) {
+          return new Response(JSON.stringify({ variants: [] }), { status: 200 });
+        }
+        return new Response("{}", { status: 200 });
+      })
+    );
+
+    const baseItem = {
+      product_id: 9,
+      name: "Greek Yogurt",
+      category_id: 2,
+      category_name: "Dairy",
+      default_location_id: 1,
+      default_location_name: "Fridge",
+      default_location_is_freezer: false,
+      in_stock_count: 0,
+      minimum_value: 1,
+      manually_added_to_shopping_list: false,
+      reason: "low_stock" as const,
+      default_due_days: 14,
+      calculated_due_days: null,
+      default_due_days_on_freeze: null,
+      label_print_mode: "per_item" as const,
+    };
+
+    const { unmount } = renderModal({
+      kind: "add_from_list",
+      item: { ...baseItem, needed_quantity: 3, in_cart_quantity: 1, captured: false },
+    });
+    expect(screen.getByRole("button", { name: "Add to Cart (2)" })).toBeInTheDocument();
+    unmount();
+
+    renderModal({
+      kind: "add_from_list",
+      item: { ...baseItem, needed_quantity: 2, in_cart_quantity: 2, captured: true },
+    });
+    expect(screen.getByRole("button", { name: "Add to Cart (1)" })).toBeInTheDocument();
+  });
 });

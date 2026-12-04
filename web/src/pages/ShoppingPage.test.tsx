@@ -120,10 +120,10 @@ describe("ShoppingPage unified workspace", () => {
     vi.stubGlobal("EventSource", FakeEventSource);
   });
 
-  it("switches store layout views, adds items inline, performs 1-tap Add to Cart, and hides/restores items", async () => {
+  it("switches store layout views, adds items inline, performs 1-tap Quick +N, and hides/restores items", async () => {
     let state = makeShoppingState();
     const openScannerSpy = vi.fn();
-    let lastCheckedPayload: Record<string, unknown> | null = null;
+    let lastQuickAddPayload: Record<string, unknown> | null = null;
     let dismissedProductId: number | null = null;
     let restoredProductId: number | null = null;
     let addedProductId: number | null = null;
@@ -154,8 +154,8 @@ describe("ShoppingPage unified workspace", () => {
         addedProductId = body.product_id;
         return jsonResponse({ item: { id: 12 }, created: false });
       }
-      if (url === "/api/shopping-list/5" && init?.method === "PUT") {
-        lastCheckedPayload = JSON.parse(String(init.body));
+      if (url === "/api/shopping/cart" && init?.method === "POST") {
+        lastQuickAddPayload = JSON.parse(String(init.body));
         state = makeShoppingState({
           groups: [
             {
@@ -198,7 +198,7 @@ describe("ShoppingPage unified workspace", () => {
           ],
           counts: { to_buy: 1, in_cart: 1, needs_details: 1, put_away: 0 },
         });
-        return jsonResponse({ item: { id: 5, checked: true } });
+        return jsonResponse({ cart_item_id: 41, shopping: state });
       }
       if (url === "/api/shopping/dismiss" && init?.method === "POST") {
         dismissedProductId = JSON.parse(String(init.body)).product_id;
@@ -249,13 +249,30 @@ describe("ShoppingPage unified workspace", () => {
     fireEvent.click(eggBtn);
     await waitFor(() => expect(addedProductId).toBe(12));
 
-    // 1-tap Add to Cart -> crosses off item on List when in_cart_quantity >= needed_quantity
+    // 1-tap Quick +2 on left, primary solid-indigo Add to Cart on right; hides Quick +N once captured
     expect(screen.getByText("Whole Milk").className).not.toContain("line-through");
-    fireEvent.click(screen.getByRole("button", { name: "Add to Cart" }));
-    await waitFor(() => expect(lastCheckedPayload).toEqual({ checked: true, quantity: 2 }));
+    expect(screen.queryByRole("button", { name: "Details" })).not.toBeInTheDocument();
+    const quickBtn = screen.getByRole("button", { name: "Quick +2" });
+    const addToCartBtn = screen.getByRole("button", { name: "Add to Cart" });
+    expect(quickBtn.className).toContain("border-slate-300");
+    expect(addToCartBtn.className).toContain("bg-indigo-600");
+    expect(quickBtn.compareDocumentPosition(addToCartBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(quickBtn);
+    await waitFor(() =>
+      expect(lastQuickAddPayload).toEqual({
+        product_id: 5,
+        quantity: 2,
+        details_confirmed: false,
+      })
+    );
     await waitFor(() =>
       expect(screen.getByText("Whole Milk").className).toContain("line-through")
     );
+    expect(screen.queryByRole("button", { name: /^Quick \+/ })).not.toBeInTheDocument();
+    const capturedAddBtn = screen.getByRole("button", { name: "Add to Cart" });
+    expect(capturedAddBtn.className).not.toContain("bg-indigo-600");
+    expect(capturedAddBtn.className).toContain("border-slate-300");
 
     // Hide for now & restore dismissed item
     fireEvent.click(screen.getByRole("button", { name: /Hide Whole Milk for now/i }));
@@ -361,6 +378,10 @@ describe("ShoppingPage unified workspace", () => {
     expect(screen.queryByTestId("tab-in-cart-badge")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirm defaults" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Review All" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Scan to enrich/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
+    const addDetailsBtn = screen.getByRole("button", { name: "Add Details" });
+    expect(addDetailsBtn.className).toContain("bg-indigo-600");
 
     // Clicking Finish & Print opens soft confirmation prompt instead of silently committing
     const dock = screen.getByTestId("mobile-dock-host");
@@ -754,7 +775,11 @@ describe("ShoppingPage unified workspace", () => {
     expect(screen.queryByRole("button", { name: /Manage Stores/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId("shopping-live-indicator")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Help for Shopping" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /New Store/i })).toBeInTheDocument();
+    const newStoreBtn = screen.getByRole("button", { name: /New Store/i });
+    expect(newStoreBtn).toBeInTheDocument();
+    expect(newStoreBtn.className).not.toContain("border-dashed");
+    expect(newStoreBtn.className).toContain("border-slate-300");
+    expect(newStoreBtn.className).toContain("text-slate-700");
 
     // Switch to In Cart tab and verify left-to-right mobile dock order & indigo -> emerald colors
     fireEvent.click(screen.getByRole("tab", { name: /In Cart/i }));
@@ -1409,5 +1434,154 @@ describe("ShoppingPage unified workspace", () => {
     expect(
       await screen.findByText("Oat Milk stayed on the list because stock is below its minimum.")
     ).toBeInTheDocument();
+  });
+
+  it("handles partial cart Quick +N, upfront Add to Cart modal, and single Add Details on Needs Details", async () => {
+    const partialItem = {
+      ...makeShoppingState().groups[0].items[0],
+      product_id: 42,
+      name: "Greek Yogurt",
+      needed_quantity: 3,
+      in_cart_quantity: 1,
+      captured: false,
+    };
+    const state = makeShoppingState({
+      groups: [{ category_id: 1, category_name: "Dairy", unordered: false, items: [partialItem] }],
+      cart_items: [
+        {
+          id: 71,
+          product_id: 42,
+          product_name: "Greek Yogurt",
+          category_name: "Dairy",
+          variant_id: null,
+          variant_name: "Default",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 14,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: "2026-12-02",
+          due_on_date: null,
+          effective_due_on_date: "2026-12-16",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: false,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      dismissed_items: [],
+      counts: { to_buy: 1, in_cart: 1, needs_details: 1, put_away: 0 },
+    });
+
+    const putCalls: string[] = [];
+    const postBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url === "/api/shopping") return jsonResponse({ shopping: state });
+        if (url === "/api/products/42/variants") return jsonResponse({ variants: [] });
+        if (url.startsWith("/api/shopping-list/") && init?.method === "PUT") {
+          putCalls.push(url);
+          return jsonResponse({});
+        }
+        if (url === "/api/shopping/cart" && init?.method === "POST") {
+          postBodies.push(JSON.parse(String(init.body)));
+          return jsonResponse({ cart_item_id: 72, shopping: state }, 201);
+        }
+        return jsonResponse({});
+      })
+    );
+
+    renderShopping("/shopping");
+
+    // Partial cart shows remaining Quick +2 and primary Add to Cart
+    const quickBtn = await screen.findByRole("button", { name: "Quick +2" });
+    fireEvent.click(quickBtn);
+    await waitFor(() =>
+      expect(postBodies).toContainEqual({
+        product_id: 42,
+        quantity: 2,
+        details_confirmed: false,
+      })
+    );
+    expect(putCalls).toHaveLength(0);
+
+    // Clicking primary Add to Cart opens upfront modal pre-filled with remaining 2
+    fireEvent.click(screen.getByRole("button", { name: "Add to Cart" }));
+    expect(await screen.findByRole("heading", { name: "Add Greek Yogurt to Cart" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add to Cart (2)" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close review modal" }));
+
+    // Switch to In Cart -> Needs Details renders a single Add Details button that opens Review modal
+    fireEvent.click(screen.getByRole("tab", { name: /In Cart/i }));
+    const addDetailsBtn = await screen.findByRole("button", { name: "Add Details" });
+    expect(screen.queryByRole("button", { name: /Scan to enrich/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
+    fireEvent.click(addDetailsBtn);
+    expect(await screen.findByRole("heading", { name: "Review Greek Yogurt" })).toBeInTheDocument();
+  });
+
+  it("uses Pencil icon and responsive icon-only collapse on Edit Store while keeping New Store spelled out on one row", async () => {
+    const state = makeShoppingState();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url === "/api/shopping" || url === "/api/shopping?store_layout_id=1") {
+          return jsonResponse({ shopping: state });
+        }
+        return jsonResponse({});
+      })
+    );
+
+    renderShopping("/shopping");
+
+    const storeSelect = await screen.findByLabelText("Store layout");
+    await screen.findByRole("option", { name: "Costco" });
+    fireEvent.change(storeSelect, { target: { value: "1" } });
+
+    const editStoreBtn = await screen.findByRole("button", { name: "Edit Store" });
+    expect(editStoreBtn).toHaveAttribute("aria-label", "Edit Store");
+    expect(editStoreBtn).toHaveAttribute("title", "Edit Store");
+    expect(editStoreBtn.className).toContain("shrink-0");
+
+    const editSvg = editStoreBtn.querySelector("svg");
+    expect(editSvg).not.toBeNull();
+    expect(editSvg?.getAttribute("class")).toContain("lucide-pencil");
+    expect(editSvg?.getAttribute("class")).not.toContain("lucide-settings-2");
+
+    const editLabel = within(editStoreBtn).getByText("Edit Store");
+    expect(editLabel.className).toContain("hidden");
+    expect(editLabel.className).toContain("sm:inline");
+
+    const newStoreBtn = screen.getByRole("button", { name: /New Store/i });
+    expect(newStoreBtn.className).toContain("shrink-0");
+    expect(newStoreBtn.className).toContain("whitespace-nowrap");
+    expect(newStoreBtn.querySelector(".hidden")).toBeNull();
+    expect(newStoreBtn).toHaveTextContent("New Store");
+
+    const barRow = storeSelect.parentElement!;
+    expect(barRow.className).toContain("flex");
+    expect(barRow.className).toContain("w-full");
+    expect(barRow.className).toContain("items-center");
+    expect(barRow.className).toContain("gap-2");
+    expect(barRow.className).not.toContain("flex-wrap");
+
+    expect(storeSelect.className).toContain("min-w-0");
+    expect(storeSelect.className).toContain("flex-1");
+    expect(storeSelect.className).toContain("truncate");
+    expect(storeSelect.className).toContain("sm:flex-initial");
   });
 });

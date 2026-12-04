@@ -1,0 +1,1 @@
+- **Clearer Shopping List and In Cart actions.** On `/shopping`, **Add to Cart** is now the primary action opening the upfront details modal, **Quick +N** stages the remaining needed quantity with defaults (hidden once captured), **Needs Details** cards use a single **Add Details** button, and **New Store** uses a solid secondary border matching **Edit Store**.

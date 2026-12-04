@@ -30,14 +30,14 @@ All household devices share the same live **List**, **In Cart**, and **Put Away*
 
 On the **List** tab:
 
-- Tap **Add to Cart** for instant 1-tap staging (`Needs details`), or **Details** to set quantity, freezer status, variant, and expiration upfront.
+- Tap **Add to Cart** to set quantity, freezer status, variant, and expiration upfront (staging directly into **Ready**), or **Quick +N** for instant 1-tap staging of the remaining needed quantity (`Needs Details`).
 - Tap the eye-off icon (**Hide for now**) in the top-right corner of any card to tuck it into the collapsible **Hidden for now** section for the current trip without removing it from your underlying Shopping List.
 - For manually added items that are not low stock, tap the adjacent trash icon (**Remove from list**) next to the hide icon to unpin the item from your Shopping List (and clear any staged cart entries for it).
 - On mobile, the bottom dock highlights **Scan to Cart** (opening **Scan / Action** defaulted to **Add to Cart**) and an **In Cart** shortcut.
 
 On the **In Cart** tab:
 
-- Unreviewed check-offs float to the top under **Needs Details** with **Review** and **Scan** actions.
+- Unreviewed check-offs float to the top under **Needs Details** with an **Add Details** action.
 - Confirmed items appear under **Ready** with their variant, effective expiration date, **Freezer** badge (applying `default_due_days_on_freeze` before labels print), and +/- quantity controls.
 
 ## Finish & Print and Put Away

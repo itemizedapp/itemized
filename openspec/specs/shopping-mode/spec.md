@@ -7,17 +7,26 @@ Provides a shared, multi-device synced Shopping Mode that combines store-layout-
 ## Requirements
 
 ### Requirement: Unified Shopping workspace with Store Layout view organizer
-The system SHALL provide a single `/shopping` workspace organized into three independent, household-shared tabs (**`List`**, **`In Cart`**, **`Put Away`**) without requiring shopping sessions or trip creation. The top store bar SHALL display `All Stores` (default zero-setup view) plus saved Store Layouts with **`Edit Store`** (when a store is selected) and **`New Store`** controls (without `Manage Stores` or `Live` header clutter), persisted via URL/`localStorage`. On `List`, users SHALL be able to add products via inline `+ Add to list`, 1-tap `Add to Cart`, open `Details` for custom staging, temporarily hide items via an icon-only `Hide for now` button (`EyeOff`) in the card's top-right header with undo in a collapsible `Hidden for now` section, or permanently remove manually added non-low-stock items via an adjacent icon-only `Remove from list` button (`Trash2`, styled consistently with the `In Cart` card delete icon) that calls `DELETE /api/shopping-list/{id}`; purely low-stock items and manually added items whose stock is below `minimum_value` SHALL omit the `Remove from list` button. Once an item's cart quantity meets its `needed_quantity`, `List` SHALL keep it visible crossed off (`line-through`, muted emerald styling, omitted `Need N` badge, and secondary `Add to Cart` button). Across all three tabs, cards SHALL use consistent two-tier `rounded-2xl` bottom-aligned layouts, top-left secondary buttons (`Add to list`, `Clear Cart`, `Reprint Labels`) SHALL share uniform `h-9` sizing/placement, status/error notifications SHALL use app-consistent floating bottom toasts, and empty states SHALL use dashed transparent placeholders (`border-dashed`, no card background) with **`Scan Item to Cart`** as the leftmost button on `List` and `In Cart`.
+The system SHALL provide a single `/shopping` workspace organized into three independent, household-shared tabs (**`List`**, **`In Cart`**, **`Put Away`**) without requiring shopping sessions or trip creation. The top store bar SHALL display `All Stores` (default zero-setup view) plus saved Store Layouts with **`Edit Store`** (when a store is selected) and **`New Store`** controls using consistent solid secondary button styling (matching `Edit Store`, without dashed borders, `Manage Stores`, or `Live` header clutter), persisted via URL/`localStorage`. On `List`, users SHALL be able to add products via inline `+ Add to list`, stage remaining needed units with defaults (`details_confirmed = false`) via an outlined secondary **`Quick +N`** button (where `N = max(1, needed_quantity - in_cart_quantity)`) calling `POST /api/shopping/cart`, open the upfront **`Add to Cart`** modal (`details_confirmed = true`) via the primary solid-indigo **`Add to Cart`** button on the right, temporarily hide items via an icon-only `Hide for now` button (`EyeOff`) in the card's top-right header with undo in a collapsible `Hidden for now` section, or permanently remove manually added non-low-stock items via an adjacent icon-only `Remove from list` button (`Trash2`, styled consistently with the `In Cart` card delete icon) that calls `DELETE /api/shopping-list/{id}`; purely low-stock items and manually added items whose stock is below `minimum_value` SHALL omit the `Remove from list` button. Once an item's cart quantity meets its `needed_quantity`, `List` SHALL keep it visible crossed off (`line-through`, muted emerald styling, omitted `Need N` badge), omit the `Quick +N` button, and demote `Add to Cart` to secondary outlined styling. Across all three tabs, cards SHALL use consistent two-tier `rounded-2xl` bottom-aligned layouts, top-left secondary buttons (`Add to list`, `Clear Cart`, `Reprint Labels`) SHALL share uniform `h-9` sizing/placement, status/error notifications SHALL use app-consistent floating bottom toasts, and empty states SHALL use dashed transparent placeholders (`border-dashed`, no card background) with **`Scan Item to Cart`** as the leftmost button on `List` and `In Cart`.
 
 #### Scenario: Zero-setup All Stores view and Store Layout switching
 - **WHEN** a user opens `/shopping` with `All Stores` selected (or no Store Layout configured)
 - **THEN** all non-hidden shopping list products appear grouped by category without starting a session
 - **AND** selecting a saved Store Layout reorders categories by aisle and hides excluded categories while preserving the same `In Cart` and `Put Away` queues
 
+#### Scenario: Store bar New Store button uses solid secondary styling
+- **WHEN** a user views the top store bar on `/shopping`
+- **THEN** the **`New Store`** button renders with a solid secondary border (`border` without `border-dashed`) and secondary text contrast matching **`Edit Store`**
+
 #### Scenario: Partial and met quantity progress on List
 - **WHEN** a product has `minimum_value = 4` and `in_stock_count = 1` (needed = 3), and `quantity = 1` is in `In Cart`
-- **THEN** the `List` tab displays progress (`Need 3` and `1 in cart`) and keeps the product active
-- **AND** once `in_cart_quantity` reaches `3`, the product's title is crossed off (`line-through`) with muted emerald card styling, no `Need 3` badge, and a secondary `Add to Cart` action while decrementing the `List` tab badge count
+- **THEN** the `List` tab displays progress (`Need 3` and `1 in cart`), keeps the product active, shows outlined **`Quick +2`** on the left and solid-indigo **`Add to Cart`** on the right
+- **AND** clicking **`Quick +2`** sends `POST /api/shopping/cart` for `quantity = 2` with `details_confirmed = false` without overwriting existing cart entries
+- **AND** once `in_cart_quantity` reaches `3`, the product's title is crossed off (`line-through`) with muted emerald card styling, no `Need 3` badge, no `Quick +N` button, and a secondary outlined `Add to Cart` action while decrementing the `List` tab badge count
+
+#### Scenario: Primary Add to Cart on List opens upfront details modal
+- **WHEN** a user clicks the primary **`Add to Cart`** button on an uncaptured `List` card with `Need 2` and `0 in cart`
+- **THEN** the upfront `Add <Item> to Cart` modal opens with `Quantity` pre-filled to `2` (or `max(1, needed_quantity - in_cart_quantity)` when partially staged, or `1` when already captured) and submitting stages a `details_confirmed = true` entry directly in `Ready`
 
 #### Scenario: Hiding and restoring an item for now
 - **WHEN** a user clicks the icon-only `Hide for now` button on a product in `List`
@@ -42,6 +51,17 @@ The system SHALL provide a single `/shopping` workspace organized into three ind
 - **THEN** the placeholder container uses a dashed border (`border-dashed`) with no opaque background color
 - **AND** `List` and `In Cart` place **`Scan Item to Cart`** as the leftmost action button (ahead of `Add to list` and `Browse List`, respectively)
 
+### Requirement: Responsive Edit Store and New Store bar controls
+The `/shopping` top store bar SHALL keep the store selector, **`Edit Store`** (when a store is selected), and **`New Store`** on a single horizontal row without wrapping **`New Store`** onto a second line. **`Edit Store`** SHALL use a pencil icon matching other edit actions in the app, SHALL provide accessible `Edit Store` labeling (`aria-label` and `title`), and SHALL collapse its text label (`hidden sm:inline`) to an icon-only button on smaller viewports while **`New Store`** always remains spelled out.
+
+#### Scenario: Edit Store uses pencil icon and stays labeled on wider screens
+- **WHEN** a user selects a saved Store Layout in the `/shopping` store bar
+- **THEN** the **`Edit Store`** button renders a `Pencil` icon (not `Settings2`) with accessible label and tooltip `"Edit Store"` and its visible `"Edit Store"` label wrapped in `hidden sm:inline`
+
+#### Scenario: Narrow viewports keep New Store spelled out on one line
+- **WHEN** the `/shopping` store bar renders with a selected Store Layout on a smaller-width viewport (`< sm`)
+- **THEN** the store bar stays on a single row (`min-w-0 flex-1` truncating the store selector as needed), **`Edit Store`** collapses to an icon-only pencil button, and **`New Store`** stays spelled out (`whitespace-nowrap`) on the same line
+
 ### Requirement: Real-time household shopping synchronization via SSE
 The system SHALL stream household-wide shopping updates over `GET /api/shopping/events` using Go stdlib HTTP streaming so all connected devices stay synchronized across `List` dismissals, `In Cart` mutations, `Put Away` transfers, Store Layout edits, and `/api/shopping-list` integration calls.
 
@@ -54,7 +74,7 @@ The system SHALL stream household-wide shopping updates over `GET /api/shopping/
 - **THEN** connected devices receive the SSE event and immediately update their `In Cart` and `Put Away` tabs
 
 ### Requirement: Unified cart staging with auto-merge on scan
-Both 1-tap `Add to Cart` (`details_confirmed = false`) and `Scan / Action` `Purchase -> Add to Cart` (`details_confirmed = true`) SHALL write to household-wide `shopping_cart_items` without creating inventory items or printing labels yet. Confirming a scanned/full-form `Add to Cart` submission for a product with unreviewed (`details_confirmed = false`) cart row(s) SHALL auto-merge by replacing or decrementing unreviewed quantity rather than creating duplicates. Users SHALL also be able to remove entries or clear all entries via `Clear Cart`.
+Both 1-tap `Quick +N` (`POST /api/shopping/cart` with `details_confirmed = false`) and upfront `Add to Cart` modal or `Scan / Action` `Purchase -> Add to Cart` (`details_confirmed = true`) SHALL write to household-wide `shopping_cart_items` without creating inventory items or printing labels yet. Confirming a scanned/full-form `Add to Cart` submission for a product with unreviewed (`details_confirmed = false`) cart row(s) SHALL auto-merge by replacing or decrementing unreviewed quantity rather than creating duplicates. Users SHALL also be able to remove entries or clear all entries via `Clear Cart`.
 
 #### Scenario: Scanning a barcode adds a confirmed cart entry without committing inventory
 - **WHEN** a user scans a known barcode and submits `Add to Cart` in `Scan / Action`
@@ -70,12 +90,12 @@ Both 1-tap `Add to Cart` (`details_confirmed = false`) and `Scan / Action` `Purc
 - **THEN** inventory items and `manually_added_to_shopping_list` flags remain unchanged
 
 ### Requirement: Cart item enrichment and step-through review
-In `In Cart`, unreviewed entries (`details_confirmed = false`) SHALL appear under a minimal **`Needs Details (X)`** heading above **`Ready (Y)`** with per-card **`Scan`** and **`Review`** actions (without a cluttered inline menu banner or `Confirm defaults` button), while confirmed entries under `Ready (Y)` provide quantity steppers and `Edit`. The `In Cart` tab badge SHALL count `Needs Details` entries on the amber left and `Ready` entries on the indigo right (omitting whichever side is zero when only one bucket is non-zero, and showing indigo `0` when both are empty) without double-counting unreviewed entries into `Ready` or subtracting entry counts from multi-unit quantities. Triggering `Finish & Print` (or `Finish Shopping`) while unreviewed entries remain SHALL display a soft confirmation prompt offering **`Review items (N)`** (a `Review 1 of N` step-through queue using the cohesive enrichment sheet with `Skip`, `Save & Next`, and `Save & Finish & Print`) or **`Use defaults & Print anyway`**.
+In `In Cart`, unreviewed entries (`details_confirmed = false`) SHALL appear under a minimal **`Needs Details (X)`** heading above **`Ready (Y)`** with a single primary **`Add Details`** action per card (opening the enrichment modal with the integrated barcode scanner and details form, without a cluttered inline menu banner, `Confirm defaults` button, or duplicate `Scan` button), while confirmed entries under `Ready (Y)` provide quantity steppers and `Edit`. The `In Cart` tab badge SHALL count `Needs Details` entries on the amber left and `Ready` entries on the indigo right (omitting whichever side is zero when only one bucket is non-zero, and showing indigo `0` when both are empty) without double-counting unreviewed entries into `Ready` or subtracting entry counts from multi-unit quantities. Triggering `Finish & Print` (or `Finish Shopping`) while unreviewed entries remain SHALL display a soft confirmation prompt offering **`Review items (N)`** (a `Review 1 of N` step-through queue using the cohesive enrichment sheet with `Skip`, `Save & Next`, and `Save & Finish & Print`) or **`Use defaults & Print anyway`**.
 
 #### Scenario: Quick-added or Home Assistant item appears under Needs Details in In Cart
-- **WHEN** an item enters `In Cart` via 1-tap `Add to Cart` or `PUT /api/shopping-list/{id}`
-- **THEN** it appears under the `Needs Details (X)` section in `In Cart` with per-card `Scan` and `Review` actions
-- **AND** scanning its package barcode in the Review sheet sends `{"input": "<code>"}` to `/api/scan/resolve` and saves with `details_confirmed = true` via `PATCH /api/shopping/cart/{id}`
+- **WHEN** an item enters `In Cart` via 1-tap `Quick +N` or `PUT /api/shopping-list/{id}`
+- **THEN** it appears under the `Needs Details (X)` section in `In Cart` with a single **`Add Details`** action
+- **AND** scanning its package barcode in the `Add Details` modal sends `{"input": "<code>"}` to `/api/scan/resolve` and saves with `details_confirmed = true` via `PATCH /api/shopping/cart/{id}`
 
 #### Scenario: In Cart tab badge reflects exact Needs Details and Ready entry counts without zero sides
 - **WHEN** `In Cart` contains 2 `Needs Details` entries (e.g., quantities 1 and 2) and 0 `Ready` entries
@@ -161,10 +181,10 @@ Each `shopping_cart_items` entry SHALL include a `going_to_freezer` boolean defa
 - **THEN** only one commit succeeds and prints labels, and the second receives HTTP 409
 
 ### Requirement: Mobile auto-started live camera in Shopping Mode scanners
-Matching `Scan / Action`, opening `Scan to Cart` (`Purchase` -> `Add to Cart`) from `/shopping`, scanning inside Cart Enrichment, or opening `Put Away` **`Set Location`** SHALL auto-start the live camera on mobile/coarse-pointer devices and keep it hidden by default on desktop.
+Matching `Scan / Action`, opening `Scan to Cart` (`Purchase` -> `Add to Cart`) from `/shopping` or opening `Put Away` **`Set Location`** SHALL auto-start the live camera on mobile/coarse-pointer devices and keep it hidden by default on desktop. Opening the enrichment/details modal from **`Add Details`** or **`Add to Cart`** SHALL provide the integrated barcode scanner with its camera collapsed by default until toggled on.
 
 #### Scenario: Scan / Add Item auto-starts live camera on mobile devices
-- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` (or scans inside Cart Enrichment) on a mobile viewport or coarse-pointer touch device
+- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` on a mobile viewport or coarse-pointer touch device
 - **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off or type to search
 
 #### Scenario: Scan / Add Item keeps camera hidden by default on desktop

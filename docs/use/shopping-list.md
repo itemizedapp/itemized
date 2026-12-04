@@ -29,11 +29,11 @@ To remove a manually pinned item, click the trash icon (**Remove from list**) ne
 
 ## Adding to cart and enrichment
 
-On the **List** tab in **Shopping**—or in the bulk action bar on any inventory view—click **Add to Cart** to stage the needed quantity directly into your household **In Cart** queue. Checking items off via Home Assistant or the `/api/shopping-list` integration also adds them to **In Cart**.
+On the **List** tab in **Shopping**, tap **Add to Cart** to set quantity, variant, freezer status, and expiration upfront (staging directly into **Ready**), or tap **Quick +N** for 1-tap default staging of the remaining needed quantity. Adding items from the bulk action bar on any inventory view—or checking items off via Home Assistant or the `/api/shopping-list` integration—also stages them into **In Cart** with defaults.
 
 Because one-tap check-offs skip barcode scanning, those cart entries appear at the top of **In Cart** under **Needs details**. You can:
 
-- Tap **Review** or **Scan** on an item (or use **Review items** on **Finish & Print**) to confirm its variant, expiration date, freezer storage, or barcode using the same unified form as **Scan / Action**.
+- Tap **Add Details** on an item (or use **Review items** on **Finish & Print**) to confirm its variant, expiration date, freezer storage, or scan a barcode using the same unified form as **Scan / Action**.
 - Scan that same product later with **Scan / Action** (`Add to Cart`) to automatically enrich and replace the unreviewed cart row without creating duplicates.
 - Tap **Use defaults & Print anyway** when prompted by **Finish & Print** to proceed immediately with each product's default due-date and printer settings.
 
