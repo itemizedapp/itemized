@@ -7,6 +7,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.6.0] - 2026-12-04
+
+1.6.0 adds store and price tracking across Shopping and inventory, with per-product **Price History**, normalized unit pricing, and a household currency setting. It also introduces **Match Receipt**, which uses AI to fill store and unit prices from 1–4 receipt photos before you apply them. The release applies SQLite migration `011_store_and_price_tracking.sql` automatically and adds a household `currency_code` setting (default `USD`); receipt matching is opt-in via `LLM_RECEIPT_MODEL`. It also includes defense-in-depth hardening for base path handling, relevant only to trusted reverse-proxy/ingress setups; standard deployments require no action.
+
+### Upgrade notes
+
+- Applies SQLite migration `011_store_and_price_tracking.sql` automatically on startup and adds the `currency_code` Instance Configuration setting (defaulting to `USD`). The migration is additive but still worth a database backup before upgrading.
+- Adds an optional `LLM_RECEIPT_MODEL` environment variable / **Settings → AI & Classification → Receipt Matching Model**; existing classification-only setups require no changes.
+
+### Security
+
+- **Base path hardening.** Hardened validation of `BASE_URL` and trusted `X-Ingress-Path` values so protocol-relative inputs such as `//evil.com` and `/\evil.com` are rejected or normalized. This is defense-in-depth: the header is only consumed in trusted ingress/proxy configurations, and a correctly configured reverse proxy does not forward attacker-controlled values. Standard deployments require no action.
+
+### Added
+
+- **Match Receipt.** Attach 1–4 receipt photos from the Shopping **In Cart** toolbar to match the store and unit prices onto staged items, review or reassign unmatched receipt lines, and apply the edits in one step.
+- **Store and price tracking.** Track purchase stores and minor-unit prices across Shopping and inventory, rename Store Layouts to **Stores** with quick inline creation, configure household currency under Settings → General, and view per-product **Price History** with normalized unit pricing.
+
 ## [1.5.1] - 2026-12-03
 
 1.5.1 is a small mobile polish release that fixes truncation in the Inventory status tabs on narrow phones. The `In Stock | Due Soon | Overdue | All` strip now uses proportional sizing with compact indicator dots, upgrading to numeric count pills on wider screens. No migration or configuration changes are required.
@@ -285,7 +303,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/itemizedapp/itemized/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/itemizedapp/itemized/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/itemizedapp/itemized/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/itemizedapp/itemized/compare/v1.3.0...v1.4.0
