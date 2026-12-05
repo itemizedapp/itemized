@@ -7,6 +7,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.6.1] - 2026-12-05
+
+1.6.1 sets up the prerequisites for the upcoming Home Assistant app, adding Home Assistant-aware authentication and deployment settings plus more predictable `BASE_URL` handling. Existing Docker, Compose, and single-binary deployments require no configuration changes; pull the new image or replace the binary and restart.
+
+### Upgrade notes
+
+- Adds optional `AUTH_MODE` (default `local`), `HA_TRUSTED_PROXIES` (default `172.30.32.2/32`), and `HA_APP_SLUG` environment variables, plus migration `013_home_assistant_identities.sql` (`user_identities`, `users.display_name`, `users.username`). The `itemized-ha-app` wrapper must export `AUTH_MODE=home_assistant`, `TRUST_INGRESS_HEADER=true`, `TRUST_PROXY=true`, and `HA_APP_SLUG`; non-HA deployments require no changes.
+- If you set `BASE_URL` in Docker Compose or your container environment, it now overrides a Base URL previously saved in Settings; review the startup log notice and remove the stored override if it is no longer needed. Migration `012` deletes stored `settings.base_url` values containing `/api/hassio_ingress/`.
+- In `AUTH_MODE=home_assistant`, any client using a legacy local session Bearer token must switch to an `itm_...` Personal API Token. Forwarded `X-Forwarded-Proto`/`X-Forwarded-Host` values are now ignored from direct peers outside `HA_TRUSTED_PROXIES`; if another proxy is listed there, it must strip client-supplied `X-Remote-User-*` and `X-Forwarded-*` headers.
+- Personal API Token revocation is manual. Removing a user from Home Assistant's `system-admin` group does not revoke that user's existing itemized `itm_...` token, and tokens created before switching from `local` to `home_assistant` continue to work. Revoke tokens under **Settings → API Tokens** when removing an HA administrator or migrating an existing local install.
+
+### Security
+
+- **Harden Home Assistant mode authentication.** Home Assistant mode now accepts only `itm_...` Personal API Tokens as Bearer credentials, rejecting legacy local session tokens with HTTP 401, and honors forwarded host/proto headers for QR/base URLs only from peers in `HA_TRUSTED_PROXIES`.
+
+### Added
+
+- **Home Assistant mode.** Opt into `AUTH_MODE=home_assistant` to sign in automatically from Home Assistant Supervisor headers, sync household roles and display names from Home Assistant, and print QR labels that open inside the HA app panel.
+
+### Fixed
+
+- **`BASE_URL` is now authoritative over the Settings Base URL.** The `BASE_URL` environment variable overrides any Base URL saved in Settings, and the Settings field becomes read-only when it is set. Previously saved `/api/hassio_ingress/` URLs are cleaned up automatically, and new ingress URLs are rejected.
+
 ## [1.6.0] - 2026-12-04
 
 1.6.0 adds store and price tracking across Shopping and inventory, with per-product **Price History**, normalized unit pricing, and a household currency setting. It also introduces **Match Receipt**, which uses AI to fill store and unit prices from 1–4 receipt photos before you apply them. The release applies SQLite migration `011_store_and_price_tracking.sql` automatically and adds a household `currency_code` setting (default `USD`); receipt matching is opt-in via `LLM_RECEIPT_MODEL`. It also includes defense-in-depth hardening for base path handling, relevant only to trusted reverse-proxy/ingress setups; standard deployments require no action.
@@ -303,7 +326,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.6.1...HEAD
+[1.6.1]: https://github.com/itemizedapp/itemized/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/itemizedapp/itemized/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/itemizedapp/itemized/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/itemizedapp/itemized/compare/v1.4.0...v1.5.0
