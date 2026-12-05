@@ -7,6 +7,7 @@ order: 1
 capabilities:
   - inventory-catalog
   - product-detail-responsive-ui
+  - store-and-price-tracking
 screens:
   - inventory
   - product-detail

@@ -6,6 +6,7 @@ entry_point: use
 order: 6
 capabilities:
   - shopping-mode
+  - store-and-price-tracking
 screens:
   - shopping
   - shopping-stores
