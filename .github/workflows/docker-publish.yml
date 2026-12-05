@@ -215,3 +215,19 @@ jobs:
             exit 0
           fi
           curl -fsSL -X POST "$DEPLOY_HOOK"
+
+      - name: Trigger Itemized Home Assistant App release
+        if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.ITEMIZED_HA_APP_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::ITEMIZED_HA_APP_TOKEN is not set; skipping HA App release."
+            exit 0
+          fi
+          gh api \
+            --method POST \
+            repos/itemizedapp/itemized-ha-app/dispatches \
+            -f event_type=itemized-release \
+            -f "client_payload[version]=${RELEASE_TAG#v}"
