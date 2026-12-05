@@ -7,19 +7,30 @@ Defines the responsive React web interface and installable PWA for browsing, sea
 ## Requirements
 
 ### Requirement: Responsive application shell and PWA support
-The web application SHALL provide a responsive layout with a persistent desktop sidebar, a solid non-blurred top header bar that uses `position: fixed` across the full viewport width at `top: 0` on mobile viewports (with matching top offset on the main column below it so content is unobstructed) to suppress iOS standalone PWA top scroll-edge blur, a mobile drawer and bottom action dock (`Inventory`, `Scan / Action`, `Search`) that highlights the active navigation tab (`Inventory` or `Search`), top and bottom safe-area inset handling, document root (`html` and `body`) backgrounds matching the top header surface (`#ffffff` in light mode, `#0f172a` in dark mode) so the iOS status bar / notch area blends seamlessly with the header in both themes, automatic iOS input-focus zoom prevention without disabling manual pinch-to-zoom, the custom box brand logo in navigation and auth screens, and an installable PWA manifest with iOS full-screen home-screen meta tags (using `apple-mobile-web-app-status-bar-style` set to `default` rather than `black-translucent`), favicons, and Apple Touch Icon assets.
+The web application SHALL provide a responsive layout with a persistent desktop sidebar (replacing `Scan / Action` with **`Scan`** and using the `Store` icon for **`Shopping`**), a solid non-blurred top header bar that uses `position: fixed` across the full viewport width at `top: 0` on mobile viewports (with matching top offset on the main column below it so content is unobstructed) to suppress iOS standalone PWA top scroll-edge blur, a mobile drawer and pure-action mobile bottom dock (`< 1024px`) using stacked icon-over-label tiles, top and bottom safe-area inset handling, document root (`html` and `body`) backgrounds matching the top header surface (`#ffffff` in light mode, `#0f172a` in dark mode) so the iOS status bar / notch area blends seamlessly with the header in both themes, automatic iOS input-focus zoom prevention without disabling manual pinch-to-zoom, the custom box brand logo in navigation and auth screens, and an installable PWA manifest with iOS full-screen home-screen meta tags (using `apple-mobile-web-app-status-bar-style` set to `default` rather than `black-translucent`), favicons, and Apple Touch Icon assets.
+
+On mobile viewports (`< 1024px`), the top header SHALL display text-only **`Inventory`** (`indigo` bottom underline when active on `/`) and **`Shopping`** (`emerald` bottom underline when active on `/shopping`, with an inline `emerald` count pill when active shopping count `N > 0`) navigation tabs when viewing `/` or `/shopping`, and SHALL display the screen `{title}` on all other routes (and on desktop `>= 1024px`). Switching from `/` to `/shopping` SHALL save the current list URL and scroll position, and tapping **`Inventory`** in the mobile top header SHALL return to the most recently visited inventory list URL (defaulting to `/` when none was visited yet) with its prior scroll position restored.
+
+When no page-level dock takeover is active, the mobile bottom dock (`< 1024px`) SHALL render pure contextual actions (omitting `Inventory`, `Shopping`, and `Search` navigation links):
+- On `/settings`, `/shopping/stores`, and `/help` (`/help/*`), the mobile bottom dock SHALL be omitted completely and `<main>` SHALL omit extra bottom-dock clearance padding.
+- On inventory list views (`/` with no selection) and all other non-settings subpages (such as `/search`, `/products/:id`, `/locations`, `/categories`, or `/go/*`), the mobile bottom dock SHALL render a full-width `grid-cols-1` **`Scan`** action (`indigo`).
 
 #### Scenario: Mobile viewport displays bottom navigation dock
-- **WHEN** a user opens the application on a mobile viewport
-- **THEN** the sidebar collapses into a toggleable drawer and a bottom dock provides one-tap access to Inventory, Scan / Action, and Search
+- **WHEN** a user opens an inventory list page (`/`) on a mobile viewport with no items selected
+- **THEN** the sidebar collapses into a toggleable drawer, the mobile top header displays text-only `Inventory` (`indigo` underline) and `Shopping` (`emerald` count pill when `N > 0`), and the bottom dock renders a full-width `grid-cols-1` `Scan` (`indigo`) button
 
 #### Scenario: Active tab highlighted in mobile bottom navigation dock
-- **WHEN** a user views the Inventory route (`/`) or the Search route (`/search`) on a mobile viewport
-- **THEN** the corresponding bottom dock tab (`Inventory` for `/`, `Search` for `/search`) is visually highlighted using a distinct foreground color (without changing its background color) and `aria-current="page"`, while inactive tabs remain in their default muted foreground style
+- **WHEN** a user views `/shopping` on a mobile viewport
+- **THEN** the mobile top header highlights `Shopping` with an `emerald` underline alongside `Inventory`
 
 #### Scenario: Non-dock routes leave Inventory and Search tabs unhighlighted
-- **WHEN** a user views a route outside Inventory and Search (such as `/settings`, `/categories`, or `/locations`) on a mobile viewport
-- **THEN** neither the `Inventory` tab nor the `Search` tab in the mobile bottom dock is highlighted as active
+- **WHEN** a user views a route outside `/` and `/shopping` (such as `/categories`, `/locations`, or `/products/:id`) on a mobile viewport
+- **THEN** the mobile top header displays the screen `{title}` instead of the `Inventory | Shopping` tabs, and the bottom dock renders full-width `Scan` (`indigo`) without navigation links
+- **AND** when a user views `/settings`, `/shopping/stores`, or `/help` on a mobile viewport, the mobile bottom dock is omitted completely
+
+#### Scenario: Tapping Inventory from Shopping or a subpage restores the last visited inventory view and scroll offset
+- **WHEN** a user views `/?status=overdue`, scrolls down the list, taps `Shopping` in the mobile top header to switch to `/shopping`, and then taps `Inventory` in the mobile top header
+- **THEN** the application navigates back to `/?status=overdue` and restores the prior scroll position of the main content container
 
 #### Scenario: Top header renders without backdrop blur on iOS
 - **WHEN** a user views any page of the application on iOS Safari or in standalone PWA mode
@@ -31,7 +42,7 @@ The web application SHALL provide a responsive layout with a persistent desktop 
 
 #### Scenario: Desktop viewport displays persistent sidebar
 - **WHEN** a user opens the application on a desktop viewport
-- **THEN** the navigation sidebar remains visible alongside the main content area and the mobile bottom dock is hidden
+- **THEN** the navigation sidebar remains visible alongside the main content area (with the **`Scan`** button above `Shopping`) and the mobile bottom dock is hidden
 
 #### Scenario: Brand logo displayed in navigation and auth screens
 - **WHEN** a user views the application sidebar or the login/setup screen
@@ -51,7 +62,7 @@ The web application SHALL provide a responsive layout with a persistent desktop 
 
 #### Scenario: Standalone iOS full-screen layout respects bottom safe-area inset without compressing the bottom dock
 - **WHEN** the application runs as an added-to-home-screen full-screen app on an iOS device with a home indicator (`env(safe-area-inset-bottom) > 0`)
-- **THEN** the mobile bottom navigation dock expands its total height by `env(safe-area-inset-bottom)` (`calc(4rem + env(safe-area-inset-bottom))`) alongside `pb-[env(safe-area-inset-bottom)]` so its `Inventory`, `Scan / Action`, and `Search` buttons retain a full `4rem` height without vertical squishing or clipping, and the mobile navigation drawer footer includes bottom safe-area inset padding so account controls remain clear of the home indicator
+- **THEN** the mobile bottom navigation dock expands its total height by `env(safe-area-inset-bottom)` (`calc(4rem + env(safe-area-inset-bottom))`) alongside `pb-[env(safe-area-inset-bottom)]` so its buttons retain a full `4rem` height without vertical squishing or clipping, and the mobile navigation drawer footer includes bottom safe-area inset padding so account controls remain clear of the home indicator
 
 ### Requirement: Sidebar status filters and hierarchy tree navigation
 The navigation sidebar SHALL provide inventory status views (`In Stock`, `Due Soon`, `Overdue`, `All Items`) with live item/product badge counts for actionable lists, alongside a single unified **`Shopping`** navigation link (`/shopping`) and tabbed `Locations` and `Categories` hierarchy trees that filter the active inventory view while preserving the selected status.
@@ -187,7 +198,7 @@ The Products view SHALL display matching inventory list views (`In Stock`, `Due 
 - **THEN** the product entry (table row on desktop and card on mobile) displays `"Fridge"` instead of `"Pantry"`
 
 ### Requirement: Product detail view and bulk item management
-The Product detail view SHALL display product metadata (default measurement when set, `~X` rolling-average due days, and human-readable `Label Mode` when a printer is configured), a header showing the wrapping product name and wrapping category subtitle (omitting location from the header), variants, barcodes, and header actions, and SHALL list `Item` records (Variant then Location, omitting `#id`) with single-item and uniform-height bulk actions (omitting `Reprint Labels` when no printers are configured).
+The Product detail view SHALL display product metadata (default measurement when set, `~X` rolling-average due days, and human-readable `Label Mode` when a printer is configured), a header showing the wrapping product name and wrapping category subtitle (omitting location from the header), variants, barcodes, and header actions, and SHALL list `Item` records (Variant then Location, omitting `#id`) with single-item and uniform-height bulk actions (`Consume` in solid `amber`, `Open` in tinted/outlined `amber`, `Move` / `Set Variant` in `indigo`, `Set Due` in `emerald`, and omitting `Reprint Labels` when no printers are configured).
 
 #### Scenario: Bulk transfer of selected items
 - **WHEN** a user selects multiple unconsumed items on a Product detail page and applies a bulk Transfer to a target location
@@ -195,7 +206,7 @@ The Product detail view SHALL display product metadata (default measurement when
 
 #### Scenario: Bulk item action controls render at uniform height
 - **WHEN** a user selects one or more unconsumed items on a Product detail page so the bulk item actions bar is displayed
-- **THEN** all visible interactive controls in the bulk actions bar (`Consume`, `Open`, `Reprint Labels` when a printer is configured, the `Transfer to...` location selector, the bulk due-date input, the `Set variant...` selector, and any revealed confirmation buttons `Move`, `Set Due`, and `Set Variant`) render with the same uniform control height and aligned vertical centers
+- **THEN** all visible interactive controls in the bulk actions bar (`Consume` in solid `amber`, `Open` in tinted/outlined `amber`, `Reprint Labels` when a printer is configured, the `Transfer to...` location selector, the bulk due-date input, the `Set variant...` selector, and any revealed confirmation buttons `Move` in `indigo`, `Set Due` in `emerald`, and `Set Variant` in `indigo`) render with the same uniform control height and aligned vertical centers
 
 #### Scenario: Displaying product default measurement
 - **WHEN** a product has a volume, weight, or length measurement configured

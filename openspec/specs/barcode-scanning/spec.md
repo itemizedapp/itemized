@@ -69,30 +69,34 @@ The system SHALL provide `POST /api/scan/resolve` accepting raw scanned input (Q
 - **THEN** `POST /api/scan/resolve` returns the exact-matching barcode record
 
 ### Requirement: Shared live scanner with mode switching
-The web application SHALL provide a Scanner modal (bottom-aligned on mobile, middle-aligned on desktop) with a mode switcher (`Purchase`, `Consume`, `Open`, `Transfer`, `Inventory`) sharing one live camera stream, torch toggle, lens selector, audio feedback, and keyboard/HID input. The shared scanner text input SHALL use `"Scan barcode or type to search..."` as its default placeholder text without mentioning QR URLs, while continuing to accept scanned/entered barcodes, QR URLs, and product search queries. The camera SHALL auto-start on mobile devices and stay hidden by default on desktop. The modal SHALL stay compact when collapsed—with idle modes that have no mode-specific controls (`Purchase`, `Consume`, `Open`) rendering at the same compact height without extra empty spacing, while modes with default mode-specific controls (`Transfer`, `Inventory`) expand to fit those controls—and expand vertically into available viewport height to avoid unnecessary scrolling. When the camera API is unavailable in an insecure HTTP context, the scanner SHALL display an actionable message explaining that live camera scanning requires HTTPS (such as via a reverse proxy). When starting the live camera in a secure context without an explicit lens selection, the scanner SHALL request the rear-facing camera by default and populate the lens selector after camera permission is granted. Duplicate-scan debouncing SHALL treat equivalent leading-zero numeric retail barcode representations (such as 12-digit UPC-A and its 13-digit leading-zero EAN-13 form) as the same physical barcode within the debounce window. Closing the Scanner modal SHALL reset all transient workflow state (including partially entered form fields, search results, lookup banners and in-flight lookup requests, item selections, unknown-barcode association state, transfer destination, inventory audit progress, status/error messages, and undo toasts) so reopening starts clean, while persisting only the user's last selected scan mode in browser storage so subsequent opens on that browser (including after page reloads) default to the previously chosen mode (falling back to `Purchase` when no valid mode is stored).
+The web application SHALL provide a **`Scan`** modal (replacing `Scan / Action` and `Scan & Action` across triggers and modal headers; bottom-aligned on mobile, middle-aligned on desktop) with a mode switcher (`Purchase`, `Consume`, `Open`, `Transfer`, `Inventory`) sharing one live camera stream, torch toggle, lens selector, audio feedback, and keyboard/HID input. Inside the `Scan` modal, inactive mode tabs SHALL remain muted neutral `slate`, while ONLY the active mode tab and its primary workflow submit button SHALL take the mode's semantic hue (`emerald` for `Purchase` and `Apply Reconciliation`, `amber` for `Consume` and `Open`, `indigo` for `Transfer` and `Inventory`). The shared scanner text input SHALL use `"Scan barcode or type to search..."` as its default placeholder text without mentioning QR URLs, while continuing to accept scanned/entered barcodes, QR URLs, and product search queries. The camera SHALL auto-start on mobile devices and stay hidden by default on desktop. The modal SHALL stay compact when collapsed—with idle modes that have no mode-specific controls (`Purchase`, `Consume`, `Open`) rendering at the same compact height without extra empty spacing, while modes with default mode-specific controls (`Transfer`, `Inventory`) expand to fit those controls—and expand vertically into available viewport height to avoid unnecessary scrolling. When the camera API is unavailable in an insecure HTTP context, the scanner SHALL display an actionable message explaining that live camera scanning requires HTTPS (such as via a reverse proxy). When starting the live camera in a secure context without an explicit lens selection, the scanner SHALL request the rear-facing camera by default and populate the lens selector after camera permission is granted. Duplicate-scan debouncing SHALL treat equivalent leading-zero numeric retail barcode representations (such as 12-digit UPC-A and its 13-digit leading-zero EAN-13 form) as the same physical barcode within the debounce window. Closing the `Scan` modal SHALL reset all transient workflow state (including partially entered form fields, search results, lookup banners and in-flight lookup requests, item selections, unknown-barcode association state, transfer destination, inventory audit progress, status/error messages, and undo toasts) so reopening starts clean, while persisting only the user's last selected scan mode in browser storage so subsequent opens on that browser (including after page reloads) default to the previously chosen mode (falling back to `Purchase` when no valid mode is stored).
 
 #### Scenario: Default scanner input placeholder omits QR URL
-- **WHEN** a user opens `Scan & Action` in any scan mode (`Purchase`, `Consume`, `Open`, `Transfer`, or `Inventory`)
-- **THEN** the scanner text input displays `"Scan barcode or type to search..."` as its placeholder text and does not mention QR URLs, while still accepting manual entry or scans of barcodes, QR URLs, and search terms
+- **WHEN** a user opens `Scan` in any mode (`Purchase`, `Consume`, `Open`, `Transfer`, or `Inventory`)
+- **THEN** the modal header reads `Scan` (without `/ Action` or `& Action`), the scanner text input displays `"Scan barcode or type to search..."` as its placeholder text and does not mention QR URLs, and manual entry or scans of barcodes, QR URLs, and search terms continue working
+
+#### Scenario: Active mode tab and primary action reflect semantic mode color while inactive tabs remain muted
+- **WHEN** a user switches between `Purchase`, `Consume`, `Open`, `Transfer`, and `Inventory` in the `Scan` modal
+- **THEN** inactive mode tabs remain muted neutral `slate` while the active tab and its primary submit action reflect `emerald` (`Purchase`), `amber` (`Consume` / `Open`), or `indigo` (`Transfer` / `Inventory`, with `Apply Reconciliation` in `emerald`)
 
 #### Scenario: Switching scan modes preserves camera session
 - **WHEN** a user switches from `Purchase` to `Consume` in the Scanner view
 - **THEN** the active camera stream and torch preference remain active without restarting the camera
 
 #### Scenario: Camera starts automatically on mobile devices
-- **WHEN** a user opens `Scan / Action` on a mobile viewport or coarse-pointer touch device
+- **WHEN** a user opens `Scan` on a mobile viewport or coarse-pointer touch device
 - **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle it off
 
 #### Scenario: Camera stays hidden by default on desktop
-- **WHEN** a user opens `Scan / Action` on a desktop viewport
+- **WHEN** a user opens `Scan` on a desktop viewport
 - **THEN** the live camera viewfinder remains hidden by default until the user clicks the Camera button
 
 #### Scenario: Modal expands into available vertical space without clipping dropdowns
-- **WHEN** a user opens a location or category selector inside `Scan & Action` while vertical viewport space is available
+- **WHEN** a user opens a location or category selector inside `Scan` while vertical viewport space is available
 - **THEN** the selector menu is displayed without clipping or forced internal scrolling inside a short modal, while keeping the modal middle-aligned on desktop and bottom-aligned on mobile (scrolling only if content exceeds viewport height)
 
 #### Scenario: Idle modes without extra controls share the same compact height
-- **WHEN** a user opens `Scan & Action` in `Purchase` mode (idle, with no lookup banners, search results, or form open) and switches between `Purchase`, `Consume`, and `Open`
+- **WHEN** a user opens `Scan` in `Purchase` mode (idle, with no lookup banners, search results, or form open) and switches between `Purchase`, `Consume`, and `Open`
 - **THEN** no empty workflow container or extra bottom spacing is rendered below the scanner bar in `Purchase` mode, so `Purchase`, `Consume`, and `Open` share the same compact default height, while `Transfer` and `Inventory` remain taller only as needed for their default location selector controls
 
 #### Scenario: Insecure HTTP context displays HTTPS guidance
@@ -112,7 +116,7 @@ The web application SHALL provide a Scanner modal (bottom-aligned on mobile, mid
 - **THEN** the second decode is ignored as a duplicate scan
 
 #### Scenario: Closing and reopening resets all transient workflow state
-- **WHEN** a user enters data or starts a workflow inside `Scan / Action` (such as scanning an unknown barcode and typing a new product name in `Purchase`, selecting candidate items in `Consume`, choosing a destination in `Transfer`, or scanning items in `Inventory`), closes the modal, and reopens it
+- **WHEN** a user enters data or starts a workflow inside `Scan` (such as scanning an unknown barcode and typing a new product name in `Purchase`, selecting candidate items in `Consume`, choosing a destination in `Transfer`, or scanning items in `Inventory`), closes the modal, and reopens it
 - **THEN** all previously entered fields, search hits, candidate lists, destination/audit selections, status/error banners, and undo toasts are cleared and the modal opens in a fresh state
 
 #### Scenario: In-flight barcode lookup from a closed modal is discarded
@@ -120,11 +124,11 @@ The web application SHALL provide a Scanner modal (bottom-aligned on mobile, mid
 - **THEN** the late response from the closed session does not populate form fields, banners, or search hits in the reopened modal
 
 #### Scenario: Selected scan mode persists across modal reopens and browser reloads
-- **WHEN** a user opens `Scan / Action`, switches from `Purchase` to `Consume`, closes the modal, and later reopens `Scan / Action` (either in the same session or after reloading the page on the same browser)
+- **WHEN** a user opens `Scan`, switches from `Purchase` to `Consume`, closes the modal, and later reopens `Scan` (either in the same session or after reloading the page on the same browser)
 - **THEN** the modal opens with `Consume` selected as the active mode
 
 #### Scenario: Default scan mode falls back to Purchase when storage is empty or invalid
-- **WHEN** a user opens `Scan / Action` in a browser with no saved scan mode (or an unrecognized/unavailable stored value)
+- **WHEN** a user opens `Scan` in a browser with no saved scan mode (or an unrecognized/unavailable stored value)
 - **THEN** the modal opens in `Purchase` mode without errors
 
 ### Requirement: Live barcode and QR decoding without native BarcodeDetector
@@ -162,22 +166,22 @@ In the shared Scanner modal, the live camera scanner SHALL ignore QR codes and d
 - **THEN** QR code decoding is immediately enabled in `Consume` and disabled in `Purchase` without stopping or restarting the active camera `MediaStream` or resetting the torch preference
 
 ### Requirement: Streamlined Purchase workflow
-The Purchase workflow in `Scan / Action` SHALL include a destination toggle between **`Add to Cart`** and **`Put Away Immediately`**, defaulting to **`Add to Cart`** when opened from `/shopping` and **`Put Away Immediately`** when opened elsewhere (while letting the user flip between them without losing resolved product context). In both destinations, the Purchase form SHALL use one cohesive layout matching the Cart Enrichment sheet—displaying `Quantity`, `Purchased Date`, `Due Date`, conditional `Label Mode` (hidden when `printers_enabled` is `false`), a placement slot (**`Going to freezer`** checkbox when `Add to Cart` is active; freezer-aware **`Location`** selector when `Put Away Immediately` is active), optional `Notes`, and collapsible `Variant & Barcode Details` (including an existing-variant selector alongside barcode/pack-quantity/measurement controls).
+The Purchase workflow in `Scan` SHALL include a destination toggle between **`Add to Cart`** and **`Put Away Immediately`**, defaulting to **`Add to Cart`** when opened from `/shopping` and **`Put Away Immediately`** when opened elsewhere (while letting the user flip between them without losing resolved product context). In both destinations, the Purchase form SHALL use one cohesive layout matching the Cart Enrichment sheet—displaying `Quantity`, `Purchased Date`, `Due Date`, conditional `Label Mode` (hidden when `printers_enabled` is `false`), a placement slot (**`Going to freezer`** checkbox when `Add to Cart` is active; freezer-aware **`Location`** selector when `Put Away Immediately` is active), optional `Notes`, and collapsible `Variant & Barcode Details` (including an existing-variant selector alongside barcode/pack-quantity/measurement controls)—and its submit button inside `Scan` SHALL use `emerald` semantic styling matching `Purchase` mode.
 
 When **`Put Away Immediately`** is selected, submitting SHALL create items immediately via `/api/workflows/purchase`, clear manual shopping-list pins and any stale cart entries for that product, and trigger label printing per `label_print_mode`. When **`Add to Cart`** is selected, submitting SHALL stage into `shopping_cart_items` with `details_confirmed = true` (auto-merging into any existing unreviewed `details_confirmed = false` cart entries for the same product by replacing or decrementing their quantity, and pre-populating `Quantity` with the unreviewed count + banner when an unreviewed entry is detected), reset sub-state with a confirmation banner, and keep the scanner open for continuous scanning.
 
 All barcode resolution, OpenFoodFacts lookup, opt-in LLM classification (`matched_product_id` auto-selection with `"Create new product instead"`), live debounced similar-product suggestions, and required `Category` / `Location` validation for newly created products SHALL apply consistently across both destinations.
 
 #### Scenario: Opening Scan / Action from Shopping defaults Purchase to Add to Cart
-- **WHEN** a user opens `Scan / Action` while on `/shopping`
+- **WHEN** a user opens `Scan` while on `/shopping`
 - **THEN** `Purchase` mode defaults its destination toggle to **`Add to Cart`**, shows the `Going to freezer` placement slot, and keeps the toggle switchable to **`Put Away Immediately`**
 
 #### Scenario: Opening Scan / Action outside Shopping defaults Purchase to Put Away Immediately
-- **WHEN** a user opens `Scan / Action` from Inventory or another non-shopping route
+- **WHEN** a user opens `Scan` from Inventory or another non-shopping route
 - **THEN** `Purchase` mode defaults its destination toggle to **`Put Away Immediately`**, shows the freezer-aware `Location` selector, and keeps the toggle switchable to **`Add to Cart`**
 
 #### Scenario: Scanning a barcode in Add to Cart auto-merges into an unreviewed cart item
-- **WHEN** `"Milk, Whole"` is already in `In Cart` with `quantity = 2` and `details_confirmed = false`, and the user scans a barcode for `"Milk, Whole"` in `Scan / Action` (`Purchase` -> `Add to Cart`)
+- **WHEN** `"Milk, Whole"` is already in `In Cart` with `quantity = 2` and `details_confirmed = false`, and the user scans a barcode for `"Milk, Whole"` in `Scan` (`Purchase` -> `Add to Cart`)
 - **THEN** the Purchase form displays a banner indicating `"2 unreviewed in cart"`, pre-fills `Quantity` with `2` (or barcode pack quantity if larger), and submitting atomically replaces or decrements the unreviewed entry and stages the confirmed entry (`details_confirmed = true`) before resetting the scanner for the next scan
 
 #### Scenario: Purchasing a known barcode
