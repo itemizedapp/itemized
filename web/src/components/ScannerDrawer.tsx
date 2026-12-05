@@ -12,6 +12,8 @@ import {
   Product,
   ScanResolution,
   ShoppingState,
+  StoreLayout,
+  useCurrencyCode,
   usePrintersEnabled,
   Variant,
 } from "../api";
@@ -28,6 +30,11 @@ import {
   measurementToVariantWorkflowPayload,
 } from "./MeasurementFields";
 import { PurchaseDestination, PurchaseItemForm } from "./shopping/PurchaseItemForm";
+import {
+  computeUnitPriceMinorUnits,
+  parsePriceInputToMinorUnits,
+  PriceEntryMode,
+} from "../utils/currency";
 import { computeDefaultDueISO, localTodayISO } from "../utils/dueDate";
 import { classifyUpcProduct, formatUpcHint, lookupUpcBarcode } from "../utils/upcLookup";
 
@@ -38,6 +45,7 @@ interface ScannerDrawerProps {
   initialMode?: ScanMode;
   requestedMode?: ScanMode;
   defaultPurchaseDestination?: PurchaseDestination;
+  defaultStoreId?: number | null;
   onClose: () => void;
   categories: Category[];
   locations: Location[];
@@ -94,6 +102,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   initialMode,
   requestedMode,
   defaultPurchaseDestination = "immediate",
+  defaultStoreId = null,
   onClose,
   categories,
   locations,
@@ -126,6 +135,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
       onModeChange={handleModeChange}
       purchaseDestination={purchaseDestination}
       onPurchaseDestinationChange={setPurchaseDestination}
+      defaultStoreId={defaultStoreId}
       onClose={onClose}
       categories={categories}
       locations={locations}
@@ -138,6 +148,7 @@ interface ScannerDrawerContentProps {
   onModeChange: (mode: ScanMode) => void;
   purchaseDestination: PurchaseDestination;
   onPurchaseDestinationChange: (dest: PurchaseDestination) => void;
+  defaultStoreId: number | null;
   onClose: () => void;
   categories: Category[];
   locations: Location[];
@@ -148,12 +159,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   onModeChange,
   purchaseDestination,
   onPurchaseDestinationChange,
+  defaultStoreId,
   onClose,
   categories,
   locations,
 }) => {
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
+  const currencyCode = useCurrencyCode();
   const { openHelpForScreen } = useHelp();
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -220,6 +233,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [purchaseDueDate, setPurchaseDueDate] = useState("");
   const [dueManuallyEdited, setDueManuallyEdited] = useState(false);
   const [goingToFreezer, setGoingToFreezer] = useState(false);
+  const [purchaseStoreId, setPurchaseStoreId] = useState<number | null>(defaultStoreId);
+  const [unitPriceInput, setUnitPriceInput] = useState("");
+  const [priceMode, setPriceMode] = useState<PriceEntryMode>("each");
+  const [createdStores, setCreatedStores] = useState<StoreLayout[]>([]);
   const [notes, setNotes] = useState("");
   const [purchasePrintMode, setPurchasePrintMode] = useState<"none" | "single" | "per_item">("per_item");
   const [submittingPurchase, setSubmittingPurchase] = useState(false);
@@ -238,6 +255,22 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const userEditedCatRef = useRef(false);
   const userEditedProdMeasRef = useRef(false);
   const userEditedVarMeasRef = useRef(false);
+
+  const { data: storesQueryData } = useQuery({
+    queryKey: ["store-layouts"],
+    queryFn: () => apiFetch<{ store_layouts: StoreLayout[] }>("/api/store-layouts"),
+    enabled: mode === "purchase",
+  });
+  const effectiveStores = useMemo(() => {
+    const map = new Map<number, StoreLayout>();
+    for (const s of storesQueryData?.store_layouts || []) map.set(s.id, s);
+    for (const s of createdStores) if (!map.has(s.id)) map.set(s.id, s);
+    return Array.from(map.values());
+  }, [storesQueryData, createdStores]);
+
+  useEffect(() => {
+    setPurchaseStoreId(defaultStoreId);
+  }, [defaultStoreId]);
 
   const { data: shoppingQueryData } = useQuery({
     queryKey: ["shopping"],
@@ -367,6 +400,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setPurchaseDueDate("");
     setDueManuallyEdited(false);
     setGoingToFreezer(false);
+    setPurchaseStoreId(defaultStoreId);
+    setUnitPriceInput("");
+    setPriceMode("each");
     setNotes("");
     setPurchaseBarcodeQty(1);
     setSecondBarcodeQty(1);
@@ -714,6 +750,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setPurchaseDueDate("");
     setDueManuallyEdited(false);
     setGoingToFreezer(false);
+    setPurchaseStoreId(defaultStoreId);
+    setUnitPriceInput("");
+    setPriceMode("each");
     setNotes("");
     setPurchasePrintMode("per_item");
     setShowVariantSection(false);
@@ -755,6 +794,16 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setErrorMsg("Please select a location.");
       return;
     }
+    const parsedPriceInput = parsePriceInputToMinorUnits(unitPriceInput, currencyCode);
+    if (parsedPriceInput === "invalid") {
+      setErrorMsg(
+        priceMode === "total"
+          ? "Enter a valid non-negative total price."
+          : "Enter a valid non-negative unit price."
+      );
+      return;
+    }
+    const parsedPrice = computeUnitPriceMinorUnits(parsedPriceInput, priceMode, purchaseQty);
     setSubmittingPurchase(true);
     try {
       const commonPayload: Record<string, unknown> = {
@@ -765,6 +814,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         barcode_quantity: purchaseBarcodeQty,
         second_barcode: secondBarcode || undefined,
         second_barcode_quantity: secondBarcodeQty,
+        ...(purchaseStoreId != null ? { store_id: purchaseStoreId } : {}),
         purchased_on_date: purchasedOn || undefined,
         due_on_date: purchaseDueDate || undefined,
         quantity: purchaseQty,
@@ -790,6 +840,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           method: "POST",
           body: JSON.stringify({
             ...commonPayload,
+            ...(parsedPrice != null ? { unit_price_cents: parsedPrice } : {}),
             going_to_freezer: goingToFreezer,
             details_confirmed: true,
           }),
@@ -805,6 +856,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           method: "POST",
           body: JSON.stringify({
             ...commonPayload,
+            ...(parsedPrice != null ? { price_cents: parsedPrice } : {}),
             location_id: purchaseLocId || undefined,
           }),
         });
@@ -1521,6 +1573,15 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     const loc = effectiveLocations.find((l) => l.id === id);
                     if (loc) setGoingToFreezer(loc.is_freezer);
                   }}
+                  stores={effectiveStores}
+                  storeId={purchaseStoreId}
+                  onStoreIdChange={setPurchaseStoreId}
+                  onStoreCreated={(s) => setCreatedStores((prev) => [...prev, s])}
+                  unitPriceInput={unitPriceInput}
+                  onUnitPriceInputChange={setUnitPriceInput}
+                  priceMode={priceMode}
+                  onPriceModeChange={setPriceMode}
+                  currencyCode={currencyCode}
                   notes={notes}
                   onNotesChange={setNotes}
                   variants={purchaseProductVariants}

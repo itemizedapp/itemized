@@ -56,7 +56,7 @@ export const StoreLayoutsPage: React.FC = () => {
       setDeleteTarget(null);
       refreshStoreQueries(deletedId);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to delete store layout");
+      setPageError(err instanceof Error ? err.message : "Failed to delete store");
     } finally {
       setDeleting(false);
     }
@@ -75,10 +75,10 @@ export const StoreLayoutsPage: React.FC = () => {
           </Link>
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-slate-900 dark:text-white sm:text-xl">
-              Store Layouts
+              Stores
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Order aisles and exclude categories per store for Shopping&apos;s List tab.
+              Manage household stores for price tracking and optional Shopping aisle order.
             </p>
           </div>
         </div>
@@ -104,7 +104,7 @@ export const StoreLayoutsPage: React.FC = () => {
 
       {isLoading ? (
         <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
-          Loading store layouts...
+          Loading stores...
         </div>
       ) : layouts.length === 0 ? (
         <div
@@ -112,7 +112,7 @@ export const StoreLayoutsPage: React.FC = () => {
           className="rounded-2xl border border-dashed border-slate-200 px-6 py-16 text-center dark:border-slate-800"
         >
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            No store layouts yet. Create one to match your favorite store&apos;s aisle order.
+            No stores yet. Create one to track item prices or customize your aisle order.
           </p>
           <button
             type="button"
@@ -196,17 +196,17 @@ export const StoreLayoutsPage: React.FC = () => {
           onClose={() => {
             if (!deleting) setDeleteTarget(null);
           }}
-          ariaLabel="Delete Store Layout"
+          ariaLabel="Delete Store"
           className="flex items-end justify-center sm:items-center sm:p-4"
         >
           <div
             className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
           >
             <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-              Delete Store Layout
+              Delete Store
             </h3>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-              Delete <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong>? Any client using it will fall back to All Stores without changing items in your list or cart.
+              Delete <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong>? Historical prices stay intact, and any client using it will fall back to All Stores without changing items in your list or cart.
             </p>
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
@@ -223,7 +223,7 @@ export const StoreLayoutsPage: React.FC = () => {
                 onClick={() => void handleConfirmDelete()}
                 className="rounded-xl bg-rose-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
               >
-                {deleting ? "Deleting..." : "Delete Layout"}
+                {deleting ? "Deleting..." : "Delete Store"}
               </button>
             </div>
           </div>

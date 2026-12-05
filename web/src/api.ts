@@ -31,6 +31,7 @@ export interface AuthStatus {
   oidc_force: boolean;
   llm_enabled?: boolean;
   printers_enabled?: boolean;
+  currency_code?: string;
   demo_mode?: boolean;
   demo_reset_at?: string;
   user: User | null;
@@ -114,11 +115,43 @@ export interface Item {
   variant_name: string;
   location_id: number | null;
   location_name: string;
+  store_id?: number | null;
+  store_name?: string;
+  price_cents?: number | null;
   purchased_on_date: string | null;
   opened_on_date: string | null;
   due_on_date: string | null;
   consumed_on_date: string | null;
   notes: string | null;
+}
+
+export interface PriceHistorySummaryItem {
+  price_cents: number;
+  store_id: number | null;
+  store_name?: string;
+  purchased_on_date: string;
+  variant_id: number | null;
+  variant_name?: string;
+  unit_price_cents: number | null;
+  unit_price_unit: string | null;
+}
+
+export interface PriceHistoryEntry {
+  purchased_on_date: string;
+  store_id: number | null;
+  store_name?: string;
+  variant_id: number | null;
+  variant_name?: string;
+  quantity: number;
+  price_cents: number | null;
+  unit_price_cents: number | null;
+  unit_price_unit: string | null;
+}
+
+export interface PriceHistory {
+  last_purchase: PriceHistorySummaryItem | null;
+  lowest_price: PriceHistorySummaryItem | null;
+  entries: PriceHistoryEntry[];
 }
 
 export type PrinterDriver =
@@ -210,6 +243,7 @@ export interface PrintLabelResponse {
 export interface AppSettings {
   base_url: string;
   due_date_average_count: number;
+  currency_code?: string;
   oidc_issuer: string;
   oidc_client_id: string;
   oidc_has_secret: boolean;
@@ -346,6 +380,9 @@ export interface ShoppingCartItem {
   category_name: string;
   variant_id: number | null;
   variant_name?: string;
+  store_id?: number | null;
+  store_name?: string;
+  unit_price_cents?: number | null;
   default_location_id: number;
   default_location_name: string;
   default_location_is_freezer: boolean;
@@ -462,6 +499,14 @@ export function usePrintersEnabled(): boolean {
     queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
   });
   return Boolean(data?.printers_enabled);
+}
+
+export function useCurrencyCode(): string {
+  const { data } = useQuery({
+    queryKey: ["auth-status"],
+    queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
+  });
+  return data?.currency_code || "USD";
 }
 
 export async function openPDFForPrint(url: string, init?: RequestInit): Promise<void> {

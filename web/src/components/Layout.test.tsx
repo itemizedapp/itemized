@@ -299,7 +299,7 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
           <Layout
             user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
             onLogout={() => {}}
-            title="Store Layouts"
+            title="Stores"
           >
             <LocationEcho />
           </Layout>
@@ -308,7 +308,7 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     );
 
     expect(screen.queryByRole("navigation", { name: "Workspace navigation" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Store Layouts" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Stores" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Mobile navigation" })).not.toBeInTheDocument();
     expect(screen.getByRole("main").className).not.toContain("pb-[calc(5rem+env(safe-area-inset-bottom))]");
     unmountStores();

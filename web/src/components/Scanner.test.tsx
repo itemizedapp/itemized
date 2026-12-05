@@ -3196,4 +3196,85 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     expect(banner).toHaveTextContent(/3 needing details/);
     expect(screen.getByLabelText(/Quantity/i)).toHaveValue("3");
   });
+
+  it("computes per-unit price_cents when Total price mode is used in direct purchase", async () => {
+    const purchasePayloads: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, printers_enabled: false, currency_code: "USD" }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        if (url === "/api/scan/resolve") {
+          return new Response(
+            JSON.stringify({
+              kind: "product",
+              product: {
+                id: 8,
+                name: "Greek Yogurt",
+                default_location_id: 2,
+                default_due_days: 14,
+                label_print_mode: "per_item",
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/8/variants") {
+          return new Response(JSON.stringify({ variants: [] }), { status: 200 });
+        }
+        if (url === "/api/workflows/purchase" && init?.method === "POST") {
+          purchasePayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return new Response(
+            JSON.stringify({
+              product: { id: 8, name: "Greek Yogurt" },
+              items: [{ id: 1 }, { id: 2 }, { id: 3 }],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response("{}", { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          defaultPurchaseDestination="immediate"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy" }]}
+          locations={[{ id: 2, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }]}
+        />
+      </QueryClientProvider>
+    );
+
+    const input = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(input, { target: { value: "https://itemized.local/go/p/8" } });
+    fireEvent.submit(input.closest("form")!);
+
+    await screen.findByLabelText("Quantity");
+    const qtyInput = screen.getByLabelText("Quantity");
+    fireEvent.change(qtyInput, { target: { value: "3" } });
+    fireEvent.blur(qtyInput);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Total" }));
+    fireEvent.change(screen.getByLabelText("Total price"), { target: { value: "9.99" } });
+    expect(screen.getByTestId("derived-unit-price")).toHaveTextContent("= $3.33 each (÷ 3)");
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm & Add (3)" }));
+    await waitFor(() => expect(purchasePayloads).toHaveLength(1));
+    expect(purchasePayloads[0]).toMatchObject({
+      quantity: 3,
+      price_cents: 333,
+    });
+  });
 });

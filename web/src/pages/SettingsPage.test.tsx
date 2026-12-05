@@ -279,6 +279,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     fireEvent.click(within(nav).getByRole("button", { name: "General" }));
     const baseUrlInput = await screen.findByLabelText(/Base URL/i);
     fireEvent.change(baseUrlInput, { target: { value: "https://pantry.example.com" } });
+    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "EUR" } });
     fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));
 
     await waitFor(() => {
@@ -287,6 +288,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(patchPayloads[1]).toEqual({
       base_url: "https://pantry.example.com",
       due_date_average_count: 3,
+      currency_code: "EUR",
     });
 
     // Save AI & Classification independently

@@ -449,7 +449,11 @@ GET /api/summary
 # expect-keys: counts, due_soon_products, overdue_products, shopping_list_products
 ```
 
-### Store layouts and Shopping Mode
+### Stores and Shopping Mode
+
+Stores are managed via `/api/store-layouts` (name-only creation is supported with `"categories": []`, and deleting a store preserves historical `price_cents` on items by setting `store_id` to `null`).
+
+Cart items (`POST /api/shopping/cart`, `PATCH /api/shopping/cart/{cartItemId}`), direct purchases (`POST /api/workflows/purchase`, `POST /api/items`), and item updates (`PATCH /api/items/{id}`) accept optional `store_id` and minor-unit `unit_price_cents` / `price_cents` integers. `GET /api/products/{id}` returns a cross-lifecycle `price_history` summary (`last_purchase`, `lowest_price`, and grouped `entries` with normalized unit prices). The household `currency_code` (default `"USD"`) is configured via `PATCH /api/settings` and returned on both `GET /api/settings` and `GET /api/auth/status`.
 
 ```http run
 POST /api/store-layouts
@@ -480,10 +484,17 @@ GET /api/shopping?store_layout_id={{store_layout_id}}
 POST /api/shopping/cart
 Content-Type: application/json
 
-{"product_id": {{product_id}}, "quantity": 1}
+{"product_id": {{product_id}}, "quantity": 1, "store_id": {{store_layout_id}}, "unit_price_cents": 499}
 
 # expect-status: 201
 # expect-keys: cart_item_id, shopping
+```
+
+```http run
+GET /api/products/{{product_id}}
+
+# expect-status: 200
+# expect-keys: product, variants, items, price_history
 ```
 
 ```http run

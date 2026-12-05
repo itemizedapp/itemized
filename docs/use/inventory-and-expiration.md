@@ -44,4 +44,12 @@ On inventory lists, in-stock products display a **Consume** quick-action button 
 
 Select checkboxes on one or more products across any desktop or mobile list view to open the bulk action bar (**Consume** and **Add to List**—or **Add to Cart** for out-of-stock selections—plus **More** options including **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, and **Delete Product**). On mobile and tablet viewports, the bulk action bar replaces the bottom navigation dock with stacked action buttons until you clear the selection, and drilling into a product keeps your checked selections intact when you navigate back.
 
-Open any product to inspect its metadata, optional **Measurement** (volume, weight, or length), variants, barcodes, and individual items. Select checkboxes on multiple items to **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, or **Reprint Labels** in one action.
+Open any product to inspect its metadata, optional **Measurement** (volume, weight, or length), variants, barcodes, individual items, and **Price History**. Select checkboxes on multiple items to **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, or **Reprint Labels** in one action.
+
+## Price History and unit pricing
+
+When you record a store or price on purchases (**Shopping**, **Scan / Action**, or inline in **Items in Stock**), the product page tracks:
+
+- **Last Price** and **Lowest Price** across all recorded purchases, including consumed items, so using stock never erases price history.
+- **Normalized unit prices** (such as cost per `oz`, `100 g`, `fl oz`, or `100 ml`) when a **Measurement** is set on the variant or product, letting you compare package sizes.
+- **Inline editing**: Update or clear an item's store and price in **Items in Stock** (price fields evaluate math like `9.99 / 3`); deleting a store preserves historical prices.

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -172,5 +173,70 @@ func TestResolveStoreLayoutCategories(t *testing.T) {
 	}
 	if CompareResolvedLayoutCategories(resolved[4], resolved[6]) >= 0 {
 		t.Fatalf("expected ordered Fruit before unordered New Category")
+	}
+}
+
+func TestNormalizeCurrencyCodeAndMinorUnits(t *testing.T) {
+	code, err := NormalizeCurrencyCode("  eur ")
+	if err != nil || code != "EUR" {
+		t.Fatalf("expected EUR, got %q (err=%v)", code, err)
+	}
+	if _, err := NormalizeCurrencyCode("XYZ"); err == nil {
+		t.Fatalf("expected error for unsupported currency XYZ")
+	}
+	if got := CurrencyMinorUnits("JPY"); got != 0 {
+		t.Fatalf("expected 0 minor units for JPY, got %d", got)
+	}
+	if got := CurrencyMinorUnits("USD"); got != 2 {
+		t.Fatalf("expected 2 minor units for USD, got %d", got)
+	}
+}
+
+func TestCalculateUnitPrice(t *testing.T) {
+	// 16 oz at $4.00 => $0.25 / oz (25 cents)
+	up16 := CalculateUnitPrice(int64Ptr(400), Measurement{WeightValue: floatPtr(16), WeightUnit: strPtr("oz")}, Measurement{})
+	if up16 == nil || up16.Unit != "oz" || math.Abs(up16.Cents-25) > 1e-6 {
+		t.Fatalf("expected 25 cents/oz, got %+v", up16)
+	}
+
+	// 2 lb (= 32 oz) at $6.40 => $0.20 / oz (20 cents)
+	up2lb := CalculateUnitPrice(int64Ptr(640), Measurement{WeightValue: floatPtr(2), WeightUnit: strPtr("lb")}, Measurement{})
+	if up2lb == nil || up2lb.Unit != "oz" || math.Abs(up2lb.Cents-20) > 1e-6 {
+		t.Fatalf("expected 20 cents/oz, got %+v", up2lb)
+	}
+
+	// Variant measurement overrides product measurement.
+	prodMeas := Measurement{VolumeValue: floatPtr(1), VolumeUnit: strPtr("gal")}
+	varMeas := Measurement{VolumeValue: floatPtr(64), VolumeUnit: strPtr("fl_oz")}
+	upVar := CalculateUnitPrice(int64Ptr(640), varMeas, prodMeas)
+	if upVar == nil || upVar.Unit != "fl_oz" || math.Abs(upVar.Cents-10) > 1e-6 {
+		t.Fatalf("expected variant 64 fl_oz => 10 cents/fl_oz, got %+v", upVar)
+	}
+
+	// Falls back to product measurement when variant has none.
+	upProd := CalculateUnitPrice(int64Ptr(1280), Measurement{}, prodMeas)
+	if upProd == nil || upProd.Unit != "fl_oz" || math.Abs(upProd.Cents-10) > 1e-6 {
+		t.Fatalf("expected fallback 1 gal => 10 cents/fl_oz, got %+v", upProd)
+	}
+
+	// Metric weight (500 g at 300 cents => 60 cents / 100g) & length (2 m at 500 cents => 250 cents / m).
+	upMetricWt := CalculateUnitPrice(int64Ptr(300), Measurement{WeightValue: floatPtr(500), WeightUnit: strPtr("g")}, Measurement{})
+	if upMetricWt == nil || upMetricWt.Unit != "100g" || math.Abs(upMetricWt.Cents-60) > 1e-6 {
+		t.Fatalf("expected 60 cents/100g, got %+v", upMetricWt)
+	}
+	upLen := CalculateUnitPrice(int64Ptr(500), Measurement{LengthValue: floatPtr(200), LengthUnit: strPtr("cm")}, Measurement{})
+	if upLen == nil || upLen.Unit != "m" || math.Abs(upLen.Cents-250) > 1e-6 {
+		t.Fatalf("expected 250 cents/m, got %+v", upLen)
+	}
+
+	// Nil price or missing/zero measurement returns nil.
+	if got := CalculateUnitPrice(nil, varMeas, prodMeas); got != nil {
+		t.Fatalf("expected nil for nil price, got %+v", got)
+	}
+	if got := CalculateUnitPrice(int64Ptr(500), Measurement{}, Measurement{}); got != nil {
+		t.Fatalf("expected nil for missing measurement, got %+v", got)
+	}
+	if got := CalculateUnitPrice(int64Ptr(500), Measurement{WeightValue: floatPtr(0), WeightUnit: strPtr("oz")}, Measurement{}); got != nil {
+		t.Fatalf("expected nil for zero measurement, got %+v", got)
 	}
 }

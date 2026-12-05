@@ -33,7 +33,7 @@ import { KEYBOARD_SHORTCUTS } from "../shortcuts";
 interface ScannerControlContextValue {
   openScanner: (
     mode?: ScanMode,
-    options?: { purchaseDestination?: PurchaseDestination }
+    options?: { purchaseDestination?: PurchaseDestination; defaultStoreId?: number | null }
   ) => void;
 }
 
@@ -106,16 +106,18 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerRequestedMode, setScannerRequestedMode] = useState<ScanMode | undefined>(undefined);
   const [scannerPurchaseDest, setScannerPurchaseDest] = useState<PurchaseDestination | undefined>(undefined);
+  const [scannerDefaultStoreId, setScannerDefaultStoreId] = useState<number | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileDock, setMobileDock] = useState<React.ReactNode | null>(null);
 
   const openScanner = useCallback(
     (
       mode?: ScanMode,
-      options?: { purchaseDestination?: PurchaseDestination }
+      options?: { purchaseDestination?: PurchaseDestination; defaultStoreId?: number | null }
     ) => {
       setScannerRequestedMode(mode);
       setScannerPurchaseDest(options?.purchaseDestination);
+      setScannerDefaultStoreId(options?.defaultStoreId ?? null);
       setScannerOpen(true);
     },
     []
@@ -631,10 +633,12 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             ? "cart"
             : "immediate")
         }
+        defaultStoreId={scannerDefaultStoreId}
         onClose={() => {
           setScannerOpen(false);
           setScannerRequestedMode(undefined);
           setScannerPurchaseDest(undefined);
+          setScannerDefaultStoreId(null);
         }}
         categories={categories}
         locations={locations}

@@ -1,9 +1,18 @@
 import React from "react";
 import { ChevronDown, ChevronRight, Plus, ScanBarcode, Snowflake } from "lucide-react";
-import { Category, Location, Product, Variant } from "../../api";
+import { Category, Location, Product, StoreLayout, Variant } from "../../api";
+import {
+  computeUnitPriceMinorUnits,
+  formatMinorUnits,
+  getCurrencyMinorUnits,
+  parsePriceInputToMinorUnits,
+  PriceEntryMode,
+  resolvePriceDraftOnBlur,
+} from "../../utils/currency";
 import { HierarchyCreateInput, HierarchySelect } from "../HierarchySelect";
 import { MeasurementDraft, MeasurementFields } from "../MeasurementFields";
 import { NumberInput, OptionalNumberInput } from "../NumberInput";
+import { StoreSelect } from "./StoreSelect";
 
 export type PurchaseDestination = "cart" | "immediate";
 
@@ -51,6 +60,18 @@ export interface PurchaseItemFormProps {
   defaultDueDaysOnFreeze?: number | null;
   purchaseLocId: number;
   onPurchaseLocIdChange: (id: number) => void;
+
+  // Store & Unit Price (optional)
+  stores?: StoreLayout[];
+  storeId?: number | null;
+  onStoreIdChange?: (id: number | null) => void;
+  onStoreCreated?: (store: StoreLayout) => void;
+  unitPriceInput?: string;
+  onUnitPriceInputChange?: (val: string) => void;
+  priceMode?: PriceEntryMode;
+  onPriceModeChange?: (mode: PriceEntryMode) => void;
+  currencyCode?: string;
+  priceError?: string | null;
 
   // Notes
   notes: string;
@@ -122,6 +143,16 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   defaultDueDaysOnFreeze,
   purchaseLocId,
   onPurchaseLocIdChange,
+  stores = [],
+  storeId = null,
+  onStoreIdChange,
+  onStoreCreated,
+  unitPriceInput = "",
+  onUnitPriceInputChange,
+  priceMode = "each",
+  onPriceModeChange,
+  currencyCode = "USD",
+  priceError,
   notes,
   onNotesChange,
   variants = [],
@@ -334,6 +365,113 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
             createEntityLabel="location"
             showFreezerOption
           />
+        </div>
+      )}
+
+      {/* Optional Store & Unit Price */}
+      {(onStoreIdChange || onUnitPriceInputChange) && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {onStoreIdChange && (
+            <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
+              <div className="mb-1">Store (optional)</div>
+              <StoreSelect
+                ariaLabel="Store"
+                stores={stores}
+                value={storeId}
+                onChange={onStoreIdChange}
+                onStoreCreated={onStoreCreated}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </div>
+          )}
+          {onUnitPriceInputChange && (() => {
+            const parsedDraft = unitPriceInput
+              ? parsePriceInputToMinorUnits(unitPriceInput, currencyCode)
+              : null;
+            const derivedUnitMinor =
+              priceMode === "total" &&
+              quantity > 1 &&
+              parsedDraft !== null &&
+              parsedDraft !== "invalid"
+                ? computeUnitPriceMinorUnits(parsedDraft, "total", quantity)
+                : null;
+            return (
+              <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
+                <div className="mb-1">
+                  {priceMode === "total"
+                    ? `Total Price (${currencyCode}, optional)`
+                    : `Unit Price (${currencyCode}, optional)`}
+                </div>
+                <div className="flex items-stretch gap-1.5">
+                  <input
+                    type="text"
+                    inputMode="text"
+                    value={unitPriceInput}
+                    onChange={(e) => onUnitPriceInputChange(e.target.value)}
+                    onBlur={() =>
+                      onUnitPriceInputChange(resolvePriceDraftOnBlur(unitPriceInput, currencyCode))
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        const resolved = resolvePriceDraftOnBlur(unitPriceInput, currencyCode);
+                        if (resolved !== unitPriceInput) {
+                          e.preventDefault();
+                          onUnitPriceInputChange(resolved);
+                        }
+                      }
+                    }}
+                    placeholder={
+                      getCurrencyMinorUnits(currencyCode) === 0
+                        ? "e.g. 500 or 1000/2"
+                        : "e.g. 4.99 or 9.99/3"
+                    }
+                    aria-label={priceMode === "total" ? "Total price" : "Unit price"}
+                    className="h-10 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                  {onPriceModeChange && (
+                    <div
+                      role="radiogroup"
+                      aria-label="Price entry mode"
+                      className="inline-flex h-10 shrink-0 items-center rounded-lg border border-slate-300 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      {(["each", "total"] as const).map((mode) => {
+                        const selected = priceMode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => onPriceModeChange(mode)}
+                            className={`inline-flex h-full items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
+                              selected
+                                ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+                                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                            }`}
+                          >
+                            {mode === "each" ? "Each" : "Total"}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+                {derivedUnitMinor !== null && (
+                  <span
+                    data-testid="derived-unit-price"
+                    className="mt-1 block text-[11px] text-slate-600 dark:text-slate-300"
+                  >
+                    {`= ${formatMinorUnits(derivedUnitMinor, currencyCode)} each (÷ ${quantity})`}
+                  </span>
+                )}
+                {priceError && (
+                  <span className="mt-1 block text-[11px] text-rose-600 dark:text-rose-400">
+                    {priceError}
+                  </span>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 

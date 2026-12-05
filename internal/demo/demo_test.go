@@ -140,10 +140,13 @@ func TestSeedPopulatesExpectedStatesAndFTS(t *testing.T) {
 		}
 	}
 
-	// Verify sample Store Layout is seeded and custom shopping sessions/layouts are wiped on Reset.
-	var seededLayouts int
-	if err := conn.QueryRow(`SELECT COUNT(1) FROM store_layouts WHERE name = 'Neighborhood Market'`).Scan(&seededLayouts); err != nil || seededLayouts != 1 {
-		t.Fatalf("expected 1 seeded store layout, got %d (err=%v)", seededLayouts, err)
+	// Verify sample Stores and priced items are seeded and custom shopping sessions/stores are wiped on Reset.
+	var seededLayouts, pricedItemsCount int
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM store_layouts WHERE name IN ('Neighborhood Market', 'Valley Bulk Club')`).Scan(&seededLayouts); err != nil || seededLayouts != 2 {
+		t.Fatalf("expected 2 seeded stores, got %d (err=%v)", seededLayouts, err)
+	}
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM items WHERE price_cents IS NOT NULL AND store_id IS NOT NULL`).Scan(&pricedItemsCount); err != nil || pricedItemsCount < 5 {
+		t.Fatalf("expected >=5 seeded priced items, got %d (err=%v)", pricedItemsCount, err)
 	}
 
 	nowStr := time.Now().UTC().Format(time.RFC3339)

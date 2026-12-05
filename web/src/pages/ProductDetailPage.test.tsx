@@ -1013,4 +1013,233 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     fireEvent.click(screen.getByRole("button", { name: /Quick Add Item/i }));
     expect(await screen.findByText("Added 1 item. Print warning: Zebra ZSB: offline")).toBeInTheDocument();
   });
+
+  it("renders Price History (Last Price, Lowest Price, unit price, grouped rows), empty state without $0.00, and inline item store/price editing", async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    const populatedResponse = {
+      ...MOCK_PRODUCT_RESPONSE,
+      items: [
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          store_id: 2,
+          store_name: "Whole Foods",
+          price_cents: 599,
+        },
+      ],
+      price_history: {
+        last_purchase: {
+          price_cents: 599,
+          store_id: 2,
+          store_name: "Whole Foods",
+          purchased_on_date: "2026-12-01",
+          variant_id: 11,
+          variant_name: "12-Pack",
+          unit_price_cents: 37.4375,
+          unit_price_unit: "oz",
+        },
+        lowest_price: {
+          price_cents: 399,
+          store_id: 1,
+          store_name: "Aldi",
+          purchased_on_date: "2026-11-15",
+          variant_id: 10,
+          variant_name: "Default",
+          unit_price_cents: 24.9375,
+          unit_price_unit: "oz",
+        },
+        entries: [
+          {
+            purchased_on_date: "2026-12-01",
+            store_id: 2,
+            store_name: "Whole Foods",
+            variant_id: 11,
+            variant_name: "12-Pack",
+            quantity: 1,
+            price_cents: 599,
+            unit_price_cents: 37.4375,
+            unit_price_unit: "oz",
+          },
+          {
+            purchased_on_date: "2026-11-15",
+            store_id: 1,
+            store_name: "Aldi",
+            variant_id: 10,
+            variant_name: "Default",
+            quantity: 3,
+            price_cents: 399,
+            unit_price_cents: 24.9375,
+            unit_price_unit: "oz",
+          },
+        ],
+      },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, printers_enabled: false, currency_code: "USD", user: { id: 1, email: "a@b.c", role: "member" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(populatedResponse), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(
+            JSON.stringify({
+              store_layouts: [
+                { id: 1, name: "Aldi", categories: [], created_at: "", updated_at: "" },
+                { id: 2, name: "Whole Foods", categories: [], created_at: "", updated_at: "" },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/items/5" && init?.method === "PATCH") {
+          patchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return new Response(JSON.stringify({ item: populatedResponse.items[0] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const phSection = await screen.findByTestId("price-history-section");
+    expect(within(phSection).getByText("Last Price")).toBeInTheDocument();
+    expect(within(phSection).getByText("Lowest Price")).toBeInTheDocument();
+    expect(within(phSection).getAllByText("$5.99").length).toBeGreaterThanOrEqual(1);
+    expect(within(phSection).getAllByText("$3.99").length).toBeGreaterThanOrEqual(1);
+    expect(within(phSection).getByText("($0.37 / oz)")).toBeInTheDocument();
+    expect(within(phSection).getByText("($0.25 / oz)")).toBeInTheDocument();
+    expect(within(phSection).getByText("×3")).toBeInTheDocument();
+
+    // Edit item #5 store and price inline (mobile card)
+    const mobileList = screen.getByTestId("items-mobile-list");
+    fireEvent.click(within(mobileList).getByLabelText("Edit store or price for item #5"));
+    fireEvent.change(within(mobileList).getByLabelText("Store for item #5"), { target: { value: "1" } });
+    fireEvent.change(within(mobileList).getByLabelText("Price for item #5"), { target: { value: "4.25" } });
+    fireEvent.click(within(mobileList).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(patchBody).not.toBeNull());
+    expect(patchBody).toEqual({ store_id: 1, price_cents: 425 });
+    unmount();
+
+    // Empty price history shows clean message without $0.00
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(JSON.stringify({ initialized: true, printers_enabled: false, currency_code: "USD", user: { id: 1, email: "a@b.c", role: "member" } }), { status: 200 });
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify({ ...MOCK_PRODUCT_RESPONSE, price_history: { last_purchase: null, lowest_price: null, entries: [] } }), { status: 200 });
+        }
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/store-layouts") return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc2}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const emptyPh = await screen.findByTestId("price-history-section");
+    expect(within(emptyPh).getByText("No store or price history recorded yet.")).toBeInTheDocument();
+    expect(within(emptyPh).queryByText("$0.00")).not.toBeInTheDocument();
+  });
+
+  it("evaluates arithmetic expressions in inline item price editor", async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, printers_enabled: false, currency_code: "USD", user: { id: 1, email: "a@b.c", role: "member" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(
+            JSON.stringify({
+              ...MOCK_PRODUCT_RESPONSE,
+              items: [
+                {
+                  id: 5,
+                  product_id: 1,
+                  variant_id: 1,
+                  location_id: 1,
+                  status: "in_stock",
+                  store_id: 2,
+                  store_name: "Whole Foods",
+                  price_cents: 599,
+                  purchased_on_date: "2026-12-01",
+                  opened_on_date: null,
+                  due_on_date: "2026-12-10",
+                  location_name: "Fridge",
+                  variant_name: "Default",
+                  created_at: "2026-12-01T00:00:00Z",
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [{ id: 2, name: "Whole Foods", categories: [], created_at: "", updated_at: "" }] }), { status: 200 });
+        }
+        if (url === "/api/items/5" && init?.method === "PATCH") {
+          patchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return new Response(JSON.stringify({ item: MOCK_PRODUCT_RESPONSE.items[0] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const mobileList = await screen.findByTestId("items-mobile-list");
+    fireEvent.click(within(mobileList).getByLabelText("Edit store or price for item #5"));
+    const priceInput = within(mobileList).getByLabelText("Price for item #5");
+    fireEvent.change(priceInput, { target: { value: "9.99 / 3" } });
+    fireEvent.blur(priceInput);
+    expect(priceInput).toHaveValue("3.33");
+
+    fireEvent.click(within(mobileList).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patchBody).not.toBeNull());
+    expect(patchBody).toEqual({ store_id: 2, price_cents: 333 });
+  });
 });

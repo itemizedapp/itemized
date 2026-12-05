@@ -450,3 +450,92 @@ func TestUnifiedShoppingMigration(t *testing.T) {
 		t.Fatalf("expected migrated put-away item, got %d err=%v", putAwayCount, err)
 	}
 }
+
+func TestMigration011StoreAndPriceTracking(t *testing.T) {
+	conn, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer conn.Close()
+
+	now := NowUTC()
+	res, err := conn.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Dairy', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Fridge', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Milk', ?, ?, ?, ?)`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert product: %v", err)
+	}
+	prodID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`INSERT INTO store_layouts (name, created_at, updated_at) VALUES ('Costco', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert store: %v", err)
+	}
+	storeID, _ := res.LastInsertId()
+
+	// Negative price_cents on items and negative unit_price_cents on shopping_cart_items must fail.
+	if _, err := conn.Exec(`
+		INSERT INTO items (product_id, location_id, store_id, price_cents, created_at, updated_at)
+		VALUES (?, ?, ?, -1, ?, ?)
+	`, prodID, locID, storeID, now, now); err == nil {
+		t.Fatalf("expected CHECK constraint failure for negative items.price_cents")
+	}
+	if _, err := conn.Exec(`
+		INSERT INTO shopping_cart_items (product_id, quantity, store_id, unit_price_cents, created_at, updated_at)
+		VALUES (?, 1, ?, -5, ?, ?)
+	`, prodID, storeID, now, now); err == nil {
+		t.Fatalf("expected CHECK constraint failure for negative shopping_cart_items.unit_price_cents")
+	}
+
+	// Valid store_id + price_cents/unit_price_cents succeed.
+	res, err = conn.Exec(`
+		INSERT INTO items (product_id, location_id, store_id, price_cents, created_at, updated_at)
+		VALUES (?, ?, ?, 599, ?, ?)
+	`, prodID, locID, storeID, now, now)
+	if err != nil {
+		t.Fatalf("insert item with price: %v", err)
+	}
+	itemID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`
+		INSERT INTO shopping_cart_items (product_id, quantity, store_id, unit_price_cents, created_at, updated_at)
+		VALUES (?, 2, ?, 599, ?, ?)
+	`, prodID, storeID, now, now)
+	if err != nil {
+		t.Fatalf("insert cart item with price: %v", err)
+	}
+	cartID, _ := res.LastInsertId()
+
+	// Deleting store sets store_id to NULL while preserving prices.
+	if _, err := conn.Exec(`DELETE FROM store_layouts WHERE id = ?`, storeID); err != nil {
+		t.Fatalf("delete store: %v", err)
+	}
+
+	var gotItemStore sql.NullInt64
+	var gotItemPrice int64
+	if err := conn.QueryRow(`SELECT store_id, price_cents FROM items WHERE id = ?`, itemID).Scan(&gotItemStore, &gotItemPrice); err != nil {
+		t.Fatalf("query item after store delete: %v", err)
+	}
+	if gotItemStore.Valid || gotItemPrice != 599 {
+		t.Fatalf("expected item store_id=NULL and price_cents=599, got store=%+v price=%d", gotItemStore, gotItemPrice)
+	}
+
+	var gotCartStore sql.NullInt64
+	var gotCartPrice int64
+	if err := conn.QueryRow(`SELECT store_id, unit_price_cents FROM shopping_cart_items WHERE id = ?`, cartID).Scan(&gotCartStore, &gotCartPrice); err != nil {
+		t.Fatalf("query cart after store delete: %v", err)
+	}
+	if gotCartStore.Valid || gotCartPrice != 599 {
+		t.Fatalf("expected cart store_id=NULL and unit_price_cents=599, got store=%+v price=%d", gotCartStore, gotCartPrice)
+	}
+}

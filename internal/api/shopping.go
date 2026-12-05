@@ -335,6 +335,9 @@ type ShoppingCartItem struct {
 	DefaultDueDays           *int    `json:"default_due_days"`
 	CalculatedDueDays        *int    `json:"calculated_due_days"`
 	DefaultDueDaysOnFreeze   *int    `json:"default_due_days_on_freeze"`
+	StoreID                  *int64  `json:"store_id"`
+	StoreName                string  `json:"store_name,omitempty"`
+	UnitPriceCents           *int64  `json:"unit_price_cents"`
 	Quantity                 int     `json:"quantity"`
 	PurchasedOnDate          *string `json:"purchased_on_date"`
 	DueOnDate                *string `json:"due_on_date"`
@@ -668,12 +671,14 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Cat
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT c.id, c.product_id, p.name, p.category_id, p.default_location_id,
 		       p.default_due_days, p.default_due_days_on_freeze, p.use_average_for_due_date,
-		       c.variant_id, COALESCE(v.name, ''), c.quantity, c.purchased_on_date, c.due_on_date,
+		       c.variant_id, COALESCE(v.name, ''), c.store_id, COALESCE(sl.name, ''), c.unit_price_cents,
+		       c.quantity, c.purchased_on_date, c.due_on_date,
 		       c.going_to_freezer, c.notes, c.label_print_mode, c.details_confirmed,
 		       c.added_by_user_id, c.created_at, c.updated_at
 		FROM shopping_cart_items c
 		JOIN products p ON p.id = c.product_id
 		LEFT JOIN variants v ON v.id = c.variant_id
+		LEFT JOIN store_layouts sl ON sl.id = c.store_id
 		ORDER BY c.details_confirmed ASC, c.id ASC
 	`)
 	if err != nil {
@@ -689,13 +694,14 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Cat
 	for rows.Next() {
 		var ci ShoppingCartItem
 		var catID int64
-		var defDue, freezeDue, varID, addedBy sql.NullInt64
+		var defDue, freezeDue, varID, storeID, unitPrice, addedBy sql.NullInt64
 		var useAvg, gtf, confirmed int
 		var purch, due, notes sql.NullString
 		if err := rows.Scan(
 			&ci.ID, &ci.ProductID, &ci.ProductName, &catID, &ci.DefaultLocationID,
 			&defDue, &freezeDue, &useAvg,
-			&varID, &ci.VariantName, &ci.Quantity, &purch, &due,
+			&varID, &ci.VariantName, &storeID, &ci.StoreName, &unitPrice,
+			&ci.Quantity, &purch, &due,
 			&gtf, &notes, &ci.LabelPrintMode, &confirmed,
 			&addedBy, &ci.CreatedAt, &ci.UpdatedAt,
 		); err != nil {
@@ -703,6 +709,8 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Cat
 			return nil, err
 		}
 		ci.VariantID = nullInt64Ptr(varID)
+		ci.StoreID = nullInt64Ptr(storeID)
+		ci.UnitPriceCents = nullInt64Ptr(unitPrice)
 		ci.DefaultDueDays = nullIntPtr(defDue)
 		ci.DefaultDueDaysOnFreeze = nullIntPtr(freezeDue)
 		ci.PurchasedOnDate = nullStrPtr(purch)
@@ -999,6 +1007,8 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		BarcodeQuantity    int           `json:"barcode_quantity"`
 		SecondBarcode      string        `json:"second_barcode"`
 		SecondBarcodeQty   int           `json:"second_barcode_quantity"`
+		StoreID            *int64        `json:"store_id"`
+		UnitPriceCents     *int64        `json:"unit_price_cents"`
 		PurchasedOnDate    *string       `json:"purchased_on_date"`
 		DueOnDate          *string       `json:"due_on_date"`
 		GoingToFreezer     *bool         `json:"going_to_freezer"`
@@ -1041,6 +1051,10 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 	}
 	if req.LabelPrintMode != "" && req.LabelPrintMode != "none" && req.LabelPrintMode != "single" && req.LabelPrintMode != "per_item" {
 		writeError(w, http.StatusUnprocessableEntity, "invalid label_print_mode")
+		return
+	}
+	if err := validateOptionalStoreAndPrice(r.Context(), s.DB, req.StoreID, req.UnitPriceCents); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 
@@ -1167,11 +1181,11 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 
 	res, err := tx.ExecContext(r.Context(), `
 		INSERT INTO shopping_cart_items (
-			product_id, variant_id, quantity, purchased_on_date, due_on_date,
+			product_id, variant_id, store_id, unit_price_cents, quantity, purchased_on_date, due_on_date,
 			going_to_freezer, notes, label_print_mode, details_confirmed,
 			added_by_user_id, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, productID, variantID, req.Quantity, purchStr, dueStr,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, productID, variantID, req.StoreID, req.UnitPriceCents, req.Quantity, purchStr, dueStr,
 		boolToInt(goingToFreezer), notes, printMode, boolToInt(detailsConfirmed),
 		userID, now, now)
 	if err != nil {
@@ -1204,16 +1218,16 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 	}
 
 	var productID int64
-	var curVarID sql.NullInt64
+	var curVarID, curStoreID, curUnitPrice sql.NullInt64
 	var curQty, curGTF, curConfirmed int
 	var curPurch, curDue, curNotes sql.NullString
 	var curMode string
 	err = s.DB.QueryRowContext(r.Context(), `
-		SELECT product_id, variant_id, quantity, purchased_on_date, due_on_date,
+		SELECT product_id, variant_id, store_id, unit_price_cents, quantity, purchased_on_date, due_on_date,
 		       going_to_freezer, notes, label_print_mode, details_confirmed
 		FROM shopping_cart_items
 		WHERE id = ?
-	`, cartItemID).Scan(&productID, &curVarID, &curQty, &curPurch, &curDue, &curGTF, &curNotes, &curMode, &curConfirmed)
+	`, cartItemID).Scan(&productID, &curVarID, &curStoreID, &curUnitPrice, &curQty, &curPurch, &curDue, &curGTF, &curNotes, &curMode, &curConfirmed)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "cart item not found")
 		return
@@ -1245,6 +1259,17 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 	}
 	if qty <= 0 || qty > maxBatchQuantity {
 		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("quantity must be between 1 and %d", maxBatchQuantity))
+		return
+	}
+
+	storeID, err := patchOptionalStoreID(r.Context(), s.DB, req, "store_id", nullInt64Ptr(curStoreID))
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	unitPriceCents, err := patchOptionalPriceCents(req, "unit_price_cents", nullInt64Ptr(curUnitPrice))
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 
@@ -1324,10 +1349,10 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 
 	if _, err := tx.ExecContext(r.Context(), `
 		UPDATE shopping_cart_items
-		SET variant_id = ?, quantity = ?, purchased_on_date = ?, due_on_date = ?,
+		SET variant_id = ?, store_id = ?, unit_price_cents = ?, quantity = ?, purchased_on_date = ?, due_on_date = ?,
 		    going_to_freezer = ?, notes = ?, label_print_mode = ?, details_confirmed = ?, updated_at = ?
 		WHERE id = ?
-	`, resolvedVarID, qty, purch, due, boolToInt(gtf), notes, mode, boolToInt(confirmed), now, cartItemID); err != nil {
+	`, resolvedVarID, storeID, unitPriceCents, qty, purch, due, boolToInt(gtf), notes, mode, boolToInt(confirmed), now, cartItemID); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to update cart item")
 		return
 	}
@@ -1483,9 +1508,9 @@ func (s *Server) handleCommitShoppingCart(w http.ResponseWriter, r *http.Request
 		var ids []int64
 		for i := 0; i < pl.cart.Quantity; i++ {
 			ires, err := tx.ExecContext(r.Context(), `
-				INSERT INTO items (product_id, variant_id, location_id, purchased_on_date, due_on_date, notes, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			`, pl.product.ID, pl.cart.VariantID, pl.product.DefaultLocationID, pl.purchasedOnStr, pl.effectiveDueStr, pl.cart.Notes, now, now)
+				INSERT INTO items (product_id, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, pl.product.ID, pl.cart.VariantID, pl.product.DefaultLocationID, pl.cart.StoreID, pl.cart.UnitPriceCents, pl.purchasedOnStr, pl.effectiveDueStr, pl.cart.Notes, now, now)
 			if err != nil {
 				writeInternalError(w, "commit insert item", err)
 				return

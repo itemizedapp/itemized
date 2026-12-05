@@ -236,6 +236,8 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		SecondBarcode      string        `json:"second_barcode"`
 		SecondBarcodeQty   int           `json:"second_barcode_quantity"`
 		LocationID         *int64        `json:"location_id"`
+		StoreID            *int64        `json:"store_id"`
+		PriceCents         *int64        `json:"price_cents"`
 		PurchasedOnDate    *string       `json:"purchased_on_date"`
 		DueOnDate          *string       `json:"due_on_date"`
 		Quantity           int           `json:"quantity"`
@@ -272,6 +274,10 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.Quantity > maxBatchQuantity {
 		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("quantity cannot exceed %d", maxBatchQuantity))
+		return
+	}
+	if err := validateOptionalStoreAndPrice(r.Context(), s.DB, req.StoreID, req.PriceCents); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 
@@ -349,9 +355,9 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 	var createdIDs []int64
 	for i := 0; i < req.Quantity; i++ {
 		res, err := tx.ExecContext(r.Context(), `
-			INSERT INTO items (product_id, variant_id, location_id, purchased_on_date, due_on_date, notes, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`, productID, variantID, locID, purchStr, req.DueOnDate, req.Notes, now, now)
+			INSERT INTO items (product_id, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, productID, variantID, locID, req.StoreID, req.PriceCents, purchStr, req.DueOnDate, req.Notes, now, now)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "unable to create item")
 			return

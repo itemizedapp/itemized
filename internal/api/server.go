@@ -20,6 +20,7 @@ import (
 	"itemized/internal/basepath"
 	"itemized/internal/db"
 	"itemized/internal/demo"
+	"itemized/internal/domain"
 	"itemized/internal/llm"
 	"itemized/internal/notify"
 	"itemized/internal/printer"
@@ -418,6 +419,15 @@ func (s *Server) dueDateAverageCount(ctx context.Context) int {
 	return n
 }
 
+func (s *Server) currencyCode(ctx context.Context) string {
+	raw := s.getSetting(ctx, "currency_code", "", domain.DefaultCurrencyCode)
+	code, err := domain.NormalizeCurrencyCode(raw)
+	if err != nil {
+		return domain.DefaultCurrencyCode
+	}
+	return code
+}
+
 func (s *Server) oidcConfig(ctx context.Context, r *http.Request) auth.OIDCConfig {
 	if s.DemoMode {
 		return auth.OIDCConfig{}
@@ -478,6 +488,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			"oidc_force":       false,
 			"llm_enabled":      false,
 			"printers_enabled": printersEnabled,
+			"currency_code":    s.currencyCode(r.Context()),
 			"demo_mode":        true,
 			"user":             u,
 		}
@@ -506,6 +517,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"oidc_force":       oidcCfg.ForceActive(),
 		"llm_enabled":      s.llmConfig(r.Context()).Enabled(),
 		"printers_enabled": printersEnabled,
+		"currency_code":    s.currencyCode(r.Context()),
 		"demo_mode":        false,
 		"user":             currentUser,
 	})
@@ -843,6 +855,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"base_url":               s.baseURL(ctx, r),
 		"due_date_average_count": s.dueDateAverageCount(ctx),
+		"currency_code":          s.currencyCode(ctx),
 		"oidc_issuer":            oidcCfg.Issuer,
 		"oidc_client_id":         oidcCfg.ClientID,
 		"oidc_has_secret":        oidcCfg.ClientSecret != "",
@@ -863,6 +876,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	allowed := map[string]bool{
 		"base_url":               true,
 		"due_date_average_count": true,
+		"currency_code":          true,
 		"oidc_issuer":            !s.DemoMode,
 		"oidc_client_id":         !s.DemoMode,
 		"oidc_client_secret":     !s.DemoMode,
@@ -872,6 +886,20 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"llm_model":              !s.DemoMode,
 		"llm_api_key":            !s.DemoMode,
 		"llm_base_url":           !s.DemoMode,
+	}
+
+	if rawCur, hasCur := req["currency_code"]; hasCur {
+		curStr, ok := rawCur.(string)
+		if !ok {
+			writeError(w, http.StatusUnprocessableEntity, "invalid currency_code")
+			return
+		}
+		normCur, err := domain.NormalizeCurrencyCode(curStr)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		req["currency_code"] = normCur
 	}
 
 	if !s.DemoMode {

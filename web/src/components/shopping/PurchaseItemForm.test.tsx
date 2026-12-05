@@ -1,5 +1,7 @@
+import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PurchaseItemForm } from "./PurchaseItemForm";
 import { EMPTY_MEASUREMENT } from "../MeasurementFields";
 
@@ -84,5 +86,69 @@ describe("PurchaseItemForm", () => {
     expect(screen.getByLabelText("Quantity")).toBeInTheDocument();
     expect(screen.getByLabelText("Purchased Date")).toBeInTheDocument();
     expect(screen.getByLabelText("Due Date")).toBeInTheDocument();
+  });
+
+  it("renders optional Store and Unit Price inputs when handlers are supplied", () => {
+    const qc = new QueryClient();
+    const onStoreIdChange = vi.fn();
+    const onUnitPriceInputChange = vi.fn();
+    render(
+      <QueryClientProvider client={qc}>
+        <PurchaseItemForm
+          {...baseProps({
+            stores: [{ id: 3, name: "Costco", categories: [], created_at: "", updated_at: "" }],
+            storeId: 3,
+            onStoreIdChange,
+            unitPriceInput: "6.99",
+            onUnitPriceInputChange,
+            currencyCode: "USD",
+          })}
+        />
+      </QueryClientProvider>
+    );
+    expect(screen.getByLabelText("Store")).toHaveValue("3");
+    expect(screen.getByLabelText("Unit price")).toHaveValue("6.99");
+  });
+
+  it("supports arithmetic evaluation on blur and Each/Total toggle with per-unit preview", () => {
+    const qc = new QueryClient();
+    const Wrapper: React.FC = () => {
+      const [price, setPrice] = React.useState("9.99 / 3");
+      const [priceMode, setPriceMode] = React.useState<"each" | "total">("each");
+      return (
+        <QueryClientProvider client={qc}>
+          <PurchaseItemForm
+            {...baseProps({
+              quantity: 3,
+              stores: [],
+              storeId: null,
+              onStoreIdChange: vi.fn(),
+              unitPriceInput: price,
+              onUnitPriceInputChange: setPrice,
+              priceMode,
+              onPriceModeChange: setPriceMode,
+              currencyCode: "USD",
+            })}
+          />
+        </QueryClientProvider>
+      );
+    };
+
+    render(<Wrapper />);
+    const eachBtn = screen.getByRole("radio", { name: "Each" });
+    const totalBtn = screen.getByRole("radio", { name: "Total" });
+    expect(eachBtn).toHaveAttribute("aria-checked", "true");
+    expect(totalBtn).toHaveAttribute("aria-checked", "false");
+
+    const unitInput = screen.getByLabelText("Unit price");
+    fireEvent.blur(unitInput);
+    expect(unitInput).toHaveValue("3.33");
+    expect(screen.queryByTestId("derived-unit-price")).not.toBeInTheDocument();
+
+    fireEvent.click(totalBtn);
+    expect(totalBtn).toHaveAttribute("aria-checked", "true");
+    const totalInput = screen.getByLabelText("Total price");
+    fireEvent.change(totalInput, { target: { value: "9.99" } });
+    expect(screen.getByTestId("derived-unit-price")).toHaveTextContent("= $3.33 each (÷ 3)");
   });
 });

@@ -97,25 +97,25 @@ describe("StoreLayoutsPage", () => {
 
     // Edit opens StoreLayoutEditorModal pre-populated
     fireEvent.click(screen.getByRole("button", { name: "Edit Costco" }));
-    const editDialog = (await screen.findAllByRole("dialog", { name: "Edit Store Layout" }))[0];
+    const editDialog = (await screen.findAllByRole("dialog", { name: "Edit Store" }))[0];
     expect(within(editDialog).getByDisplayValue("Costco")).toBeInTheDocument();
     fireEvent.click(within(editDialog).getByRole("button", { name: "Close" }));
 
-    // New Store creates a layout
+    // New Store creates a store
     fireEvent.click(screen.getByRole("button", { name: /New Store/i }));
-    const createDialog = (await screen.findAllByRole("dialog", { name: "New Store Layout" }))[0];
+    const createDialog = (await screen.findAllByRole("dialog", { name: "New Store" }))[0];
     fireEvent.change(within(createDialog).getByPlaceholderText(/Costco/i), {
       target: { value: "Trader Joe's" },
     });
-    fireEvent.click(within(createDialog).getByRole("button", { name: "Create Layout" }));
+    fireEvent.click(within(createDialog).getByRole("button", { name: "Create Store" }));
 
     await waitFor(() => expect(createdPayload).not.toBeNull());
     expect(await screen.findByText("Trader Joe's")).toBeInTheDocument();
 
     // Delete Costco prompts for confirmation and clears localStorage selection
     fireEvent.click(screen.getByRole("button", { name: "Delete Costco" }));
-    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Store Layout" });
-    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Layout" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Store" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Store" }));
 
     await waitFor(() => expect(deletedIds).toEqual([1]));
     await waitFor(() => expect(screen.queryByText("Costco")).not.toBeInTheDocument());

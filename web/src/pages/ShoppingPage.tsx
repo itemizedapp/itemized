@@ -40,8 +40,10 @@ import {
   ShoppingState,
   ShoppingTransferResponse,
   StoreLayout,
+  useCurrencyCode,
   usePrintersEnabled,
 } from "../api";
+import { formatMinorUnits } from "../utils/currency";
 import { BarcodeScanner, isMobileDevice } from "../components/BarcodeScanner";
 import { HierarchySelect } from "../components/HierarchySelect";
 import { useMobileDock, useScannerControl } from "../components/Layout";
@@ -94,6 +96,7 @@ export const ShoppingPage: React.FC = () => {
   const { openScanner } = useScannerControl();
   const { setMobileDock } = useMobileDock();
   const printersEnabled = usePrintersEnabled();
+  const currencyCode = useCurrencyCode();
 
   const activeTab = parseTabParam(searchParams.get("tab"));
 
@@ -418,6 +421,7 @@ export const ShoppingPage: React.FC = () => {
             product_id: item.product_id,
             quantity: qty,
             details_confirmed: false,
+            ...(selectedStoreId != null ? { store_id: selectedStoreId } : {}),
           }),
         }
       );
@@ -701,6 +705,8 @@ export const ShoppingPage: React.FC = () => {
 
   const openScannerRef = useRef(openScanner);
   openScannerRef.current = openScanner;
+  const selectedStoreIdRef = useRef(selectedStoreId);
+  selectedStoreIdRef.current = selectedStoreId;
   const setActiveTabRef = useRef(setActiveTab);
   setActiveTabRef.current = setActiveTab;
   const handleFinishAndPrintRef = useRef(handleFinishAndPrintClick);
@@ -719,7 +725,12 @@ export const ShoppingPage: React.FC = () => {
           <button
             type="button"
             onClick={() =>
-              openScannerRef.current("purchase", { purchaseDestination: "cart" })
+              openScannerRef.current(
+                "purchase",
+                selectedStoreIdRef.current != null
+                  ? { purchaseDestination: "cart", defaultStoreId: selectedStoreIdRef.current }
+                  : { purchaseDestination: "cart" }
+              )
             }
             className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white transition active:bg-indigo-700"
           >
@@ -759,7 +770,12 @@ export const ShoppingPage: React.FC = () => {
           <button
             type="button"
             onClick={() =>
-              openScannerRef.current("purchase", { purchaseDestination: "cart" })
+              openScannerRef.current(
+                "purchase",
+                selectedStoreIdRef.current != null
+                  ? { purchaseDestination: "cart", defaultStoreId: selectedStoreIdRef.current }
+                  : { purchaseDestination: "cart" }
+              )
             }
             className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white transition active:bg-indigo-700"
           >
@@ -951,11 +967,11 @@ export const ShoppingPage: React.FC = () => {
           <div data-testid="shopping-list-toolbar" className="@container">
             <div data-testid="shopping-store-bar" className="flex flex-nowrap items-center gap-2">
               <label className="sr-only" htmlFor="store-layout-select">
-                Store layout
+                Store
               </label>
               <select
                 id="store-layout-select"
-                aria-label="Store layout"
+                aria-label="Store"
                 value={selectedStoreId != null ? String(selectedStoreId) : ""}
                 onChange={(e) =>
                   selectStoreLayout(e.target.value ? Number(e.target.value) : null)
@@ -972,8 +988,8 @@ export const ShoppingPage: React.FC = () => {
 
               <Link
                 to="/shopping/stores"
-                aria-label="Manage Store Layouts"
-                title="Manage Store Layouts"
+                aria-label="Manage Stores"
+                title="Manage Stores"
                 className="flex min-h-[38px] min-w-[38px] shrink-0 self-stretch items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 @[540px]:min-w-0 @[540px]:self-auto @[540px]:px-3 @[540px]:py-2"
               >
                 <Settings className="h-4 w-4 shrink-0" />
@@ -1089,7 +1105,14 @@ export const ShoppingPage: React.FC = () => {
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => openScanner("purchase", { purchaseDestination: "cart" })}
+                  onClick={() =>
+                  openScanner(
+                    "purchase",
+                    selectedStoreId != null
+                      ? { purchaseDestination: "cart", defaultStoreId: selectedStoreId }
+                      : { purchaseDestination: "cart" }
+                  )
+                }
                   className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                 >
                   <ScanBarcode className="h-3.5 w-3.5" />
@@ -1307,7 +1330,14 @@ export const ShoppingPage: React.FC = () => {
             <div className="hidden items-center gap-2 lg:flex">
               <button
                 type="button"
-                onClick={() => openScanner("purchase", { purchaseDestination: "cart" })}
+                onClick={() =>
+                  openScanner(
+                    "purchase",
+                    selectedStoreId != null
+                      ? { purchaseDestination: "cart", defaultStoreId: selectedStoreId }
+                      : { purchaseDestination: "cart" }
+                  )
+                }
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
               >
                 <ScanBarcode className="h-4 w-4" />
@@ -1346,7 +1376,14 @@ export const ShoppingPage: React.FC = () => {
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => openScanner("purchase", { purchaseDestination: "cart" })}
+                  onClick={() =>
+                  openScanner(
+                    "purchase",
+                    selectedStoreId != null
+                      ? { purchaseDestination: "cart", defaultStoreId: selectedStoreId }
+                      : { purchaseDestination: "cart" }
+                  )
+                }
                   className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                 >
                   <ScanBarcode className="h-3.5 w-3.5" />
@@ -1408,6 +1445,16 @@ export const ShoppingPage: React.FC = () => {
                             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
                               Qty {item.quantity}
                             </span>
+                            {item.store_name && (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                {item.store_name}
+                              </span>
+                            )}
+                            {item.unit_price_cents != null && (
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                {formatMinorUnits(item.unit_price_cents, currencyCode)}
+                              </span>
+                            )}
                             {item.going_to_freezer && (
                               <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                                 <Snowflake className="h-3 w-3" />
@@ -1478,6 +1525,16 @@ export const ShoppingPage: React.FC = () => {
                             {item.variant_name && item.variant_name !== "Default" && (
                               <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
                                 {item.variant_name}
+                              </span>
+                            )}
+                            {item.store_name && (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                {item.store_name}
+                              </span>
+                            )}
+                            {item.unit_price_cents != null && (
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                {formatMinorUnits(item.unit_price_cents, currencyCode)}
                               </span>
                             )}
                             {item.going_to_freezer && (
@@ -1840,6 +1897,8 @@ export const ShoppingPage: React.FC = () => {
           target={reviewTarget}
           categories={categories}
           locations={locations}
+          stores={layouts}
+          defaultStoreId={selectedStoreId}
           onClose={() => setReviewTarget(null)}
           onShoppingUpdated={applyShoppingUpdate}
           onFinishAndPrint={commitCart}

@@ -1095,10 +1095,16 @@ func (s *Server) handleGetProduct(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "catalog internal error", err)
 		return
 	}
+	priceHistory, err := s.buildProductPriceHistory(r.Context(), p, variants)
+	if err != nil {
+		writeInternalError(w, "catalog internal error", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"product":  p,
-		"variants": variants,
-		"items":    items,
+		"product":       p,
+		"variants":      variants,
+		"items":         items,
+		"price_history": priceHistory,
 	})
 }
 

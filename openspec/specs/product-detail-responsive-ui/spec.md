@@ -26,7 +26,7 @@ On `/products/:id`, the header title and category subtitle SHALL wrap cleanly on
 - **THEN** the `Print Product Label` button is not rendered while `Add to List` / `On List`, `Edit`, and `Delete` remain right-aligned on a single row
 
 ### Requirement: Responsive Items in Stock presentation without horizontal scrolling
-The `Items in Stock` section on `/products/:id` SHALL render each item as a self-contained vertical card on mobile viewports (displaying selection checkbox, item variant/location, purchased/opened/due dates, item notes when present, an inline control to add/edit/clear notes, and full-width single-row action buttons: `Open` only when `opened_on_date` is unset, `Consume`, and—when a printer is configured—`Print`) with zero horizontal scrolling, and SHALL render the full multi-column table with item notes, inline note editing, and non-wrapping action buttons (omitting `Open` when `opened_on_date` is set and omitting `Print` when no printers are configured) on desktop viewports. In the bulk item actions bar, `Open` SHALL be omitted when all selected items already have `opened_on_date` set.
+The `Items in Stock` section on `/products/:id` SHALL render each item as a self-contained vertical card on mobile viewports (displaying selection checkbox, item variant/location, optional store name and formatted price when set, purchased/opened/due dates, item notes when present, inline controls to edit/clear store, price, and notes, and full-width single-row action buttons: `Open` only when `opened_on_date` is unset, `Consume`, and—when a printer is configured—`Print`) with zero horizontal scrolling, and SHALL render the full multi-column table with item store/price, notes, inline editing, and non-wrapping action buttons (omitting `Open` when `opened_on_date` is set and omitting `Print` when no printers are configured) on desktop viewports. In the bulk item actions bar, `Open` SHALL be omitted when all selected items already have `opened_on_date` set.
 
 #### Scenario: Viewing and acting on items on mobile
 - **WHEN** `printers_enabled` is `true` and a user views `Items in Stock` on a mobile viewport for an unopened item
@@ -56,9 +56,28 @@ The `Items in Stock` section on `/products/:id` SHALL render each item as a self
 - **WHEN** an item on `/products/:id` has `notes: null` and a user clicks the add-note control, enters text, and saves
 - **THEN** the UI sends `PATCH /api/items/:id` with the trimmed note text and displays the saved note on the item
 
+#### Scenario: Viewing and editing item store and price on product detail
+- **WHEN** an item in `Items in Stock` on `/products/:id` has `store_name` and `price_cents` (or neither set)
+- **THEN** both mobile card and desktop table views display the store and formatted price when present and provide an inline edit control that saves updated `store_id` and `price_cents` (or `null` to clear) via `PATCH /api/items/:id` and refreshes both the item list and Price History section
+
+#### Scenario: Inline item price supports arithmetic expressions
+- **WHEN** a user edits an item's inline price on `/products/:id` (mobile or desktop) and enters `"9.99 / 3"`
+- **THEN** blurring or pressing `Enter` resolves the input to `"3.33"` and saving sends `price_cents: 333` via `PATCH /api/items/:id`
+
 ### Requirement: Resilient variant barcode rendering
 The `Variants & Barcodes` section on `/products/:id` SHALL render variants safely when a variant has zero barcodes or when `barcodes` is omitted/null in the API response, without throwing a runtime error.
 
 #### Scenario: Product with a zero-barcode variant loads cleanly
 - **WHEN** a user opens `/products/:id` for a product whose variant has no barcodes (or whose API payload omits `barcodes`)
 - **THEN** the page renders the product, its items, and its variant card (including the Add Barcode form) without runtime errors
+
+### Requirement: Compact Price History section on product detail
+`/products/:id` SHALL render a compact **Price History** section summarizing **Last Price** and **Lowest Price** (with store, date, and normalized unit price when measurement is available) alongside a responsive list of recent grouped purchase entries (`Date`, `Store`, `Variant`, `Quantity`, `Price`, and `Unit Price`) without horizontal overflow on mobile.
+
+#### Scenario: Displaying Last Price, Lowest Price, and unit price on product detail
+- **WHEN** a product with a `16 oz` variant has purchases at `"Whole Foods"` for `$5.99` on `"2026-12-01"` and `"Aldi"` for `$3.99` on `"2026-11-15"`
+- **THEN** the Price History section shows **Last Price** `$5.99` (`Whole Foods`, `$0.37 / oz`) and **Lowest Price** `$3.99` (`Aldi`, `$0.25 / oz`) plus both purchase entries
+
+#### Scenario: Empty price history renders cleanly without clutter
+- **WHEN** a product has no items with `store_id` or `price_cents`
+- **THEN** `/products/:id` renders cleanly without showing bogus `$0.00` figures or throwing errors

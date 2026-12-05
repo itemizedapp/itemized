@@ -102,7 +102,7 @@ function renderShopping(
         <MemoryRouter initialEntries={[initialPath]}>
           <Routes>
             <Route path="/shopping" element={<Harness />} />
-            <Route path="/shopping/stores" element={<h2>Store Layouts</h2>} />
+            <Route path="/shopping/stores" element={<h2>Stores</h2>} />
             <Route path="/" element={<div>Inventory Home</div>} />
           </Routes>
         </MemoryRouter>
@@ -237,8 +237,8 @@ describe("ShoppingPage unified workspace", () => {
     fireEvent.click(within(dock).getByRole("button", { name: "Scan" }));
     expect(openScannerSpy).toHaveBeenCalledWith("purchase", { purchaseDestination: "cart" });
 
-    // Switch store layout -> refetches ?store_layout_id=1 and saves localStorage
-    fireEvent.change(screen.getByLabelText("Store layout"), { target: { value: "1" } });
+    // Switch store -> refetches ?store_layout_id=1 and saves localStorage
+    fireEvent.change(screen.getByLabelText("Store"), { target: { value: "1" } });
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/api/shopping?store_layout_id=1", expect.anything())
     );
@@ -270,6 +270,7 @@ describe("ShoppingPage unified workspace", () => {
         product_id: 5,
         quantity: 2,
         details_confirmed: false,
+        store_id: 1,
       })
     );
     await waitFor(() =>
@@ -766,7 +767,7 @@ describe("ShoppingPage unified workspace", () => {
                 <Layout
                   user={{ id: 1, email: "a@b.com", role: "member", created_at: "", updated_at: "" }}
                   onLogout={() => {}}
-                  title="Store Layouts"
+                  title="Stores"
                 >
                   <StoreLayoutsPage />
                 </Layout>
@@ -801,7 +802,7 @@ describe("ShoppingPage unified workspace", () => {
     const storeBar = screen.getByTestId("shopping-store-bar");
     expect(workspaceTabs.compareDocumentPosition(storeBar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    const manageStoresLink = within(storeBar).getByRole("link", { name: "Manage Store Layouts" });
+    const manageStoresLink = within(storeBar).getByRole("link", { name: "Manage Stores" });
     expect(manageStoresLink).toHaveAttribute("href", "/shopping/stores");
     const addToListToolbarBtn = within(storeBar).getByRole("button", { name: "Add to List" });
     expect(addToListToolbarBtn.className).toContain("bg-indigo-600");
@@ -1590,7 +1591,7 @@ describe("ShoppingPage unified workspace", () => {
 
     renderShopping("/shopping");
 
-    const storeSelect = await screen.findByLabelText("Store layout");
+    const storeSelect = await screen.findByLabelText("Store");
     await screen.findByRole("option", { name: "Costco" });
     fireEvent.change(storeSelect, { target: { value: "1" } });
 
@@ -1604,7 +1605,7 @@ describe("ShoppingPage unified workspace", () => {
     expect(storeSelect.className).toContain("flex-1");
     expect(storeSelect.className).toContain("rounded-xl");
 
-    const manageLink = within(barRow).getByRole("link", { name: "Manage Store Layouts" });
+    const manageLink = within(barRow).getByRole("link", { name: "Manage Stores" });
     expect(manageLink).toHaveAttribute("href", "/shopping/stores");
     expect(manageLink.className).toContain("min-h-[38px]");
     expect(manageLink.className).toContain("min-w-[38px]");
@@ -1622,6 +1623,59 @@ describe("ShoppingPage unified workspace", () => {
 
     // Clicking the gear button navigates to /shopping/stores management route
     fireEvent.click(manageLink);
-    expect(await screen.findByRole("heading", { name: "Store Layouts" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Stores" })).toBeInTheDocument();
+  });
+
+  it("displays store and formatted unit price badges on In Cart items", async () => {
+    const shoppingState = makeShoppingState({
+      cart_items: [
+        {
+          id: 101,
+          product_id: 5,
+          product_name: "Whole Milk",
+          category_name: "Dairy",
+          variant_id: null,
+          store_id: 1,
+          store_name: "Costco",
+          unit_price_cents: 479,
+          default_location_id: 1,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: "2026-12-04",
+          due_on_date: "2026-12-11",
+          effective_due_on_date: "2026-12-11",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: 1,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      counts: { to_buy: 0, in_cart: 1, needs_details: 0, put_away: 0 },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true, currency_code: "USD" });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: [] });
+        if (url === "/api/categories") return jsonResponse({ categories: [] });
+        if (url === "/api/locations") return jsonResponse({ locations: [] });
+        if (url.startsWith("/api/shopping")) return jsonResponse({ shopping: shoppingState });
+        return jsonResponse({});
+      })
+    );
+
+    renderShopping("/shopping?tab=cart");
+
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+    expect(screen.getByText("Costco")).toBeInTheDocument();
+    expect(screen.getByText("$4.79")).toBeInTheDocument();
   });
 });

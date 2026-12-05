@@ -795,3 +795,139 @@ func TestShoppingCommitSingleMediaReadyAndDetachedContext(t *testing.T) {
 		}
 	}
 }
+
+func TestShoppingCartStoreAndUnitPriceLifecycle(t *testing.T) {
+	_, h, adminToken, memberToken := setupShoppingTestEnv(t)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Dairy"}, adminToken)
+	var catOut struct{ Category struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
+
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Fridge"}, adminToken)
+	var locOut struct{ Location struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locOut)
+
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name":                "Yogurt, Greek",
+		"category_id":         catOut.Category.ID,
+		"default_location_id": locOut.Location.ID,
+		"label_print_mode":    "none",
+	}, adminToken)
+	var pOut struct{ Product Product }
+	_ = json.Unmarshal(rec.Body.Bytes(), &pOut)
+
+	// Create two stores with name only (no aisle layout rules required).
+	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Trader Joe's", "categories": []any{}}, memberToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create store 1: %d %s", rec.Code, rec.Body.String())
+	}
+	var s1 struct {
+		StoreLayout StoreLayout `json:"store_layout"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &s1)
+
+	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Costco", "categories": []any{}}, memberToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create store 2: %d %s", rec.Code, rec.Body.String())
+	}
+	var s2 struct {
+		StoreLayout StoreLayout `json:"store_layout"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &s2)
+
+	// Reject negative unit_price_cents and unknown store_id on POST /api/shopping/cart.
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
+		"product_id":       pOut.Product.ID,
+		"quantity":         1,
+		"unit_price_cents": -50,
+	}, memberToken)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for negative unit_price_cents, got %d", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
+		"product_id": pOut.Product.ID,
+		"quantity":   1,
+		"store_id":   999999,
+	}, memberToken)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for unknown store_id, got %d", rec.Code)
+	}
+
+	// Stage cart item with store_id and unit_price_cents.
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
+		"product_id":        pOut.Product.ID,
+		"quantity":          3,
+		"store_id":          s1.StoreLayout.ID,
+		"unit_price_cents":  399,
+		"details_confirmed": false,
+	}, memberToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("stage cart item: %d %s", rec.Code, rec.Body.String())
+	}
+	var addOut struct {
+		CartItemID int64         `json:"cart_item_id"`
+		Shopping   ShoppingState `json:"shopping"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &addOut)
+	if len(addOut.Shopping.CartItems) != 1 ||
+		addOut.Shopping.CartItems[0].StoreID == nil || *addOut.Shopping.CartItems[0].StoreID != s1.StoreLayout.ID ||
+		addOut.Shopping.CartItems[0].StoreName != "Trader Joe's" ||
+		addOut.Shopping.CartItems[0].UnitPriceCents == nil || *addOut.Shopping.CartItems[0].UnitPriceCents != 399 {
+		t.Fatalf("unexpected staged cart item: %+v", addOut.Shopping.CartItems)
+	}
+
+	// PATCH validation: negative price and unknown store return 422.
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/shopping/cart/%d", addOut.CartItemID), map[string]any{
+		"unit_price_cents": -1,
+	}, memberToken)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 on PATCH negative price, got %d", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/shopping/cart/%d", addOut.CartItemID), map[string]any{
+		"store_id": 888888,
+	}, memberToken)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 on PATCH unknown store, got %d", rec.Code)
+	}
+
+	// PATCH updates store_id and unit_price_cents, and clearing works with null.
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/shopping/cart/%d", addOut.CartItemID), map[string]any{
+		"store_id":          s2.StoreLayout.ID,
+		"unit_price_cents":  249,
+		"details_confirmed": true,
+	}, memberToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH cart item: %d %s", rec.Code, rec.Body.String())
+	}
+	var patchOut struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &patchOut)
+	ci := patchOut.Shopping.CartItems[0]
+	if ci.StoreID == nil || *ci.StoreID != s2.StoreLayout.ID || ci.StoreName != "Costco" || ci.UnitPriceCents == nil || *ci.UnitPriceCents != 249 {
+		t.Fatalf("unexpected patched cart item: %+v", ci)
+	}
+
+	// Commit propagates store_id and unit_price_cents onto all 3 created items.
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart/commit", map[string]any{}, memberToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("commit cart: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", pOut.Product.ID), nil, memberToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET product: %d %s", rec.Code, rec.Body.String())
+	}
+	var prodResp struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodResp)
+	if len(prodResp.Items) != 3 {
+		t.Fatalf("expected 3 committed items, got %d", len(prodResp.Items))
+	}
+	for i, it := range prodResp.Items {
+		if it.StoreID == nil || *it.StoreID != s2.StoreLayout.ID || it.StoreName != "Costco" || it.PriceCents == nil || *it.PriceCents != 249 {
+			t.Fatalf("item %d missing propagated store/price: %+v", i, it)
+		}
+	}
+}

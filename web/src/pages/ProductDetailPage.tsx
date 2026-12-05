@@ -2,10 +2,12 @@ import React, { useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Pencil, Plus, Printer, ScanBarcode, ShoppingCart, Trash2, X } from "lucide-react";
-import { apiFetch, invalidateInventoryQueries, Item, Location, openPDFForPrint, PrintLabelResponse, Product, usePrintersEnabled, Variant } from "../api";
+import { apiFetch, invalidateInventoryQueries, Item, Location, openPDFForPrint, PriceHistory, PrintLabelResponse, Product, StoreLayout, useCurrencyCode, usePrintersEnabled, Variant } from "../api";
 import { BarcodeScanModal } from "../components/BarcodeScanModal";
 import { HierarchySelect } from "../components/HierarchySelect";
 import { NumberInput, OptionalNumberInput } from "../components/NumberInput";
+import { StoreSelect } from "../components/shopping/StoreSelect";
+import { formatMinorUnits, formatUnitPrice, getCurrencyMinorUnits, minorUnitsToInputString, parsePriceInputToMinorUnits, resolvePriceDraftOnBlur } from "../utils/currency";
 import {
   formatMeasurement,
   MEASUREMENT_UNITS,
@@ -27,6 +29,7 @@ export const ProductDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
+  const currencyCode = useCurrencyCode();
   const backTo = (location.state as { from?: string } | null)?.from || "/";
   const backLabel = backTo.startsWith("/search")
     ? "Back to search results"
@@ -66,13 +69,26 @@ export const ProductDetailPage: React.FC = () => {
   const [noteDraft, setNoteDraft] = useState("");
   const [savingNote, setSavingNote] = useState(false);
 
+  // Per-item inline store/price edit state
+  const [editingPriceItemId, setEditingPriceItemId] = useState<number | null>(null);
+  const [editStoreId, setEditStoreId] = useState<number | null>(null);
+  const [editPriceInput, setEditPriceInput] = useState("");
+  const [savingPrice, setSavingPrice] = useState(false);
+
   const { data, isLoading } = useQuery({
     queryKey: ["product", id],
-    queryFn: () => apiFetch<{ product: Product; variants: Variant[]; items: Item[] }>(`/api/products/${id}`),
+    queryFn: () =>
+      apiFetch<{ product: Product; variants: Variant[]; items: Item[]; price_history?: PriceHistory }>(
+        `/api/products/${id}`
+      ),
   });
   const { data: locData } = useQuery({
     queryKey: ["locations"],
     queryFn: () => apiFetch<{ locations: Location[] }>("/api/locations"),
+  });
+  const { data: storesData } = useQuery({
+    queryKey: ["store-layouts"],
+    queryFn: () => apiFetch<{ store_layouts: StoreLayout[] }>("/api/store-layouts"),
   });
 
   const refresh = () => {
@@ -84,7 +100,13 @@ export const ProductDetailPage: React.FC = () => {
   }
 
   const { product, variants, items } = data;
+  const priceHistory: PriceHistory = data.price_history ?? {
+    last_purchase: null,
+    lowest_price: null,
+    entries: [],
+  };
   const locations = locData?.locations || [];
+  const stores = storesData?.store_layouts || [];
 
   const getDraft = (vid: number) => barcodeDrafts[vid] || { barcode: "", qty: 1 };
   const setDraft = (vid: number, patch: Partial<{ barcode: string; qty: number }>) => {
@@ -268,6 +290,47 @@ export const ProductDetailPage: React.FC = () => {
       setErrorMsg(err instanceof Error ? err.message : "Failed to save note");
     } finally {
       setSavingNote(false);
+    }
+  };
+
+  const startEditPrice = (item: Item) => {
+    setEditingPriceItemId(item.id);
+    setEditStoreId(item.store_id ?? null);
+    setEditPriceInput(minorUnitsToInputString(item.price_cents, currencyCode));
+    setErrorMsg(null);
+  };
+
+  const cancelEditPrice = () => {
+    setEditingPriceItemId(null);
+    setEditStoreId(null);
+    setEditPriceInput("");
+  };
+
+  const handleSavePrice = async (itemId: number) => {
+    const parsedPrice = parsePriceInputToMinorUnits(editPriceInput, currencyCode);
+    if (parsedPrice === "invalid") {
+      setErrorMsg("Enter a valid non-negative price.");
+      return;
+    }
+    setSavingPrice(true);
+    setErrorMsg(null);
+    try {
+      await apiFetch(`/api/items/${itemId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          store_id: editStoreId,
+          price_cents: parsedPrice,
+        }),
+      });
+      setEditingPriceItemId(null);
+      setEditStoreId(null);
+      setEditPriceInput("");
+      setNotice(editStoreId != null || parsedPrice != null ? "Store and price updated." : "Store and price cleared.");
+      refresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to update store and price");
+    } finally {
+      setSavingPrice(false);
     }
   };
 
@@ -523,6 +586,85 @@ export const ProductDetailPage: React.FC = () => {
                         <div className="font-medium text-slate-900 dark:text-slate-100">{it.due_on_date || "—"}</div>
                       </div>
                     </div>
+                    {editingPriceItemId === it.id ? (
+                      <div className="space-y-2 rounded-lg border border-slate-200 dark:border-slate-800 p-2">
+                        <StoreSelect
+                          ariaLabel={`Store for item #${it.id}`}
+                          stores={stores}
+                          value={editStoreId}
+                          onChange={setEditStoreId}
+                        />
+                        <input
+                          type="text"
+                          inputMode="text"
+                          value={editPriceInput}
+                          onChange={(e) => setEditPriceInput(e.target.value)}
+                          onBlur={() => setEditPriceInput((prev) => resolvePriceDraftOnBlur(prev, currencyCode))}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              const resolved = resolvePriceDraftOnBlur(editPriceInput, currencyCode);
+                              if (resolved !== editPriceInput) {
+                                e.preventDefault();
+                                setEditPriceInput(resolved);
+                              }
+                            }
+                          }}
+                          placeholder={getCurrencyMinorUnits(currencyCode) === 0 ? "Price (e.g. 500 or 1000/2)" : "Price (e.g. 4.99 or 9.99/3)"}
+                          aria-label={`Price for item #${it.id}`}
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                        />
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={savingPrice}
+                            onClick={cancelEditPrice}
+                            className="rounded px-2.5 py-1 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingPrice}
+                            onClick={() => void handleSavePrice(it.id)}
+                            className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
+                          >
+                            <Check className="h-3 w-3" /> {savingPrice ? "Saving..." : "Save"}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (it.store_name || it.price_cents != null) ? (
+                      <div className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {it.store_name && (
+                            <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-medium">
+                              {it.store_name}
+                            </span>
+                          )}
+                          {it.price_cents != null && (
+                            <span className="rounded bg-emerald-50 dark:bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
+                              {formatMinorUnits(it.price_cents, currencyCode)}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Edit store or price for item #${it.id}`}
+                          onClick={() => startEditPrice(it)}
+                          className="shrink-0 rounded p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`Add store or price for item #${it.id}`}
+                        onClick={() => startEditPrice(it)}
+                        className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-400 hover:text-indigo-800 dark:hover:text-indigo-300"
+                      >
+                        <Plus className="h-3 w-3" /> Store / price
+                      </button>
+                    )}
                     {editingNoteItemId === it.id ? (
                       <div className="space-y-2">
                         <textarea
@@ -645,6 +787,7 @@ export const ProductDetailPage: React.FC = () => {
                     <th className="py-2 pr-3 font-semibold">Variant</th>
                     <th className="py-2 pr-3 font-semibold">Location</th>
                     <th className="py-2 pr-3 font-semibold">Purchased</th>
+                    <th className="py-2 pr-3 font-semibold">Store / Price</th>
                     <th className="py-2 pr-3 font-semibold">Opened</th>
                     <th className="py-2 pr-3 font-semibold">Due</th>
                     <th className="py-2 pr-3 font-semibold">Notes</th>
@@ -668,6 +811,80 @@ export const ProductDetailPage: React.FC = () => {
                         </td>
                         <td className="py-2.5 pr-3 text-xs text-slate-600 dark:text-slate-400">{it.location_name || "—"}</td>
                         <td className="py-2.5 pr-3 text-xs text-slate-600 dark:text-slate-400">{it.purchased_on_date || "—"}</td>
+                        <td className="py-2.5 pr-3 text-xs text-slate-700 dark:text-slate-300">
+                          {editingPriceItemId === it.id ? (
+                            <div className="min-w-[180px] space-y-1.5">
+                              <StoreSelect
+                                ariaLabel={`Desktop store for item #${it.id}`}
+                                stores={stores}
+                                value={editStoreId}
+                                onChange={setEditStoreId}
+                              />
+                              <input
+                                type="text"
+                                inputMode="text"
+                                value={editPriceInput}
+                                onChange={(e) => setEditPriceInput(e.target.value)}
+                                onBlur={() => setEditPriceInput((prev) => resolvePriceDraftOnBlur(prev, currencyCode))}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    const resolved = resolvePriceDraftOnBlur(editPriceInput, currencyCode);
+                                    if (resolved !== editPriceInput) {
+                                      e.preventDefault();
+                                      setEditPriceInput(resolved);
+                                    }
+                                  }
+                                }}
+                                placeholder={getCurrencyMinorUnits(currencyCode) === 0 ? "Price" : "0.00"}
+                                aria-label={`Desktop price for item #${it.id}`}
+                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-900 dark:text-white"
+                              />
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={savingPrice}
+                                  onClick={cancelEditPrice}
+                                  className="rounded px-2 py-0.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-50"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingPrice}
+                                  onClick={() => void handleSavePrice(it.id)}
+                                  className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2 py-0.5 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
+                                >
+                                  <Check className="h-3 w-3" /> {savingPrice ? "Saving..." : "Save"}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (it.store_name || it.price_cents != null) ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="min-w-0">
+                                {it.store_name || "—"}
+                                {it.price_cents != null ? ` · ${formatMinorUnits(it.price_cents, currencyCode)}` : ""}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Desktop edit store or price for item #${it.id}`}
+                                title="Edit store or price"
+                                onClick={() => startEditPrice(it)}
+                                className="shrink-0 rounded p-0.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Desktop add store or price for item #${it.id}`}
+                              onClick={() => startEditPrice(it)}
+                              className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-indigo-800 dark:hover:text-indigo-300"
+                            >
+                              <Plus className="h-3 w-3" /> Store / price
+                            </button>
+                          )}
+                        </td>
                         <td className="py-2.5 pr-3 text-xs text-slate-600 dark:text-slate-400">{it.opened_on_date || "—"}</td>
                         <td className="py-2.5 pr-3 text-xs text-slate-800 dark:text-slate-200">{it.due_on_date || "—"}</td>
                         <td className="max-w-xs py-2.5 pr-3 text-xs text-slate-700 dark:text-slate-300">
@@ -752,6 +969,135 @@ export const ProductDetailPage: React.FC = () => {
                       </tr>
                     );
                   })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Compact Price History */}
+      <div
+        data-testid="price-history-section"
+        className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4"
+      >
+        <h3 className="font-semibold text-slate-900 dark:text-white">Price History</h3>
+        {priceHistory.entries.length === 0 ? (
+          <div className="text-xs text-slate-600 dark:text-slate-400">
+            No store or price history recorded yet.
+          </div>
+        ) : (
+          <>
+            {(priceHistory.last_purchase || priceHistory.lowest_price) && (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {priceHistory.last_purchase && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3">
+                    <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Last Price
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="text-lg font-bold text-slate-900 dark:text-white">
+                        {formatMinorUnits(priceHistory.last_purchase.price_cents, currencyCode)}
+                      </span>
+                      {priceHistory.last_purchase.unit_price_cents != null && priceHistory.last_purchase.unit_price_unit && (
+                        <span className="text-xs text-slate-600 dark:text-slate-400">
+                          ({formatUnitPrice(priceHistory.last_purchase.unit_price_cents, priceHistory.last_purchase.unit_price_unit, currencyCode)})
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                      {priceHistory.last_purchase.store_name || "Store unset"} &bull; {priceHistory.last_purchase.purchased_on_date}
+                    </div>
+                  </div>
+                )}
+                {priceHistory.lowest_price && (
+                  <div className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 p-3">
+                    <div className="text-[11px] font-medium uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                      Lowest Price
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="text-lg font-bold text-emerald-900 dark:text-emerald-200">
+                        {formatMinorUnits(priceHistory.lowest_price.price_cents, currencyCode)}
+                      </span>
+                      {priceHistory.lowest_price.unit_price_cents != null && priceHistory.lowest_price.unit_price_unit && (
+                        <span className="text-xs text-emerald-800 dark:text-emerald-300">
+                          ({formatUnitPrice(priceHistory.lowest_price.unit_price_cents, priceHistory.lowest_price.unit_price_unit, currencyCode)})
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-xs text-emerald-800 dark:text-emerald-300">
+                      {priceHistory.lowest_price.store_name || "Store unset"} &bull; {priceHistory.lowest_price.purchased_on_date}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Mobile stacked purchase rows */}
+            <div className="space-y-2 md:hidden">
+              {priceHistory.entries.map((entry, idx) => (
+                <div
+                  key={`${entry.purchased_on_date}-${entry.store_id ?? "none"}-${entry.variant_id ?? "none"}-${entry.price_cents ?? "none"}-${idx}`}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-900 dark:text-white">
+                      {entry.store_name || "Store unset"}
+                      {entry.quantity > 1 && (
+                        <span className="ml-1.5 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-700 dark:text-slate-300">
+                          ×{entry.quantity}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-slate-600 dark:text-slate-400">
+                      {entry.purchased_on_date}
+                      {entry.variant_name && entry.variant_name !== "Default" ? ` · ${entry.variant_name}` : ""}
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      {entry.price_cents != null ? formatMinorUnits(entry.price_cents, currencyCode) : "—"}
+                    </div>
+                    {entry.unit_price_cents != null && entry.unit_price_unit && (
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                        {formatUnitPrice(entry.unit_price_cents, entry.unit_price_unit, currencyCode)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 dark:border-slate-800 font-semibold uppercase text-slate-600 dark:text-slate-400">
+                  <tr>
+                    <th className="py-2 pr-3 font-semibold">Date</th>
+                    <th className="py-2 pr-3 font-semibold">Store</th>
+                    <th className="py-2 pr-3 font-semibold">Variant</th>
+                    <th className="py-2 pr-3 font-semibold">Qty</th>
+                    <th className="py-2 pr-3 font-semibold">Price</th>
+                    <th className="py-2 text-right font-semibold">Unit Price</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
+                  {priceHistory.entries.map((entry, idx) => (
+                    <tr key={`${entry.purchased_on_date}-${entry.store_id ?? "none"}-${entry.variant_id ?? "none"}-${entry.price_cents ?? "none"}-${idx}`}>
+                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-300">{entry.purchased_on_date}</td>
+                      <td className="py-2 pr-3 font-medium text-slate-900 dark:text-white">{entry.store_name || "—"}</td>
+                      <td className="py-2 pr-3 text-slate-600 dark:text-slate-400">{entry.variant_name || "—"}</td>
+                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-300">{entry.quantity}</td>
+                      <td className="py-2 pr-3 font-semibold text-slate-900 dark:text-white">
+                        {entry.price_cents != null ? formatMinorUnits(entry.price_cents, currencyCode) : "—"}
+                      </td>
+                      <td className="py-2 text-right text-slate-600 dark:text-slate-400">
+                        {entry.unit_price_cents != null && entry.unit_price_unit
+                          ? formatUnitPrice(entry.unit_price_cents, entry.unit_price_unit, currencyCode)
+                          : "—"}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

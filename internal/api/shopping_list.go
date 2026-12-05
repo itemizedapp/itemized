@@ -654,7 +654,7 @@ func (s *Server) handlePutAwayShoppingListProduct(w http.ResponseWriter, r *http
 
 	now := db.NowUTC()
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, quantity, variant_id
+		SELECT id, quantity, variant_id, store_id, unit_price_cents
 		FROM shopping_cart_items
 		WHERE product_id = ?
 		ORDER BY details_confirmed ASC, id ASC
@@ -664,21 +664,25 @@ func (s *Server) handlePutAwayShoppingListProduct(w http.ResponseWriter, r *http
 		return
 	}
 	type cartSlice struct {
-		id        int64
-		qty       int
-		variantID *int64
+		id             int64
+		qty            int
+		variantID      *int64
+		storeID        *int64
+		unitPriceCents *int64
 	}
 	var slices []cartSlice
 	txTotal := 0
 	for rows.Next() {
 		var sl cartSlice
-		var varID sql.NullInt64
-		if err := rows.Scan(&sl.id, &sl.qty, &varID); err != nil {
+		var varID, storeID, unitPrice sql.NullInt64
+		if err := rows.Scan(&sl.id, &sl.qty, &varID, &storeID, &unitPrice); err != nil {
 			rows.Close()
 			writeInternalError(w, "put away scan cart", err)
 			return
 		}
 		sl.variantID = nullInt64Ptr(varID)
+		sl.storeID = nullInt64Ptr(storeID)
+		sl.unitPriceCents = nullInt64Ptr(unitPrice)
 		txTotal += sl.qty
 		slices = append(slices, sl)
 	}
@@ -708,7 +712,7 @@ func (s *Server) handlePutAwayShoppingListProduct(w http.ResponseWriter, r *http
 		if take > remainingToPutAway {
 			take = remainingToPutAway
 		}
-		ids, err := s.insertItemsTx(ctx, tx, productID, sl.variantID, &locationID, purchStr, dueStr, req.Notes, take, now)
+		ids, err := s.insertItemsTx(ctx, tx, productID, sl.variantID, &locationID, sl.storeID, sl.unitPriceCents, purchStr, dueStr, req.Notes, take, now)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "unable to create item")
 			return

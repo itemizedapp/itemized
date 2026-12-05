@@ -1,0 +1,85 @@
+# store-and-price-tracking Specification
+
+## Purpose
+
+Enables households to configure a shared currency, manage Stores as first-class entities (with optional aisle layouts), record optional purchase store and unit price on cart items and inventory units, compare normalized unit prices across package sizes, and view persistent per-product price history.
+
+## Requirements
+
+### Requirement: Household currency configuration
+The system SHALL persist a household-wide `currency_code` setting (defaulting to `"USD"`) for supported ISO-4217 currencies. Administrators SHALL be able to view and update `currency_code` via `/api/settings` (rejecting unsupported codes with HTTP 422), and all authenticated users (including demo mode) SHALL receive `currency_code` in `GET /api/auth/status`.
+
+#### Scenario: Default currency is USD
+- **WHEN** an instance has not configured `currency_code`
+- **THEN** `GET /api/settings` and `GET /api/auth/status` return `"currency_code": "USD"`
+
+#### Scenario: Administrator updates household currency
+- **WHEN** an authenticated administrator sends `PATCH /api/settings` with `{"currency_code": "eur"}`
+- **THEN** the system normalizes and persists `"EUR"` and returns it on subsequent `GET /api/settings` and `GET /api/auth/status` responses for all household members
+
+#### Scenario: Invalid currency code is rejected
+- **WHEN** an administrator sends `PATCH /api/settings` with `{"currency_code": "INVALID"}`
+- **THEN** the system rejects the request with HTTP 422 Unprocessable Entity and leaves the stored `currency_code` unchanged
+
+### Requirement: First-class Stores with optional aisle layouts and safe deletion
+The system SHALL manage household **Stores** via the existing store records and `/api/store-layouts` endpoints, allowing users to create or update a store with only a unique non-empty name (without requiring category ordering or exclusions). Store names SHALL remain case-insensitively unique. Deleting a store SHALL set `store_id` to `null` (`ON DELETE SET NULL`) on any referencing `shopping_cart_items` and `items` rows so recorded price history is preserved.
+
+#### Scenario: Creating a store with name only
+- **WHEN** an authenticated user creates a store named `"Costco"` with no category layout rules
+- **THEN** the system persists the store, returns HTTP 201, and makes `"Costco"` available in `/shopping`, purchase forms, and item editors
+
+#### Scenario: Deleting a store preserves item price history
+- **WHEN** an item was purchased at `"Costco"` for `1299` minor units (`$12.99`) and `"Costco"` is subsequently deleted
+- **THEN** the item retains `price_cents = 1299` with `store_id = null` and remains included in the product's price history
+
+### Requirement: Integer minor-unit price storage and validation
+The system SHALL store prices as nullable non-negative integers in currency minor units (`unit_price_cents` on `shopping_cart_items` and `price_cents` on `items`). Negative values or invalid non-integer inputs SHALL be rejected with HTTP 422 Unprocessable Entity. Explicit `null` SHALL clear an existing store or price field.
+
+#### Scenario: Negative price is rejected
+- **WHEN** a client submits `unit_price_cents: -100` to `POST /api/shopping/cart` or `price_cents: -50` to `POST /api/items`, `PATCH /api/items/{id}`, or `POST /api/workflows/purchase`
+- **THEN** the system rejects the request with HTTP 422 Unprocessable Entity without mutating state
+
+#### Scenario: Clearing store and price on an existing item
+- **WHEN** a client sends `PATCH /api/items/{id}` with `{"store_id": null, "price_cents": null}`
+- **THEN** the system clears both `store_id` and `price_cents` to `null` and returns HTTP 200 with the updated item
+
+### Requirement: Normalized unit-price calculation from measurements
+When a priced purchase has a measurement (using the item's variant measurement first, falling back to the product measurement), the system SHALL compute a normalized unit price in canonical comparison units per dimension (e.g., `oz`, `100g`, `fl_oz`, `100ml`, `ft`, or `m`) so different package sizes of the same product can be compared directly.
+
+#### Scenario: Comparing different package sizes in weight units
+- **WHEN** a product's 16 `oz` variant was bought for `$4.00` (`400` minor units) and a 2 `lb` (`32 oz`) variant was bought for `$6.40` (`640` minor units)
+- **THEN** the computed unit prices normalize to `$0.25 / oz` and `$0.20 / oz` respectively
+
+#### Scenario: Missing or zero measurement omits unit price
+- **WHEN** neither the item's variant nor its product defines a positive measurement
+- **THEN** the price history entry exposes `unit_price_cents: null` and `unit_price_unit: null` without error
+
+### Requirement: Persistent per-product price history across active and consumed items
+`GET /api/products/{id}` SHALL include `price_history` computed across all `items` for that product—including consumed items—where `price_cents IS NOT NULL OR store_id IS NOT NULL`. It SHALL return `last_purchase`, `lowest_price`, and grouped recent `entries` ordered most recent first, collapsing identical-date/variant/store/price batches with a `quantity` count.
+
+#### Scenario: Consuming all items preserves product price history
+- **WHEN** a product's only purchased items (`$4.99` at `"Trader Joe's"`) are marked consumed
+- **THEN** `GET /api/products/{id}` (even with default `include_consumed=false`) still returns `"Trader Joe's"` and `499` in `price_history`
+
+#### Scenario: Multi-unit batch purchase collapses into a single history entry
+- **WHEN** a user commits or purchases `quantity = 4` of the same variant on `"2026-12-04"` at `"Aldi"` for `199` minor units each
+- **THEN** `price_history.entries` represents that purchase as a single grouped entry with `quantity: 4` and `price_cents: 199`
+
+#### Scenario: Lowest price identifies cheapest priced purchase even when older
+- **WHEN** a product was purchased for `$3.99` at `"Aldi"` on `"2026-11-01"` and `$4.99` at `"Whole Foods"` on `"2026-12-01"`
+- **THEN** `price_history.last_purchase` reports `$4.99` at `"Whole Foods"` and `price_history.lowest_price` reports `$3.99` at `"Aldi"`
+
+### Requirement: Price input math expressions and per-item vs. total entry
+Frontend price inputs SHALL evaluate non-negative arithmetic expressions (`+`, `-`, `*`, `/`, `×`, `÷`, and parentheses) into integer minor units while continuing to reject negative values, division by zero, malformed expressions, and plain decimal inputs exceeding the currency's minor-unit precision. Multi-quantity purchase and cart forms SHALL provide an `Each` | `Total` entry mode defaulting to `Each`, dividing entered total prices by `quantity` (rounded to the nearest minor unit) to produce per-unit `unit_price_cents` / `price_cents`.
+
+#### Scenario: Evaluating arithmetic expressions in price input
+- **WHEN** a user enters `"9.99 / 3"` or `"2.50 + 1.49"` in a USD price field and commits or blurs the input
+- **THEN** the field resolves to `"3.33"` (`333` minor units) or `"3.99"` (`399` minor units), respectively
+
+#### Scenario: Rejecting invalid or negative arithmetic in price input
+- **WHEN** a user enters `"10 / 0"`, `"2 - 5"`, or `"1.234"` (USD) into a price field
+- **THEN** parsing returns `"invalid"` and form submission blocks with a validation error rather than saving a negative or corrupted amount
+
+#### Scenario: Entering total pack price and dividing by quantity
+- **WHEN** a user sets `quantity = 3`, selects `Total` mode, enters `"9.99"` (or `"10.00"`), and submits
+- **THEN** the UI previews the derived per-unit price (`"$3.33 each (÷ 3)"`) and persists `333` minor units as the per-unit `unit_price_cents` / `price_cents`

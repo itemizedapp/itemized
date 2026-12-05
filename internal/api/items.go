@@ -24,6 +24,9 @@ type Item struct {
 	VariantName     string  `json:"variant_name,omitempty"`
 	LocationID      *int64  `json:"location_id"`
 	LocationName    string  `json:"location_name,omitempty"`
+	StoreID         *int64  `json:"store_id"`
+	StoreName       string  `json:"store_name,omitempty"`
+	PriceCents      *int64  `json:"price_cents"`
 	PurchasedOnDate *string `json:"purchased_on_date"`
 	OpenedOnDate    *string `json:"opened_on_date"`
 	DueOnDate       *string `json:"due_on_date"`
@@ -36,11 +39,13 @@ type Item struct {
 func (s *Server) listItemsByProduct(ctx context.Context, productID int64, includeConsumed bool) ([]Item, error) {
 	query := `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
-		       i.location_id, i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
+		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
 		LEFT JOIN variants v ON v.id = i.variant_id
+		LEFT JOIN store_layouts sl ON sl.id = i.store_id
 		WHERE i.product_id = ?
 	`
 	if !includeConsumed {
@@ -53,11 +58,13 @@ func (s *Server) listItemsByProduct(ctx context.Context, productID int64, includ
 func (s *Server) listItemsByLocation(ctx context.Context, locationID int64) ([]Item, error) {
 	query := `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
-		       i.location_id, i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
+		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
 		LEFT JOIN variants v ON v.id = i.variant_id
+		LEFT JOIN store_layouts sl ON sl.id = i.store_id
 		WHERE i.location_id = ? AND i.consumed_on_date IS NULL
 		ORDER BY CASE WHEN i.due_on_date IS NULL THEN 1 ELSE 0 END, i.due_on_date ASC, i.id ASC
 	`
@@ -67,11 +74,13 @@ func (s *Server) listItemsByLocation(ctx context.Context, locationID int64) ([]I
 func (s *Server) getItemByID(ctx context.Context, id int64) (*Item, error) {
 	items, err := s.queryItems(ctx, `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
-		       i.location_id, i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
+		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
 		LEFT JOIN variants v ON v.id = i.variant_id
+		LEFT JOIN store_layouts sl ON sl.id = i.store_id
 		WHERE i.id = ?
 	`, id)
 	if err != nil {
@@ -98,10 +107,11 @@ func (s *Server) queryItems(ctx context.Context, query string, args ...any) ([]I
 	for rows.Next() {
 		var it Item
 		var lu, purch, opened, due, consumed, notes sql.NullString
-		var vid, lid sql.NullInt64
+		var vid, lid, sid, priceCents sql.NullInt64
 		if err := rows.Scan(
 			&it.ID, &lu, &it.ProductID, &it.ProductName, &vid, &it.VariantName,
-			&lid, &purch, &opened, &due, &consumed, &notes,
+			&lid, &sid, &it.StoreName, &priceCents,
+			&purch, &opened, &due, &consumed, &notes,
 			&it.CreatedAt, &it.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -109,6 +119,8 @@ func (s *Server) queryItems(ctx context.Context, query string, args ...any) ([]I
 		it.LegacyUUID = nullStrPtr(lu)
 		it.VariantID = nullInt64Ptr(vid)
 		it.LocationID = nullInt64Ptr(lid)
+		it.StoreID = nullInt64Ptr(sid)
+		it.PriceCents = nullInt64Ptr(priceCents)
 		if it.LocationID != nil {
 			if l, ok := locMap[*it.LocationID]; ok {
 				it.LocationName = l.HierarchyName
@@ -277,11 +289,13 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 
 	query := `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
-		       i.location_id, i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
+		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
 		LEFT JOIN variants v ON v.id = i.variant_id
+		LEFT JOIN store_layouts sl ON sl.id = i.store_id
 	`
 	if len(wheres) > 0 {
 		query += " WHERE " + strings.Join(wheres, " AND ")
@@ -326,6 +340,8 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 		ProductID       int64   `json:"product_id"`
 		VariantID       *int64  `json:"variant_id"`
 		LocationID      *int64  `json:"location_id"`
+		StoreID         *int64  `json:"store_id"`
+		PriceCents      *int64  `json:"price_cents"`
 		PurchasedOnDate *string `json:"purchased_on_date"`
 		DueOnDate       *string `json:"due_on_date"`
 		Notes           *string `json:"notes"`
@@ -344,6 +360,10 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Quantity > maxBatchQuantity {
 		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("quantity cannot exceed %d", maxBatchQuantity))
+		return
+	}
+	if err := validateOptionalStoreAndPrice(r.Context(), s.DB, req.StoreID, req.PriceCents); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 
@@ -389,7 +409,7 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 
 	now := db.NowUTC()
-	createdIDs, err := s.insertItemsTx(r.Context(), tx, p.ID, req.VariantID, locID, purchStr, dueStr, req.Notes, req.Quantity, now)
+	createdIDs, err := s.insertItemsTx(r.Context(), tx, p.ID, req.VariantID, locID, req.StoreID, req.PriceCents, purchStr, dueStr, req.Notes, req.Quantity, now)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to create item")
 		return
@@ -429,13 +449,13 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) insertItemsTx(ctx context.Context, tx *sql.Tx, productID int64, variantID *int64, locationID *int64, purchasedOn string, dueOn *string, notes *string, quantity int, now string) ([]int64, error) {
+func (s *Server) insertItemsTx(ctx context.Context, tx *sql.Tx, productID int64, variantID *int64, locationID *int64, storeID *int64, priceCents *int64, purchasedOn string, dueOn *string, notes *string, quantity int, now string) ([]int64, error) {
 	ids := make([]int64, 0, quantity)
 	for i := 0; i < quantity; i++ {
 		res, err := tx.ExecContext(ctx, `
-			INSERT INTO items (product_id, variant_id, location_id, purchased_on_date, due_on_date, notes, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`, productID, variantID, locationID, purchasedOn, dueOn, notes, now, now)
+			INSERT INTO items (product_id, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, productID, variantID, locationID, storeID, priceCents, purchasedOn, dueOn, notes, now, now)
 		if err != nil {
 			return nil, err
 		}
@@ -485,6 +505,16 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 			varID = &x
 		}
 	}
+	storeID, err := patchOptionalStoreID(r.Context(), s.DB, req, "store_id", existing.StoreID)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	priceCents, err := patchOptionalPriceCents(req, "price_cents", existing.PriceCents)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	purch := patchNullableString(req, "purchased_on_date", existing.PurchasedOnDate)
 	opened := patchNullableString(req, "opened_on_date", existing.OpenedOnDate)
 	due := patchNullableString(req, "due_on_date", existing.DueOnDate)
@@ -493,9 +523,9 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 
 	now := db.NowUTC()
 	_, err = s.DB.ExecContext(r.Context(), `
-		UPDATE items SET variant_id = ?, location_id = ?, purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, consumed_on_date = ?, notes = ?, updated_at = ?
+		UPDATE items SET variant_id = ?, location_id = ?, store_id = ?, price_cents = ?, purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, consumed_on_date = ?, notes = ?, updated_at = ?
 		WHERE id = ?
-	`, varID, locID, purch, opened, due, consumed, notes, now, id)
+	`, varID, locID, storeID, priceCents, purch, opened, due, consumed, notes, now, id)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to update item")
 		return

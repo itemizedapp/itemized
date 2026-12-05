@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import {
+  computeUnitPriceMinorUnits,
+  formatMinorUnits,
+  formatUnitPrice,
+  minorUnitsToInputString,
+  parsePriceInputToMinorUnits,
+  resolvePriceDraftOnBlur,
+} from "./currency";
+
+describe("currency utilities", () => {
+  it("formats two-decimal and zero-decimal currencies", () => {
+    expect(formatMinorUnits(499, "USD")).toContain("4.99");
+    expect(formatMinorUnits(0, "USD")).toContain("0.00");
+    expect(formatMinorUnits(1250, "JPY")).toMatch(/1,?250/);
+    expect(formatMinorUnits(1250, "JPY")).not.toContain(".");
+  });
+
+  it("formats normalized unit prices and sub-cent rates cleanly", () => {
+    expect(formatUnitPrice(25, "oz", "USD")).toBe("$0.25 / oz");
+    expect(formatUnitPrice(10, "fl_oz", "USD")).toBe("$0.10 / fl oz");
+    expect(formatUnitPrice(60, "100g", "USD")).toBe("$0.60 / 100 g");
+    expect(formatUnitPrice(0.4, "oz", "USD")).toBe("$0.004 / oz");
+  });
+
+  it("parses decimal strings into integer minor units without float drift", () => {
+    expect(parsePriceInputToMinorUnits("", "USD")).toBeNull();
+    expect(parsePriceInputToMinorUnits("   ", "USD")).toBeNull();
+    expect(parsePriceInputToMinorUnits("19.99", "USD")).toBe(1999);
+    expect(parsePriceInputToMinorUnits("4.9", "USD")).toBe(490);
+    expect(parsePriceInputToMinorUnits(".50", "USD")).toBe(50);
+    expect(parsePriceInputToMinorUnits("5", "USD")).toBe(500);
+    expect(parsePriceInputToMinorUnits("0", "USD")).toBe(0);
+    expect(parsePriceInputToMinorUnits("-1.00", "USD")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits("1.234", "USD")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits("abc", "USD")).toBe("invalid");
+
+    // Zero-decimal currency
+    expect(parsePriceInputToMinorUnits("500", "JPY")).toBe(500);
+    expect(parsePriceInputToMinorUnits("500.5", "JPY")).toBe("invalid");
+  });
+
+  it("converts minor units back to editable input strings", () => {
+    expect(minorUnitsToInputString(null, "USD")).toBe("");
+    expect(minorUnitsToInputString(499, "USD")).toBe("4.99");
+    expect(minorUnitsToInputString(500, "USD")).toBe("5.00");
+    expect(minorUnitsToInputString(500, "JPY")).toBe("500");
+  });
+
+  it("evaluates non-negative arithmetic expressions and rejects invalid or negative math", () => {
+    expect(parsePriceInputToMinorUnits("9.99 / 3", "USD")).toBe(333);
+    expect(parsePriceInputToMinorUnits("2.50 + 1.49", "USD")).toBe(399);
+    expect(parsePriceInputToMinorUnits("(1.50 + 0.50) * 3", "USD")).toBe(600);
+    expect(parsePriceInputToMinorUnits("1000 ÷ 3", "JPY")).toBe(333);
+    expect(parsePriceInputToMinorUnits("10 / 0", "USD")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits("2 - 5", "USD")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits("9.99 / ", "USD")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits("(-2) + 5", "USD")).toBe(300);
+    // Strict decimal validation still applies to plain numbers
+    expect(parsePriceInputToMinorUnits("1.234", "USD")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits("500.5", "JPY")).toBe("invalid");
+  });
+
+  it("computes per-unit minor units in Each and Total modes", () => {
+    expect(computeUnitPriceMinorUnits(null, "total", 3)).toBeNull();
+    expect(computeUnitPriceMinorUnits(999, "each", 3)).toBe(999);
+    expect(computeUnitPriceMinorUnits(999, "total", 3)).toBe(333);
+    expect(computeUnitPriceMinorUnits(1000, "total", 3)).toBe(333);
+    expect(computeUnitPriceMinorUnits(1001, "total", 3)).toBe(334);
+    expect(computeUnitPriceMinorUnits(499, "total", 1)).toBe(499);
+    expect(computeUnitPriceMinorUnits(499, "total", 0)).toBe(499);
+  });
+
+  it("resolves valid math drafts on blur and preserves plain decimals or invalid drafts", () => {
+    expect(resolvePriceDraftOnBlur("9.99 / 3", "USD")).toBe("3.33");
+    expect(resolvePriceDraftOnBlur("2.50 + 1.49", "USD")).toBe("3.99");
+    expect(resolvePriceDraftOnBlur("1000 / 4", "JPY")).toBe("250");
+    expect(resolvePriceDraftOnBlur("10 / 0", "USD")).toBe("10 / 0");
+    expect(resolvePriceDraftOnBlur("9.99 / ", "USD")).toBe("9.99 / ");
+    expect(resolvePriceDraftOnBlur("4.9", "USD")).toBe("4.9");
+  });
+});

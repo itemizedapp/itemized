@@ -1,0 +1,335 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"testing"
+)
+
+func TestCurrencySettingsAndAuthStatus(t *testing.T) {
+	_, h, adminTok, memberTok := setupShoppingTestEnv(t)
+
+	// Default currency_code is USD in both /api/settings and /api/auth/status.
+	rec := doReq(t, h, http.MethodGet, "/api/settings", nil, adminTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/settings: %d %s", rec.Code, rec.Body.String())
+	}
+	var settings map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &settings); err != nil {
+		t.Fatalf("decode settings: %v", err)
+	}
+	if settings["currency_code"] != "USD" {
+		t.Fatalf("expected default currency_code USD, got %v", settings["currency_code"])
+	}
+
+	rec = doReq(t, h, http.MethodGet, "/api/auth/status", nil, memberTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/auth/status: %d %s", rec.Code, rec.Body.String())
+	}
+	var authStatus map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &authStatus)
+	if authStatus["currency_code"] != "USD" {
+		t.Fatalf("expected auth status currency_code USD, got %v", authStatus["currency_code"])
+	}
+
+	// Non-admin member cannot PATCH /api/settings.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"currency_code": "EUR"}, memberTok)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for member PATCH /api/settings, got %d", rec.Code)
+	}
+
+	// Invalid currency_code returns 422 without changing stored setting.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"currency_code": "INVALID"}, adminTok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for invalid currency_code, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"currency_code": nil}, adminTok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for null currency_code, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Admin updates currency_code with lowercase/whitespace -> normalized to EUR.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"currency_code": " eur "}, adminTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/settings: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &settings)
+	if settings["currency_code"] != "EUR" {
+		t.Fatalf("expected normalized currency_code EUR, got %v", settings["currency_code"])
+	}
+
+	// Member sees updated currency_code on /api/auth/status.
+	rec = doReq(t, h, http.MethodGet, "/api/auth/status", nil, memberTok)
+	_ = json.Unmarshal(rec.Body.Bytes(), &authStatus)
+	if authStatus["currency_code"] != "EUR" {
+		t.Fatalf("expected member auth status currency_code EUR, got %v", authStatus["currency_code"])
+	}
+}
+
+func TestItemsAndWorkflowPurchaseStoreAndPrice(t *testing.T) {
+	_, h, adminTok, memberTok := setupShoppingTestEnv(t)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, adminTok)
+	var catOut struct{ Category struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
+
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Cupboard"}, adminTok)
+	var locOut struct{ Location struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locOut)
+
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name":                "Oats, Rolled",
+		"category_id":         catOut.Category.ID,
+		"default_location_id": locOut.Location.ID,
+		"weight_value":        16,
+		"weight_unit":         "oz",
+		"label_print_mode":    "none",
+	}, adminTok)
+	var pOut struct{ Product Product }
+	_ = json.Unmarshal(rec.Body.Bytes(), &pOut)
+
+	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Aldi", "categories": []any{}}, memberTok)
+	var storeOut struct {
+		StoreLayout StoreLayout `json:"store_layout"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &storeOut)
+	storeID := storeOut.StoreLayout.ID
+
+	// Reject unknown store_id or negative price_cents on POST /api/items & POST /api/workflows/purchase.
+	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+		"product_id": pOut.Product.ID, "store_id": 99999,
+	}, memberTok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 on POST /api/items unknown store, got %d", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+		"product_id": pOut.Product.ID, "price_cents": -10,
+	}, memberTok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 on POST /api/items negative price, got %d", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"product_id": pOut.Product.ID, "price_cents": -5,
+	}, memberTok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 on POST /api/workflows/purchase negative price, got %d", rec.Code)
+	}
+
+	// POST /api/workflows/purchase with quantity = 2 sets store_id & price_cents on all items.
+	rec = doReq(t, h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"product_id":        pOut.Product.ID,
+		"quantity":          2,
+		"store_id":          storeID,
+		"price_cents":       399,
+		"purchased_on_date": "2026-11-15",
+	}, memberTok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/workflows/purchase: %d %s", rec.Code, rec.Body.String())
+	}
+	var wfOut struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &wfOut)
+	if len(wfOut.Items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(wfOut.Items))
+	}
+	for _, it := range wfOut.Items {
+		if it.StoreID == nil || *it.StoreID != storeID || it.StoreName != "Aldi" || it.PriceCents == nil || *it.PriceCents != 399 {
+			t.Fatalf("unexpected purchased item: %+v", it)
+		}
+	}
+
+	// POST /api/items creates item with store & price; PATCH updates and clears with null.
+	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+		"product_id":        pOut.Product.ID,
+		"quantity":          1,
+		"store_id":          storeID,
+		"price_cents":       450,
+		"purchased_on_date": "2026-12-01",
+	}, memberTok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/items: %d %s", rec.Code, rec.Body.String())
+	}
+	var itemsOut struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &itemsOut)
+	createdID := itemsOut.Items[0].ID
+
+	// Reject negative or unknown on PATCH /api/items/{id}.
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/items/%d", createdID), map[string]any{"price_cents": -1}, memberTok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 on PATCH negative price, got %d", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/items/%d", createdID), map[string]any{"store_id": 77777}, memberTok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 on PATCH unknown store, got %d", rec.Code)
+	}
+
+	// Partial PATCH updates price while preserving store_id.
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/items/%d", createdID), map[string]any{"price_cents": 499}, memberTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/items: %d %s", rec.Code, rec.Body.String())
+	}
+	var patchResp struct {
+		Item Item `json:"item"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &patchResp)
+	if patchResp.Item.StoreID == nil || *patchResp.Item.StoreID != storeID || patchResp.Item.PriceCents == nil || *patchResp.Item.PriceCents != 499 {
+		t.Fatalf("expected preserved store_id and updated price 499, got %+v", patchResp.Item)
+	}
+
+	// Clearing both with null sets them to nil.
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/items/%d", createdID), map[string]any{
+		"store_id":    nil,
+		"price_cents": nil,
+	}, memberTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH clear: %d %s", rec.Code, rec.Body.String())
+	}
+	var clearResp struct {
+		Item Item `json:"item"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &clearResp)
+	if clearResp.Item.StoreID != nil || clearResp.Item.StoreName != "" || clearResp.Item.PriceCents != nil {
+		t.Fatalf("expected cleared store_id/price_cents, got %+v", clearResp.Item)
+	}
+}
+
+func TestProductPriceHistoryCrossLifecycleGroupingAndStoreDeletion(t *testing.T) {
+	_, h, adminTok, memberTok := setupShoppingTestEnv(t)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, adminTok)
+	var catOut struct{ Category struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
+
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Shelf"}, adminTok)
+	var locOut struct{ Location struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locOut)
+
+	// Product defaults to 16 oz weight.
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name":                "Peanut Butter",
+		"category_id":         catOut.Category.ID,
+		"default_location_id": locOut.Location.ID,
+		"weight_value":        16,
+		"weight_unit":         "oz",
+		"label_print_mode":    "none",
+	}, adminTok)
+	var pOut struct{ Product Product }
+	_ = json.Unmarshal(rec.Body.Bytes(), &pOut)
+	prodID := pOut.Product.ID
+
+	// Add a 2 lb (= 32 oz) variant.
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", prodID), map[string]any{
+		"name":         "Family 2 lb Jar",
+		"weight_value": 2,
+		"weight_unit":  "lb",
+	}, memberTok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create variant: %d %s", rec.Code, rec.Body.String())
+	}
+	var vOut struct {
+		Variant Variant `json:"variant"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &vOut)
+
+	// Create two stores.
+	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Aldi", "categories": []any{}}, memberTok)
+	var s1 struct {
+		StoreLayout StoreLayout `json:"store_layout"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &s1)
+
+	rec = doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Whole Foods", "categories": []any{}}, memberTok)
+	var s2 struct {
+		StoreLayout StoreLayout `json:"store_layout"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &s2)
+
+	// Older cheaper purchase: 4 units at Aldi for $3.20 (320 cents) for 16 oz => $0.20/oz, then mark ALL consumed.
+	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+		"product_id":        prodID,
+		"quantity":          4,
+		"store_id":          s1.StoreLayout.ID,
+		"price_cents":       320,
+		"purchased_on_date": "2026-11-01",
+	}, memberTok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create batch 1: %d %s", rec.Code, rec.Body.String())
+	}
+	var batch1 struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &batch1)
+	for _, it := range batch1.Items {
+		rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/items/%d/consume", it.ID), nil, memberTok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("consume item %d: %d", it.ID, rec.Code)
+		}
+	}
+
+	// Newer purchase: 1 unit of 2 lb variant at Whole Foods for $5.99 (599 cents).
+	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+		"product_id":        prodID,
+		"variant_id":        vOut.Variant.ID,
+		"quantity":          1,
+		"store_id":          s2.StoreLayout.ID,
+		"price_cents":       599,
+		"purchased_on_date": "2026-12-01",
+	}, memberTok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create batch 2: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Query GET /api/products/{id} with default include_consumed=false.
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", prodID), nil, memberTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET product: %d %s", rec.Code, rec.Body.String())
+	}
+	var prodResp struct {
+		Items        []Item       `json:"items"`
+		PriceHistory PriceHistory `json:"price_history"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodResp)
+
+	if len(prodResp.Items) != 1 {
+		t.Fatalf("expected 1 in-stock item, got %d", len(prodResp.Items))
+	}
+	ph := prodResp.PriceHistory
+	if ph.LastPurchase == nil || ph.LastPurchase.PriceCents != 599 || ph.LastPurchase.StoreName != "Whole Foods" {
+		t.Fatalf("unexpected last_purchase: %+v", ph.LastPurchase)
+	}
+	if ph.LastPurchase.UnitPriceUnit == nil || *ph.LastPurchase.UnitPriceUnit != "oz" || ph.LastPurchase.UnitPriceCents == nil || math.Abs(*ph.LastPurchase.UnitPriceCents-(599.0/32.0)) > 1e-4 {
+		t.Fatalf("unexpected last_purchase unit price: %+v", ph.LastPurchase)
+	}
+	if ph.LowestPrice == nil || ph.LowestPrice.PriceCents != 320 || ph.LowestPrice.StoreName != "Aldi" {
+		t.Fatalf("unexpected lowest_price (consumed older purchase must be retained): %+v", ph.LowestPrice)
+	}
+	if len(ph.Entries) != 2 {
+		t.Fatalf("expected 2 grouped price_history entries, got %d: %+v", len(ph.Entries), ph.Entries)
+	}
+	if ph.Entries[0].PurchasedOnDate != "2026-12-01" || ph.Entries[0].Quantity != 1 {
+		t.Fatalf("unexpected first entry: %+v", ph.Entries[0])
+	}
+	if ph.Entries[1].PurchasedOnDate != "2026-11-01" || ph.Entries[1].Quantity != 4 || *ph.Entries[1].PriceCents != 320 {
+		t.Fatalf("unexpected second grouped entry: %+v", ph.Entries[1])
+	}
+
+	// Deleting Aldi preserves the $3.20 price entry with store_id=nil and store_name="".
+	rec = doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/store-layouts/%d", s1.StoreLayout.ID), nil, memberTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete store: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", prodID), nil, memberTok)
+	var afterDeleteResp struct {
+		Items        []Item       `json:"items"`
+		PriceHistory PriceHistory `json:"price_history"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &afterDeleteResp)
+	if afterDeleteResp.PriceHistory.LowestPrice == nil || afterDeleteResp.PriceHistory.LowestPrice.PriceCents != 320 || afterDeleteResp.PriceHistory.LowestPrice.StoreID != nil || afterDeleteResp.PriceHistory.LowestPrice.StoreName != "" {
+		t.Fatalf("expected preserved lowest_price after store deletion, got %+v", afterDeleteResp.PriceHistory.LowestPrice)
+	}
+}

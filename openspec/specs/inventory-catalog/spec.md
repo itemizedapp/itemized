@@ -64,7 +64,7 @@ The system SHALL store `Product` records with a category, default location, opti
 - **THEN** the variant object in the JSON response includes `"barcodes": []`
 
 ### Requirement: Individual item lifecycle and due-date rules
-The system SHALL track physical units as `Item` records with integer primary keys, optional `legacy_uuid`, `product_id`, optional `variant_id`, `location_id`, purchase/open/due/consumed dates, and `notes`. `Product` and `Location` records SHALL use integer IDs and optional unique `legacy_uuid`. When `use_average_for_due_date` is enabled on a product, the system SHALL expose its rolling-average `calculated_due_days` from the last `due_date_average_count` purchases. Updating an item via `PATCH /api/items/:id` with a `notes` field SHALL trim leading and trailing whitespace and store `null` when the resulting value is empty or explicitly `null`. Opening an item via `POST /api/items/:id/open` SHALL NOT overwrite `opened_on_date` or `due_on_date` (and SHALL NOT trigger label reprints) when the item already has `opened_on_date` set, returning HTTP 200 with `already_opened: true` and the unchanged item; a fresh open SHALL return HTTP 200 with `already_opened: false`. Bulk opening via `POST /api/items/bulk` (`action: "open"`) SHALL skip items that already have `opened_on_date` or `consumed_on_date` set.
+The system SHALL track physical units as `Item` records with integer primary keys, optional `legacy_uuid`, `product_id`, optional `variant_id`, `location_id`, optional `store_id` (with derived `store_name`), optional `price_cents` (integer minor units), purchase/open/due/consumed dates, and `notes`. `Product` and `Location` records SHALL use integer IDs and optional unique `legacy_uuid`. When `use_average_for_due_date` is enabled on a product, the system SHALL expose its rolling-average `calculated_due_days` from the last `due_date_average_count` purchases. Updating an item via `PATCH /api/items/:id` with a `notes` field SHALL trim leading and trailing whitespace and store `null` when the resulting value is empty or explicitly `null`. Updating an item via `PATCH /api/items/:id` SHALL also allow setting or clearing `store_id` and `price_cents` (rejecting unknown `store_id` or negative `price_cents` with HTTP 422). Opening an item via `POST /api/items/:id/open` SHALL NOT overwrite `opened_on_date` or `due_on_date` (and SHALL NOT trigger label reprints) when the item already has `opened_on_date` set, returning HTTP 200 with `already_opened: true` and the unchanged item; a fresh open SHALL return HTTP 200 with `already_opened: false`. Bulk opening via `POST /api/items/bulk` (`action: "open"`) SHALL skip items that already have `opened_on_date` or `consumed_on_date` set.
 
 #### Scenario: Automatic due-date calculation on purchase
 - **WHEN** an item is created without an explicit `due_on_date` and the product has `use_average_for_due_date` enabled
@@ -95,6 +95,11 @@ The system SHALL track physical units as `Item` records with integer primary key
 - **THEN** the system persists `"Opened for soup"` and returns HTTP 200 with the updated item
 - **AND** when a client subsequently sends `PATCH /api/items/{id}` with `{"notes": "   "}` or `{"notes": null}`
 - **THEN** the system clears `notes` to `null` and returns HTTP 200
+
+#### Scenario: Updating and clearing item store and price
+- **WHEN** a client sends `PATCH /api/items/{id}` with `{"store_id": 2, "price_cents": 499}`
+- **THEN** the system persists `store_id = 2` and `price_cents = 499` and returns HTTP 200 with `store_id`, `store_name`, and `price_cents`
+- **AND** sending `{"store_id": null, "price_cents": null}` clears both fields to `null`
 
 ### Requirement: Authenticated item listing for integrations
 The system SHALL provide `GET /api/items` for authenticated clients, returning an `items` array whose entries contain `id`, `product_id`, `product_name`, `location_id`, `location_name`, `status`, `due_on_date`, `opened_on_date`, and `created_at`. Results SHALL use deterministic next-due ordering and SHALL be `[]` when no items match.
@@ -216,11 +221,15 @@ The system SHALL support case-insensitive fuzzy and multi-word search on `GET /a
 - **THEN** the system returns that product
 
 ### Requirement: Instance settings
-The system SHALL persist instance-wide configuration in `Setting` records, including `base_url` (for QR code generation), `due_date_average_count`, optional LLM settings, and optional OIDC settings. Updating instance settings (`PATCH /api/settings`) SHALL be restricted to authenticated administrators.
+The system SHALL persist instance-wide configuration in `Setting` records, including `base_url` (for QR code generation), `due_date_average_count`, `currency_code` (default `"USD"`), optional LLM settings, and optional OIDC settings. Updating instance settings (`PATCH /api/settings`) SHALL be restricted to authenticated administrators.
 
 #### Scenario: Updating due-date average count
 - **WHEN** an administrator updates `due_date_average_count` in settings
 - **THEN** subsequent average due-date calculations use the updated value
+
+#### Scenario: Updating currency code in instance settings
+- **WHEN** an administrator updates `currency_code` in `PATCH /api/settings` to `"CAD"`
+- **THEN** `GET /api/settings` and `GET /api/auth/status` return `"currency_code": "CAD"`
 
 #### Scenario: Non-admin attempts to update instance settings
 - **WHEN** an authenticated `member` sends `PATCH /api/settings`
@@ -553,3 +562,21 @@ Missing, blank, whitespace-only, or normalized-empty `q` SHALL return HTTP 400. 
 #### Scenario: Unauthenticated resolution is rejected
 - **WHEN** a client requests `GET /api/resolve` without valid authentication outside demo mode
 - **THEN** the system returns HTTP 401 Unauthorized
+
+### Requirement: Optional store and price on direct purchase and item creation
+`POST /api/items` and `POST /api/workflows/purchase` SHALL accept optional `store_id` and `price_cents` fields, validate that any provided `store_id` exists and any `price_cents` is non-negative (returning HTTP 422 otherwise), and store them on every item created by the request.
+
+#### Scenario: Direct purchase records store and unit price
+- **WHEN** a user submits `POST /api/workflows/purchase` with `quantity: 2`, `store_id: 1`, and `price_cents: 350`
+- **THEN** both created `Item` records persist `store_id = 1` and `price_cents = 350` and include `store_name` in API responses
+
+#### Scenario: Unknown store_id rejected on item creation
+- **WHEN** a client sends `POST /api/items` with a non-existent `store_id`
+- **THEN** the system rejects the request with HTTP 422 Unprocessable Entity and creates no items
+
+### Requirement: Product detail includes cross-lifecycle price history
+`GET /api/products/{id}` SHALL include a `price_history` payload summarizing recent purchases for that product across both unconsumed and consumed items whenever `price_cents` or `store_id` is present, including `last_purchase`, `lowest_price`, and grouped `entries` with normalized unit-price fields when a measurement is present.
+
+#### Scenario: Product detail returns price history summary and entries
+- **WHEN** a client requests `GET /api/products/{id}` for a product with priced purchases
+- **THEN** the response includes `price_history` containing `last_purchase`, `lowest_price`, and `entries`, even if previously purchased items have been consumed

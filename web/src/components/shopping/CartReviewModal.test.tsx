@@ -301,4 +301,147 @@ describe("CartReviewModal", () => {
     });
     expect(screen.getByRole("button", { name: "Add to Cart (1)" })).toBeInTheDocument();
   });
+
+  it("allows quick-creating a store and saving store_id and unit_price_cents on cart item", async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(JSON.stringify({ printers_enabled: false, currency_code: "USD" }), { status: 200 });
+        }
+        if (url === "/api/store-layouts" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        if (url === "/api/store-layouts" && init?.method === "POST") {
+          return new Response(
+            JSON.stringify({
+              store_layout: { id: 12, name: "Aldi", categories: [], created_at: "", updated_at: "" },
+            }),
+            { status: 201 }
+          );
+        }
+        if (url.endsWith("/variants")) {
+          return new Response(JSON.stringify({ variants: [] }), { status: 200 });
+        }
+        if (url === "/api/shopping/cart/55" && init?.method === "PATCH") {
+          patchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return new Response(JSON.stringify({ shopping: { groups: [], cart_items: [], put_away_items: [], dismissed_items: [], counts: { to_buy: 0, in_cart: 1, needs_details: 0, put_away: 0 } } }), { status: 200 });
+        }
+        return new Response("{}", { status: 200 });
+      })
+    );
+
+    const onClose = vi.fn();
+    renderModal(
+      {
+        kind: "single",
+        cartItem: {
+          id: 55,
+          product_id: 9,
+          product_name: "Greek Yogurt",
+          category_name: "Dairy",
+          variant_id: null,
+          default_location_id: 1,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 14,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: "2026-12-04",
+          due_on_date: "2026-12-18",
+          effective_due_on_date: "2026-12-18",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: false,
+          added_by_user_id: 1,
+          created_at: "",
+          updated_at: "",
+        },
+      },
+      { onClose }
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Quick create store" }));
+    fireEvent.change(screen.getByLabelText("New store name"), { target: { value: "Aldi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save new store" }));
+    await waitFor(() => expect(screen.getByLabelText("Store")).toHaveValue("12"));
+
+    fireEvent.change(screen.getByLabelText("Unit price"), { target: { value: "3.49" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+
+    await waitFor(() => expect(patchBody).not.toBeNull());
+    expect(patchBody).toMatchObject({
+      store_id: 12,
+      unit_price_cents: 349,
+      details_confirmed: true,
+    });
+  });
+
+  it("divides Total price by quantity and evaluates price arithmetic before saving", async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(JSON.stringify({ printers_enabled: false, currency_code: "USD" }), { status: 200 });
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        if (url.endsWith("/variants")) {
+          return new Response(JSON.stringify({ variants: [] }), { status: 200 });
+        }
+        if (url === "/api/shopping/cart/56" && init?.method === "PATCH") {
+          patchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return new Response(JSON.stringify({ shopping: { groups: [], cart_items: [], put_away_items: [], dismissed_items: [], counts: { to_buy: 0, in_cart: 1, needs_details: 0, put_away: 0 } } }), { status: 200 });
+        }
+        return new Response("{}", { status: 200 });
+      })
+    );
+
+    renderModal(
+      {
+        kind: "single",
+        cartItem: {
+          id: 56,
+          product_id: 9,
+          product_name: "Greek Yogurt",
+          category_name: "Dairy",
+          variant_id: null,
+          default_location_id: 1,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 14,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 3,
+          purchased_on_date: "2026-12-04",
+          due_on_date: "2026-12-18",
+          effective_due_on_date: "2026-12-18",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: false,
+          added_by_user_id: 1,
+          created_at: "",
+          updated_at: "",
+        },
+      },
+      { onClose: vi.fn() }
+    );
+
+    fireEvent.click(screen.getByRole("radio", { name: "Total" }));
+    fireEvent.change(screen.getByLabelText("Total price"), { target: { value: "9.99" } });
+    expect(screen.getByTestId("derived-unit-price")).toHaveTextContent("= $3.33 each (÷ 3)");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+    await waitFor(() => expect(patchBody).not.toBeNull());
+    expect(patchBody).toMatchObject({
+      quantity: 3,
+      unit_price_cents: 333,
+    });
+  });
 });

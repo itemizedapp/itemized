@@ -28,6 +28,7 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		return today.AddDate(0, 0, days).Format(dateLayout)
 	}
 	intPtr := func(v int) *int { return &v }
+	int64Ptr := func(v int64) *int64 { return &v }
 	floatPtr := func(v float64) *float64 { return &v }
 	strPtr := func(v string) *string { return &v }
 
@@ -145,6 +146,52 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		return err
 	}
 
+	// 4b. Sample Stores for Shopping Mode & price tracking
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO store_layouts (name, created_at, updated_at)
+		VALUES ('Neighborhood Market', ?, ?)
+	`, nowStr, nowStr)
+	if err != nil {
+		return fmt.Errorf("seed store layout: %w", err)
+	}
+	marketStoreID, err := res.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("seed store layout id: %w", err)
+	}
+	layoutRules := []struct {
+		catID    int64
+		order    int
+		excluded int
+	}{
+		{produceCatID, 1, 0},
+		{dairyCatID, 2, 0},
+		{pantryCatID, 3, 0},
+		{beveragesCatID, 4, 0},
+		{frozenCatID, 5, 0},
+		{paperCatID, 6, 0},
+		{cleaningCatID, 7, 1},
+	}
+	for _, r := range layoutRules {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO store_layout_categories (store_layout_id, category_id, sort_order, excluded)
+			VALUES (?, ?, ?, ?)
+		`, marketStoreID, r.catID, r.order, r.excluded); err != nil {
+			return fmt.Errorf("seed store layout category %d: %w", r.catID, err)
+		}
+	}
+
+	res, err = tx.ExecContext(ctx, `
+		INSERT INTO store_layouts (name, created_at, updated_at)
+		VALUES ('Valley Bulk Club', ?, ?)
+	`, nowStr, nowStr)
+	if err != nil {
+		return fmt.Errorf("seed second store: %w", err)
+	}
+	bulkStoreID, err := res.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("seed second store id: %w", err)
+	}
+
 	// 5. Products, Variants, Barcodes, Items
 	type productSeed struct {
 		name           string
@@ -222,28 +269,30 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	}
 
 	type itemSeed struct {
-		productID int64
-		variantID *int64
-		locID     int64
-		purchased *string
-		opened    *string
-		due       *string
-		consumed  *string
-		notes     *string
+		productID  int64
+		variantID  *int64
+		locID      int64
+		storeID    *int64
+		priceCents *int64
+		purchased  *string
+		opened     *string
+		due        *string
+		consumed   *string
+		notes      *string
 	}
 
 	insertItem := func(it itemSeed) error {
 		_, err := tx.ExecContext(ctx, `
-			INSERT INTO items (product_id, variant_id, location_id, purchased_on_date, opened_on_date, due_on_date, consumed_on_date, notes, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, it.productID, it.variantID, it.locID, it.purchased, it.opened, it.due, it.consumed, it.notes, nowStr, nowStr)
+			INSERT INTO items (product_id, variant_id, location_id, store_id, price_cents, purchased_on_date, opened_on_date, due_on_date, consumed_on_date, notes, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, it.productID, it.variantID, it.locID, it.storeID, it.priceCents, it.purchased, it.opened, it.due, it.consumed, it.notes, nowStr, nowStr)
 		if err != nil {
 			return fmt.Errorf("seed item for product %d: %w", it.productID, err)
 		}
 		return nil
 	}
 
-	// Milk, Whole: Due Soon + Opened + Consumed history for rolling-average due date
+	// Milk, Whole: Due Soon + Opened + Consumed history for rolling-average due date & price history
 	milkID, err := insertProduct(productSeed{
 		name: "Milk, Whole", categoryID: dairyCatID, defaultLocID: fridgeID,
 		dueDays: intPtr(10), dueDaysOpen: intPtr(5), useAvgDue: true, minValue: intPtr(1),
@@ -260,10 +309,10 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		return err
 	}
 	for _, it := range []itemSeed{
-		{productID: milkID, variantID: &milkVarID, locID: fridgeID, purchased: strPtr(dateOffset(-6)), opened: strPtr(dateOffset(-3)), due: strPtr(dateOffset(2))},
-		{productID: milkID, variantID: &milkVarID, locID: fridgeID, purchased: strPtr(dateOffset(-36)), due: strPtr(dateOffset(-26)), consumed: strPtr(dateOffset(-28))},
-		{productID: milkID, variantID: &milkVarID, locID: fridgeID, purchased: strPtr(dateOffset(-26)), due: strPtr(dateOffset(-16)), consumed: strPtr(dateOffset(-17))},
-		{productID: milkID, variantID: &milkVarID, locID: fridgeID, purchased: strPtr(dateOffset(-16)), due: strPtr(dateOffset(-6)), consumed: strPtr(dateOffset(-8))},
+		{productID: milkID, variantID: &milkVarID, locID: fridgeID, storeID: &marketStoreID, priceCents: int64Ptr(479), purchased: strPtr(dateOffset(-6)), opened: strPtr(dateOffset(-3)), due: strPtr(dateOffset(2))},
+		{productID: milkID, variantID: &milkVarID, locID: fridgeID, storeID: &bulkStoreID, priceCents: int64Ptr(399), purchased: strPtr(dateOffset(-36)), due: strPtr(dateOffset(-26)), consumed: strPtr(dateOffset(-28))},
+		{productID: milkID, variantID: &milkVarID, locID: fridgeID, storeID: &marketStoreID, priceCents: int64Ptr(459), purchased: strPtr(dateOffset(-26)), due: strPtr(dateOffset(-16)), consumed: strPtr(dateOffset(-17))},
+		{productID: milkID, variantID: &milkVarID, locID: fridgeID, storeID: &marketStoreID, priceCents: int64Ptr(469), purchased: strPtr(dateOffset(-16)), due: strPtr(dateOffset(-6)), consumed: strPtr(dateOffset(-8))},
 	} {
 		if err := insertItem(it); err != nil {
 			return err
@@ -302,6 +351,7 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	}
 	if err := insertItem(itemSeed{
 		productID: yogurtID, variantID: &yogurtVarID, locID: fridgeID,
+		storeID: &marketStoreID, priceCents: int64Ptr(549),
 		purchased: strPtr(dateOffset(-9)), opened: strPtr(dateOffset(-5)), due: strPtr(dateOffset(2)),
 	}); err != nil {
 		return err
@@ -412,6 +462,7 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	for i := 0; i < 4; i++ {
 		if err := insertItem(itemSeed{
 			productID: beansID, variantID: &beansVarID, locID: pantryID,
+			storeID: &bulkStoreID, priceCents: int64Ptr(129),
 			purchased: strPtr(dateOffset(-30)), due: strPtr(dateOffset(700)),
 		}); err != nil {
 			return err
@@ -504,6 +555,7 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	}
 	if err := insertItem(itemSeed{
 		productID: coffeeID, locID: pantryID,
+		storeID: &marketStoreID, priceCents: int64Ptr(1199),
 		purchased: strPtr(dateOffset(-14)), opened: strPtr(dateOffset(-10)), due: strPtr(dateOffset(76)),
 	}); err != nil {
 		return err
@@ -533,40 +585,6 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	`, "Kitchen Zebra ZSB", "Sample LAN label printer (printing disabled in demo mode)",
 		"http://192.168.1.50:631/ipp/print", "Zebra ZSB", nowStr, nowStr); err != nil {
 		return fmt.Errorf("seed printer: %w", err)
-	}
-
-	// 7. Sample Store Layout for Shopping Mode
-	res, err := tx.ExecContext(ctx, `
-		INSERT INTO store_layouts (name, created_at, updated_at)
-		VALUES ('Neighborhood Market', ?, ?)
-	`, nowStr, nowStr)
-	if err != nil {
-		return fmt.Errorf("seed store layout: %w", err)
-	}
-	layoutID, err := res.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("seed store layout id: %w", err)
-	}
-	layoutRules := []struct {
-		catID    int64
-		order    int
-		excluded int
-	}{
-		{produceCatID, 1, 0},
-		{dairyCatID, 2, 0},
-		{pantryCatID, 3, 0},
-		{beveragesCatID, 4, 0},
-		{frozenCatID, 5, 0},
-		{paperCatID, 6, 0},
-		{cleaningCatID, 7, 1},
-	}
-	for _, r := range layoutRules {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO store_layout_categories (store_layout_id, category_id, sort_order, excluded)
-			VALUES (?, ?, ?, ?)
-		`, layoutID, r.catID, r.order, r.excluded); err != nil {
-			return fmt.Errorf("seed store layout category %d: %w", r.catID, err)
-		}
 	}
 
 	return nil

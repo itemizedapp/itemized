@@ -1,6 +1,6 @@
 ---
-title: Shopping workspace and store layouts
-summary: Organize your shopping list by store aisles, stage purchases into In Cart, batch-print labels, and Put Away groceries.
+title: Shopping workspace and stores
+summary: Organize your shopping list by store aisles, stage purchases with optional store and price details into In Cart, batch-print labels, and Put Away groceries.
 audience: user
 entry_point: use
 order: 6
@@ -15,9 +15,9 @@ screens:
 
 Itemized brings your shopping list, barcode purchasing, label printing, and pantry placement into one synced **Shopping** workspace at `/shopping` with three tabs: **List**, **In Cart**, and **Put Away**.
 
-## Shared store layouts
+## Shared stores
 
-On the **List** tab (in the single-row toolbar directly below **List**, **In Cart**, and **Put Away**), pick a saved layout from the **Store** selector (`All Stores` or a saved store), tap the gear button (**Manage Store Layouts**) to open **Store Layouts** (`/shopping/stores`) where you can add, edit, or delete shared layouts, and tap **+ Add to List** to add items to your list. Each layout defines:
+On the **List** tab (in the single-row toolbar directly below **List**, **In Cart**, and **Put Away**), pick a saved store from the **Store** selector (`All Stores` or a saved store), tap the gear button (**Manage Stores**) to open **Stores** (`/shopping/stores`) where you can add, edit, or delete shared stores, and tap **+ Add to List** to add items to your list. Selecting a store is also remembered when staging items into **In Cart** (`Quick +N`, **Add to Cart**, or **Scan to Cart**). Each store can optionally define:
 
 - **Category order** matching the aisles of that store.
 - **Excluded categories** you prefer to buy elsewhere (excluding a parent category automatically hides its subcategories).
@@ -31,15 +31,15 @@ All household devices share the same live **List**, **In Cart**, and **Put Away*
 
 On the **List** tab:
 
-- Tap **Add to Cart** to set quantity, freezer status, variant, and expiration upfront (staging directly into **Ready**), or **Quick +N** for instant 1-tap staging of the remaining needed quantity (`Needs Details`).
-- Tap the eye-off icon (**Hide for now**) in the top-right corner of any card to tuck it into the collapsible **Hidden for now** section for the current trip without removing it from your underlying Shopping List.
-- For manually added items that are not low stock, tap the adjacent trash icon (**Remove from list**) next to the hide icon to unpin the item from your Shopping List (and clear any staged cart entries for it).
+- Tap **Add to Cart** to set quantity, store, unit price (accepts math like `9.99 / 3` plus an **Each | Total** toggle that divides total price by quantity), freezer status, variant, and expiration upfront (**Ready**), or **Quick +N** to stage needed quantity with the selected toolbar store (`Needs Details`).
+- Tap the eye-off icon (**Hide for now**) in the top-right corner of any card to move it into **Hidden for now** for the current trip without removing it from your Shopping List.
+- For manually added items that are not low stock, tap the trash icon (**Remove from list**) next to the hide icon to unpin it from your Shopping List and clear staged cart entries.
 - On mobile, the bottom dock highlights **Scan** (defaulted to **Add to Cart**) and an **In Cart** shortcut with a cart count badge, while the **Inventory** tab in the top header returns to your last inventory list view.
 
 On the **In Cart** tab:
 
 - Unreviewed check-offs float to the top under **Needs Details** with an **Add Details** action.
-- Confirmed items appear under **Ready** with their variant, effective expiration date, **Freezer** badge (applying `default_due_days_on_freeze` before labels print), and +/- quantity controls.
+- Confirmed items appear under **Ready** with their variant, store and unit price (when recorded), effective expiration date, **Freezer** badge (applying `default_due_days_on_freeze` before labels print), and +/- quantity controls.
 
 ## Finish & Print and Put Away
 

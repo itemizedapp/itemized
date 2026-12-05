@@ -1,0 +1,2 @@
+- **Store and price tracking.** Track purchase stores and minor-unit prices across Shopping and inventory, rename Store Layouts to **Stores** with quick inline creation, configure household currency under Settings → General, and view per-product **Price History** with normalized unit pricing.
+  Upgrade note: Applies SQLite migration `011_store_and_price_tracking.sql` automatically on startup and adds the `currency_code` Instance Configuration setting (defaulting to `USD`).

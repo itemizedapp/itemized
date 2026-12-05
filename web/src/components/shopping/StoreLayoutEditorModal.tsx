@@ -128,7 +128,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setError("Store layout name is required.");
+      setError("Store name is required.");
       return;
     }
     setSaving(true);
@@ -153,7 +153,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
           });
       onSaved(res.store_layout);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to save store layout.");
+      setError(err instanceof Error ? err.message : "Unable to save store.");
     } finally {
       setSaving(false);
     }
@@ -167,7 +167,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
       await apiFetch(`/api/store-layouts/${layout.id}`, { method: "DELETE" });
       onDeleted?.(layout.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to delete store layout.");
+      setError(err instanceof Error ? err.message : "Unable to delete store.");
     } finally {
       setDeleting(false);
     }
@@ -176,22 +176,22 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
   return (
     <ModalBackdrop
       onClose={onClose}
-      ariaLabel={layout ? "Edit Store Layout" : "New Store Layout"}
+      ariaLabel={layout ? "Edit Store" : "New Store"}
       className="flex items-end justify-center sm:items-center sm:p-4"
     >
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={layout ? "Edit Store Layout" : "New Store Layout"}
+        aria-label={layout ? "Edit Store" : "New Store"}
         className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              {layout ? "Edit Store Layout" : "New Store Layout"}
+              {layout ? "Edit Store" : "New Store"}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Shared with all household members. Order categories to match store aisles and hide categories you buy elsewhere.
+              Shared with all household members. Optionally order categories to match store aisles or hide categories you buy elsewhere.
             </p>
           </div>
           <button
@@ -230,7 +230,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Category Order &amp; Exclusions
+                  Category Order &amp; Exclusions (Optional)
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
                   Excluding a parent hides its subcategories
@@ -322,7 +322,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
                   type="button"
                   onClick={handleDelete}
                   disabled={deleting}
-                  title="Delete layout"
+                  title="Delete store"
                   className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-40 dark:border-rose-500/30 dark:text-rose-300 dark:hover:bg-rose-500/10"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -343,7 +343,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
                 disabled={saving}
                 className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
               >
-                {saving ? "Saving..." : layout ? "Save Layout" : "Create Layout"}
+                {saving ? "Saving..." : layout ? "Save Store" : "Create Store"}
               </button>
             </div>
           </div>

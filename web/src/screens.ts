@@ -10,7 +10,7 @@ export const APP_SCREENS: AppScreen[] = [
   { id: "inventory", kind: "route", label: "Inventory", routePath: "/" },
   { id: "search", kind: "route", label: "Search", routePath: "/search" },
   { id: "shopping", kind: "route", label: "Shopping", routePath: "/shopping" },
-  { id: "shopping-stores", kind: "route", label: "Store Layouts", routePath: "/shopping/stores" },
+  { id: "shopping-stores", kind: "route", label: "Stores", routePath: "/shopping/stores" },
   { id: "product-new", kind: "route", label: "New Product", routePath: "/products/new" },
   { id: "product-detail", kind: "route", label: "Product Detail", routePath: "/products/:id" },
   { id: "product-edit", kind: "route", label: "Edit Product", routePath: "/products/:id/edit" },
