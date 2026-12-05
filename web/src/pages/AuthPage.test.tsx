@@ -63,6 +63,24 @@ describe("AuthPage Force OIDC behavior", () => {
     expect(screen.getByRole("button", { name: /Create Admin Account/i })).toBeInTheDocument();
   });
 
+  it("shows a Home Assistant access notice without local forms in home_assistant mode", () => {
+    const redirect = vi.fn();
+    renderPage({
+      initialized: false,
+      oidcEnabled: false,
+      oidcForce: false,
+      authMode: "home_assistant",
+      onAuthenticated: vi.fn(),
+      onOidcRedirect: redirect,
+    });
+
+    expect(redirect).not.toHaveBeenCalled();
+    expect(screen.getByText(/managed by Home Assistant/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Email address/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Password/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Create Admin Account/i })).not.toBeInTheDocument();
+  });
+
   it("forwards scanned /go/... path as next query param on OIDC login links and force redirect", () => {
     const redirect = vi.fn();
     renderPage(

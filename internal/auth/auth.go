@@ -27,6 +27,11 @@ const (
 	ThemeDark         = "dark"
 	SessionKindCookie = "cookie"
 	SessionKindBearer = "bearer"
+
+	ProviderHomeAssistant = "home_assistant"
+	// HomeAssistantPasswordSentinel never matches a bcrypt hash, so HA-managed
+	// accounts cannot authenticate with a local password.
+	HomeAssistantPasswordSentinel = "!ha-managed"
 )
 
 var (
@@ -51,6 +56,8 @@ type User struct {
 	Role                string  `json:"role"`
 	Theme               string  `json:"theme"`
 	QuickActionsEnabled bool    `json:"quick_actions_enabled"`
+	DisplayName         *string `json:"display_name,omitempty"`
+	Username            *string `json:"username,omitempty"`
 	OIDCIssuer          *string `json:"oidc_issuer,omitempty"`
 	OIDCSubject         *string `json:"oidc_subject,omitempty"`
 	CreatedAt           string  `json:"created_at"`
@@ -116,6 +123,14 @@ func (s *Service) UserCount(ctx context.Context) (int, error) {
 	return count, err
 }
 
+// LocalUserCount counts accounts capable of local password authentication,
+// excluding sentinel hashes such as Home Assistant-managed users.
+func (s *Service) LocalUserCount(ctx context.Context) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM users WHERE password_hash NOT LIKE '!%'`).Scan(&count)
+	return count, err
+}
+
 func (s *Service) SetupAdmin(ctx context.Context, email, password string) (*User, error) {
 	email = normalizeEmail(email)
 	if email == "" {
@@ -133,7 +148,7 @@ func (s *Service) SetupAdmin(ctx context.Context, email, password string) (*User
 	defer tx.Rollback()
 
 	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM users`).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM users WHERE password_hash NOT LIKE '!%'`).Scan(&count); err != nil {
 		return nil, err
 	}
 	if count > 0 {
@@ -210,7 +225,7 @@ func (s *Service) CreateUser(ctx context.Context, email, password, role string) 
 
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, email, role, theme, quick_actions_enabled, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, role, theme, quick_actions_enabled, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users
 		ORDER BY id ASC
 	`)
@@ -223,11 +238,17 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var quickActions int
-		var iss, sub sql.NullString
-		if err := rows.Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &iss, &sub, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		var dn, un, iss, sub sql.NullString
+		if err := rows.Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
 		u.QuickActionsEnabled = quickActions != 0
+		if dn.Valid {
+			u.DisplayName = &dn.String
+		}
+		if un.Valid {
+			u.Username = &un.String
+		}
 		if iss.Valid {
 			u.OIDCIssuer = &iss.String
 		}
@@ -242,11 +263,11 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 func (s *Service) GetUser(ctx context.Context, id int64) (*User, error) {
 	var u User
 	var quickActions int
-	var iss, sub sql.NullString
+	var dn, un, iss, sub sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, email, role, theme, quick_actions_enabled, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, role, theme, quick_actions_enabled, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users WHERE id = ?
-	`, id).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
+	`, id).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -254,6 +275,12 @@ func (s *Service) GetUser(ctx context.Context, id int64) (*User, error) {
 		return nil, err
 	}
 	u.QuickActionsEnabled = quickActions != 0
+	if dn.Valid {
+		u.DisplayName = &dn.String
+	}
+	if un.Valid {
+		u.Username = &un.String
+	}
 	if iss.Valid {
 		u.OIDCIssuer = &iss.String
 	}
@@ -266,11 +293,11 @@ func (s *Service) GetUser(ctx context.Context, id int64) (*User, error) {
 func (s *Service) GetUserByEmail(ctx context.Context, email string) (*User, error) {
 	var u User
 	var quickActions int
-	var iss, sub sql.NullString
+	var dn, un, iss, sub sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, email, role, theme, quick_actions_enabled, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, role, theme, quick_actions_enabled, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users WHERE email = ?
-	`, normalizeEmail(email)).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
+	`, normalizeEmail(email)).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -278,6 +305,12 @@ func (s *Service) GetUserByEmail(ctx context.Context, email string) (*User, erro
 		return nil, err
 	}
 	u.QuickActionsEnabled = quickActions != 0
+	if dn.Valid {
+		u.DisplayName = &dn.String
+	}
+	if un.Valid {
+		u.Username = &un.String
+	}
 	if iss.Valid {
 		u.OIDCIssuer = &iss.String
 	}
@@ -381,6 +414,17 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID in
 		return nil, err
 	}
 
+	// Home Assistant-managed accounts may only change local preferences such as
+	// theme and quick actions; identity and credentials come from HA headers.
+	if strings.HasPrefix(existingHash, "!") {
+		if newPassword != "" {
+			return nil, ErrForbidden
+		}
+		if norm := normalizeEmail(email); norm != "" && norm != existingEmail {
+			return nil, ErrForbidden
+		}
+	}
+
 	nextEmail := existingEmail
 	if strings.TrimSpace(email) != "" {
 		nextEmail = normalizeEmail(email)
@@ -445,16 +489,156 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID in
 	return s.GetUser(ctx, userID)
 }
 
+// UpsertHomeAssistantUser resolves an immutable Home Assistant subject to a
+// local user, provisioning it on first sight and syncing mutable role/profile
+// fields only when they change. It deliberately bypasses ErrLastAdmin on
+// demotion because Home Assistant owns group membership.
+func (s *Service) UpsertHomeAssistantUser(ctx context.Context, subject, username, displayName, groups string) (*User, error) {
+	subject = strings.TrimSpace(subject)
+	if subject == "" {
+		return nil, ErrUnauthorized
+	}
+	role := RoleMember
+	for _, group := range splitGroups(groups) {
+		if group == "system-admin" {
+			role = RoleAdmin
+			break
+		}
+	}
+	username = strings.TrimSpace(username)
+	displayName = strings.TrimSpace(displayName)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var userID int64
+	err = tx.QueryRowContext(ctx, `
+		SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?
+	`, ProviderHomeAssistant, subject).Scan(&userID)
+	if err == nil {
+		var currentRole string
+		var currentUsername, currentDisplayName sql.NullString
+		if err := tx.QueryRowContext(ctx, `
+			SELECT role, username, display_name FROM users WHERE id = ?
+		`, userID).Scan(&currentRole, &currentUsername, &currentDisplayName); err != nil {
+			return nil, err
+		}
+		if currentRole != role || currentUsername.String != username || currentDisplayName.String != displayName {
+			now := db.NowUTC()
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE users SET role = ?, username = ?, display_name = ?, updated_at = ? WHERE id = ?
+			`, role, nullableString(username), nullableString(displayName), now, userID); err != nil {
+				return nil, err
+			}
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE user_identities SET updated_at = ? WHERE provider = ? AND subject = ?
+			`, now, ProviderHomeAssistant, subject); err != nil {
+				return nil, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return s.GetUser(ctx, userID)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	email, err := uniqueHAEmail(ctx, tx, subject)
+	if err != nil {
+		return nil, err
+	}
+	now := db.NowUTC()
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO users (email, password_hash, role, display_name, username, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, email, HomeAssistantPasswordSentinel, role, nullableString(displayName), nullableString(username), now, now)
+	if err != nil {
+		return nil, err
+	}
+	userID, err = res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO user_identities (user_id, provider, subject, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, userID, ProviderHomeAssistant, subject, now, now); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.GetUser(ctx, userID)
+}
+
+func splitGroups(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
+	})
+}
+
+func nullableString(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
+// uniqueHAEmail builds a synthetic email for a provisioned HA user, folding
+// unsafe characters and adding a hash/ordinal suffix on collision.
+func uniqueHAEmail(ctx context.Context, tx *sql.Tx, subject string) (string, error) {
+	safe := make([]rune, 0, len(subject))
+	for _, r := range strings.ToLower(subject) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			safe = append(safe, r)
+		default:
+			safe = append(safe, '-')
+		}
+	}
+	slug := strings.Trim(string(safe), "-._")
+	if slug == "" {
+		sum := sha256.Sum256([]byte(subject))
+		slug = hex.EncodeToString(sum[:6])
+	}
+	if len(slug) > 40 {
+		slug = slug[:40]
+	}
+
+	base := "ha-" + slug + "@home-assistant.local"
+	email := base
+	for i := 0; i < 100; i++ {
+		var exists int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM users WHERE email = ?`, email).Scan(&exists); err != nil {
+			return "", err
+		}
+		if exists == 0 {
+			return email, nil
+		}
+		sum := sha256.Sum256([]byte(subject))
+		email = fmt.Sprintf("ha-%s-%s@home-assistant.local", slug, hex.EncodeToString(sum[:4]))
+		if i > 0 {
+			email = fmt.Sprintf("ha-%s-%s-%d@home-assistant.local", slug, hex.EncodeToString(sum[:4]), i)
+		}
+	}
+	return "", fmt.Errorf("could not allocate unique email for home assistant subject")
+}
+
 func (s *Service) Authenticate(ctx context.Context, email, password string) (*User, error) {
 	email = normalizeEmail(email)
 	var u User
 	var hash string
 	var quickActions int
-	var iss, sub sql.NullString
+	var dn, un, iss, sub sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, email, password_hash, role, theme, quick_actions_enabled, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, password_hash, role, theme, quick_actions_enabled, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users WHERE email = ?
-	`, email).Scan(&u.ID, &u.Email, &hash, &u.Role, &u.Theme, &quickActions, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
+	`, email).Scan(&u.ID, &u.Email, &hash, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrInvalidCredentials
 	}
@@ -465,6 +649,12 @@ func (s *Service) Authenticate(ctx context.Context, email, password string) (*Us
 		return nil, ErrInvalidCredentials
 	}
 	u.QuickActionsEnabled = quickActions != 0
+	if dn.Valid {
+		u.DisplayName = &dn.String
+	}
+	if un.Valid {
+		u.Username = &un.String
+	}
 	if iss.Valid {
 		u.OIDCIssuer = &iss.String
 	}
@@ -521,17 +711,17 @@ func (s *Service) ValidateToken(ctx context.Context, rawToken string) (*User, *S
 	var u User
 	var sess Session
 	var quickActions int
-	var iss, sub, ua, ip sql.NullString
+	var dn, un, iss, sub, ua, ip sql.NullString
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			s.id, s.user_id, s.kind, s.user_agent, s.ip_address, s.expires_at, s.created_at,
-			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
+			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.display_name, u.username, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ?
 	`, HashToken(rawToken)).Scan(
 		&sess.ID, &sess.UserID, &sess.Kind, &ua, &ip, &sess.ExpiresAt, &sess.CreatedAt,
-		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
+		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrUnauthorized
@@ -552,6 +742,12 @@ func (s *Service) ValidateToken(ctx context.Context, rawToken string) (*User, *S
 	}
 	if ip.Valid {
 		sess.IPAddress = ip.String
+	}
+	if dn.Valid {
+		u.DisplayName = &dn.String
+	}
+	if un.Valid {
+		u.Username = &un.String
 	}
 	if iss.Valid {
 		u.OIDCIssuer = &iss.String

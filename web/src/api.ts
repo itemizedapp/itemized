@@ -9,6 +9,8 @@ export interface User {
   role: "admin" | "member";
   theme?: ThemePreference;
   quick_actions_enabled?: boolean;
+  display_name?: string | null;
+  username?: string | null;
   oidc_issuer?: string;
   oidc_subject?: string;
   created_at: string;
@@ -27,6 +29,7 @@ export interface APIToken {
 
 export interface AuthStatus {
   initialized: boolean;
+  auth_mode?: "local" | "home_assistant";
   oidc_enabled: boolean;
   oidc_force: boolean;
   llm_enabled?: boolean;

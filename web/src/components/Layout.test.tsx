@@ -446,6 +446,49 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     expect(screen.queryByRole("button", { name: "Logout" })).not.toBeInTheDocument();
   });
 
+  it("uses the Home Assistant display name and hides Logout in home_assistant mode", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        }
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ status_counts: {} }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Layout
+            user={{
+              id: 1,
+              email: "ha-user@home-assistant.local",
+              role: "admin",
+              display_name: "Alice Example",
+              username: "alice",
+              created_at: "",
+              updated_at: "",
+            }}
+            onLogout={() => {}}
+            title="Inventory"
+            authMode="home_assistant"
+          >
+            <div>Main Content</div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.getAllByText("Alice Example").length).toBeGreaterThan(0);
+    expect(screen.queryByText("ha-user@home-assistant.local")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Logout" })).not.toBeInTheDocument();
+  });
+
   it("drives keyboard shortcuts modal from KEYBOARD_SHORTCUTS and navigates to /help on g ?", async () => {
     vi.stubGlobal(
       "fetch",

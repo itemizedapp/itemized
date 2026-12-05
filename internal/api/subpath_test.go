@@ -371,6 +371,44 @@ func TestSubpathRequestBaseURLForwardedHost(t *testing.T) {
 	}
 }
 
+func TestSubpathHomeAssistantIngressPeerTrust(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	spaFS := fstest.MapFS{"index.html": {Data: []byte(subpathIndex)}}
+	srv := NewServer(conn, spaFS)
+	srv.BasePath = "/itemized"
+	srv.TrustIngressHeader = true
+	srv.AuthMode = AuthModeHomeAssistant
+	if srv.HATrustedProxies, err = ParseTrustedProxies(""); err != nil {
+		t.Fatalf("parse proxies: %v", err)
+	}
+	h := srv.Handler()
+
+	trusted := httptest.NewRequest(http.MethodGet, "/products/42", nil)
+	trusted.RemoteAddr = "172.30.32.2:41234"
+	trusted.Header.Set("X-Ingress-Path", "/api/hassio_ingress/trusted-token")
+	trusted.Header.Set("X-Forwarded-For", "203.0.113.9")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, trusted)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `content="/api/hassio_ingress/trusted-token"`) {
+		t.Fatalf("trusted peer ingress header not honored: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	untrusted := httptest.NewRequest(http.MethodGet, "/products/42", nil)
+	untrusted.RemoteAddr = "10.0.0.5:41234"
+	untrusted.Header.Set("X-Ingress-Path", "/api/hassio_ingress/spoofed-token")
+	untrusted.Header.Set("X-Forwarded-For", "172.30.32.2")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, untrusted)
+	body := rec.Body.String()
+	if strings.Contains(body, "spoofed-token") || !strings.Contains(body, `content="/itemized"`) {
+		t.Fatalf("untrusted peer ingress header was honored: %s", body)
+	}
+}
+
 func TestSubpathPDFURLsRemainLogical(t *testing.T) {
 	srv, h := newSubpathServer(t, "/itemized", false)
 	rec := doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{

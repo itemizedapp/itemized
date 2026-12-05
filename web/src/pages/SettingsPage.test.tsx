@@ -29,16 +29,21 @@ const LocationProbe = () => {
 
 function renderSettings(
   user: User,
-  options: { demoMode?: boolean; initialEntry?: string; withTheme?: boolean } = {}
+  options: {
+    demoMode?: boolean;
+    initialEntry?: string;
+    withTheme?: boolean;
+    authMode?: "local" | "home_assistant";
+  } = {}
 ) {
-  const { demoMode = false, initialEntry = "/settings", withTheme = false } = options;
+  const { demoMode = false, initialEntry = "/settings", withTheme = false, authMode = "local" } = options;
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const content = (
     <MemoryRouter initialEntries={[initialEntry]}>
       <LocationProbe />
-      <SettingsPage user={user} demoMode={demoMode} />
+      <SettingsPage user={user} demoMode={demoMode} authMode={authMode} />
     </MemoryRouter>
   );
   const result = render(
@@ -455,6 +460,64 @@ describe("SettingsPage role-based visibility and navigation", () => {
       due_date_average_count: 3,
       currency_code: "USD",
     });
+  });
+
+  it("adapts Account and Users views for Home Assistant mode", async () => {
+    const haAdmin: User = {
+      ...ADMIN_USER,
+      email: "ha-user@home-assistant.local",
+      display_name: "Alice Example",
+      username: "alice",
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/settings") {
+        return new Response(
+          JSON.stringify({
+            base_url: "https://itemized.example.com",
+            base_url_source: "request",
+            base_url_configured: "",
+            due_date_average_count: 3,
+            currency_code: "USD",
+            oidc_issuer: "",
+            oidc_client_id: "",
+            oidc_has_secret: false,
+            oidc_auto_provision: false,
+            oidc_force: false,
+            llm_provider: "",
+            llm_model: "",
+            llm_base_url: "",
+            llm_has_api_key: false,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/users") {
+        return new Response(
+          JSON.stringify({ users: [haAdmin, { ...MEMBER_USER, email: "ha-member@home-assistant.local" }] }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(haAdmin, { initialEntry: "/settings?tab=account", authMode: "home_assistant" });
+
+    expect(await screen.findByText(/Managed by Home Assistant/i)).toBeInTheDocument();
+    expect(screen.getByText(/Alice Example/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Email address")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update Account" })).not.toBeInTheDocument();
+    expect(screen.getByText("Appearance")).toBeInTheDocument();
+    expect(screen.getByText("Quick Actions")).toBeInTheDocument();
+
+    const nav = getDesktopNav();
+    fireEvent.click(within(nav).getByRole("button", { name: "Users & SSO" }));
+
+    expect(await screen.findByText(/Users and roles are managed by Home Assistant/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add User" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/OIDC Single Sign-On/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Role for ha-member@home-assistant.local")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Delete ha-member@home-assistant.local" })).toBeInTheDocument();
   });
 
   it("disables Account, OIDC, and LLM controls and shows a demo notice when demoMode is active", async () => {

@@ -17,6 +17,18 @@ screens:
 
 Itemized supports multiple household members with **Admin** and **Member** roles, local password login, and optional OIDC single sign-on.
 
+## Home Assistant managed accounts
+
+When itemized runs from the `itemized-ha-app` add-on with `AUTH_MODE=home_assistant`, Home Assistant supplies the signed-in user on every request. In that mode:
+
+- No separate itemized sign-in, setup, logout, OIDC, user creation, role editing, or password reset is shown or accepted; those endpoints return HTTP 403.
+- The signed-in user is identified by Home Assistant's immutable user ID. **Admin** comes from the `system-admin` group and all other users are **Member**; role and display-name changes in Home Assistant apply on the next request.
+- **Account & Preferences** shows a read-only “Managed by Home Assistant” identity summary while keeping **Appearance** and **Quick Actions** editable.
+- **Users & SSO** hides the OIDC card, Add User form, and role dropdowns, but administrators can still delete departed or legacy accounts.
+- Personal API tokens continue to work for Home Assistant blueprints and REST sensors.
+
+Switching `AUTH_MODE` back to `local` restores normal itemized accounts. If the database has no local-password users, the first-run admin setup appears again. See [Home Assistant mode](../self-hosting/README.md#home-assistant-mode) for the environment variables and wrapper setup.
+
 ## Updating your own account and preferences
 
 Every user can open **Settings → Account & Preferences** to:
@@ -39,7 +51,7 @@ Members can browse, scan, and manage inventory, categories, and locations; only 
 
 Under **Settings → Users & SSO → OIDC Single Sign-On (Optional)**, enter your identity provider's **Issuer URL**, **Client ID**, and **Client Secret** (works with Authentik, Authelia, Pocket ID, Keycloak, and other Authorization Code + PKCE providers). Set your provider's redirect URI to `<BASE_URL>/api/auth/oidc/callback`.
 
-When itemized runs beneath a static subpath, `BASE_URL` must include that subpath (for example `https://home.example.com/itemized`) so the registered redirect URI matches the public URL. OIDC is not guaranteed behind Home Assistant's dynamic Ingress prefixes because each session receives a different callback URL; use local itemized login there, or expose a stable direct subpath for OIDC.
+When itemized runs beneath a static subpath, `BASE_URL` must include that subpath (for example `https://home.example.com/itemized`) so the registered redirect URI matches the public URL. OIDC is not available in `AUTH_MODE=home_assistant`, and it is not guaranteed behind Home Assistant's dynamic Ingress prefixes with local authentication because each session receives a different callback URL; use a stable direct subpath for OIDC.
 
 Once Issuer URL and Client ID are set, you can optionally enable:
 

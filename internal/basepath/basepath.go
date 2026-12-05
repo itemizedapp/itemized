@@ -121,13 +121,21 @@ func safeAppPath(path string) string {
 // Precedence: a valid trusted X-Ingress-Path header, then staticBase, then "/".
 // When trustIngressHeader is false the header is ignored entirely.
 func Middleware(next http.Handler, staticBase string, trustIngressHeader bool) http.Handler {
+	return MiddlewareWithTrust(next, staticBase, trustIngressHeader, nil)
+}
+
+// MiddlewareWithTrust is Middleware with an optional peer predicate. The
+// X-Ingress-Path header is honored only when trustIngressHeader is true and
+// allowPeer is either nil or returns true for the request, enabling
+// network-boundary checks such as Home Assistant's trusted proxy list.
+func MiddlewareWithTrust(next http.Handler, staticBase string, trustIngressHeader bool, allowPeer func(*http.Request) bool) http.Handler {
 	base := staticBase
 	if base == "" {
 		base = "/"
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resolved := base
-		if trustIngressHeader {
+		if trustIngressHeader && (allowPeer == nil || allowPeer(r)) {
 			if raw := r.Header.Get("X-Ingress-Path"); raw != "" {
 				normalized, err := Normalize(raw)
 				if err != nil {

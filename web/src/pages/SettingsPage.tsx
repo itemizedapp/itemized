@@ -37,9 +37,10 @@ const ADMIN_ITEMS: SectionNavItem[] = [
 interface SettingsPageProps {
   user: User;
   demoMode?: boolean;
+  authMode?: "local" | "home_assistant";
 }
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = false }) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = false, authMode = "local" }) => {
   const isAdmin = user.role === "admin";
   const [searchParams, setSearchParams] = useSearchParams();
   const [notice, setNotice] = useState<string | null>(null);
@@ -115,7 +116,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = fal
       )}
 
       {activeTab === "account" && (
-        <AccountPreferencesPanel user={user} demoMode={demoMode} onFlash={flash} onError={reportError} />
+        <AccountPreferencesPanel user={user} demoMode={demoMode} authMode={authMode} onFlash={flash} onError={reportError} />
       )}
 
       {activeTab === "notifications" && (
@@ -131,7 +132,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = fal
       )}
 
       {isAdmin && activeTab === "users-sso" && (
-        <UsersSsoPanel user={user} settings={settings} demoMode={demoMode} onFlash={flash} onError={reportError} />
+        <UsersSsoPanel user={user} settings={settings} demoMode={demoMode} authMode={authMode} onFlash={flash} onError={reportError} />
       )}
 
       {isAdmin && activeTab === "ai" && (

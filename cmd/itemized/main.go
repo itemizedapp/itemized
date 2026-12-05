@@ -50,6 +50,13 @@ func main() {
 	}
 	srv.BasePath = basePath
 	srv.TrustIngressHeader = strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_INGRESS_HEADER")), "true")
+	haConfig, err := api.ParseHAConfig(os.Getenv("AUTH_MODE"), os.Getenv("HA_TRUSTED_PROXIES"), os.Getenv("HA_APP_SLUG"))
+	if err != nil {
+		log.Fatalf("invalid Home Assistant auth configuration: %v", err)
+	}
+	srv.AuthMode = haConfig.AuthMode
+	srv.HATrustedProxies = haConfig.TrustedProxies
+	srv.HAAppSlug = haConfig.AppSlug
 	srv.WarnShadowedBaseURL(context.Background())
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())

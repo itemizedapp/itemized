@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"regexp"
 	"strconv"
@@ -52,12 +53,16 @@ type Server struct {
 	TrustProxy         bool
 	BasePath           string
 	TrustIngressHeader bool
+	AuthMode           string
+	HATrustedProxies   []netip.Prefix
+	HAAppSlug          string
 	AppVersion         string
 }
 
 func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
 	notifyStore := notify.NewStore(conn)
 	webPushCh := notify.NewWebPushChannel(notifyStore)
+	defaultProxies, _ := ParseTrustedProxies("")
 	return &Server{
 		DB:               conn,
 		Auth:             auth.NewService(conn),
@@ -72,6 +77,8 @@ func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
 		LoginLimiter:     newLoginRateLimiter(defaultLoginRateLimit, defaultLoginRateWindow),
 		TrustProxy:       strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true"),
 		BasePath:         "/",
+		AuthMode:         AuthModeLocal,
+		HATrustedProxies: defaultProxies,
 		AppVersion:       "dev",
 	}
 }
@@ -236,11 +243,16 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("/", s.spaHandler())
 	}
 
-	if s.DemoMode && s.DemoManager != nil {
-		return basepath.Middleware(s.demoResetMiddleware(mux), s.BasePath, s.TrustIngressHeader)
+	var allowIngressPeer func(*http.Request) bool
+	if s.isHomeAssistantMode() {
+		allowIngressPeer = s.peerTrustedByHA
 	}
 
-	return basepath.Middleware(mux, s.BasePath, s.TrustIngressHeader)
+	if s.DemoMode && s.DemoManager != nil {
+		return basepath.MiddlewareWithTrust(s.demoResetMiddleware(mux), s.BasePath, s.TrustIngressHeader, allowIngressPeer)
+	}
+
+	return basepath.MiddlewareWithTrust(mux, s.BasePath, s.TrustIngressHeader, allowIngressPeer)
 }
 
 func (s *Server) demoResetMiddleware(next http.Handler) http.Handler {
@@ -260,7 +272,6 @@ func (s *Server) demoUser(ctx context.Context) (*auth.User, error) {
 }
 
 func (s *Server) requireAuthMiddleware(next http.Handler) http.Handler {
-	standard := auth.RequireAuth(s.Auth, next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.DemoMode {
 			u, err := s.demoUser(r.Context())
@@ -271,7 +282,37 @@ func (s *Server) requireAuthMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(auth.WithAuth(r.Context(), u, nil)))
 			return
 		}
-		standard.ServeHTTP(w, r)
+		if s.isHomeAssistantMode() {
+			if tok := bearerToken(r); tok != "" {
+				u, _, err := s.Auth.ValidateToken(r.Context(), tok)
+				if err != nil {
+					writeError(w, http.StatusUnauthorized, "unauthorized")
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(auth.WithAuth(r.Context(), u, nil)))
+				return
+			}
+			if !s.peerTrustedByHA(r) {
+				writeError(w, http.StatusForbidden, "Home Assistant access is required")
+				return
+			}
+			if strings.TrimSpace(r.Header.Get(haHeaderUserID)) == "" {
+				writeError(w, http.StatusForbidden, "Home Assistant user headers are missing")
+				return
+			}
+			if isMutatingMethod(r.Method) && strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+				writeError(w, http.StatusForbidden, "cross-site request rejected")
+				return
+			}
+			u := s.trustedHAUser(r.Context(), r)
+			if u == nil {
+				writeError(w, http.StatusForbidden, "Home Assistant authentication failed")
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(auth.WithAuth(r.Context(), u, nil)))
+			return
+		}
+		auth.RequireAuth(s.Auth, next).ServeHTTP(w, r)
 	})
 }
 
@@ -459,6 +500,9 @@ func (s *Server) requestBaseURL(r *http.Request) string {
 		}
 	}
 	base := scheme + "://" + host
+	if s.isHomeAssistantMode() && s.HAAppSlug != "" {
+		return base + "/app/" + s.HAAppSlug
+	}
 	if s.BasePath != "" && s.BasePath != "/" {
 		base += s.BasePath
 	}
@@ -581,6 +625,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		resp := map[string]any{
 			"initialized":          true,
+			"auth_mode":            AuthModeLocal,
 			"oidc_enabled":         false,
 			"oidc_force":           false,
 			"llm_enabled":          false,
@@ -597,22 +642,33 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	count, err := s.Auth.UserCount(r.Context())
+	count, err := s.Auth.LocalUserCount(r.Context())
 	if err != nil {
 		writeInternalError(w, "auth status user count", err)
 		return
 	}
 	var currentUser *auth.User
-	if tok := auth.ExtractToken(r); tok != "" {
-		if u, _, err := s.Auth.ValidateToken(r.Context(), tok); err == nil {
+	oidcEnabled := false
+	oidcForce := false
+	if s.isHomeAssistantMode() {
+		if u, _ := s.bearerOrHAUser(r.Context(), r); u != nil {
 			currentUser = u
 		}
+	} else {
+		if tok := auth.ExtractToken(r); tok != "" {
+			if u, _, err := s.Auth.ValidateToken(r.Context(), tok); err == nil {
+				currentUser = u
+			}
+		}
+		oidcCfg := s.oidcConfig(r.Context(), r)
+		oidcEnabled = oidcCfg.Enabled()
+		oidcForce = oidcCfg.ForceActive()
 	}
-	oidcCfg := s.oidcConfig(r.Context(), r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"initialized":          count > 0,
-		"oidc_enabled":         oidcCfg.Enabled(),
-		"oidc_force":           oidcCfg.ForceActive(),
+		"auth_mode":            s.AuthMode,
+		"oidc_enabled":         oidcEnabled,
+		"oidc_force":           oidcForce,
 		"llm_enabled":          s.llmConfig(r.Context()).Enabled(),
 		"receipt_scan_enabled": s.llmConfig(r.Context()).ReceiptEnabled(),
 		"printers_enabled":     printersEnabled,
@@ -623,6 +679,10 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
+	if s.isHomeAssistantMode() {
+		writeError(w, http.StatusForbidden, "local setup is disabled in Home Assistant mode")
+		return
+	}
 	if s.DemoMode {
 		writeError(w, http.StatusForbidden, "disabled in demo mode")
 		return
@@ -653,6 +713,10 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	if s.isHomeAssistantMode() {
+		writeError(w, http.StatusForbidden, "local login is disabled in Home Assistant mode")
+		return
+	}
 	if s.DemoMode {
 		writeError(w, http.StatusForbidden, "disabled in demo mode")
 		return
@@ -710,6 +774,10 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	if s.isHomeAssistantMode() {
+		writeError(w, http.StatusForbidden, "logout is managed by Home Assistant")
+		return
+	}
 	if s.DemoMode {
 		writeError(w, http.StatusForbidden, "disabled in demo mode")
 		return
@@ -722,6 +790,10 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
+	if s.isHomeAssistantMode() {
+		writeError(w, http.StatusForbidden, "OIDC is disabled in Home Assistant mode")
+		return
+	}
 	if s.DemoMode {
 		writeError(w, http.StatusForbidden, "disabled in demo mode")
 		return
@@ -746,6 +818,10 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
+	if s.isHomeAssistantMode() {
+		writeError(w, http.StatusForbidden, "OIDC is disabled in Home Assistant mode")
+		return
+	}
 	if s.DemoMode {
 		writeError(w, http.StatusForbidden, "disabled in demo mode")
 		return
@@ -800,6 +876,10 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 		sessID = sess.ID
 	}
 	updated, err := s.Auth.UpdateAccount(r.Context(), u.ID, sessID, req.Email, req.CurrentPassword, req.NewPassword, req.Theme, req.QuickActionsEnabled)
+	if errors.Is(err, auth.ErrForbidden) {
+		writeError(w, http.StatusForbidden, "email and password are managed by Home Assistant")
+		return
+	}
 	if errors.Is(err, auth.ErrInvalidCredentials) {
 		writeError(w, http.StatusUnprocessableEntity, "current password is incorrect")
 		return
@@ -829,6 +909,10 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	if s.isHomeAssistantMode() {
+		writeError(w, http.StatusForbidden, "users are managed by Home Assistant")
+		return
+	}
 	var req struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
@@ -858,6 +942,10 @@ func (s *Server) isProtectedDemoAdmin(ctx context.Context, userID int64) bool {
 }
 
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	if s.isHomeAssistantMode() {
+		writeError(w, http.StatusForbidden, "roles are managed by Home Assistant")
+		return
+	}
 	id, err := parseIDParam(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid user id")
@@ -894,6 +982,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleResetUserPassword(w http.ResponseWriter, r *http.Request) {
+	if s.isHomeAssistantMode() {
+		writeError(w, http.StatusForbidden, "passwords are managed by Home Assistant")
+		return
+	}
 	id, err := parseIDParam(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid user id")
@@ -975,6 +1067,15 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req map[string]any
 	if !decodeJSON(w, r, &req) {
 		return
+	}
+
+	if s.isHomeAssistantMode() {
+		for _, key := range []string{"oidc_issuer", "oidc_client_id", "oidc_client_secret", "oidc_auto_provision", "oidc_force"} {
+			if _, ok := req[key]; ok {
+				writeError(w, http.StatusForbidden, "OIDC is disabled in Home Assistant mode")
+				return
+			}
+		}
 	}
 
 	if rawURL, hasURL := req["base_url"]; hasURL {

@@ -9,6 +9,7 @@ interface AuthPageProps {
   initialized: boolean;
   oidcEnabled: boolean;
   oidcForce: boolean;
+  authMode?: "local" | "home_assistant";
   onAuthenticated: (user: User) => void;
   onOidcRedirect?: (url: string) => void;
 }
@@ -17,6 +18,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   initialized,
   oidcEnabled,
   oidcForce,
+  authMode = "local",
   onAuthenticated,
   onOidcRedirect,
 }) => {
@@ -27,6 +29,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const location = useLocation();
 
   const forceOidc = initialized && oidcEnabled && oidcForce;
+  const homeAssistantMode = authMode === "home_assistant";
   const oidcLoginHref = (() => {
     const endpoint = withBase("/api/auth/oidc/login");
     const current = `${location.pathname}${location.search}`;
@@ -37,10 +40,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   })();
 
   useEffect(() => {
-    if (!forceOidc) return;
+    if (!forceOidc || homeAssistantMode) return;
     const redirect = onOidcRedirect ?? ((url: string) => window.location.assign(url));
     redirect(oidcLoginHref);
-  }, [forceOidc, oidcLoginHref, onOidcRedirect]);
+  }, [forceOidc, homeAssistantMode, oidcLoginHref, onOidcRedirect]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,15 +70,26 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           <BrandLogo className="mb-3 h-12 w-12" />
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">itemized</h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            {forceOidc
-              ? "Redirecting to your identity provider..."
-              : initialized
-                ? "Sign in to your household inventory"
-                : "First-run setup: create your administrator account"}
+            {homeAssistantMode
+              ? "Home Assistant access required"
+              : forceOidc
+                ? "Redirecting to your identity provider..."
+                : initialized
+                  ? "Sign in to your household inventory"
+                  : "First-run setup: create your administrator account"}
           </p>
         </div>
 
-        {forceOidc ? (
+        {homeAssistantMode ? (
+          <div className="space-y-3 text-center">
+            <p className="text-sm text-slate-700 dark:text-slate-300">
+              This itemized instance is managed by Home Assistant.
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Open it from the Home Assistant sidebar or app panel. Direct local sign-in is disabled.
+            </p>
+          </div>
+        ) : forceOidc ? (
           <div className="space-y-4 text-center">
             <a
               href={oidcLoginHref}

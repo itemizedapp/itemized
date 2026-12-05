@@ -8,6 +8,7 @@ import { CARD_CLASS, INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps } from
 
 interface AccountPreferencesPanelProps extends SettingsFeedbackProps {
   user: User;
+  authMode?: "local" | "home_assistant";
 }
 
 const THEME_OPTIONS: Array<{
@@ -23,12 +24,15 @@ const THEME_OPTIONS: Array<{
 export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = ({
   user,
   demoMode = false,
+  authMode = "local",
   onFlash,
   onError,
 }) => {
   const qc = useQueryClient();
   const { openHelpForScreen } = useHelp();
   const { preference, setPreference } = useTheme();
+  const homeAssistantMode = authMode === "home_assistant";
+  const displayLabel = user.display_name || user.username || user.email;
 
   const [accountEmail, setAccountEmail] = useState(user.email);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -120,6 +124,27 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
 
   return (
     <div className="space-y-6">
+      {homeAssistantMode ? (
+        <section className={CARD_CLASS}>
+          <div className="flex items-center gap-3">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Account</h2>
+            <button
+              type="button"
+              data-help-screen="settings/account"
+              onClick={() => openHelpForScreen("settings/account")}
+              className={LEARN_MORE_CLASS}
+            >
+              <HelpCircle className="h-3.5 w-3.5" /> Learn more
+            </button>
+          </div>
+          <p className="text-sm text-slate-700 dark:text-slate-300">
+            Signed in as <span className="font-medium">{displayLabel}</span>
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Managed by Home Assistant. Email and password are changed in Home Assistant, not here.
+          </p>
+        </section>
+      ) : (
       <form onSubmit={saveAccount} className={CARD_CLASS}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-3">
@@ -179,6 +204,7 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
           Update Account
         </button>
       </form>
+      )}
 
       <section className={CARD_CLASS}>
         <div className="flex flex-wrap items-center justify-between gap-2">

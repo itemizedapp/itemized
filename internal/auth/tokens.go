@@ -132,18 +132,18 @@ func (s *Service) validateAPIToken(ctx context.Context, rawToken string) (*User,
 	var lastUsed, expires sql.NullString
 	var u User
 	var quickActions int
-	var iss, sub sql.NullString
+	var dn, un, iss, sub sql.NullString
 
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			t.id, t.last_used_at, t.expires_at,
-			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
+			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.display_name, u.username, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
 		FROM api_tokens t
 		JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = ?
 	`, HashToken(rawToken)).Scan(
 		&tokenID, &lastUsed, &expires,
-		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
+		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrUnauthorized
@@ -161,6 +161,12 @@ func (s *Service) validateAPIToken(ctx context.Context, rawToken string) (*User,
 	}
 
 	u.QuickActionsEnabled = quickActions != 0
+	if dn.Valid {
+		u.DisplayName = &dn.String
+	}
+	if un.Valid {
+		u.Username = &un.String
+	}
 	if iss.Valid {
 		u.OIDCIssuer = &iss.String
 	}

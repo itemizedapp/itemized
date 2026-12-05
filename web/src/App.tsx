@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-route
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, AuthStatus } from "./api";
 import { appBasePath } from "./basePath";
+import { useHomeAssistantPanel } from "./hooks/useHomeAssistantPanel";
 import { HelpProvider } from "./components/HelpContext";
 import { Layout } from "./components/Layout";
 import { ThemeProvider, useTheme } from "./components/ThemeContext";
@@ -36,6 +37,12 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
     queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
   });
 
+  const embeddedInHomeAssistant =
+    typeof window !== "undefined" &&
+    window.parent !== window &&
+    (authStatus?.auth_mode === "home_assistant" || appBasePath.startsWith("/api/hassio_ingress/"));
+  useHomeAssistantPanel(embeddedInHomeAssistant);
+
   useEffect(() => {
     const userTheme = authStatus?.user?.theme;
     if (userTheme && !authStatus?.demo_mode) {
@@ -53,6 +60,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
         initialized={authStatus.initialized}
         oidcEnabled={authStatus.oidc_enabled}
         oidcForce={authStatus.oidc_force}
+        authMode={authStatus.auth_mode}
         onAuthenticated={() => void qc.invalidateQueries({ queryKey: ["auth-status"] })}
         onOidcRedirect={onOidcRedirect}
       />
@@ -61,6 +69,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
 
   const demoMode = Boolean(authStatus.demo_mode);
   const demoResetAt = authStatus.demo_reset_at;
+  const authMode = authStatus.auth_mode === "home_assistant" ? "home_assistant" : "local";
 
   const handleLogout = async () => {
     try {
@@ -78,21 +87,21 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
 
   return (
     <Routes>
-      <Route path="/" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Inventory" demoMode={demoMode} demoResetAt={demoResetAt}><ProductsPage /></Layout>} />
-      <Route path="/search" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Search" demoMode={demoMode} demoResetAt={demoResetAt}><SearchPage /></Layout>} />
-      <Route path="/shopping" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Shopping" demoMode={demoMode} demoResetAt={demoResetAt}><ShoppingPage /></Layout>} />
-      <Route path="/shopping/stores" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Stores" demoMode={demoMode} demoResetAt={demoResetAt}><StoreLayoutsPage /></Layout>} />
+      <Route path="/" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Inventory" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><ProductsPage /></Layout>} />
+      <Route path="/search" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Search" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><SearchPage /></Layout>} />
+      <Route path="/shopping" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Shopping" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><ShoppingPage /></Layout>} />
+      <Route path="/shopping/stores" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Stores" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><StoreLayoutsPage /></Layout>} />
       <Route path="/shopping/:id" element={<Navigate to="/shopping" replace />} />
-      <Route path="/products/new" element={<Layout user={authStatus.user} onLogout={handleLogout} title="New Product" demoMode={demoMode} demoResetAt={demoResetAt}><ProductFormPage /></Layout>} />
-      <Route path="/products/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Product" demoMode={demoMode} demoResetAt={demoResetAt}><ProductDetailPage /></Layout>} />
-      <Route path="/products/:id/edit" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Edit Product" demoMode={demoMode} demoResetAt={demoResetAt}><ProductFormPage /></Layout>} />
-      <Route path="/categories" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Categories" demoMode={demoMode} demoResetAt={demoResetAt}><CategoriesPage /></Layout>} />
-      <Route path="/locations" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Locations" demoMode={demoMode} demoResetAt={demoResetAt}><LocationsPage /></Layout>} />
-      <Route path="/locations/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Location" demoMode={demoMode} demoResetAt={demoResetAt}><LocationDetailPage /></Layout>} />
-      <Route path="/go/:kind/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Quick Action" demoMode={demoMode} demoResetAt={demoResetAt}><QrActionPage /></Layout>} />
-      <Route path="/settings" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Settings" demoMode={demoMode} demoResetAt={demoResetAt} splitPane><SettingsPage user={authStatus.user} demoMode={demoMode} /></Layout>} />
-      <Route path="/help" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Help" demoMode={demoMode} demoResetAt={demoResetAt} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">Loading Help...</div>}><LazyHelpPage /></Suspense></Layout>} />
-      <Route path="/help/*" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Help" demoMode={demoMode} demoResetAt={demoResetAt} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">Loading Help...</div>}><LazyHelpPage /></Suspense></Layout>} />
+      <Route path="/products/new" element={<Layout user={authStatus.user} onLogout={handleLogout} title="New Product" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><ProductFormPage /></Layout>} />
+      <Route path="/products/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Product" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><ProductDetailPage /></Layout>} />
+      <Route path="/products/:id/edit" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Edit Product" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><ProductFormPage /></Layout>} />
+      <Route path="/categories" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Categories" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><CategoriesPage /></Layout>} />
+      <Route path="/locations" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Locations" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><LocationsPage /></Layout>} />
+      <Route path="/locations/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Location" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><LocationDetailPage /></Layout>} />
+      <Route path="/go/:kind/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Quick Action" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><QrActionPage /></Layout>} />
+      <Route path="/settings" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Settings" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} splitPane><SettingsPage user={authStatus.user} demoMode={demoMode} authMode={authMode} /></Layout>} />
+      <Route path="/help" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Help" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">Loading Help...</div>}><LazyHelpPage /></Suspense></Layout>} />
+      <Route path="/help/*" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Help" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">Loading Help...</div>}><LazyHelpPage /></Suspense></Layout>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

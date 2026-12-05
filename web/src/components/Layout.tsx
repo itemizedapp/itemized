@@ -63,6 +63,7 @@ interface LayoutProps {
   title: string;
   demoMode?: boolean;
   demoResetAt?: string;
+  authMode?: "local" | "home_assistant";
   headerActions?: React.ReactNode;
   splitPane?: boolean;
   children: React.ReactNode;
@@ -95,7 +96,7 @@ function formatDemoCountdown(resetAtIso: string | undefined, nowMs: number): str
   return `Sample data resets in ${secs}s (at ${timeLabel})`;
 }
 
-export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode = false, demoResetAt, headerActions, splitPane = false, children }) => {
+export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode = false, demoResetAt, authMode = "local", headerActions, splitPane = false, children }) => {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const loc = useLocation();
@@ -443,9 +444,9 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             }`}
           >
             <Settings className="h-4 w-4 shrink-0" />
-            <span className="truncate">{user.email}</span>
+            <span className="truncate">{user.display_name || user.username || user.email}</span>
           </Link>
-          {!demoMode && (
+          {!demoMode && authMode !== "home_assistant" && (
             <button
               type="button"
               onClick={onLogout}

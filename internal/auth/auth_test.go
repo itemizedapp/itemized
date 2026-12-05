@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -93,6 +94,90 @@ func TestSetupAuthSessionsAndMiddleware(t *testing.T) {
 	protected.ServeHTTP(rec, reqBearer)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 after logout, got %d", rec.Code)
+	}
+}
+
+func TestHomeAssistantUserProvisioningAndSync(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+	svc := NewService(conn)
+	ctx := context.Background()
+
+	// First trusted HA user is a member, never auto-promoted on an empty DB.
+	member, err := svc.UpsertHomeAssistantUser(ctx, "user-nonadmin", "alice", "Alice Example", "system-users")
+	if err != nil {
+		t.Fatalf("provision member: %v", err)
+	}
+	if member.Role != RoleMember {
+		t.Fatalf("first non-admin HA user role = %q, want member", member.Role)
+	}
+	if member.DisplayName == nil || *member.DisplayName != "Alice Example" || member.Username == nil || *member.Username != "alice" {
+		t.Fatalf("profile not stored: %+v", member)
+	}
+	if !strings.HasPrefix(member.Email, "ha-user-nonadmin@") {
+		t.Fatalf("unexpected synthetic email %q", member.Email)
+	}
+	if got, _ := svc.LocalUserCount(ctx); got != 0 {
+		t.Fatalf("LocalUserCount = %d, want 0 for HA-only database", got)
+	}
+
+	// Same headers cause no write.
+	if _, err := conn.Exec(`UPDATE users SET updated_at = '2000-01-01T00:00:00Z' WHERE id = ?`, member.ID); err != nil {
+		t.Fatalf("seed updated_at: %v", err)
+	}
+	if _, err := svc.UpsertHomeAssistantUser(ctx, "user-nonadmin", "alice", "Alice Example", "system-users"); err != nil {
+		t.Fatalf("resync member: %v", err)
+	}
+	var unchanged string
+	if err := conn.QueryRow(`SELECT updated_at FROM users WHERE id = ?`, member.ID).Scan(&unchanged); err != nil {
+		t.Fatalf("read updated_at: %v", err)
+	}
+	if unchanged != "2000-01-01T00:00:00Z" {
+		t.Fatalf("unchanged HA sync wrote updated_at %q", unchanged)
+	}
+
+	// Changed groups and profile sync immediately.
+	updated, err := svc.UpsertHomeAssistantUser(ctx, "user-nonadmin", "alice2", "Alice Two", "system-admin,system-users")
+	if err != nil {
+		t.Fatalf("promote member: %v", err)
+	}
+	if updated.Role != RoleAdmin || updated.Username == nil || *updated.Username != "alice2" || updated.DisplayName == nil || *updated.DisplayName != "Alice Two" {
+		t.Fatalf("profile did not sync: %+v", updated)
+	}
+
+	// Demotion of the only HA admin bypasses ErrLastAdmin.
+	demoted, err := svc.UpsertHomeAssistantUser(ctx, "user-nonadmin", "alice2", "Alice Two", "system-users")
+	if err != nil {
+		t.Fatalf("demote HA admin: %v", err)
+	}
+	if demoted.Role != RoleMember {
+		t.Fatalf("demoted role = %q, want member", demoted.Role)
+	}
+
+	// A second HA identity is provisioned and keyed by immutable subject.
+	admin, err := svc.UpsertHomeAssistantUser(ctx, "user-admin", "admin", "Admin User", "system-admin")
+	if err != nil {
+		t.Fatalf("provision admin: %v", err)
+	}
+	if admin.Role != RoleAdmin {
+		t.Fatalf("admin role = %q, want admin", admin.Role)
+	}
+	if admin.ID == member.ID {
+		t.Fatalf("distinct subjects produced the same user")
+	}
+
+	// HA-managed accounts cannot change email or password via UpdateAccount.
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "other@example.com", "", "", "", nil); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("email change error = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "newpassword123", "", nil); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("password change error = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "", "dark", nil); err != nil {
+		t.Fatalf("theme change should be allowed: %v", err)
 	}
 }
 

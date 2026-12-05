@@ -107,6 +107,25 @@ Set `TRUST_INGRESS_HEADER=true` to trust Home Assistant's `X-Ingress-Path` heade
 - Continue to use normal itemized login. The session cookie uses the resolved prefix as its `Path`. When Home Assistant issues a new ingress token, the exact-path cookie no longer matches and you must sign in again; a stable direct URL avoids this.
 - OIDC is not guaranteed through dynamic ingress prefixes because per-session callback URLs cannot satisfy fixed identity-provider redirect registration. Use local itemized login under Home Assistant, or a stable direct subpath for OIDC.
 
+### Home Assistant mode
+
+The [`itemized-ha-app`](https://github.com/itemizedapp/itemized-ha-app) add-on can run itemized in an opt-in Home Assistant mode that removes the separate itemized sign-in step. The wrapper exports:
+
+```yaml
+AUTH_MODE: home_assistant
+TRUST_INGRESS_HEADER: "true"
+TRUST_PROXY: "true"
+HA_APP_SLUG: <add-on slug from Supervisor>
+```
+
+- `AUTH_MODE=home_assistant` authenticates each browser request from Supervisor's `X-Remote-User-Id`, `X-Remote-User-Name`, `X-Remote-User-Display-Name`, and `X-Remote-User-Groups` headers. These headers, and `X-Ingress-Path`, are trusted only when the direct TCP peer matches `HA_TRUSTED_PROXIES` (default `172.30.32.2/32`). `X-Forwarded-For` is never used for this trust decision, so publishing port `8080` to the LAN does not expose header-based admin access.
+- `system-admin` maps to the itemized **Admin** role; all other users map to **Member**. Roles and display names sync on each request, so Home Assistant remains the source of truth.
+- Local password setup/login/logout, OIDC, user creation, role editing, and password reset are disabled with HTTP 403. Personal API tokens (`Authorization: Bearer itm_...`) continue to work from any client, and administrators can still delete departed or legacy accounts.
+- `HA_APP_SLUG` makes QR labels encode `<proto>://<host>/app/<slug>/go/{i,p,l}/<id>` by default. Set a canonical `BASE_URL` (for example a Nabu Casa URL) in Settings → General if you need labels printed from a LAN browser to resolve remotely.
+- Browser sessions are stateless in this mode: no `itemized_session` cookie or session row is created, so rotating ingress tokens do not sign users out.
+
+Leave `AUTH_MODE` unset or set it to `local` for Docker Compose, Unraid, binary, or reverse-proxy deployments. Flipping back to `local` re-enables local sign-in, and itemized allows first-run admin setup when no local password accounts remain.
+
 ## 4. Backups and restore drill
 
 Itemized stores all state in a single SQLite database (`WAL` mode) at `/data/itemized.db`.

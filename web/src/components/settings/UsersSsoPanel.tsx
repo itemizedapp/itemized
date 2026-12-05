@@ -8,17 +8,20 @@ import { CARD_CLASS, INLINE_INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps
 interface UsersSsoPanelProps extends SettingsFeedbackProps {
   user: User;
   settings?: AppSettings;
+  authMode?: "local" | "home_assistant";
 }
 
 export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
   user,
   settings,
   demoMode = false,
+  authMode = "local",
   onFlash,
   onError,
 }) => {
   const qc = useQueryClient();
   const { openHelpForScreen } = useHelp();
+  const homeAssistantMode = authMode === "home_assistant";
 
   const { data: usersData } = useQuery({
     queryKey: ["users"],
@@ -98,6 +101,13 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
           </button>
         </div>
 
+        {homeAssistantMode && (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Users and roles are managed by Home Assistant. You can still delete departed or legacy accounts.
+          </p>
+        )}
+
+        {!homeAssistantMode && (
         <form onSubmit={handleCreateUser} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
           <input
             required
@@ -131,12 +141,13 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
             Add User
           </button>
         </form>
+        )}
 
         <div className="divide-y divide-slate-200 dark:divide-slate-800">
           {(usersData?.users || []).map((u) => (
             <div key={u.id} className="flex items-center justify-between gap-2 py-2.5 text-sm">
               <div className="flex items-center gap-2">
-                <span className="text-slate-900 dark:text-slate-100">{u.email}</span>
+                <span className="text-slate-900 dark:text-slate-100">{u.display_name || u.username || u.email}</span>
                 {u.id === user.id && (
                   <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                     {u.role} (you)
@@ -145,6 +156,7 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
               </div>
               {u.id !== user.id && (
                 <div className="flex items-center gap-2">
+                  {!homeAssistantMode && (
                   <select
                     aria-label={`Role for ${u.email}`}
                     value={u.role}
@@ -166,6 +178,7 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
                     <option value="member">member</option>
                     <option value="admin">admin</option>
                   </select>
+                  )}
                   <button
                     type="button"
                     aria-label={`Delete ${u.email}`}
@@ -189,6 +202,7 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
         </div>
       </section>
 
+      {!homeAssistantMode && (
       <form onSubmit={handleSaveOidc} className={CARD_CLASS}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -272,6 +286,7 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
           Save OIDC Settings
         </button>
       </form>
+      )}
     </div>
   );
 };

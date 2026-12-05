@@ -320,6 +320,68 @@ func TestCleanIngressBaseURLMigration(t *testing.T) {
 	}
 }
 
+func TestHomeAssistantIdentityMigration(t *testing.T) {
+	// Fresh database: migration adds the identity table and profile columns.
+	fresh, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("open fresh db: %v", err)
+	}
+	defer fresh.Close()
+
+	if _, err := fresh.Exec(`SELECT display_name, username FROM users LIMIT 1`); err != nil {
+		t.Fatalf("fresh users columns missing: %v", err)
+	}
+	var identityTable string
+	if err := fresh.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='user_identities'`).Scan(&identityTable); err != nil {
+		t.Fatalf("user_identities table missing: %v", err)
+	}
+
+	// Existing database: apply 001..012, then Migrate adds 013 non-destructively.
+	dbPath := filepath.Join(t.TempDir(), "ha-identities.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	preMigration := []string{
+		"001_initial.sql", "002_product_merges.sql", "003_user_theme.sql",
+		"004_user_quick_actions.sql", "005_api_tokens.sql", "006_notifications.sql",
+		"007_universal_label_printing.sql", "008_shopping_mode.sql", "009_shopping_list_pending.sql",
+		"010_unify_shopping.sql", "011_store_and_price_tracking.sql", "012_clean_ingress_base_url.sql",
+	}
+	now := NowUTC()
+	for _, m := range preMigration {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+	if _, err := rawDB.Exec(`INSERT INTO users (email, password_hash, role, created_at, updated_at) VALUES ('local@example.com', 'hash', 'admin', ?, ?)`, now, now); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 013 failed: %v", err)
+	}
+	var email string
+	var displayName, username sql.NullString
+	if err := rawDB.QueryRow(`SELECT email, display_name, username FROM users WHERE email = 'local@example.com'`).Scan(&email, &displayName, &username); err != nil {
+		t.Fatalf("existing user not preserved: %v", err)
+	}
+	if email != "local@example.com" || displayName.Valid || username.Valid {
+		t.Fatalf("unexpected migrated user: email=%q display=%v username=%v", email, displayName, username)
+	}
+}
+
 func TestShoppingListPendingMigration(t *testing.T) {
 	conn, err := Open(":memory:")
 	if err != nil {
