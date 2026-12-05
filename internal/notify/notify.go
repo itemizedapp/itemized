@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -478,10 +479,15 @@ func (s *Store) RecordTargetError(ctx context.Context, targetID int64, errMsg st
 	return err
 }
 
-// GetBaseURL returns the configured instance base_url from settings, if any.
+// GetBaseURL returns the durable instance base URL. The BASE_URL environment
+// variable takes precedence over a persisted settings.base_url value; trailing
+// slashes are trimmed.
 func (s *Store) GetBaseURL(ctx context.Context) string {
+	if env := strings.TrimRight(strings.TrimSpace(os.Getenv("BASE_URL")), "/"); env != "" {
+		return env
+	}
 	val, _ := s.getSetting(ctx, "base_url")
-	return strings.TrimSpace(val)
+	return strings.TrimRight(strings.TrimSpace(val), "/")
 }
 
 // LocalTimezoneName returns the server's current local timezone name (from TZ / time.Local).

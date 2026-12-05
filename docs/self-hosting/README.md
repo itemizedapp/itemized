@@ -27,13 +27,13 @@ Itemized ships as a single Go binary with an embedded React SPA and a single SQL
 
 1. Open your itemized URL (`http://localhost:8080` or your reverse-proxy HTTPS URL).
 2. Complete the **Create Admin Account** screen with an email address and a strong password (at least 8 characters).
-3. Open **Settings → Instance Configuration** and confirm **Base URL** matches your public HTTPS URL so printed QR labels resolve cleanly.
+3. Open **Settings → Instance Configuration** and confirm **Base URL** matches your public HTTPS URL so printed QR labels resolve cleanly. If you set `BASE_URL` in the container environment, it overrides this field and the field is shown read-only.
 
 ## 3. Reverse proxy and TLS
 
 > **Important**: Modern mobile browsers (including iOS Safari and Chrome/Firefox on iOS) disable camera access (`navigator.mediaDevices`) on plain `http://` LAN URLs. Serve itemized over **HTTPS** to use live camera barcode scanning on phones.
 
-Set `TRUST_PROXY=true` and `BASE_URL=https://itemized.example.com` whenever running behind a reverse proxy.
+Set `TRUST_PROXY=true` and `BASE_URL=https://itemized.example.com` whenever running behind a reverse proxy. `BASE_URL` is authoritative: it overrides the Base URL stored in Settings (the Settings field becomes read-only), so container environment changes take effect on the next restart.
 
 ### Caddy
 
@@ -93,7 +93,7 @@ location /itemized/ {
 }
 ```
 
-- `BASE_URL` must include the public subpath (for example `https://home.example.com/itemized`). Printed QR labels and the OIDC `RedirectURL` use this durable value.
+- `BASE_URL` must include the public subpath (for example `https://home.example.com/itemized`). Printed QR labels and the OIDC `RedirectURL` use this durable value. When set, `BASE_URL` overrides any Base URL saved in Settings and locks that field read-only.
 - Requests for `/itemized` without a trailing slash receive a non-permanent redirect to `/itemized/`.
 - `GET /up` always works unprefixed. External monitoring may also use `/itemized/up` when the proxy exposes only the subpath.
 
@@ -103,7 +103,7 @@ Set `TRUST_INGRESS_HEADER=true` to trust Home Assistant's `X-Ingress-Path` heade
 
 > **Warning**: only trust `X-Ingress-Path` when itemized is reachable exclusively through a proxy you control. A trusted header controls generated links and cookie paths; a malformed value is rejected with HTTP 400.
 
-- Keep a stable direct `BASE_URL` (for example `https://home.example.com/itemized`) for printed labels. Never use an ingress URL as `BASE_URL`, because tokens change and printed labels would stop resolving.
+- Keep a stable direct `BASE_URL` (for example `https://home.example.com/itemized`) for printed labels. Never use an ingress URL as `BASE_URL`, because tokens change and printed labels would stop resolving. Values containing `/api/hassio_ingress/` are rejected, and previously saved ingress URLs are removed automatically by a migration.
 - Continue to use normal itemized login. The session cookie uses the resolved prefix as its `Path`. When Home Assistant issues a new ingress token, the exact-path cookie no longer matches and you must sign in again; a stable direct URL avoids this.
 - OIDC is not guaranteed through dynamic ingress prefixes because per-session callback URLs cannot satisfy fixed identity-provider redirect registration. Use local itemized login under Home Assistant, or a stable direct subpath for OIDC.
 

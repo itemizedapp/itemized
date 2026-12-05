@@ -394,22 +394,116 @@ func (s *Server) setSetting(ctx context.Context, key, value string) error {
 	return err
 }
 
+func (s *Server) deleteSetting(ctx context.Context, key string) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key)
+	return err
+}
+
+// normalizeBaseURL trims surrounding whitespace and trailing slashes.
+func normalizeBaseURL(v string) string {
+	return strings.TrimRight(strings.TrimSpace(v), "/")
+}
+
+// storedBaseURL returns the normalized persisted settings.base_url value, or "".
+func (s *Server) storedBaseURL(ctx context.Context) string {
+	var val string
+	if err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'base_url'`).Scan(&val); err != nil {
+		return ""
+	}
+	return normalizeBaseURL(val)
+}
+
+// baseURLResolution is the effective durable URL and where it came from.
+type baseURLResolution struct {
+	URL        string
+	Source     string // "env", "db", or "request"
+	Configured string // explicit persisted override, normalized, or ""
+}
+
+// resolveBaseURL applies precedence: BASE_URL env > persisted settings.base_url >
+// request-derived fallback.
+func (s *Server) resolveBaseURL(ctx context.Context, r *http.Request) baseURLResolution {
+	stored := s.storedBaseURL(ctx)
+	if env := normalizeBaseURL(os.Getenv("BASE_URL")); env != "" {
+		return baseURLResolution{URL: env, Source: "env", Configured: stored}
+	}
+	if stored != "" {
+		return baseURLResolution{URL: stored, Source: "db", Configured: stored}
+	}
+	return baseURLResolution{URL: s.requestBaseURL(r), Source: "request"}
+}
+
+// requestBaseURL derives a non-persisted durable URL from the request. When
+// TrustProxy is enabled it prefers X-Forwarded-Proto and a sanitized
+// X-Forwarded-Host; otherwise it uses the request scheme and Host. It always
+// appends the static BasePath and never an ingress header prefix.
+func (s *Server) requestBaseURL(r *http.Request) string {
+	if r == nil || r.Host == "" {
+		return "http://localhost:8080"
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	host := r.Host
+	if s.TrustProxy {
+		if proto := firstForwardedValue(r.Header.Get("X-Forwarded-Proto")); proto != "" {
+			if strings.EqualFold(proto, "https") {
+				scheme = "https"
+			} else if strings.EqualFold(proto, "http") {
+				scheme = "http"
+			}
+		}
+		if forwarded := sanitizeForwardedHost(r.Header.Get("X-Forwarded-Host")); forwarded != "" {
+			host = forwarded
+		}
+	}
+	base := scheme + "://" + host
+	if s.BasePath != "" && s.BasePath != "/" {
+		base += s.BasePath
+	}
+	return base
+}
+
+func firstForwardedValue(raw string) string {
+	if i := strings.Index(raw, ","); i >= 0 {
+		raw = raw[:i]
+	}
+	return strings.TrimSpace(raw)
+}
+
+// sanitizeForwardedHost takes the first comma-separated host and rejects any
+// value containing whitespace, path separators, query/fragment markers, or
+// control characters. An empty result signals the caller to fall back.
+func sanitizeForwardedHost(raw string) string {
+	host := firstForwardedValue(raw)
+	if host == "" {
+		return ""
+	}
+	for _, r := range host {
+		if r <= 0x20 || r == 0x7f || r == '/' || r == '\\' || r == '?' || r == '#' {
+			return ""
+		}
+	}
+	return host
+}
+
 func (s *Server) baseURL(ctx context.Context, r *http.Request) string {
-	if b := s.getSetting(ctx, "base_url", "BASE_URL", ""); b != "" {
-		return strings.TrimRight(b, "/")
+	return s.resolveBaseURL(ctx, r).URL
+}
+
+// WarnShadowedBaseURL logs a startup notice when BASE_URL takes precedence over
+// a different persisted settings.base_url value.
+func (s *Server) WarnShadowedBaseURL(ctx context.Context) {
+	env := normalizeBaseURL(os.Getenv("BASE_URL"))
+	if env == "" {
+		return
 	}
-	if r != nil && r.Host != "" {
-		scheme := "http"
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-			scheme = "https"
-		}
-		base := scheme + "://" + r.Host
-		if s.BasePath != "" && s.BasePath != "/" {
-			base += s.BasePath
-		}
-		return base
+	stored := s.storedBaseURL(ctx)
+	if stored == "" || stored == env {
+		return
 	}
-	return "http://localhost:8080"
+	log.Printf("config: BASE_URL %q overrides persisted settings.base_url %q; the environment value takes precedence", env, stored)
 }
 
 func (s *Server) dueDateAverageCount(ctx context.Context) int {
@@ -857,8 +951,11 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	oidcCfg := s.oidcConfig(ctx, r)
 	llmCfg := s.llmConfig(ctx)
+	resolution := s.resolveBaseURL(ctx, r)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"base_url":               s.baseURL(ctx, r),
+		"base_url":               resolution.URL,
+		"base_url_source":        resolution.Source,
+		"base_url_configured":    resolution.Configured,
 		"due_date_average_count": s.dueDateAverageCount(ctx),
 		"currency_code":          s.currencyCode(ctx),
 		"oidc_issuer":            oidcCfg.Issuer,
@@ -879,6 +976,28 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+
+	if rawURL, hasURL := req["base_url"]; hasURL {
+		urlStr, ok := rawURL.(string)
+		if !ok {
+			writeError(w, http.StatusUnprocessableEntity, "invalid base_url")
+			return
+		}
+		normalized := normalizeBaseURL(urlStr)
+		if strings.Contains(normalized, "/api/hassio_ingress/") {
+			writeError(w, http.StatusUnprocessableEntity, "base_url must not contain an /api/hassio_ingress/ path")
+			return
+		}
+		if env := normalizeBaseURL(os.Getenv("BASE_URL")); env != "" {
+			if normalized != env {
+				writeError(w, http.StatusConflict, "base_url is managed by the BASE_URL environment variable")
+				return
+			}
+			// Identical to the env-managed value: accept the request without persisting.
+			delete(req, "base_url")
+		}
+	}
+
 	allowed := map[string]bool{
 		"base_url":               true,
 		"due_date_average_count": true,
@@ -945,6 +1064,20 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 
 	for k, v := range req {
 		if !allowed[k] || v == nil {
+			continue
+		}
+		if k == "base_url" {
+			normalized := normalizeBaseURL(fmt.Sprintf("%v", v))
+			var err error
+			if normalized == "" {
+				err = s.deleteSetting(r.Context(), k)
+			} else {
+				err = s.setSetting(r.Context(), k, normalized)
+			}
+			if err != nil {
+				writeInternalError(w, "update setting", err)
+				return
+			}
 			continue
 		}
 		if err := s.setSetting(r.Context(), k, fmt.Sprintf("%v", v)); err != nil {

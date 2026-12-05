@@ -20,12 +20,15 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
   const { openHelpForScreen } = useHelp();
 
   const [baseUrl, setBaseUrl] = useState("");
+  const [baseUrlDirty, setBaseUrlDirty] = useState(false);
   const [avgCount, setAvgCount] = useState(3);
   const [currencyCode, setCurrencyCode] = useState(DEFAULT_CURRENCY_CODE);
+  const envManaged = settings?.base_url_source === "env";
 
   useEffect(() => {
     if (!settings) return;
-    setBaseUrl(settings.base_url);
+    setBaseUrl(settings.base_url_source === "env" ? settings.base_url : settings.base_url_configured ?? "");
+    setBaseUrlDirty(false);
     setAvgCount(settings.due_date_average_count);
     setCurrencyCode(normalizeCurrencyCode(settings.currency_code));
   }, [settings]);
@@ -33,13 +36,16 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const payload: Record<string, unknown> = {
+        due_date_average_count: Number(avgCount) || 3,
+        currency_code: currencyCode,
+      };
+      if (!envManaged && baseUrlDirty) {
+        payload.base_url = baseUrl;
+      }
       await apiFetch("/api/settings", {
         method: "PATCH",
-        body: JSON.stringify({
-          base_url: baseUrl,
-          due_date_average_count: Number(avgCount) || 3,
-          currency_code: currencyCode,
-        }),
+        body: JSON.stringify(payload),
       });
       void qc.invalidateQueries({ queryKey: ["settings"] });
       void qc.invalidateQueries({ queryKey: ["auth-status"] });
@@ -71,7 +77,17 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <label className="block text-xs text-slate-600 dark:text-slate-400">
           Base URL (encoded in QR labels)
-          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className={INPUT_CLASS} />
+          <input
+            value={baseUrl}
+            onChange={(e) => {
+              setBaseUrl(e.target.value);
+              setBaseUrlDirty(true);
+            }}
+            readOnly={envManaged}
+            placeholder={envManaged ? undefined : settings?.base_url}
+            aria-readonly={envManaged || undefined}
+            className={`${INPUT_CLASS} ${envManaged ? "cursor-not-allowed opacity-70" : ""}`}
+          />
         </label>
         <label className="block text-xs text-slate-600 dark:text-slate-400">
           Due Date Rolling Average Count
@@ -92,6 +108,12 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
           </select>
         </label>
       </div>
+
+      {envManaged && (
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Managed by BASE_URL environment variable
+        </p>
+      )}
 
       <button
         type="submit"

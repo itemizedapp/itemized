@@ -309,6 +309,154 @@ describe("SettingsPage role-based visibility and navigation", () => {
     });
   });
 
+  it("renders an env-managed Base URL read-only and omits it when saving other fields", async () => {
+    const patchPayloads: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/settings" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patchPayloads.push(body);
+        return new Response(JSON.stringify(body), { status: 200 });
+      }
+      if (url === "/api/settings") {
+        return new Response(
+          JSON.stringify({
+            base_url: "https://pantry.example.com",
+            base_url_source: "env",
+            base_url_configured: "https://old.example.com",
+            due_date_average_count: 3,
+            currency_code: "USD",
+            oidc_issuer: "",
+            oidc_client_id: "",
+            oidc_has_secret: false,
+            oidc_auto_provision: false,
+            oidc_force: false,
+            llm_provider: "",
+            llm_model: "",
+            llm_base_url: "",
+            llm_has_api_key: false,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+
+    const baseUrlInput = (await screen.findByLabelText(/Base URL/i)) as HTMLInputElement;
+    await waitFor(() => expect(baseUrlInput).toHaveValue("https://pantry.example.com"));
+    expect(baseUrlInput).toHaveAttribute("readonly");
+    expect(screen.getByText("Managed by BASE_URL environment variable")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "EUR" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));
+
+    await waitFor(() => expect(patchPayloads).toHaveLength(1));
+    expect(patchPayloads[0]).toEqual({
+      due_date_average_count: 3,
+      currency_code: "EUR",
+    });
+  });
+
+  it("omits base_url when saving unrelated settings without editing it", async () => {
+    const patchPayloads: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/settings" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patchPayloads.push(body);
+        return new Response(JSON.stringify(body), { status: 200 });
+      }
+      if (url === "/api/settings") {
+        return new Response(
+          JSON.stringify({
+            base_url: "http://localhost:8080",
+            base_url_source: "request",
+            base_url_configured: "",
+            due_date_average_count: 3,
+            currency_code: "USD",
+            oidc_issuer: "",
+            oidc_client_id: "",
+            oidc_has_secret: false,
+            oidc_auto_provision: false,
+            oidc_force: false,
+            llm_provider: "",
+            llm_model: "",
+            llm_base_url: "",
+            llm_has_api_key: false,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+
+    const baseUrlInput = (await screen.findByLabelText(/Base URL/i)) as HTMLInputElement;
+    await waitFor(() => expect(baseUrlInput).toHaveAttribute("placeholder", "http://localhost:8080"));
+    expect(baseUrlInput).toHaveValue("");
+
+    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "EUR" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));
+
+    await waitFor(() => expect(patchPayloads).toHaveLength(1));
+    expect(patchPayloads[0]).toEqual({
+      due_date_average_count: 3,
+      currency_code: "EUR",
+    });
+  });
+
+  it("clears a persisted base_url override when the field is emptied", async () => {
+    const patchPayloads: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/settings" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patchPayloads.push(body);
+        return new Response(JSON.stringify(body), { status: 200 });
+      }
+      if (url === "/api/settings") {
+        return new Response(
+          JSON.stringify({
+            base_url: "https://old.example.com",
+            base_url_source: "db",
+            base_url_configured: "https://old.example.com",
+            due_date_average_count: 3,
+            currency_code: "USD",
+            oidc_issuer: "",
+            oidc_client_id: "",
+            oidc_has_secret: false,
+            oidc_auto_provision: false,
+            oidc_force: false,
+            llm_provider: "",
+            llm_model: "",
+            llm_base_url: "",
+            llm_has_api_key: false,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+
+    const baseUrlInput = (await screen.findByLabelText(/Base URL/i)) as HTMLInputElement;
+    await waitFor(() => expect(baseUrlInput).toHaveValue("https://old.example.com"));
+
+    fireEvent.change(baseUrlInput, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));
+
+    await waitFor(() => expect(patchPayloads).toHaveLength(1));
+    expect(patchPayloads[0]).toEqual({
+      base_url: "",
+      due_date_average_count: 3,
+      currency_code: "USD",
+    });
+  });
+
   it("disables Account, OIDC, and LLM controls and shows a demo notice when demoMode is active", async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url === "/api/settings") {

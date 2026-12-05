@@ -19,7 +19,7 @@ Modern mobile browsers (including iOS Safari and Chrome on iOS) block `navigator
 
 ## Printed QR labels open the wrong URL
 
-Set **Base URL** in **Settings → Instance Configuration** (or `BASE_URL` in your container environment) to your full HTTPS URL without a trailing slash, then reprint the label.
+Set **Base URL** in **Settings → Instance Configuration** (or `BASE_URL` in your container environment) to your full HTTPS URL without a trailing slash, then reprint the label. `BASE_URL` takes precedence over the Settings value and makes the Settings field read-only when set. Never use a Home Assistant `/api/hassio_ingress/<token>` URL: those tokens rotate and are rejected by the app.
 
 ## Zebra printer test print fails
 

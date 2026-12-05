@@ -156,7 +156,7 @@ See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls)
 | `DB_PATH` | `/data/itemized.db` | `/data/itemized.db` | No | [Backups and restore drill](docs/self-hosting/README.md#4-backups-and-restore-drill) |
 | `PUID` | `1000` | `99` | No | [Unraid Community Apps](docs/self-hosting/unraid.md) |
 | `PGID` | `1000` | `100` | No | [Unraid Community Apps](docs/self-hosting/unraid.md) |
-| `BASE_URL` | *(request host)* | `https://itemized.example.com` | Yes | [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls) |
+| `BASE_URL` | *(request host)* | `https://itemized.example.com` | Only when unset | [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls) |
 | `TRUST_PROXY` | `false` | `true` | No | [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls) |
 | `BASE_PATH` | `/` | `/itemized` | No | [Subpath and Home Assistant Ingress](docs/self-hosting/README.md#subpath-and-home-assistant-ingress) |
 | `TRUST_INGRESS_HEADER` | `false` | `true` | No | [Subpath and Home Assistant Ingress](docs/self-hosting/README.md#subpath-and-home-assistant-ingress) |

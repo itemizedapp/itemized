@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -3484,5 +3485,141 @@ func TestIndependentClassificationAndReceiptScanningConfiguration(t *testing.T) 
 	}
 	if got := getStatus(); got.LLMEnabled || got.ReceiptScanEnabled {
 		t.Fatalf("expected both features disabled without provider, got %+v", got)
+	}
+}
+
+func TestSettingsBaseURLPrecedenceAndGuards(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	spaFS := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><html><body>spa</body></html>")}}
+	srv := NewServer(conn, spaFS)
+	h := srv.Handler()
+
+	rec := doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{
+		"email": "admin@home.local", "password": "password123",
+	}, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup status=%d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "admin@home.local", "password": "password123", "mode": "bearer",
+	}, "")
+	var login struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &login)
+	tok := login.Token
+
+	getSettings := func() map[string]any {
+		rec := doReq(t, h, http.MethodGet, "/api/settings", nil, tok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/settings status=%d: %s", rec.Code, rec.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode settings: %v", err)
+		}
+		return body
+	}
+
+	ctx := context.Background()
+	t.Setenv("BASE_URL", "")
+	if err := srv.setSetting(ctx, "base_url", "https://db.example.com/"); err != nil {
+		t.Fatalf("seed base_url: %v", err)
+	}
+	body := getSettings()
+	if body["base_url"] != "https://db.example.com" || body["base_url_source"] != "db" || body["base_url_configured"] != "https://db.example.com" {
+		t.Fatalf("db-backed settings = %+v", body)
+	}
+
+	t.Setenv("BASE_URL", "https://env.example.com/")
+	body = getSettings()
+	if body["base_url"] != "https://env.example.com" || body["base_url_source"] != "env" || body["base_url_configured"] != "https://db.example.com" {
+		t.Fatalf("env-backed settings = %+v", body)
+	}
+
+	// A conflicting env-managed edit is rejected.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"base_url": "https://other.example.com"}, tok)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("conflicting base_url expected 409, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// An ingress URL is rejected even when it matches no env value.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{
+		"base_url": "http://homeassistant.local/api/hassio_ingress/token123",
+	}, tok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("ingress base_url expected 422, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Unrelated edits and an identical env value are accepted without persisting.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{
+		"base_url": "https://env.example.com", "currency_code": "EUR",
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("env-managed unrelated edit expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := srv.storedBaseURL(ctx); got != "https://db.example.com" {
+		t.Fatalf("stored base_url = %q, env-managed edit must not overwrite it", got)
+	}
+
+	// Clearing the override when unmanaged deletes the row and reverts to request.
+	t.Setenv("BASE_URL", "")
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"base_url": ""}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clearing base_url expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	body = getSettings()
+	if body["base_url_source"] != "request" || body["base_url_configured"] != "" {
+		t.Fatalf("cleared settings = %+v", body)
+	}
+	if got := srv.storedBaseURL(ctx); got != "" {
+		t.Fatalf("stored base_url = %q, want cleared", got)
+	}
+
+	// Unrelated edits when unmanaged never persist a derived URL.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"currency_code": "USD"}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unmanaged unrelated edit expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := srv.storedBaseURL(ctx); got != "" {
+		t.Fatalf("stored base_url = %q, unrelated edit must not persist a derived URL", got)
+	}
+}
+
+func TestWarnShadowedBaseURL(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+	srv := NewServer(conn, fstest.MapFS{})
+	ctx := context.Background()
+
+	if err := srv.setSetting(ctx, "base_url", "https://old.example.com"); err != nil {
+		t.Fatalf("seed base_url: %v", err)
+	}
+
+	var buf bytes.Buffer
+	origWriter := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(origWriter)
+
+	t.Setenv("BASE_URL", "https://new.example.com/")
+	srv.WarnShadowedBaseURL(ctx)
+	out := buf.String()
+	if !strings.Contains(out, "BASE_URL") || !strings.Contains(out, "https://old.example.com") {
+		t.Fatalf("expected shadowed base_url notice, got %q", out)
+	}
+
+	buf.Reset()
+	t.Setenv("BASE_URL", "https://old.example.com")
+	srv.WarnShadowedBaseURL(ctx)
+	if buf.Len() != 0 {
+		t.Fatalf("expected no notice when values match, got %q", buf.String())
 	}
 }

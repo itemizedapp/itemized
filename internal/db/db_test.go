@@ -234,6 +234,92 @@ func TestMigration007UniversalLabelPrinting(t *testing.T) {
 	}
 }
 
+func TestCleanIngressBaseURLMigration(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "ingress.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	preMigration := []string{
+		"001_initial.sql",
+		"002_product_merges.sql",
+		"003_user_theme.sql",
+		"004_user_quick_actions.sql",
+		"005_api_tokens.sql",
+		"006_notifications.sql",
+		"007_universal_label_printing.sql",
+		"008_shopping_mode.sql",
+		"009_shopping_list_pending.sql",
+		"010_unify_shopping.sql",
+		"011_store_and_price_tracking.sql",
+	}
+	now := NowUTC()
+	for _, m := range preMigration {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+
+	// Seed a polluted ingress URL alongside settings that must survive.
+	if _, err := rawDB.Exec(`
+		INSERT INTO settings (key, value, updated_at) VALUES
+			('base_url', 'http://homeassistant.local/api/hassio_ingress/token123', ?),
+			('currency_code', 'EUR', ?)
+	`, now, now); err != nil {
+		t.Fatalf("seed polluted settings: %v", err)
+	}
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate failed: %v", err)
+	}
+
+	var count int
+	if err := rawDB.QueryRow(`SELECT COUNT(1) FROM settings WHERE key = 'base_url'`).Scan(&count); err != nil {
+		t.Fatalf("count base_url: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("expected polluted base_url row to be removed, found %d", count)
+	}
+	var currency string
+	if err := rawDB.QueryRow(`SELECT value FROM settings WHERE key = 'currency_code'`).Scan(&currency); err != nil {
+		t.Fatalf("currency_code was not preserved: %v", err)
+	}
+	if currency != "EUR" {
+		t.Fatalf("currency_code = %q, want EUR", currency)
+	}
+
+	// A valid, non-ingress base_url must be preserved by a fresh migration run.
+	if _, err := rawDB.Exec(`INSERT INTO settings (key, value, updated_at) VALUES ('base_url', 'https://pantry.example.com', ?)`, now); err != nil {
+		t.Fatalf("seed valid base_url: %v", err)
+	}
+	body, err := migrationsFS.ReadFile("migrations/012_clean_ingress_base_url.sql")
+	if err != nil {
+		t.Fatalf("read migration 012: %v", err)
+	}
+	if _, err := rawDB.Exec(string(body)); err != nil {
+		t.Fatalf("re-run migration 012: %v", err)
+	}
+	var valid string
+	if err := rawDB.QueryRow(`SELECT value FROM settings WHERE key = 'base_url'`).Scan(&valid); err != nil {
+		t.Fatalf("valid base_url was removed: %v", err)
+	}
+	if valid != "https://pantry.example.com" {
+		t.Fatalf("base_url = %q, want https://pantry.example.com", valid)
+	}
+}
+
 func TestShoppingListPendingMigration(t *testing.T) {
 	conn, err := Open(":memory:")
 	if err != nil {

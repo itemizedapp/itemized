@@ -3,6 +3,7 @@ package notify_test
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -59,6 +60,65 @@ func TestVAPIDKeysIdempotent(t *testing.T) {
 	}
 	if k1.PublicKey != k2.PublicKey || k1.PrivateKey != k2.PrivateKey {
 		t.Fatalf("expected identical persisted VAPID keys across calls")
+	}
+}
+
+func TestGetBaseURLPrefersEnvForVAPIDSubscriber(t *testing.T) {
+	conn, u1, _ := openTestDB(t)
+	store := notify.NewStore(conn)
+	ctx := context.Background()
+
+	t.Setenv("BASE_URL", "https://pantry.example.com/")
+	if got := store.GetBaseURL(ctx); got != "https://pantry.example.com" {
+		t.Fatalf("GetBaseURL = %q, want trimmed BASE_URL env value", got)
+	}
+
+	var authHeader string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authHeader = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(ts.Close)
+
+	validP256DH := "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U"
+	validAuth := "BTBZMqHH6r4Tts7J_aSIgg"
+	_, err := store.UpsertWebPushTarget(ctx, u1, "Device", notify.WebPushConfig{
+		Endpoint: ts.URL + "/push",
+		P256DH:   validP256DH,
+		Auth:     validAuth,
+	})
+	if err != nil {
+		t.Fatalf("upsert target: %v", err)
+	}
+	targets, err := store.ListTargets(ctx, u1)
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("list targets: %v (%d)", err, len(targets))
+	}
+
+	ch := notify.NewWebPushChannel(store)
+	ch.HTTPClient = ts.Client()
+	if err := ch.Send(ctx, targets[0], notify.Message{
+		Topic: notify.TopicTest, Title: "Test", Body: "Hello", URL: "/",
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	// Authorization is "vapid t=<jwt>,k=<key>"; inspect the JWT subject claim.
+	parts := strings.Split(authHeader, ",")
+	if len(parts) == 0 || !strings.HasPrefix(parts[0], "vapid t=") {
+		t.Fatalf("unexpected Authorization header %q", authHeader)
+	}
+	jwt := strings.TrimPrefix(parts[0], "vapid t=")
+	segments := strings.Split(jwt, ".")
+	if len(segments) < 2 {
+		t.Fatalf("unexpected JWT %q", jwt)
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(segments[1])
+	if err != nil {
+		t.Fatalf("decode JWT payload: %v", err)
+	}
+	if !strings.Contains(string(payload), "noreply@pantry.example.com") {
+		t.Fatalf("VAPID subject does not use BASE_URL host: %s", payload)
 	}
 }
 

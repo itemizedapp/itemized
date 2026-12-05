@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -306,6 +307,67 @@ func TestSubpathDurableURLsExcludeIngressToken(t *testing.T) {
 	got = srv.baseURL(req.Context(), req)
 	if got != "http://home.example.com/itemized" {
 		t.Fatalf("request-derived base URL = %q, want static BASE_PATH", got)
+	}
+}
+
+func TestSubpathBaseURLPrecedence(t *testing.T) {
+	srv, _ := newSubpathServer(t, "/itemized", false)
+	ctx := context.Background()
+	if err := srv.setSetting(ctx, "base_url", "https://db.example.com/"); err != nil {
+		t.Fatalf("seed base_url: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/status", nil)
+	req.Host = "request.example.com"
+
+	t.Setenv("BASE_URL", "")
+	res := srv.resolveBaseURL(ctx, req)
+	if res.URL != "https://db.example.com" || res.Source != "db" || res.Configured != "https://db.example.com" {
+		t.Fatalf("db resolution = %+v, want db source with trimmed URL", res)
+	}
+
+	t.Setenv("BASE_URL", "https://env.example.com/")
+	res = srv.resolveBaseURL(ctx, req)
+	if res.URL != "https://env.example.com" || res.Source != "env" {
+		t.Fatalf("env resolution = %+v, want env source with trimmed URL", res)
+	}
+	if res.Configured != "https://db.example.com" {
+		t.Fatalf("configured = %q, want persisted DB value", res.Configured)
+	}
+
+	t.Setenv("BASE_URL", "")
+	if err := srv.deleteSetting(ctx, "base_url"); err != nil {
+		t.Fatalf("delete base_url: %v", err)
+	}
+	res = srv.resolveBaseURL(ctx, req)
+	if res.URL != "http://request.example.com/itemized" || res.Source != "request" || res.Configured != "" {
+		t.Fatalf("request resolution = %+v, want request-derived fallback", res)
+	}
+}
+
+func TestSubpathRequestBaseURLForwardedHost(t *testing.T) {
+	srv, _ := newSubpathServer(t, "/itemized", false)
+	srv.TrustProxy = true
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/status", nil)
+	req.Host = "internal:8080"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Host", "public.example.com, proxy.local")
+
+	if got := srv.baseURL(req.Context(), req); got != "https://public.example.com/itemized" {
+		t.Fatalf("forwarded base URL = %q, want https://public.example.com/itemized", got)
+	}
+
+	// A malformed forwarded host is rejected and the request Host is used.
+	req.Header.Set("X-Forwarded-Host", "evil.example.com/path")
+	if got := srv.baseURL(req.Context(), req); got != "https://internal:8080/itemized" {
+		t.Fatalf("malformed forwarded host base URL = %q, want request Host fallback", got)
+	}
+
+	// Forwarded headers are ignored when TrustProxy is disabled.
+	srv.TrustProxy = false
+	req.Header.Set("X-Forwarded-Host", "public.example.com")
+	req.Header.Del("X-Forwarded-Proto")
+	if got := srv.baseURL(req.Context(), req); got != "http://internal:8080/itemized" {
+		t.Fatalf("untrusted forwarded base URL = %q, want request Host", got)
 	}
 }
 

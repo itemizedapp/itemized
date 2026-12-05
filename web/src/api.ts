@@ -243,6 +243,8 @@ export interface PrintLabelResponse {
 
 export interface AppSettings {
   base_url: string;
+  base_url_source: "env" | "db" | "request";
+  base_url_configured: string;
   due_date_average_count: number;
   currency_code?: string;
   oidc_issuer: string;

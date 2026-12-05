@@ -12,7 +12,7 @@ screens: []
 
 **No environment variable is mandatory.** Itemized starts out of the box with sensible defaults (`PORT=8080`, `DB_PATH=/data/itemized.db`).
 
-Settings marked **Editable in UI** can be changed anytime under the **Admin** panels in **Settings** (**General**, **Users & SSO**, and **AI & Classification**); values saved in the database take precedence over environment variable defaults.
+Settings marked **Editable in UI** can be changed anytime under the **Admin** panels in **Settings** (**General**, **Users & SSO**, and **AI & Classification**); values saved in the database take precedence over environment variable defaults, with one exception: **`BASE_URL` is authoritative**. When `BASE_URL` is set, it overrides any Base URL saved in Settings and renders that field read-only in the UI. When `BASE_URL` is unset, the Base URL saved in Settings is used, falling back to the request host.
 
 ## Environment variables
 
@@ -22,7 +22,7 @@ Settings marked **Editable in UI** can be changed anytime under the **Admin** pa
 | `DB_PATH` | `/data/itemized.db` | `/data/itemized.db` | No | [Backups and restore drill](README.md#4-backups-and-restore-drill) |
 | `PUID` | `1000` | `99` | No | [Unraid Community Apps](unraid.md) |
 | `PGID` | `1000` | `100` | No | [Unraid Community Apps](unraid.md) |
-| `BASE_URL` | *(request host)* | `https://itemized.example.com` | Yes | [Reverse proxy and TLS](README.md#3-reverse-proxy-and-tls) |
+| `BASE_URL` | *(request host)* | `https://itemized.example.com` | Only when unset | [Reverse proxy and TLS](README.md#3-reverse-proxy-and-tls) |
 | `TRUST_PROXY` | `false` | `true` | No | [Reverse proxy and TLS](README.md#3-reverse-proxy-and-tls) |
 | `BASE_PATH` | `/` | `/itemized` | No | [Subpath and Home Assistant Ingress](README.md#subpath-and-home-assistant-ingress) |
 | `TRUST_INGRESS_HEADER` | `false` | `true` | No | [Subpath and Home Assistant Ingress](README.md#subpath-and-home-assistant-ingress) |
@@ -38,3 +38,5 @@ Settings marked **Editable in UI** can be changed anytime under the **Admin** pa
 | `LLM_API_KEY` | *(empty)* | `sk-...` | Yes | [UPC lookup and AI classification](../configure/upc-and-ai.md) |
 | `DEMO_MODE` | `false` | `true` | No | [Demo mode](../get-started/demo-mode.md) |
 | `DEMO_RESET_INTERVAL` | `1h` | `30m` | No | [Demo mode](../get-started/demo-mode.md) |
+
+`BASE_URL` must be a stable public URL, never a rotating `/api/hassio_ingress/<token>` address. Itemized rejects Base URL values containing `/api/hassio_ingress/`, and an automatic migration removes such values previously saved in Settings.

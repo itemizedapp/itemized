@@ -50,6 +50,7 @@ func main() {
 	}
 	srv.BasePath = basePath
 	srv.TrustIngressHeader = strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_INGRESS_HEADER")), "true")
+	srv.WarnShadowedBaseURL(context.Background())
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
