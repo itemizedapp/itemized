@@ -1,0 +1,580 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Loader2, Plus, ReceiptText, Trash2, X } from "lucide-react";
+import {
+  applyReceipt,
+  ReceiptMatchLine,
+  ReceiptMatchResult,
+  matchReceipt,
+  ShoppingCartItem,
+  ShoppingState,
+  StoreLayout,
+  useCurrencyCode,
+} from "../../api";
+import {
+  computeUnitPriceMinorUnits,
+  minorUnitsToInputString,
+  parsePriceInputToMinorUnits,
+  PriceEntryMode,
+  resolvePriceDraftOnBlur,
+} from "../../utils/currency";
+import { downscaleImage } from "../../utils/imageResize";
+import { ModalBackdrop } from "../ModalBackdrop";
+import { StoreSelect } from "./StoreSelect";
+
+interface ReceiptMatchModalProps {
+  stores: StoreLayout[];
+  cartItems: ShoppingCartItem[];
+  onClose: () => void;
+  onApplied: (shopping: ShoppingState) => void;
+  currencyCode?: string;
+}
+
+interface PhotoItem {
+  file: File;
+  url: string;
+}
+
+interface PriceDraft {
+  input: string;
+  mode: PriceEntryMode;
+}
+
+type RecordMap<T> = Record<number, T>;
+
+function makePreview(file: File): string {
+  try {
+    if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+      return URL.createObjectURL(file);
+    }
+  } catch {
+    // Ignore preview failures and render a filename chip instead.
+  }
+  return "";
+}
+
+function draftForLine(line: ReceiptMatchLine, fallbackQuantity: number, currencyCode?: string): PriceDraft {
+  const hasPrintedQuantity = line.quantity != null && line.quantity > 0;
+  // A single printed price with no printed quantity is the line total, not a unit price.
+  if (!hasPrintedQuantity && line.total_price_cents != null) {
+    return { input: minorUnitsToInputString(line.total_price_cents, currencyCode), mode: "total" };
+  }
+  if (line.unit_price_cents != null) {
+    return { input: minorUnitsToInputString(line.unit_price_cents, currencyCode), mode: "each" };
+  }
+  if (line.total_price_cents != null) {
+    return { input: minorUnitsToInputString(line.total_price_cents, currencyCode), mode: "total" };
+  }
+  void fallbackQuantity;
+  return { input: "", mode: "each" };
+}
+
+export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
+  stores,
+  cartItems,
+  onClose,
+  onApplied,
+  currencyCode: currencyCodeProp,
+}) => {
+  const detectedCurrency = useCurrencyCode();
+  const currencyCode = currencyCodeProp ?? detectedCurrency;
+
+  const [photos, setPhotos] = useState<PhotoItem[]>([]);
+  const photosRef = useRef<PhotoItem[]>([]);
+  photosRef.current = photos;
+
+  const [phase, setPhase] = useState<"select" | "review">("select");
+  const [matching, setMatching] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<ReceiptMatchResult | null>(null);
+
+  const [selectedStoreId, setSelectedStoreId] = useState<number | null>(null);
+  const [clearStore, setClearStore] = useState(false);
+  const [assignments, setAssignments] = useState<RecordMap<number>>({});
+  const [included, setIncluded] = useState<RecordMap<boolean>>({});
+  const [priceDrafts, setPriceDrafts] = useState<RecordMap<PriceDraft>>({});
+  const [unmatchedOpen, setUnmatchedOpen] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      for (const photo of photosRef.current) {
+        if (photo.url) URL.revokeObjectURL(photo.url);
+      }
+    };
+  }, []);
+
+  const cartById = useMemo(() => {
+    const map = new Map<number, ShoppingCartItem>();
+    for (const item of cartItems) map.set(item.id, item);
+    return map;
+  }, [cartItems]);
+
+  const initializeReview = (parsed: ReceiptMatchResult) => {
+    const nextAssignments: RecordMap<number> = {};
+    const nextIncluded: RecordMap<boolean> = {};
+    const nextDrafts: RecordMap<PriceDraft> = {};
+
+    parsed.lines.forEach((line, index) => {
+      if (line.cart_item_id == null) return;
+      const cartItem = cartById.get(line.cart_item_id);
+      if (!cartItem || nextAssignments[cartItem.id] !== undefined) return;
+      nextAssignments[cartItem.id] = index;
+      nextIncluded[cartItem.id] = true;
+      nextDrafts[cartItem.id] = draftForLine(line, cartItem.quantity, currencyCode);
+    });
+
+    for (const item of cartItems) {
+      if (!nextDrafts[item.id]) nextDrafts[item.id] = { input: "", mode: "each" };
+    }
+
+    setSelectedStoreId(parsed.matched_store_id ?? null);
+    setClearStore(false);
+    setAssignments(nextAssignments);
+    setIncluded(nextIncluded);
+    setPriceDrafts(nextDrafts);
+    setUnmatchedOpen(false);
+    setResult(parsed);
+    setPhase("review");
+  };
+
+  const handleFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const available = Math.max(0, 4 - photos.length);
+    if (available === 0) {
+      setError("You can attach up to 4 receipt photos.");
+      return;
+    }
+    const selected = Array.from(files).slice(0, available);
+    setError(null);
+    const resized = await Promise.all(selected.map((file) => downscaleImage(file)));
+    setPhotos((prev) =>
+      [...prev, ...resized.map((file) => ({ file, url: makePreview(file) }))].slice(0, 4)
+    );
+  };
+
+  const removePhoto = (index: number) => {
+    setPhotos((prev) => {
+      const target = prev[index];
+      if (target?.url) URL.revokeObjectURL(target.url);
+      return prev.filter((_, i) => i !== index);
+    });
+  };
+
+  const handleAnalyze = async () => {
+    if (photos.length === 0 || matching) return;
+    setMatching(true);
+    setError(null);
+    try {
+      const parsed = await matchReceipt(photos.map((p) => p.file));
+      initializeReview(parsed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Receipt matching failed");
+    } finally {
+      setMatching(false);
+    }
+  };
+
+  const assignLine = (cartItemId: number, lineIndex: number | null) => {
+    setAssignments((prev) => {
+      const next = { ...prev };
+      if (lineIndex == null) {
+        delete next[cartItemId];
+      } else {
+        next[cartItemId] = lineIndex;
+      }
+      return next;
+    });
+    if (lineIndex != null && result) {
+      const line = result.lines[lineIndex];
+      const cartItem = cartById.get(cartItemId);
+      setIncluded((prev) => ({ ...prev, [cartItemId]: true }));
+      setPriceDrafts((prev) => ({
+        ...prev,
+        [cartItemId]: draftForLine(line, cartItem?.quantity ?? 1, currencyCode),
+      }));
+    }
+  };
+
+  const assignedLineIndices = useMemo(() => new Set(Object.values(assignments)), [assignments]);
+  const unmatchedIndices = useMemo(
+    () => (result ? result.lines.map((_, i) => i).filter((i) => !assignedLineIndices.has(i)) : []),
+    [result, assignedLineIndices]
+  );
+
+  const updateDraft = (cartItemId: number, patch: Partial<PriceDraft>) => {
+    setPriceDrafts((prev) => ({
+      ...prev,
+      [cartItemId]: { ...(prev[cartItemId] ?? { input: "", mode: "each" }), ...patch },
+    }));
+  };
+
+  const handleApply = async () => {
+    if (!result || applying) return;
+    setApplying(true);
+    setError(null);
+    try {
+      const updates: Array<{ cart_item_id: number; unit_price_cents: number | null }> = [];
+      for (const item of cartItems) {
+        if (!included[item.id]) continue;
+        const lineIndex = assignments[item.id];
+        if (lineIndex == null) continue;
+        const line = result.lines[lineIndex];
+        const draft = priceDrafts[item.id] ?? { input: "", mode: "each" as PriceEntryMode };
+        const parsed = parsePriceInputToMinorUnits(draft.input, currencyCode);
+        if (parsed === "invalid") {
+          setError(`Enter a valid price for ${item.product_name}.`);
+          return;
+        }
+        const quantity = line.quantity != null && line.quantity > 0 ? line.quantity : item.quantity;
+        updates.push({
+          cart_item_id: item.id,
+          unit_price_cents: computeUnitPriceMinorUnits(parsed, draft.mode, quantity),
+        });
+      }
+      const res = await applyReceipt({
+        store_id: selectedStoreId,
+        ...(clearStore ? { clear_store: true } : {}),
+        updates,
+      });
+      onApplied(res.shopping);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to apply receipt prices");
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const lineLabel = (line: ReceiptMatchLine, index: number) =>
+    line.description ? `Line ${index + 1}: ${line.description}` : `Line ${index + 1}`;
+
+  return (
+    <ModalBackdrop
+      onClose={onClose}
+      ariaLabel="Match Receipt"
+      className="flex items-end justify-center sm:items-center"
+    >
+      <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+              {phase === "select" ? "Match Receipt" : "Review Receipt"}
+              <span
+                aria-hidden="true"
+                className="ml-2 inline-flex align-middle rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+              >
+                Beta
+              </span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {phase === "select"
+                ? "Attach 1–4 photos of your receipt to match prices onto In Cart items."
+                : "Review matched items and adjust prices before applying."}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close receipt matching"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300"
+            >
+              {error}
+            </div>
+          )}
+
+          {phase === "select" && (
+            <div className="space-y-3">
+              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900/50 dark:hover:bg-slate-900">
+                <ReceiptText className="h-7 w-7 text-indigo-600 dark:text-indigo-400" />
+                <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  Add receipt photos
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  1–4 images, JPEG/PNG/WebP. Photos stay on this device until analyzed.
+                </span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  className="sr-only"
+                  aria-label="Receipt photos"
+                  onChange={(e) => {
+                    void handleFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+
+              {photos.length > 0 && (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {photos.map((photo, index) => (
+                    <div
+                      key={`${photo.file.name}-${index}`}
+                      className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      {photo.url ? (
+                        <img
+                          src={photo.url}
+                          alt={`Receipt photo ${index + 1}`}
+                          className="h-24 w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-24 items-center justify-center px-2 text-center text-[11px] text-slate-500">
+                          {photo.file.name}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => removePhoto(index)}
+                        aria-label={`Remove receipt photo ${index + 1}`}
+                        className="absolute right-1 top-1 rounded-full bg-slate-950/70 p-1 text-white hover:bg-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {phase === "review" && result && (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Detected store
+                </div>
+                {result.store_name && (
+                  <p className="text-sm text-slate-700 dark:text-slate-300">{result.store_name}</p>
+                )}
+                <StoreSelect
+                  stores={stores}
+                  value={selectedStoreId}
+                  onChange={(id) => {
+                    setSelectedStoreId(id);
+                    setClearStore(id === null);
+                  }}
+                  placeholder="No store"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Cart items
+                </div>
+                <div className="space-y-2">
+                  {cartItems.map((item) => {
+                    const lineIndex = assignments[item.id];
+                    const line = lineIndex != null ? result.lines[lineIndex] : null;
+                    const draft = priceDrafts[item.id] ?? { input: "", mode: "each" as PriceEntryMode };
+                    return (
+                      <div
+                        key={item.id}
+                        data-testid={`receipt-row-${item.id}`}
+                        className="rounded-xl border border-slate-200 p-3 dark:border-slate-800"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-start gap-2">
+                            <input
+                              type="checkbox"
+                              aria-label={`Include ${item.product_name}`}
+                              checked={included[item.id] ?? false}
+                              onChange={(e) =>
+                                setIncluded((prev) => ({ ...prev, [item.id]: e.target.checked }))
+                              }
+                              className="mt-1 h-4 w-4 rounded border-slate-300"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-medium text-slate-900 dark:text-white">
+                                  {item.product_name}
+                                </span>
+                                {item.variant_name && item.variant_name !== "Default" && (
+                                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                                    {item.variant_name}
+                                  </span>
+                                )}
+                                {line && (
+                                  <span
+                                    data-testid={`receipt-confidence-${item.id}`}
+                                    className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                                  >
+                                    {Math.round(line.confidence * 100)}% match
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                {line ? line.description : "No receipt line assigned"}
+                              </div>
+                            </div>
+                          </div>
+                          <select
+                            aria-label={`Receipt line for ${item.product_name}`}
+                            value={lineIndex != null ? String(lineIndex) : ""}
+                            onChange={(e) =>
+                              assignLine(item.id, e.target.value === "" ? null : Number(e.target.value))
+                            }
+                            className="max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                          >
+                            <option value="">No match</option>
+                            {result.lines.map((candidate, index) => (
+                              <option key={index} value={String(index)}>
+                                {lineLabel(candidate, index)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <input
+                            aria-label={`Price for ${item.product_name}`}
+                            value={draft.input}
+                            onChange={(e) => updateDraft(item.id, { input: e.target.value })}
+                            onBlur={(e) =>
+                              updateDraft(item.id, {
+                                input: resolvePriceDraftOnBlur(e.target.value, currencyCode),
+                              })
+                            }
+                            placeholder="Price"
+                            inputMode="decimal"
+                            className="w-28 rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                          />
+                          <div className="inline-flex overflow-hidden rounded-lg border border-slate-300 dark:border-slate-700">
+                            {(["each", "total"] as PriceEntryMode[]).map((mode) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                aria-pressed={draft.mode === mode}
+                                onClick={() => updateDraft(item.id, { mode })}
+                                className={`px-2.5 py-1 text-xs font-medium ${
+                                  draft.mode === mode
+                                    ? "bg-indigo-600 text-white"
+                                    : "bg-white text-slate-600 hover:bg-slate-50 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-900"
+                                }`}
+                              >
+                                {mode === "each" ? "Each" : "Total"}
+                              </button>
+                            ))}
+                          </div>
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                            Qty {item.quantity}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {unmatchedIndices.length > 0 && (
+                <div className="rounded-xl border border-amber-300/80 dark:border-amber-500/40">
+                  <button
+                    type="button"
+                    onClick={() => setUnmatchedOpen((v) => !v)}
+                    className="flex w-full items-center justify-between px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      {unmatchedOpen ? (
+                        <ChevronDown className="h-4 w-4" />
+                      ) : (
+                        <ChevronRight className="h-4 w-4" />
+                      )}
+                      Unmatched Receipt Lines ({unmatchedIndices.length})
+                    </span>
+                  </button>
+                  {unmatchedOpen && (
+                    <div className="space-y-2 border-t border-amber-200 px-3 py-2 dark:border-amber-500/30">
+                      {unmatchedIndices.map((index) => {
+                        const line = result.lines[index];
+                        return (
+                          <div
+                            key={index}
+                            className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="min-w-0 flex-1 truncate text-slate-700 dark:text-slate-300">
+                              {lineLabel(line, index)}
+                              {line.total_price_cents != null
+                                ? ` · ${minorUnitsToInputString(line.total_price_cents, currencyCode)}`
+                                : ""}
+                            </span>
+                            <select
+                              aria-label={`Assign ${lineLabel(line, index)}`}
+                              value=""
+                              onChange={(e) => {
+                                if (e.target.value) assignLine(Number(e.target.value), index);
+                              }}
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                            >
+                              <option value="">Assign to cart item…</option>
+                              {cartItems.map((item) => (
+                                <option key={item.id} value={String(item.id)}>
+                                  {item.product_name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-4 py-3 dark:border-slate-800">
+          {phase === "select" ? (
+            <>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {photos.length}/4 photos
+              </span>
+              <button
+                type="button"
+                disabled={photos.length === 0 || matching}
+                onClick={() => void handleAnalyze()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {matching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
+                {matching ? "Analyzing…" : "Analyze Receipt"}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setPhase("select");
+                  setResult(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <Plus className="h-4 w-4" />
+                Photos
+              </button>
+              <button
+                type="button"
+                disabled={applying}
+                onClick={() => void handleApply()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {applying && <Loader2 className="h-4 w-4 animate-spin" />}
+                {applying ? "Applying…" : "Apply Prices"}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </ModalBackdrop>
+  );
+};

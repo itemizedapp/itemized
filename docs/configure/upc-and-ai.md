@@ -6,6 +6,7 @@ entry_point: configure
 order: 2
 capabilities:
   - upc-and-classification
+  - receipt-price-scanning
 screens:
   - dialog/reclassify-products
   - settings/llm
@@ -21,10 +22,10 @@ Out of the box, OpenFoodFacts provides raw product titles and brands. To automat
 
 1. Open **Settings → AI & Classification**.
 2. Choose a provider: **Anthropic**, **OpenAI**, **Gemini**, or **OpenAI-Compatible (Ollama)**.
-3. Enter the **Model name**, optional **Base URL** (for Ollama or self-hosted endpoints, such as `http://ollama:11434/v1`), and **API Key**.
+3. Enter the **Product Classification Model** (`llm_model`), or leave it blank to disable UPC classification. Add an optional **Receipt Matching Model** (`llm_receipt_model`) with a vision-capable model to enable receipt matching. Both features share the provider, optional **Base URL** (for Ollama or self-hosted endpoints, such as `http://ollama:11434/v1`), and **API Key**.
 4. Select **Save AI Settings**.
 
-You can also configure these via environment variables (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`). See the [Configuration reference](../self-hosting/configuration.md).
+You can also configure these via environment variables (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_RECEIPT_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`). Clearing `LLM_MODEL` disables classification only, clearing `LLM_RECEIPT_MODEL` disables receipt matching only, and clearing `LLM_PROVIDER` disables both. See the [Configuration reference](../self-hosting/configuration.md).
 
 ## Bulk reclassifying existing products
 

@@ -168,7 +168,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     // Switch to AI & Classification
     fireEvent.click(within(nav).getByRole("button", { name: "AI & Classification" }));
     expect(screen.getByTestId("location-probe")).toHaveTextContent("/settings?tab=ai");
-    expect(screen.getByRole("heading", { name: "LLM Product Classification (Optional)" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "LLM Classification & Receipt Matching (Optional)" })).toBeInTheDocument();
 
     // Mobile custom grouped dropdown preserves Personal and Admin groups and switches panels
     const mobileTrigger = screen.getByRole("button", { name: /^Settings section:/ });
@@ -294,7 +294,8 @@ describe("SettingsPage role-based visibility and navigation", () => {
     // Save AI & Classification independently
     fireEvent.click(within(nav).getByRole("button", { name: "AI & Classification" }));
     fireEvent.change(screen.getByLabelText("LLM Provider"), { target: { value: "openai" } });
-    fireEvent.change(screen.getByPlaceholderText("Model name"), { target: { value: "gpt-4o-mini" } });
+    fireEvent.change(screen.getByLabelText("Product Classification Model"), { target: { value: "gpt-4o-mini" } });
+    fireEvent.change(screen.getByLabelText("Receipt Matching Model"), { target: { value: "gpt-4o" } });
     fireEvent.click(screen.getByRole("button", { name: "Save AI Settings" }));
 
     await waitFor(() => {
@@ -303,6 +304,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(patchPayloads[2]).toEqual({
       llm_provider: "openai",
       llm_model: "gpt-4o-mini",
+      llm_receipt_model: "gpt-4o",
       llm_base_url: "",
     });
   });
@@ -346,6 +348,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
 
     fireEvent.click(within(nav).getByRole("button", { name: "AI & Classification" }));
     expect(screen.getByPlaceholderText("Model name")).toBeDisabled();
+    expect(screen.getByPlaceholderText("Vision model name")).toBeDisabled();
     expect(screen.getByPlaceholderText("Base URL (optional)")).toBeDisabled();
   });
 

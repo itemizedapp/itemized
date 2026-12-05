@@ -7,6 +7,7 @@ order: 6
 capabilities:
   - shopping-mode
   - store-and-price-tracking
+  - receipt-price-scanning
 screens:
   - shopping
   - shopping-stores
@@ -18,7 +19,7 @@ Itemized brings your shopping list, barcode purchasing, label printing, and pant
 
 ## Shared stores
 
-On the **List** tab (in the single-row toolbar directly below **List**, **In Cart**, and **Put Away**), pick a saved store from the **Store** selector (`All Stores` or a saved store), tap the gear button (**Manage Stores**) to open **Stores** (`/shopping/stores`) where you can add, edit, or delete shared stores, and tap **+ Add to List** to add items to your list. Selecting a store is also remembered when staging items into **In Cart** (`Quick +N`, **Add to Cart**, or **Scan to Cart**). Each store can optionally define:
+On the **List** tab (in the toolbar below the tabs), pick a saved store from the **Store** selector (`All Stores` or a saved store), tap the gear button (**Manage Stores**) to open **Stores** (`/shopping/stores`) where you can add, edit, or delete shared stores, and tap **+ Add to List** to add items to your list. Selecting a store is also remembered when staging items into **In Cart** (`Quick +N`, **Add to Cart**, or **Scan to Cart**). Each store can optionally define:
 
 - **Category order** matching the aisles of that store.
 - **Excluded categories** you prefer to buy elsewhere (excluding a parent category automatically hides its subcategories).
@@ -26,7 +27,7 @@ On the **List** tab (in the single-row toolbar directly below **List**, **In Car
 
 ## Real-time household sync
 
-All household devices share the same live **List**, **In Cart**, and **Put Away** state over Server-Sent Events (`GET /api/shopping/events`), so multiple people can shop together and see changes immediately.
+All household devices share the same live **List**, **In Cart**, and **Put Away** state over Server-Sent Events (`GET /api/shopping/events`), so changes appear immediately.
 
 ## Shopping from List to In Cart
 
@@ -34,13 +35,14 @@ On the **List** tab:
 
 - Tap **Add to Cart** to set quantity, store, unit price (accepts math like `9.99 / 3` plus an **Each | Total** toggle that divides total price by quantity), freezer status, variant, and expiration upfront (**Ready**), or **Quick +N** to stage needed quantity with the selected toolbar store (`Needs Details`).
 - Tap the eye-off icon (**Hide for now**) in the top-right corner of any card to move it into **Hidden for now** for the current trip without removing it from your Shopping List.
-- For manually added items that are not low stock, tap the trash icon (**Remove from list**) next to the hide icon to unpin it from your Shopping List and clear staged cart entries.
+- For manually added items, tap **Remove from list** next to the hide icon to unpin it and clear staged cart entries.
 - On mobile, the bottom dock highlights **Scan** (defaulted to **Add to Cart**) and an **In Cart** shortcut with a cart count badge, while the **Inventory** tab in the top header returns to your last inventory list view.
 
 On the **In Cart** tab:
 
 - Unreviewed check-offs float to the top under **Needs Details** with an **Add Details** action.
 - Confirmed items appear under **Ready** with their variant, store and unit price (when recorded), effective expiration date, **Freezer** badge (applying `default_due_days_on_freeze` before labels print), and +/- quantity controls.
+- When a receipt model is configured, the **Match Receipt** action (marked **Beta**) opens a review sheet to attach 1–4 photos, confirm the store, assign **Unmatched Receipt Lines**, and adjust **Each | Total** prices. A single printed price with no printed quantity defaults to **Total**; explicit quantities can use **Each**.
 
 ## Finish & Print and Put Away
 

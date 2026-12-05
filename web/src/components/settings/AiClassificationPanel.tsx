@@ -20,6 +20,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
 
   const [llmProvider, setLlmProvider] = useState("");
   const [llmModel, setLlmModel] = useState("");
+  const [llmReceiptModel, setLlmReceiptModel] = useState("");
   const [llmBaseUrl, setLlmBaseUrl] = useState("");
   const [llmApiKey, setLlmApiKey] = useState("");
 
@@ -27,6 +28,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
     if (!settings) return;
     setLlmProvider(settings.llm_provider);
     setLlmModel(settings.llm_model);
+    setLlmReceiptModel(settings.llm_receipt_model ?? "");
     setLlmBaseUrl(settings.llm_base_url);
   }, [settings]);
 
@@ -38,6 +40,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
         body: JSON.stringify({
           llm_provider: llmProvider,
           llm_model: llmModel,
+          llm_receipt_model: llmReceiptModel,
           llm_base_url: llmBaseUrl,
           ...(llmApiKey ? { llm_api_key: llmApiKey } : {}),
         }),
@@ -45,9 +48,9 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
       setLlmApiKey("");
       void qc.invalidateQueries({ queryKey: ["settings"] });
       void qc.invalidateQueries({ queryKey: ["auth-status"] });
-      onFlash("AI classification settings saved.");
+      onFlash("AI settings saved.");
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to save AI classification settings");
+      onError(err instanceof Error ? err.message : "Failed to save AI settings");
     }
   };
 
@@ -56,7 +59,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-3">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">LLM Product Classification (Optional)</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">LLM Classification & Receipt Matching (Optional)</h2>
             <button
               type="button"
               data-help-screen="settings/llm"
@@ -67,7 +70,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
             </button>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Normalize scanned UPC product names and enable bulk reclassification with an LLM provider.
+            Normalize scanned UPC names and match receipt photos to cart prices. Leave a model blank to disable that feature.
           </p>
         </div>
         {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
@@ -89,9 +92,18 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
         </select>
         <input
           disabled={demoMode}
+          aria-label="Product Classification Model"
           value={llmModel}
           onChange={(e) => setLlmModel(e.target.value)}
           placeholder="Model name"
+          className={INLINE_INPUT_CLASS}
+        />
+        <input
+          disabled={demoMode}
+          aria-label="Receipt Matching Model"
+          value={llmReceiptModel}
+          onChange={(e) => setLlmReceiptModel(e.target.value)}
+          placeholder="Vision model name"
           className={INLINE_INPUT_CLASS}
         />
         <input

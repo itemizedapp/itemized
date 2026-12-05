@@ -17,14 +17,21 @@ import (
 )
 
 type Config struct {
-	Provider string `json:"provider"` // "", "anthropic", "openai", "gemini", "openai-compatible"
-	Model    string `json:"model"`
-	APIKey   string `json:"api_key"`
-	BaseURL  string `json:"base_url"`
+	Provider     string `json:"provider"` // "", "anthropic", "openai", "gemini", "openai-compatible"
+	Model        string `json:"model"`
+	ReceiptModel string `json:"receipt_model"`
+	APIKey       string `json:"api_key"`
+	BaseURL      string `json:"base_url"`
 }
 
 func (c Config) Enabled() bool {
 	return strings.TrimSpace(c.Provider) != "" && strings.TrimSpace(c.Model) != ""
+}
+
+// ReceiptEnabled reports whether receipt scanning has a configured provider and
+// receipt model, independently of product classification.
+func (c Config) ReceiptEnabled() bool {
+	return strings.TrimSpace(c.Provider) != "" && strings.TrimSpace(c.ReceiptModel) != ""
 }
 
 type CategoryOption struct {

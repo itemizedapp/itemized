@@ -206,6 +206,8 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("DELETE /api/shopping/cart/{cartItemId}", s.handleDeleteShoppingCartItem)
 	authed.HandleFunc("DELETE /api/shopping/cart", s.handleClearShoppingCart)
 	authed.HandleFunc("POST /api/shopping/cart/commit", s.handleCommitShoppingCart)
+	authed.HandleFunc("POST /api/shopping/cart/match-receipt", s.handleMatchReceipt)
+	authed.HandleFunc("POST /api/shopping/cart/apply-receipt", s.handleApplyReceipt)
 	authed.HandleFunc("POST /api/shopping/put-away/transfer", s.handleTransferPutAwayItems)
 	authed.HandleFunc("POST /api/shopping/put-away/done", s.handleCompletePutAway)
 
@@ -449,10 +451,11 @@ func (s *Server) llmConfig(ctx context.Context) llm.Config {
 		return llm.Config{}
 	}
 	return llm.Config{
-		Provider: s.getSetting(ctx, "llm_provider", "LLM_PROVIDER", ""),
-		Model:    s.getSetting(ctx, "llm_model", "LLM_MODEL", ""),
-		APIKey:   s.getSetting(ctx, "llm_api_key", "LLM_API_KEY", ""),
-		BaseURL:  s.getSetting(ctx, "llm_base_url", "LLM_BASE_URL", ""),
+		Provider:     s.getSetting(ctx, "llm_provider", "LLM_PROVIDER", ""),
+		Model:        s.getSetting(ctx, "llm_model", "LLM_MODEL", ""),
+		ReceiptModel: s.getSetting(ctx, "llm_receipt_model", "LLM_RECEIPT_MODEL", ""),
+		APIKey:       s.getSetting(ctx, "llm_api_key", "LLM_API_KEY", ""),
+		BaseURL:      s.getSetting(ctx, "llm_base_url", "LLM_BASE_URL", ""),
 	}
 }
 
@@ -483,14 +486,15 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp := map[string]any{
-			"initialized":      true,
-			"oidc_enabled":     false,
-			"oidc_force":       false,
-			"llm_enabled":      false,
-			"printers_enabled": printersEnabled,
-			"currency_code":    s.currencyCode(r.Context()),
-			"demo_mode":        true,
-			"user":             u,
+			"initialized":          true,
+			"oidc_enabled":         false,
+			"oidc_force":           false,
+			"llm_enabled":          false,
+			"receipt_scan_enabled": false,
+			"printers_enabled":     printersEnabled,
+			"currency_code":        s.currencyCode(r.Context()),
+			"demo_mode":            true,
+			"user":                 u,
 		}
 		if s.DemoManager != nil {
 			resp["demo_reset_at"] = s.DemoManager.NextResetAt().UTC().Format(time.RFC3339)
@@ -512,14 +516,15 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	oidcCfg := s.oidcConfig(r.Context(), r)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"initialized":      count > 0,
-		"oidc_enabled":     oidcCfg.Enabled(),
-		"oidc_force":       oidcCfg.ForceActive(),
-		"llm_enabled":      s.llmConfig(r.Context()).Enabled(),
-		"printers_enabled": printersEnabled,
-		"currency_code":    s.currencyCode(r.Context()),
-		"demo_mode":        false,
-		"user":             currentUser,
+		"initialized":          count > 0,
+		"oidc_enabled":         oidcCfg.Enabled(),
+		"oidc_force":           oidcCfg.ForceActive(),
+		"llm_enabled":          s.llmConfig(r.Context()).Enabled(),
+		"receipt_scan_enabled": s.llmConfig(r.Context()).ReceiptEnabled(),
+		"printers_enabled":     printersEnabled,
+		"currency_code":        s.currencyCode(r.Context()),
+		"demo_mode":            false,
+		"user":                 currentUser,
 	})
 }
 
@@ -863,6 +868,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"oidc_force":             oidcCfg.ForceActive(),
 		"llm_provider":           llmCfg.Provider,
 		"llm_model":              llmCfg.Model,
+		"llm_receipt_model":      llmCfg.ReceiptModel,
 		"llm_base_url":           llmCfg.BaseURL,
 		"llm_has_api_key":        llmCfg.APIKey != "",
 	})
@@ -884,6 +890,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"oidc_force":             !s.DemoMode,
 		"llm_provider":           !s.DemoMode,
 		"llm_model":              !s.DemoMode,
+		"llm_receipt_model":      !s.DemoMode,
 		"llm_api_key":            !s.DemoMode,
 		"llm_base_url":           !s.DemoMode,
 	}

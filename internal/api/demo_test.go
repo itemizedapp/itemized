@@ -64,14 +64,15 @@ func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
 		t.Fatalf("GET /api/auth/status expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 	var statusResp struct {
-		Initialized     bool   `json:"initialized"`
-		DemoMode        bool   `json:"demo_mode"`
-		DemoResetAt     string `json:"demo_reset_at"`
-		OIDCEnabled     bool   `json:"oidc_enabled"`
-		OIDCForce       bool   `json:"oidc_force"`
-		LLMEnabled      bool   `json:"llm_enabled"`
-		PrintersEnabled bool   `json:"printers_enabled"`
-		User            *struct {
+		Initialized        bool   `json:"initialized"`
+		DemoMode           bool   `json:"demo_mode"`
+		DemoResetAt        string `json:"demo_reset_at"`
+		OIDCEnabled        bool   `json:"oidc_enabled"`
+		OIDCForce          bool   `json:"oidc_force"`
+		LLMEnabled         bool   `json:"llm_enabled"`
+		ReceiptScanEnabled bool   `json:"receipt_scan_enabled"`
+		PrintersEnabled    bool   `json:"printers_enabled"`
+		User               *struct {
 			ID    int64  `json:"id"`
 			Email string `json:"email"`
 			Role  string `json:"role"`
@@ -80,7 +81,7 @@ func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&statusResp); err != nil {
 		t.Fatalf("decode status: %v", err)
 	}
-	if !statusResp.DemoMode || !statusResp.Initialized || statusResp.OIDCEnabled || statusResp.OIDCForce || statusResp.LLMEnabled || !statusResp.PrintersEnabled {
+	if !statusResp.DemoMode || !statusResp.Initialized || statusResp.OIDCEnabled || statusResp.OIDCForce || statusResp.LLMEnabled || statusResp.ReceiptScanEnabled || !statusResp.PrintersEnabled {
 		t.Fatalf("unexpected demo status flags: %+v", statusResp)
 	}
 	if statusResp.DemoResetAt != "2026-11-25T18:00:00Z" {
@@ -194,6 +195,7 @@ func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
 		"oidc_force":             "true",
 		"llm_provider":           "openai-compatible",
 		"llm_model":              "llama3",
+		"llm_receipt_model":      "gpt-4o",
 		"llm_base_url":           "http://169.254.169.254/v1",
 		"llm_api_key":            "secret",
 	}, "")
@@ -202,7 +204,7 @@ func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
 	}
 	var settingsResp map[string]any
 	_ = json.NewDecoder(rec.Body).Decode(&settingsResp)
-	if settingsResp["oidc_issuer"] != "" || settingsResp["llm_provider"] != "" || settingsResp["llm_base_url"] != "" {
+	if settingsResp["oidc_issuer"] != "" || settingsResp["llm_provider"] != "" || settingsResp["llm_base_url"] != "" || settingsResp["llm_receipt_model"] != "" {
 		t.Fatalf("expected OIDC/LLM settings to remain empty in demo mode, got %+v", settingsResp)
 	}
 	rec = doReq(t, h, http.MethodPost, "/api/upc/classify", map[string]string{"title": "Milk"}, "")

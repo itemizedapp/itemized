@@ -342,7 +342,9 @@ func TestShoppingListClearedOnPurchase(t *testing.T) {
 	// Setup admin + bearer token
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -430,7 +432,9 @@ func TestPurchaseWorkflowVariantMeasurements(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -511,7 +515,9 @@ func TestNextLocationNameAndBulkUpdateVariant(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -605,7 +611,9 @@ func TestCalculatedRollingAverageDueDays(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -673,7 +681,9 @@ func TestAutoReprintOnDueDateChangeAndInventoryAudit(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -767,7 +777,9 @@ func TestSecurityAdminOnlyEndpointsAndMemberPrinting(t *testing.T) {
 	// Setup admin + create member
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	adminTok := loginResp.Token
 
@@ -855,7 +867,9 @@ func TestSecuritySessionRevocationAndLoginRateLimiting(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	adminTok1 := loginResp.Token
 
@@ -963,7 +977,9 @@ func TestSecurityBodyLimitAndQuantityCaps(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -1048,7 +1064,9 @@ func TestRawTCPPrinterEndpointNormalizationAndTestPrint(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -1366,7 +1384,9 @@ func TestTaxonomyUpdateValidation(t *testing.T) {
 
 	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
 	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
-	var loginResp struct{ Token string `json:"token"` }
+	var loginResp struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	tok := loginResp.Token
 
@@ -3389,5 +3409,80 @@ func TestUserThemeAPI(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &meResp)
 	if meResp.User.Theme != "light" {
 		t.Fatalf("expected stored theme to remain 'light', got %q", meResp.User.Theme)
+	}
+}
+
+func TestIndependentClassificationAndReceiptScanningConfiguration(t *testing.T) {
+	_, h, tok, _, _ := setupCatalogTestServer(t)
+
+	type statusFlags struct {
+		LLMEnabled         bool `json:"llm_enabled"`
+		ReceiptScanEnabled bool `json:"receipt_scan_enabled"`
+	}
+	getStatus := func() statusFlags {
+		rec := doReq(t, h, http.MethodGet, "/api/auth/status", nil, tok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/auth/status expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var out statusFlags
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode auth status: %v", err)
+		}
+		return out
+	}
+
+	if got := getStatus(); got.LLMEnabled || got.ReceiptScanEnabled {
+		t.Fatalf("expected both features disabled by default, got %+v", got)
+	}
+
+	// Receipt-only configuration: receipt scanning works while classification stays off.
+	rec := doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{
+		"llm_provider":      "openai",
+		"llm_receipt_model": "gpt-4o",
+		"llm_base_url":      "http://llm.test/v1",
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/settings expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var settings struct {
+		LLMModel        string `json:"llm_model"`
+		LLMReceiptModel string `json:"llm_receipt_model"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &settings)
+	if settings.LLMReceiptModel != "gpt-4o" || settings.LLMModel != "" {
+		t.Fatalf("unexpected settings response: %+v", settings)
+	}
+	if got := getStatus(); got.LLMEnabled || !got.ReceiptScanEnabled {
+		t.Fatalf("expected classification off and receipt on, got %+v", got)
+	}
+
+	// Add a classification model: both features enabled.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"llm_model": "gpt-4o-mini"}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH classification model expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := getStatus(); !got.LLMEnabled || !got.ReceiptScanEnabled {
+		t.Fatalf("expected both features enabled, got %+v", got)
+	}
+
+	// Clear receipt model: classification remains enabled.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"llm_receipt_model": ""}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH clearing receipt model expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := getStatus(); !got.LLMEnabled || got.ReceiptScanEnabled {
+		t.Fatalf("expected classification on and receipt off, got %+v", got)
+	}
+
+	// Set receipt model again then clear the shared provider: both disabled.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{
+		"llm_receipt_model": "gpt-4o",
+		"llm_provider":      "",
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH clearing provider expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := getStatus(); got.LLMEnabled || got.ReceiptScanEnabled {
+		t.Fatalf("expected both features disabled without provider, got %+v", got)
 	}
 }

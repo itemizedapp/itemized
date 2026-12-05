@@ -1678,4 +1678,131 @@ describe("ShoppingPage unified workspace", () => {
     expect(screen.getByText("Costco")).toBeInTheDocument();
     expect(screen.getByText("$4.79")).toBeInTheDocument();
   });
+
+  it("shows Match Receipt in the In Cart toolbar on desktop and mobile without changing the bottom dock", async () => {
+    const shoppingState = makeShoppingState({
+      cart_items: [
+        {
+          id: 101,
+          product_id: 5,
+          product_name: "Whole Milk",
+          category_name: "Dairy",
+          variant_id: null,
+          store_id: 1,
+          store_name: "Costco",
+          unit_price_cents: 479,
+          default_location_id: 1,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: "2026-12-04",
+          due_on_date: "2026-12-11",
+          effective_due_on_date: "2026-12-11",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: 1,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      counts: { to_buy: 0, in_cart: 1, needs_details: 0, put_away: 0 },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return jsonResponse({ printers_enabled: true, currency_code: "USD", receipt_scan_enabled: true });
+        }
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url.startsWith("/api/shopping")) return jsonResponse({ shopping: shoppingState });
+        return jsonResponse({});
+      })
+    );
+
+    renderShopping("/shopping?tab=cart");
+
+    const matchReceipt = await screen.findByRole("button", { name: "Match Receipt" });
+    expect(matchReceipt).toBeInTheDocument();
+    expect(within(matchReceipt).getByText("Beta")).toBeInTheDocument();
+    expect(matchReceipt.querySelector("svg")?.getAttribute("class")).toContain("lucide-receipt-text");
+
+    const dock = screen.getByTestId("shopping-mobile-dock");
+    expect(within(dock).getAllByRole("button")).toHaveLength(2);
+    expect(within(dock).queryByText("Match Receipt")).not.toBeInTheDocument();
+    expect(within(dock).getByText("Finish & Print")).toBeInTheDocument();
+
+    fireEvent.click(matchReceipt);
+    const dialog = await screen.findByRole("dialog", { name: "Match Receipt" });
+    expect(within(dialog).getByRole("heading", { name: "Match Receipt" })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Receipt photos")).toBeInTheDocument();
+  });
+
+  it("hides Match Receipt when receipt matching is disabled or the cart is empty", async () => {
+    const cartState = makeShoppingState({
+      cart_items: [
+        {
+          id: 101,
+          product_id: 5,
+          product_name: "Whole Milk",
+          category_name: "Dairy",
+          variant_id: null,
+          store_id: null,
+          store_name: "",
+          unit_price_cents: null,
+          default_location_id: 1,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: "2026-12-04",
+          due_on_date: "2026-12-11",
+          effective_due_on_date: "2026-12-11",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: 1,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      counts: { to_buy: 0, in_cart: 1, needs_details: 0, put_away: 0 },
+    });
+
+    let status = { printers_enabled: true, receipt_scan_enabled: false };
+    let shopping = cartState;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") return jsonResponse(status);
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: [] });
+        if (url === "/api/categories") return jsonResponse({ categories: [] });
+        if (url === "/api/locations") return jsonResponse({ locations: [] });
+        if (url.startsWith("/api/shopping")) return jsonResponse({ shopping });
+        return jsonResponse({});
+      })
+    );
+
+    const first = renderShopping("/shopping?tab=cart");
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Match Receipt" })).not.toBeInTheDocument();
+    first.unmount();
+
+    // Enabled but empty cart still hides the action.
+    status = { printers_enabled: true, receipt_scan_enabled: true };
+    shopping = makeShoppingState({ counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 0 } });
+    renderShopping("/shopping?tab=cart");
+    expect(await screen.findByTestId("cart-empty-state")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Match Receipt" })).not.toBeInTheDocument();
+  });
 });

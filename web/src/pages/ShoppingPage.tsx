@@ -17,6 +17,7 @@ import {
   Printer,
   RotateCcw,
   ScanBarcode,
+  ReceiptText,
   Settings,
   ShoppingCart,
   Snowflake,
@@ -42,6 +43,7 @@ import {
   StoreLayout,
   useCurrencyCode,
   usePrintersEnabled,
+  useReceiptMatchEnabled,
 } from "../api";
 import { formatMinorUnits } from "../utils/currency";
 import { BarcodeScanner, isMobileDevice } from "../components/BarcodeScanner";
@@ -49,6 +51,7 @@ import { HierarchySelect } from "../components/HierarchySelect";
 import { useMobileDock, useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
 import { CartReviewModal, CartReviewTarget } from "../components/shopping/CartReviewModal";
+import { ReceiptMatchModal } from "../components/shopping/ReceiptMatchModal";
 import { ShoppingStreamEvent, useShoppingStream } from "../hooks/useShoppingSessionStream";
 
 type WorkspaceTab = "list" | "cart" | "put-away";
@@ -96,6 +99,7 @@ export const ShoppingPage: React.FC = () => {
   const { openScanner } = useScannerControl();
   const { setMobileDock } = useMobileDock();
   const printersEnabled = usePrintersEnabled();
+  const receiptMatchEnabled = useReceiptMatchEnabled();
   const currencyCode = useCurrencyCode();
 
   const activeTab = parseTabParam(searchParams.get("tab"));
@@ -122,6 +126,7 @@ export const ShoppingPage: React.FC = () => {
 
   // Modals & action feedback state
   const [reviewTarget, setReviewTarget] = useState<CartReviewTarget | null>(null);
+  const [receiptMatchOpen, setReceiptMatchOpen] = useState<boolean>(false);
   const [finishConfirmOpen, setFinishConfirmOpen] = useState<boolean>(false);
   const [locationScanOpen, setLocationScanOpen] = useState<boolean>(false);
   const [locationScanError, setLocationScanError] = useState<string | null>(null);
@@ -1313,7 +1318,7 @@ export const ShoppingPage: React.FC = () => {
       {shopping && activeTab === "cart" && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+            <div className="flex flex-wrap items-center gap-2">
               {cartItems.length > 0 && (
                 <button
                   type="button"
@@ -1323,6 +1328,22 @@ export const ShoppingPage: React.FC = () => {
                 >
                   <Trash2 className="h-4 w-4" />
                   Clear Cart
+                </button>
+              )}
+              {receiptMatchEnabled && cartItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setReceiptMatchOpen(true)}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                >
+                  <ReceiptText className="h-4 w-4" />
+                  Match Receipt
+                  <span
+                    aria-hidden="true"
+                    className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                  >
+                    Beta
+                  </span>
                 </button>
               )}
             </div>
@@ -1902,6 +1923,17 @@ export const ShoppingPage: React.FC = () => {
           onClose={() => setReviewTarget(null)}
           onShoppingUpdated={applyShoppingUpdate}
           onFinishAndPrint={commitCart}
+        />
+      )}
+
+      {/* Receipt Scan & Price Review Modal */}
+      {receiptMatchOpen && (
+        <ReceiptMatchModal
+          stores={layouts}
+          cartItems={cartItems}
+          currencyCode={currencyCode}
+          onClose={() => setReceiptMatchOpen(false)}
+          onApplied={applyShoppingUpdate}
         />
       )}
 

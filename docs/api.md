@@ -455,6 +455,8 @@ Stores are managed via `/api/store-layouts` (name-only creation is supported wit
 
 Cart items (`POST /api/shopping/cart`, `PATCH /api/shopping/cart/{cartItemId}`), direct purchases (`POST /api/workflows/purchase`, `POST /api/items`), and item updates (`PATCH /api/items/{id}`) accept optional `store_id` and minor-unit `unit_price_cents` / `price_cents` integers. `GET /api/products/{id}` returns a cross-lifecycle `price_history` summary (`last_purchase`, `lowest_price`, and grouped `entries` with normalized unit prices). The household `currency_code` (default `"USD"`) is configured via `PATCH /api/settings` and returned on both `GET /api/settings` and `GET /api/auth/status`.
 
+Receipt matching is available when `GET /api/auth/status` reports `receipt_scan_enabled: true` (a shared `llm_provider` plus `llm_receipt_model` outside Demo Mode). `POST /api/shopping/cart/match-receipt` accepts `multipart/form-data` with 1–4 `files` (JPEG, PNG, or WebP magic bytes; 5 MiB each, 12 MiB total) and returns `matched_store_id`, `store_name`, `receipt_date`, `lines`, and `unmatched_line_indices` without persisting images. `POST /api/shopping/cart/apply-receipt` accepts `{"store_id": 3, "updates": [{"cart_item_id": 1, "unit_price_cents": 499}]}` (or `clear_store: true`), validates all IDs and non-negative prices, updates the reviewed cart rows atomically, broadcasts one `cart_updated` SSE event, and returns the refreshed `shopping` state. Invalid references or negative prices return `422` without changing any cart rows.
+
 ```http run
 POST /api/store-layouts
 Content-Type: application/json

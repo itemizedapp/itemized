@@ -305,6 +305,223 @@ func TestReclassifyNamesBatchAndFallback(t *testing.T) {
 	}
 }
 
+func TestConfigEnabledIndependentOfReceiptModel(t *testing.T) {
+	base := Config{Provider: "openai"}
+	if base.Enabled() || base.ReceiptEnabled() {
+		t.Fatalf("expected both features disabled without models")
+	}
+	classificationOnly := Config{Provider: "openai", Model: "gpt-4o-mini"}
+	if !classificationOnly.Enabled() || classificationOnly.ReceiptEnabled() {
+		t.Fatalf("expected only classification enabled, got enabled=%v receipt=%v", classificationOnly.Enabled(), classificationOnly.ReceiptEnabled())
+	}
+	receiptOnly := Config{Provider: "openai", ReceiptModel: "gpt-4o"}
+	if receiptOnly.Enabled() || !receiptOnly.ReceiptEnabled() {
+		t.Fatalf("expected only receipt enabled, got enabled=%v receipt=%v", receiptOnly.Enabled(), receiptOnly.ReceiptEnabled())
+	}
+	both := Config{Provider: "openai", Model: "gpt-4o-mini", ReceiptModel: "gpt-4o"}
+	if !both.Enabled() || !both.ReceiptEnabled() {
+		t.Fatalf("expected both features enabled")
+	}
+	if (Config{ReceiptModel: "gpt-4o"}).ReceiptEnabled() {
+		t.Fatalf("expected receipt disabled without provider")
+	}
+}
+
+func TestParseReceiptMultimodalPayloadsAcrossProviders(t *testing.T) {
+	const receiptJSON = `{"matched_store_id":1,"store_name":"Costco","receipt_date":"2026-08-01","lines":[` +
+		`{"cart_item_id":10,"confidence":0.9,"description":"MILK","quantity":2,"total_price_cents":898,"unit_price_cents":null},` +
+		`{"cart_item_id":999,"confidence":0.5,"description":"BANANAS","quantity":1,"total_price_cents":null,"unit_price_cents":-5},` +
+		`{"cart_item_id":null,"confidence":0.2,"description":"UNKNOWN","quantity":"3","total_price_cents":"600","unit_price_cents":null}]}`
+
+	images := []ReceiptImage{
+		{MIMEType: "image/jpeg", Data: []byte("receipt-image-one")},
+		{MIMEType: "image/png", Data: []byte("receipt-image-two")},
+	}
+	input := ReceiptParseInput{
+		CurrencyCode: "USD",
+		Stores:       []ReceiptStore{{ID: 1, Name: "Costco"}},
+		CartItems:    []ReceiptCartItem{{CartItemID: 10, ProductName: "Milk, Whole", Quantity: 2}},
+	}
+
+	providers := []string{"openai", "openai-compatible", "anthropic", "gemini"}
+	for _, provider := range providers {
+		provider := provider
+		t.Run(provider, func(t *testing.T) {
+			var captured string
+			var capturedURL string
+			c := NewClassifier()
+			c.HTTPClient = &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					b, _ := io.ReadAll(r.Body)
+					captured = string(b)
+					capturedURL = r.URL.String()
+					var body string
+					switch provider {
+					case "anthropic":
+						body = `{"content":[{"text":` + strconvQuote(receiptJSON) + `}]}`
+					case "gemini":
+						body = `{"candidates":[{"content":{"parts":[{"text":` + strconvQuote(receiptJSON) + `}]}}]}`
+					default:
+						body = `{"choices":[{"message":{"content":` + strconvQuote(receiptJSON) + `}}]}`
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(body)),
+					}, nil
+				}),
+			}
+			cfg := Config{Provider: provider, ReceiptModel: "vision-model", APIKey: "secret", BaseURL: "http://llm.test"}
+			got, err := c.ParseReceipt(context.Background(), cfg, images, input)
+			if err != nil {
+				t.Fatalf("ParseReceipt failed: %v", err)
+			}
+			if !strings.Contains(captured, "vision-model") && !strings.Contains(capturedURL, "vision-model") {
+				t.Fatalf("expected receipt model in request payload or URL")
+			}
+			if strings.Count(captured, "cmVjZWlwdC1pbWFnZS1vbmU=") != 1 || strings.Count(captured, "cmVjZWlwdC1pbWFnZS10d28=") != 1 {
+				t.Fatalf("expected both images in request payload")
+			}
+			if got.MatchedStoreID == nil || *got.MatchedStoreID != 1 || got.StoreName != "Costco" {
+				t.Fatalf("unexpected store match: %+v", got)
+			}
+			if got.ReceiptDate == nil || *got.ReceiptDate != "2026-08-01" {
+				t.Fatalf("unexpected receipt date: %+v", got.ReceiptDate)
+			}
+			if len(got.Lines) != 3 {
+				t.Fatalf("expected 3 lines, got %d", len(got.Lines))
+			}
+			if got.Lines[0].UnitPriceCents == nil || *got.Lines[0].UnitPriceCents != 449 {
+				t.Fatalf("expected computed unit price 449, got %+v", got.Lines[0])
+			}
+			if got.Lines[1].CartItemID != nil || got.Lines[1].UnitPriceCents != nil {
+				t.Fatalf("expected invalid cart id and negative price cleared, got %+v", got.Lines[1])
+			}
+			if got.Lines[2].UnitPriceCents == nil || *got.Lines[2].UnitPriceCents != 200 {
+				t.Fatalf("expected string values parsed and unit fallback, got %+v", got.Lines[2])
+			}
+			if len(got.UnmatchedLineIndices) != 2 || got.UnmatchedLineIndices[0] != 1 || got.UnmatchedLineIndices[1] != 2 {
+				t.Fatalf("unexpected unmatched indices: %v", got.UnmatchedLineIndices)
+			}
+		})
+	}
+}
+
+func TestParseReceiptStripsHallucinatedStoreAndInvalidDate(t *testing.T) {
+	c := NewClassifier()
+	c.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := `{"choices":[{"message":{"content":` + strconvQuote(`{"matched_store_id":999,"store_name":"Ghost","receipt_date":"08/01/2026","lines":[]}`) + `}}]}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}),
+	}
+	cfg := Config{Provider: "openai", ReceiptModel: "vision-model", BaseURL: "http://llm.test"}
+	got, err := c.ParseReceipt(context.Background(), cfg, []ReceiptImage{{MIMEType: "image/jpeg", Data: []byte("x")}}, ReceiptParseInput{
+		CurrencyCode: "USD",
+		Stores:       []ReceiptStore{{ID: 1, Name: "Costco"}},
+	})
+	if err != nil {
+		t.Fatalf("ParseReceipt failed: %v", err)
+	}
+	if got.MatchedStoreID != nil {
+		t.Fatalf("expected hallucinated store id cleared, got %v", *got.MatchedStoreID)
+	}
+	if got.ReceiptDate != nil {
+		t.Fatalf("expected invalid date cleared, got %v", *got.ReceiptDate)
+	}
+	if got.Lines == nil || len(got.Lines) != 0 {
+		t.Fatalf("expected empty non-nil lines, got %+v", got.Lines)
+	}
+}
+
+func TestParseReceiptQuantityAwarePricing(t *testing.T) {
+	const receiptJSON = `{"matched_store_id":1,"store_name":"Costco","receipt_date":null,"lines":[` +
+		`{"cart_item_id":10,"confidence":0.97,"description":"571542 LEMON JUICE","quantity":null,"total_price_cents":999,"unit_price_cents":null},` +
+		`{"cart_item_id":11,"confidence":0.95,"description":"2x LEMON JUICE 4.99 9.98","quantity":2,"total_price_cents":998,"unit_price_cents":499}]}`
+
+	var capturedPrompt string
+	c := NewClassifier()
+	c.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(r.Body)
+			capturedPrompt = string(b)
+			body := `{"choices":[{"message":{"content":` + strconvQuote(receiptJSON) + `}}]}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}),
+	}
+	cfg := Config{Provider: "openai", ReceiptModel: "vision-model", BaseURL: "http://llm.test"}
+	got, err := c.ParseReceipt(context.Background(), cfg, []ReceiptImage{{MIMEType: "image/jpeg", Data: []byte("x")}}, ReceiptParseInput{
+		CurrencyCode: "USD",
+		Stores:       []ReceiptStore{{ID: 1, Name: "Costco"}},
+		CartItems: []ReceiptCartItem{
+			{CartItemID: 10, ProductName: "Juice, Lemon", Quantity: 2},
+			{CartItemID: 11, ProductName: "Juice, Lemon"}, // cart quantity intentionally irrelevant for line 2
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseReceipt failed: %v", err)
+	}
+	if len(got.Lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d", len(got.Lines))
+	}
+
+	// A single printed price with no printed quantity is a line total, not a unit price.
+	noQty := got.Lines[0]
+	if noQty.Quantity != nil {
+		t.Fatalf("expected missing printed quantity to stay null, got %v", *noQty.Quantity)
+	}
+	if noQty.TotalPriceCents == nil || *noQty.TotalPriceCents != 999 {
+		t.Fatalf("expected total_price_cents=999, got %+v", noQty.TotalPriceCents)
+	}
+	if noQty.UnitPriceCents != nil {
+		t.Fatalf("expected no unit price fallback without a printed quantity, got %v", *noQty.UnitPriceCents)
+	}
+
+	// An explicit printed quantity preserves the printed unit price.
+	withQty := got.Lines[1]
+	if withQty.Quantity == nil || *withQty.Quantity != 2 {
+		t.Fatalf("expected printed quantity 2, got %+v", withQty.Quantity)
+	}
+	if withQty.UnitPriceCents == nil || *withQty.UnitPriceCents != 499 {
+		t.Fatalf("expected explicit unit price 499, got %+v", withQty.UnitPriceCents)
+	}
+	if withQty.TotalPriceCents == nil || *withQty.TotalPriceCents != 998 {
+		t.Fatalf("expected total 998, got %+v", withQty.TotalPriceCents)
+	}
+
+	for _, want := range []string{
+		"ONLY when a quantity is printed",
+		"Never copy quantity from the provided cart items",
+		"single price with no printed quantity",
+		"2x LEMON JUICE 4.99 9.98",
+	} {
+		if !strings.Contains(capturedPrompt, want) {
+			t.Fatalf("expected receipt prompt to contain %q", want)
+		}
+	}
+}
+
+func TestParseReceiptUnconfigured(t *testing.T) {
+	c := NewClassifier()
+	got, err := c.ParseReceipt(context.Background(), Config{}, nil, ReceiptParseInput{})
+	if err != nil || got != nil {
+		t.Fatalf("expected (nil, nil) when unconfigured, got (%+v, %v)", got, err)
+	}
+}
+
+func strconvQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 func extractReclassifyPromptItems(t *testing.T, r *http.Request) []ReclassifyInput {
 	t.Helper()
 	var reqBody struct {

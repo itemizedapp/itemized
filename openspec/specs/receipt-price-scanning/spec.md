@@ -1,0 +1,77 @@
+# receipt-price-scanning Specification
+
+## Purpose
+
+Enables households to photograph grocery receipts while items are staged in `In Cart`, extract store and per-item prices using an independently configured multimodal LLM without persisting images to disk, review and reassign matches, and apply updates atomically before putting items away.
+
+## Requirements
+
+### Requirement: Ephemeral multi-photo receipt upload and validation
+`POST /api/shopping/cart/match-receipt` SHALL accept `multipart/form-data` with 1–4 receipt images (`image/jpeg`, `image/png`, or `image/webp` verified by magic bytes; at most 5 MiB per file and 12 MiB total). Requests MUST require an enabled receipt model, non-demo mode, and a non-empty cart. Uploaded bytes MUST remain in memory only and be discarded immediately after parsing.
+
+#### Scenario: Empty cart, missing configuration, or demo mode rejected
+- **WHEN** an authenticated client calls `POST /api/shopping/cart/match-receipt` with receipt scanning disabled, in Demo Mode, or with zero items in `In Cart`
+- **THEN** the system rejects the request (HTTP 400 when disabled or empty cart; HTTP 403 in Demo Mode) without calling any upstream LLM or writing files
+
+#### Scenario: Invalid image count, MIME type, or oversized upload rejected
+- **WHEN** a client uploads 0 files, 5 files, an unsupported non-image file disguised as `.jpg`, a file exceeding 5 MiB, or a batch exceeding 12 MiB
+- **THEN** the system rejects the request with HTTP 400 or HTTP 422 before invoking the LLM
+
+#### Scenario: Receipt images are processed strictly in memory
+- **WHEN** 1–4 valid receipt photos are submitted for parsing
+- **THEN** no image files, base64 blobs, or card/payment metadata are written to SQLite or the filesystem
+
+### Requirement: Multimodal LLM receipt parsing across supported providers
+When receipt scanning is enabled, the backend SHALL invoke `llm_receipt_model` via the shared LLM provider (`anthropic`, `openai`, `gemini` using the `x-goog-api-key` header, or `openai-compatible`), passing all uploaded images with the active `In Cart` items, household Stores, and `currency_code`, and returning sanitized errors if the upstream call fails.
+
+#### Scenario: Sending multi-page receipt photos to configured vision provider
+- **WHEN** 2 valid JPEG receipt photos are uploaded while `llm_provider = "openai"` and `llm_receipt_model = "gpt-4o-mini"`
+- **THEN** the outbound multimodal request targets `"gpt-4o-mini"`, includes both images alongside cart items, store options, and `currency_code`, and works without local OCR binaries
+
+#### Scenario: Upstream LLM error returns sanitized response
+- **WHEN** the configured provider returns an HTTP error or unreachable failure during receipt scanning
+- **THEN** the API returns HTTP 502 with a generic error message that does not expose API keys, query parameters, or raw transport URLs
+
+### Requirement: Quantity-aware receipt price extraction
+Receipt parsing SHALL copy `quantity` only when explicitly printed and SHALL NOT infer it from the cart. With no printed quantity, a single price SHALL be treated as `total_price_cents` with null `quantity` and `unit_price_cents`; only explicit per-unit prices populate `unit_price_cents`. The review UI SHALL default quantity-absent rows to **Total** and rows with a printed quantity or explicit unit price to **Each**.
+
+#### Scenario: Single price with no printed quantity defaults to line total
+- **WHEN** a receipt line reads `571542 LEMON JUICE 9.99` with no printed quantity and the matching cart row has quantity 2
+- **THEN** the parsed line has `quantity: null`, `total_price_cents: 999`, and `unit_price_cents: null`, the review row defaults to **Total** showing `9.99`, and applying it stores `500` as the cart row's per-unit price
+
+#### Scenario: Explicit receipt quantity supports each pricing
+- **WHEN** a receipt line prints a quantity, such as `2x LEMON JUICE 4.99 9.98`
+- **THEN** the parsed line carries that printed quantity and may include the explicit per-unit price so the review row can default to **Each**
+
+### Requirement: Strict validation and unmatched receipt line preservation
+The backend SHALL validate extracted receipt fields against household data before returning the preview: clearing invalid `matched_store_id` or `cart_item_id` values to `null`, ignoring negative minor-unit prices, validating `YYYY-MM-DD` `receipt_date`, and computing deterministic `unmatched_line_indices` without auto-creating products, variants, or inventory items.
+
+#### Scenario: Hallucinated store or cart item IDs are discarded safely
+- **WHEN** the LLM returns a `matched_store_id` or line-item `cart_item_id` that does not belong to the household's Stores or current `In Cart` rows
+- **THEN** the server resets that invalid ID to `null` (and marks the line index as unmatched) instead of propagating an invalid reference or creating new catalog records
+
+#### Scenario: Unmatched receipt lines are preserved for manual reassignment
+- **WHEN** the LLM extracts a receipt line item whose `cart_item_id` is `null` or invalid
+- **THEN** the response includes that line in `lines` and lists its index in `unmatched_line_indices` so the user can assign it manually in the UI
+
+### Requirement: Atomic batch application of reviewed receipt prices
+`POST /api/shopping/cart/apply-receipt` SHALL atomically update `store_id` and `unit_price_cents` on the reviewed `shopping_cart_items` rows in a single database transaction, rejecting negative prices or unknown `store_id` values with HTTP 422, preserving `details_confirmed`, broadcasting one `/api/shopping/events` refresh, and returning the updated shopping state.
+
+#### Scenario: Applying reviewed store and per-unit prices to cart items
+- **WHEN** a client submits `store_id = 3` and two cart item updates (`unit_price_cents = 499` and `unit_price_cents = 249`) to `POST /api/shopping/cart/apply-receipt`
+- **THEN** all listed cart rows persist `store_id = 3` and their reviewed `unit_price_cents` in one transaction without changing `details_confirmed`, one SSE update is broadcast, and HTTP 200 returns the updated `ShoppingState`
+
+#### Scenario: Invalid store or negative price rolls back atomically
+- **WHEN** a `POST /api/shopping/cart/apply-receipt` payload includes an unknown `store_id` or a negative `unit_price_cents`
+- **THEN** the server rejects the request with HTTP 422 Unprocessable Entity and leaves all `shopping_cart_items` rows unchanged
+
+### Requirement: Reviewable receipt-to-cart assignment UI
+The `ReceiptMatchModal` workflow SHALL let users attach or capture 1–4 downscaled receipt photos, inspect the parsed store (pre-matched `StoreSelect` with inline quick-create), review matched cart items with selection checkboxes, confidence badges, line reassignment, and arithmetic-enabled `Each` | `Total` price inputs, and expand unmatched lines to assign missed matches manually. Price mode SHALL default to **Total** when the parsed line has no printed quantity and to **Each** when a printed quantity or explicit unit price is present. The modal title SHALL display a visible **Beta** badge.
+
+#### Scenario: Reviewing and editing parsed prices and reassigning an unmatched line
+- **WHEN** receipt parsing returns a matched store, matched cart rows, and one unmatched receipt line item
+- **THEN** the review table pre-selects valid matches, allows editing prices with math expressions and `Each` | `Total` mode, and allows assigning the unmatched receipt line to a cart item before clicking **Apply Prices**
+
+#### Scenario: Applying selected prices updates In Cart without leaving modal artifacts
+- **WHEN** the user reviews assignments and clicks **Apply Prices**
+- **THEN** the client calls `POST /api/shopping/cart/apply-receipt`, refreshes `/shopping` `In Cart` cards with the assigned store and unit prices, and closes the modal

@@ -30,6 +30,7 @@ export interface AuthStatus {
   oidc_enabled: boolean;
   oidc_force: boolean;
   llm_enabled?: boolean;
+  receipt_scan_enabled?: boolean;
   printers_enabled?: boolean;
   currency_code?: string;
   demo_mode?: boolean;
@@ -251,6 +252,7 @@ export interface AppSettings {
   oidc_force: boolean;
   llm_provider: string;
   llm_model: string;
+  llm_receipt_model: string;
   llm_base_url: string;
   llm_has_api_key: boolean;
 }
@@ -450,6 +452,70 @@ export interface ShoppingTransferResponse {
   pdf_urls?: string[];
 }
 
+export interface ReceiptMatchLine {
+  cart_item_id: number | null;
+  confidence: number;
+  description: string;
+  quantity: number | null;
+  total_price_cents: number | null;
+  unit_price_cents: number | null;
+}
+
+export interface ReceiptMatchResult {
+  matched_store_id: number | null;
+  store_name: string;
+  receipt_date: string | null;
+  lines: ReceiptMatchLine[];
+  unmatched_line_indices: number[];
+}
+
+export interface ReceiptApplyUpdate {
+  cart_item_id: number;
+  unit_price_cents: number | null;
+}
+
+export interface ReceiptApplyInput {
+  store_id?: number | null;
+  clear_store?: boolean;
+  updates: ReceiptApplyUpdate[];
+}
+
+export interface ReceiptApplyResponse {
+  shopping: ShoppingState;
+}
+
+export async function matchReceipt(files: File[]): Promise<ReceiptMatchResult> {
+  const form = new FormData();
+  for (const file of files) {
+    form.append("files", file, file.name || "receipt.jpg");
+  }
+  const res = await fetch(withBase("/api/shopping/cart/match-receipt"), {
+    method: "POST",
+    credentials: "include",
+    body: form,
+  });
+  const text = await res.text();
+  let data: Record<string, unknown> = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { error: text };
+    }
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, (data.error as string) || res.statusText, data);
+  }
+  return data as unknown as ReceiptMatchResult;
+}
+
+export function applyReceipt(input: ReceiptApplyInput): Promise<ReceiptApplyResponse> {
+  return apiFetch<ReceiptApplyResponse>("/api/shopping/cart/apply-receipt", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 export class ApiError extends Error {
   status: number;
   data?: Record<string, unknown>;
@@ -507,6 +573,14 @@ export function useCurrencyCode(): string {
     queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
   });
   return data?.currency_code || "USD";
+}
+
+export function useReceiptMatchEnabled(): boolean {
+  const { data } = useQuery({
+    queryKey: ["auth-status"],
+    queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
+  });
+  return Boolean(data?.receipt_scan_enabled);
 }
 
 export async function openPDFForPrint(url: string, init?: RequestInit): Promise<void> {
