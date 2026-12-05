@@ -1,2 +1,0 @@
-- **Match Receipt.** Attach 1–4 receipt photos from the Shopping **In Cart** toolbar to match the store and unit prices onto staged items, review or reassign unmatched receipt lines, and apply the edits in one step.
-  Upgrade note: Adds an optional `LLM_RECEIPT_MODEL` environment variable / **Settings → AI & Classification → Receipt Matching Model**; existing classification-only setups require no changes.
