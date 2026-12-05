@@ -25,7 +25,7 @@ When itemized runs from the `itemized-ha-app` add-on with `AUTH_MODE=home_assist
 - The signed-in user is identified by Home Assistant's immutable user ID. **Admin** comes from the `system-admin` group and all other users are **Member**; role and display-name changes in Home Assistant apply on the next request.
 - **Account & Preferences** shows a read-only “Managed by Home Assistant” identity summary while keeping **Appearance** and **Quick Actions** editable.
 - **Users & SSO** hides the OIDC card, Add User form, and role dropdowns, but administrators can still delete departed or legacy accounts.
-- Personal API tokens continue to work for Home Assistant blueprints and REST sensors.
+- Personal API tokens (`itm_...`) continue to work for Home Assistant blueprints and REST sensors. Other Bearer tokens, including legacy itemized session tokens, are rejected with HTTP 401. Forwarded host/proto headers are honored only from peers in `HA_TRUSTED_PROXIES`.
 
 Switching `AUTH_MODE` back to `local` restores normal itemized accounts. If the database has no local-password users, the first-run admin setup appears again. See [Home Assistant mode](../self-hosting/README.md#home-assistant-mode) for the environment variables and wrapper setup.
 

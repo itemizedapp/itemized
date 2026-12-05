@@ -194,7 +194,7 @@ Every platform install page under `docs/self-hosting/` SHALL be linked from the 
 - **THEN** the docs check fails and names `docs/self-hosting/kubernetes.md`
 
 ### Requirement: Configuration reference is complete
-`docs/self-hosting/configuration.md` SHALL list every environment variable read by Itemized (`cmd/`, `internal/`, and `docker-entrypoint.sh`), each with its default value, an example, whether it can also be edited in Settings (explicitly noting that `BASE_URL` takes precedence over the Settings UI and locks the field read-only when set), and a link to the page that explains it. No environment variable SHALL be mandatory, and the page SHALL state that first. A Go test SHALL collect all environment variable names read by `cmd/`, `internal/`, and `docker-entrypoint.sh` and SHALL fail when a variable is read in code but missing from `docs/self-hosting/configuration.md`, or listed in the table but never read.
+`docs/self-hosting/configuration.md` SHALL list every environment variable read by Itemized (`cmd/`, `internal/`, and `docker-entrypoint.sh`), each with its default value, an example, whether it can also be edited in Settings, and a link to the page that explains it (including `AUTH_MODE`, `HA_TRUSTED_PROXIES`, and `HA_APP_SLUG`, with Home Assistant mode usage and `itemized-ha-app` guidance documented in `docs/self-hosting/README.md` and `docs/configure/accounts-and-sso.md`). No environment variable SHALL be mandatory, and the page SHALL state that first. A Go test SHALL collect all environment variable names read by `cmd/`, `internal/`, and `docker-entrypoint.sh` and SHALL fail when a variable is read in code but missing from `docs/self-hosting/configuration.md`, or listed in the table but never read.
 
 #### Scenario: Undocumented environment variable
 - **WHEN** a change makes `internal/api` read a new environment variable `MAX_UPLOAD_MB` without adding a row to `docs/self-hosting/configuration.md`
@@ -207,6 +207,10 @@ Every platform install page under `docs/self-hosting/` SHALL be linked from the 
 #### Scenario: BASE_URL precedence documented across config and self-hosting docs
 - **WHEN** an operator reads `docs/self-hosting/configuration.md` or `docs/self-hosting/README.md`
 - **THEN** the documentation states that `BASE_URL` overrides the Settings UI (`settings.base_url`), makes the UI field read-only when set, and must never be set to a rotating `/api/hassio_ingress/` URL
+
+#### Scenario: Home Assistant mode environment variables documented
+- **WHEN** `AUTH_MODE`, `HA_TRUSTED_PROXIES`, and `HA_APP_SLUG` are read in code
+- **THEN** `docs/self-hosting/configuration.md` lists all three variables with defaults and links, and `make docs-check` passes
 
 ### Requirement: API error codes and examples are checked
 `docs/api.md` SHALL include an error responses table listing every HTTP error status and canonical error message/code the server returns, with its meaning. A Go test SHALL verify that documented error responses match the server's error catalog without drift. Request examples in `docs/api.md` marked to execute SHALL run in order against an in-process `api.Server` with a signed-in admin and seeded data. The test SHALL fail when the actual HTTP status differs from the documented status or when any documented top-level response JSON key is missing. Executed examples SHALL cover at least one endpoint from each of the auth, categories, locations, products/variants/barcodes, items, scan/workflows, printers/label-templates, and settings route groups, and SHALL include at least one unauthenticated request expecting HTTP 401 and one invalid request expecting HTTP 400.

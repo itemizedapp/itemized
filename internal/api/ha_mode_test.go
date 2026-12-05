@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"itemized/internal/auth"
 	"itemized/internal/db"
 
 	"testing/fstest"
@@ -227,6 +228,43 @@ func TestHomeAssistantModeBearerTokenFromAnyPeer(t *testing.T) {
 	}
 }
 
+func TestHomeAssistantModeRejectsLegacyBearerTokens(t *testing.T) {
+	srv, h := newHATestServer(t)
+	ctx := context.Background()
+
+	// A valid local session token issued before HA mode must not authenticate.
+	localAdmin, err := srv.Auth.SetupAdmin(ctx, "legacy@example.com", "password123")
+	if err != nil {
+		t.Fatalf("setup local admin: %v", err)
+	}
+	legacyToken, _, err := srv.Auth.CreateSession(ctx, localAdmin.ID, auth.SessionKindBearer, "legacy", "127.0.0.1", auth.DefaultSessionTTL)
+	if err != nil {
+		t.Fatalf("create legacy session: %v", err)
+	}
+	legacyHeaders := map[string]string{"Authorization": "Bearer " + legacyToken}
+
+	rec := haRequest(t, h, http.MethodGet, "/api/summary", nil, "10.0.0.5:1234", legacyHeaders)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("legacy session bearer from untrusted peer = %d, want 401", rec.Code)
+	}
+	rec = haRequest(t, h, http.MethodGet, "/api/auth/status", nil, "10.0.0.5:1234", legacyHeaders)
+	body, user := decodeStatus(t, rec)
+	if user != nil {
+		t.Fatalf("legacy session bearer authenticated status: %+v", body)
+	}
+
+	// A non-itm bearer on a trusted peer must not fall back to HA headers.
+	haHeaders := map[string]string{
+		"X-Remote-User-Id":     "user-admin",
+		"X-Remote-User-Groups": "system-admin",
+		"Authorization":        "Bearer " + legacyToken,
+	}
+	rec = haRequest(t, h, http.MethodGet, "/api/summary", nil, "172.30.32.2:1234", haHeaders)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("non-itm bearer with trusted headers = %d, want 401", rec.Code)
+	}
+}
+
 func TestHomeAssistantModeSwitchbackSetup(t *testing.T) {
 	srv, _ := newHATestServer(t)
 	ctx := context.Background()
@@ -258,6 +296,7 @@ func TestHomeAssistantModeBaseURLAndQRPayloads(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/auth/status", nil)
 	req.Host = "abc.ui.nabu.casa"
+	req.RemoteAddr = "172.30.32.2:1234"
 	req.Header.Set("X-Forwarded-Proto", "https")
 	req.Header.Set("X-Forwarded-Host", "abc.ui.nabu.casa")
 	got := srv.baseURL(context.Background(), req)

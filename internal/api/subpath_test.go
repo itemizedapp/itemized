@@ -409,6 +409,34 @@ func TestSubpathHomeAssistantIngressPeerTrust(t *testing.T) {
 	}
 }
 
+func TestSubpathHomeAssistantForwardedHeaderTrust(t *testing.T) {
+	srv, _ := newSubpathServer(t, "/itemized", false)
+	srv.AuthMode = AuthModeHomeAssistant
+	srv.HAAppSlug = "727c692a_itemized"
+	srv.TrustProxy = true
+	var err error
+	if srv.HATrustedProxies, err = ParseTrustedProxies(""); err != nil {
+		t.Fatalf("parse proxies: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/status", nil)
+	req.Host = "internal:8080"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Host", "evil.example.com")
+
+	// Untrusted direct peer: forwarded headers must be ignored.
+	req.RemoteAddr = "10.0.0.5:1234"
+	if got := srv.baseURL(req.Context(), req); got != "http://internal:8080/app/727c692a_itemized" {
+		t.Fatalf("untrusted forwarded base URL = %q, want request scheme/host", got)
+	}
+
+	// Trusted Supervisor peer: forwarded headers are honored.
+	req.RemoteAddr = "172.30.32.2:1234"
+	req.Header.Set("X-Forwarded-Host", "public.example.com")
+	if got := srv.baseURL(req.Context(), req); got != "https://public.example.com/app/727c692a_itemized" {
+		t.Fatalf("trusted forwarded base URL = %q, want forwarded scheme/host", got)
+	}
+}
+
 func TestSubpathPDFURLsRemainLogical(t *testing.T) {
 	srv, h := newSubpathServer(t, "/itemized", false)
 	rec := doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{

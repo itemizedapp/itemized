@@ -162,7 +162,7 @@ See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls)
 | `TRUST_INGRESS_HEADER` | `false` | `true` | No | [Subpath and Home Assistant Ingress](docs/self-hosting/README.md#subpath-and-home-assistant-ingress) |
 | `AUTH_MODE` | `local` | `home_assistant` | No | [Home Assistant mode](docs/self-hosting/README.md#home-assistant-mode) |
 | `HA_TRUSTED_PROXIES` | `172.30.32.2/32` | `172.30.32.2/32` | No | [Home Assistant mode](docs/self-hosting/README.md#home-assistant-mode) |
-| `HA_APP_SLUG` | *(empty)* | `123456ab_itemized` | No | [Home Assistant mode](docs/self-hosting/README.md#home-assistant-mode) |
+| `HA_APP_SLUG` | *(empty)* | `727c692a_itemized` | No | [Home Assistant mode](docs/self-hosting/README.md#home-assistant-mode) |
 | `OIDC_ISSUER` | *(disabled)* | `https://auth.example.com/application/o/itemized/` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
 | `OIDC_CLIENT_ID` | *(empty)* | `itemized-client` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
 | `OIDC_CLIENT_SECRET` | *(empty)* | `secret-value` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |

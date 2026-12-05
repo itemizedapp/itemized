@@ -56,15 +56,32 @@ func (s *Server) trustedHAUser(ctx context.Context, r *http.Request) *auth.User 
 	return u
 }
 
-// bearerOrHAUser resolves a Bearer token first (valid from any peer), then
-// falls back to trusted Home Assistant headers. The bool reports whether the
-// result came from HA headers.
-func (s *Server) bearerOrHAUser(ctx context.Context, r *http.Request) (*auth.User, bool) {
-	if tok := bearerToken(r); tok != "" {
-		if u, _, err := s.Auth.ValidateToken(ctx, tok); err == nil {
-			return u, false
-		}
+// resolveHABearer validates an HA-mode Bearer credential. tokenPresent reports
+// whether an Authorization Bearer header was supplied at all; when it is true,
+// callers must not fall back to trusted-header authentication. Only Personal
+// API Tokens (itm_...) are accepted in HA mode.
+func (s *Server) resolveHABearer(ctx context.Context, r *http.Request) (*auth.User, bool) {
+	tok := bearerToken(r)
+	if tok == "" {
 		return nil, false
+	}
+	if !strings.HasPrefix(tok, auth.APITokenPrefix) {
+		return nil, true
+	}
+	u, _, err := s.Auth.ValidateToken(ctx, tok)
+	if err != nil {
+		return nil, true
+	}
+	return u, true
+}
+
+// bearerOrHAUser resolves a valid itm_ Bearer token first (valid from any
+// peer), then falls back to trusted Home Assistant headers only when no Bearer
+// header was supplied. The bool reports whether the result came from HA
+// headers.
+func (s *Server) bearerOrHAUser(ctx context.Context, r *http.Request) (*auth.User, bool) {
+	if u, tokenPresent := s.resolveHABearer(ctx, r); tokenPresent {
+		return u, false
 	}
 	return s.trustedHAUser(ctx, r), true
 }

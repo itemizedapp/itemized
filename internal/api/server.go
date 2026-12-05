@@ -283,9 +283,8 @@ func (s *Server) requireAuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		if s.isHomeAssistantMode() {
-			if tok := bearerToken(r); tok != "" {
-				u, _, err := s.Auth.ValidateToken(r.Context(), tok)
-				if err != nil {
+			if u, tokenPresent := s.resolveHABearer(r.Context(), r); tokenPresent {
+				if u == nil {
 					writeError(w, http.StatusUnauthorized, "unauthorized")
 					return
 				}
@@ -487,7 +486,7 @@ func (s *Server) requestBaseURL(r *http.Request) string {
 		scheme = "https"
 	}
 	host := r.Host
-	if s.TrustProxy {
+	if s.trustForwardedHeaders(r) {
 		if proto := firstForwardedValue(r.Header.Get("X-Forwarded-Proto")); proto != "" {
 			if strings.EqualFold(proto, "https") {
 				scheme = "https"
@@ -507,6 +506,19 @@ func (s *Server) requestBaseURL(r *http.Request) string {
 		base += s.BasePath
 	}
 	return base
+}
+
+// trustForwardedHeaders reports whether X-Forwarded-Proto and X-Forwarded-Host
+// may influence request-derived URLs. Local mode keeps the existing TRUST_PROXY
+// behavior; HA mode additionally requires a trusted Supervisor peer.
+func (s *Server) trustForwardedHeaders(r *http.Request) bool {
+	if !s.TrustProxy {
+		return false
+	}
+	if !s.isHomeAssistantMode() {
+		return true
+	}
+	return s.peerTrustedByHA(r)
 }
 
 func firstForwardedValue(raw string) string {
