@@ -23,10 +23,10 @@ func Normalize(raw string) (string, error) {
 	if raw == "" {
 		return "/", nil
 	}
-	if !strings.HasPrefix(raw, "/") {
+	if raw[0] != '/' || (len(raw) > 1 && (raw[1] == '/' || raw[1] == '\\')) {
 		return "", fmt.Errorf("%w: must start with a single slash", ErrInvalid)
 	}
-	if strings.HasPrefix(raw, "//") || strings.Contains(raw, "//") {
+	if strings.Contains(raw, "//") {
 		return "", fmt.Errorf("%w: must not contain //", ErrInvalid)
 	}
 	if strings.Contains(raw, "\\") {
@@ -93,7 +93,7 @@ func Join(base, path string) string {
 		if path == "" {
 			return "/"
 		}
-		return path
+		return safeAppPath(path)
 	}
 	if path == "" {
 		return base + "/"
@@ -101,10 +101,18 @@ func Join(base, path string) string {
 	if path == "/" {
 		return base + "/"
 	}
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
+	return base + safeAppPath(path)
+}
+
+// safeAppPath ensures a logical app path has exactly one leading slash so
+// protocol-relative values such as //example.com or /\example.com cannot escape
+// the current host when used in links or redirects.
+func safeAppPath(path string) string {
+	if len(path) == 0 || path[0] != '/' ||
+		(len(path) > 1 && (path[1] == '/' || path[1] == '\\')) {
+		return "/" + strings.TrimLeft(path, `/\`)
 	}
-	return base + path
+	return path
 }
 
 // Middleware resolves the external base path for each request, stores it in the

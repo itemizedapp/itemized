@@ -33,6 +33,7 @@ func TestNormalizeRejects(t *testing.T) {
 	cases := []string{
 		"itemized",
 		"//itemized",
+		`/\itemized`,
 		"/itemized//nested",
 		"/itemized\\nested",
 		"/itemized\n",
@@ -83,7 +84,10 @@ func TestJoin(t *testing.T) {
 	}{
 		{"/", "/api/products", "/api/products"},
 		{"/", "", "/"},
+		{"/", "//evil.com", "/evil.com"},
+		{"/", `/\evil.com`, "/evil.com"},
 		{"/itemized", "/api/products", "/itemized/api/products"},
+		{"/itemized", "//evil.com", "/itemized/evil.com"},
 		{"/itemized", "/", "/itemized/"},
 		{"/itemized", "", "/itemized/"},
 		{"/itemized", "/?status=due_soon", "/itemized/?status=due_soon"},
