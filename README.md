@@ -48,8 +48,9 @@ Itemized is designed to make tracking everything in your pantry, fridge, freezer
 - **[Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md)**: Manage household users, Admin and Member roles, passwords, appearance, quick actions, and optional OpenID Connect single sign-on.
 - **[Settings overview](docs/configure/settings.md)**: Navigate Personal and Admin Settings panels for Account, Preferences, Notifications, API Tokens, General, Users & SSO, AI, and Label Printing.
 - **[Push notifications](docs/configure/push-notifications.md)**: Enable daily PWA push digests for expiring items and your shopping list on iOS, Android, and desktop.
-- **[API tokens and Home Assistant](docs/configure/api-tokens-and-integrations.md)**: Create long-lived Personal API Tokens and connect itemized to Home Assistant, iOS Shortcuts, and custom scripts.
-- **[Home Assistant blueprints](docs/configure/home-assistant-blueprints.md)**: Import itemized automation blueprints for actionable expiration alerts and grocery-trip shopping reminders using the REST command package.
+- **[Home Assistant integration](docs/configure/home-assistant.md)**: Connect itemized to Home Assistant via HACS with one-click pairing, live updates, sensors, calendar, two-way shopping list, native actions, and blueprints.
+- **[API tokens and external integrations](docs/configure/api-tokens-and-integrations.md)**: Create long-lived Personal API Tokens and connect itemized to Home Assistant REST sensors, iOS Shortcuts, and custom scripts.
+- **[Home Assistant blueprints](docs/configure/home-assistant-blueprints.md)**: Import zero-HACS itemized automation blueprints for actionable expiration alerts and grocery-trip shopping reminders using the REST command package.
 
 ---
 
@@ -134,6 +135,7 @@ Open `http://localhost:8080` (or your reverse-proxy URL) to complete first-run a
 | Docker Compose | [Docker Compose](docs/self-hosting/docker-compose.md) | Recommended for Linux servers and homelabs |
 | Docker Run | [Docker Run](docs/self-hosting/docker-run.md) | Quick single-container deployments |
 | Unraid | [Unraid Community Apps](docs/self-hosting/unraid.md) | Unraid NAS appliances using the Community Apps template in [itemizedapp/itemized-unraid](https://github.com/itemizedapp/itemized-unraid) |
+| Home Assistant | [Home Assistant App](docs/self-hosting/home-assistant.md) | Home Assistant OS / Supervised via [itemizedapp/itemized-ha-app](https://github.com/itemizedapp/itemized-ha-app) with Ingress and HA user sign-in |
 | Single Binary | [Single Binary](docs/self-hosting/binary.md) | Bare-metal Linux/macOS or systemd without containers |
 
 ---

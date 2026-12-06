@@ -1,9 +1,9 @@
 ---
-title: API tokens and Home Assistant
-summary: Create long-lived Personal API Tokens and connect itemized to Home Assistant, iOS Shortcuts, and custom scripts.
+title: API tokens and external integrations
+summary: Create long-lived Personal API Tokens and connect itemized to Home Assistant REST sensors, iOS Shortcuts, and custom scripts.
 audience: user
 entry_point: configure
-order: 6
+order: 7
 capabilities:
   - user-auth
   - inventory-catalog
@@ -37,7 +37,9 @@ Clients that support browser-mediated pairing (such as the `itemized-hass` Home 
 
 ## Home Assistant integration
 
-Itemized provides a dedicated `GET /api/summary` endpoint that returns stock, expiration, and shopping-list counts alongside lightweight product lists in a single JSON response. You can poll it with Home Assistant's built-in **REST** integration—no custom HACS component required. For actionable expiration alerts and a grocery-trip reminder, see [Home Assistant blueprints](home-assistant-blueprints.md).
+For most setups, install the first-party [Home Assistant integration](home-assistant.md) (`itemized-hass` via HACS) for local App auto-detection, `/pair` browser pairing, SSE live sync, sensors, expiration calendar, two-way `todo` shopping list, and native actions.
+
+Prefer a **zero-HACS** YAML setup? Itemized provides a dedicated `GET /api/summary` endpoint that returns stock, expiration, and shopping-list counts alongside lightweight product lists in one JSON response, which you can poll using Home Assistant's built-in **REST** integration. For zero-HACS actionable notifications, see [Home Assistant blueprints](home-assistant-blueprints.md).
 
 Add your token to Home Assistant's `secrets.yaml`:
 

@@ -1,9 +1,9 @@
 ---
 title: Home Assistant blueprints
-summary: Import itemized automation blueprints for actionable expiration alerts and grocery-trip shopping reminders using the REST command package.
+summary: Import zero-HACS itemized automation blueprints for actionable expiration alerts and grocery-trip shopping reminders using the REST command package.
 audience: admin
 entry_point: configure
-order: 7
+order: 8
 capabilities:
   - home-assistant-blueprints
   - integration-discovery
@@ -12,7 +12,9 @@ capabilities:
 screens: []
 ---
 
-Home Assistant has no built-in HTTP action, so itemized ships a small `rest_command` package plus two importable automation blueprints. This is a zero-HACS setup, not a zero-YAML one: you add one package file, one secret, and import the blueprints you want. Home Assistant 2026 or newer is recommended.
+> **Using the `itemized-hass` HACS integration?** Follow the [Home Assistant integration](home-assistant.md) guide instead—`itemized-hass` ships integration-native expiration and shopping-reminder blueprints that work directly with native actions and need no `rest_command` package or `secrets.yaml`.
+
+This guide covers the **zero-HACS REST alternative**: itemized ships a small `rest_command` package plus two importable automation blueprints so you only add one package file, one secret, and import the blueprints you want. Home Assistant 2026 or newer is recommended.
 
 The blueprints use only existing itemized endpoints: `GET /api/summary`, `GET /api/items`, `POST /api/items/{id}/consume`, and `PATCH /api/items/{id}`. See [API tokens and Home Assistant](api-tokens-and-integrations.md) for the token model and the read-only REST sensor alternative.
 

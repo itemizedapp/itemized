@@ -21,6 +21,7 @@ Itemized ships as a single Go binary with an embedded React SPA and a single SQL
 | Docker Compose | [Docker Compose](docker-compose.md) | Recommended for Linux servers and homelabs |
 | Docker Run | [Docker Run](docker-run.md) | Quick single-container deployments |
 | Unraid | [Unraid Community Apps](unraid.md) | Unraid NAS appliances using the Community Apps template in [itemizedapp/itemized-unraid](https://github.com/itemizedapp/itemized-unraid) |
+| Home Assistant | [Home Assistant App](home-assistant.md) | Home Assistant OS / Supervised via [itemizedapp/itemized-ha-app](https://github.com/itemizedapp/itemized-ha-app) with Ingress and HA user sign-in |
 | Single Binary | [Single Binary](binary.md) | Bare-metal Linux/macOS or systemd without containers |
 
 ## 2. First run
@@ -78,6 +79,8 @@ labels:
 
 itemized serves the same binary and image at the origin root (the default), beneath a stable public subpath, or behind Home Assistant Ingress. The embedded SPA is never rebuilt per deployment.
 
+> **Using Home Assistant OS or Supervised?** Install the first-party [Home Assistant App](home-assistant.md) instead of configuring `TRUST_INGRESS_HEADER` manually—it enables [Home Assistant mode](#home-assistant-mode), sidebar Ingress, synced dark mode, and stable `/app/<slug>` QR labels out of the box.
+
 **Static public subpath**
 
 Set `BASE_PATH=/itemized` and `BASE_URL=https://home.example.com/itemized`. The reverse proxy may either preserve `/itemized` when forwarding or strip it; both request shapes are supported. For example:
@@ -122,8 +125,9 @@ HA_APP_SLUG: <add-on slug from Supervisor>
 - `system-admin` maps to the itemized **Admin** role; all other users map to **Member**. Roles and display names sync on each request, so Home Assistant remains the source of truth.
 - Local password setup/login/logout, OIDC, user creation, role editing, and password reset are disabled with HTTP 403. Only Personal API tokens (`Authorization: Bearer itm_...`) are accepted from arbitrary clients; any other Bearer token, including a legacy local session token, is rejected with HTTP 401. Administrators can still delete departed or legacy accounts.
 - `HA_APP_SLUG` makes QR labels encode `<proto>://<host>/app/<slug>/go/{i,p,l}/<id>` by default. Set a canonical `BASE_URL` (for example a Nabu Casa URL) in Settings → General if you need labels printed from a LAN browser to resolve remotely.
+- Panel deep links & dark-mode sync: embedded app-panel broadcasts keep client navigation in sync with Home Assistant's route and automatically reflect Home Assistant dark mode when your appearance preference is set to **System**.
 - Browser sessions are stateless in this mode: no `itemized_session` cookie or session row is created, so rotating ingress tokens do not sign users out.
-- Integration pairing & live sync: clients such as `itemized-hass` can pair via `/pair/<code>` (`POST /api/auth/pairing` + `POST /api/auth/pairing/poll`) to receive an explicit-approval `itm_...` token without manual copy-paste, and subscribe to `GET /api/events` (advertised as `events.stream: true` on `GET /api/integrations`) for real-time `inventory.changed` and `shopping_list.changed` updates.
+- Integration pairing & live sync: clients such as `itemized-hass` can pair via `/pair/<code>` (`POST /api/auth/pairing` + `POST /api/auth/pairing/poll`) to receive an explicit-approval `itm_...` token without manual copy-paste, and subscribe to `GET /api/events` (advertised as `events.stream: true` on `GET /api/integrations`) for real-time `inventory.changed` and `shopping_list.changed` updates. See the [Home Assistant integration](../configure/home-assistant.md) guide to connect sensors, calendar, shopping list, and actions.
 
 Leave `AUTH_MODE` unset or set it to `local` for Docker Compose, Unraid, binary, or reverse-proxy deployments. Flipping back to `local` re-enables local sign-in, and itemized allows first-run admin setup when no local password accounts remain.
 
