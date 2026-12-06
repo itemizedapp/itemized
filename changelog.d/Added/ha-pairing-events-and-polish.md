@@ -1,1 +1,0 @@
-- **Home Assistant pairing, live event stream, and UI polish.** Add browser-mediated pairing (`/pair/:code` and `/api/auth/pairing`) for one-click Personal API Token approval, an authenticated `GET /api/events` SSE invalidation stream (`events.stream`), internal App URL and HACS helpers in Settings, Home Assistant notifications guidance, and panel dark-mode theme sync.

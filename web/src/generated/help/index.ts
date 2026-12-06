@@ -24,7 +24,7 @@ export interface HelpTaskEntry {
   external: boolean;
 }
 
-export const HELP_VERSION = "v1.6.1";
+export const HELP_VERSION = "v1.6.2";
 export const HELP_DOCS_BASE_URL = "https://itemizedapp.com/docs";
 export const HELP_TASK_ENTRIES: HelpTaskEntry[] = [
   {

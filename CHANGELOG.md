@@ -7,6 +7,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.6.2] - 2026-12-05
+
+1.6.2 adds browser-mediated pairing for Home Assistant and other integrations, letting a client request a one-time code that you approve at `/pair/<code>` to mint a standard revocable `itm_...` Personal API Token without manual copy-paste. It also adds an authenticated `GET /api/events` SSE stream for real-time inventory and shopping-list invalidation, and polishes the Home Assistant Ingress experience with internal App URL and HACS helpers, notification guidance, and panel dark-mode sync. No database migration or configuration changes are required; pull the new image or replace the binary and restart.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+
+### Added
+
+- **Home Assistant pairing, live event stream, and UI polish.** Add browser-mediated pairing (`/pair/:code` and `/api/auth/pairing`) for one-click Personal API Token approval, an authenticated `GET /api/events` SSE invalidation stream (`events.stream`), internal App URL and HACS helpers in Settings, Home Assistant notifications guidance, and panel dark-mode theme sync.
+
 ## [1.6.1] - 2026-12-05
 
 1.6.1 sets up the prerequisites for the upcoming Home Assistant app, adding Home Assistant-aware authentication and deployment settings plus more predictable `BASE_URL` handling. Existing Docker, Compose, and single-binary deployments require no configuration changes; pull the new image or replace the binary and restart.
@@ -326,7 +338,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.6.2...HEAD
+[1.6.2]: https://github.com/itemizedapp/itemized/compare/v1.6.1...v1.6.2
 [1.6.1]: https://github.com/itemizedapp/itemized/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/itemizedapp/itemized/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/itemizedapp/itemized/compare/v1.5.0...v1.5.1
