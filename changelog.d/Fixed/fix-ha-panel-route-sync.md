@@ -1,1 +1,0 @@
-- **Home Assistant panel manual pairing code entry.** Kept the parent properties subscription stable across in-app navigations and reset pairing page state across code changes so submitting a code at `/pair` no longer snaps back to code entry or ignores invalid codes.
