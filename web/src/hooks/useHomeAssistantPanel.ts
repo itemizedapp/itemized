@@ -9,7 +9,7 @@ interface HomeAssistantPropertiesMessage {
   };
   route?: {
     prefix?: string;
-    path?: string;
+    path?: string | null;
   };
 }
 
@@ -46,8 +46,14 @@ export function useHomeAssistantPanel(
 ): void {
   const navigate = useNavigate();
   const location = useLocation();
+  const navigateRef = useRef(navigate);
   const pathnameRef = useRef(location.pathname);
+  const lastHostRouteRef = useRef<string | null>(null);
   const darkCallbackRef = useRef(onDarkModeChange);
+
+  useEffect(() => {
+    navigateRef.current = navigate;
+  }, [navigate]);
 
   useEffect(() => {
     pathnameRef.current = location.pathname;
@@ -59,6 +65,7 @@ export function useHomeAssistantPanel(
 
   useEffect(() => {
     if (!active || typeof window === "undefined" || window.parent === window) {
+      lastHostRouteRef.current = null;
       darkCallbackRef.current?.(null);
       return;
     }
@@ -75,9 +82,20 @@ export function useHomeAssistantPanel(
       if (dark !== null) {
         darkCallbackRef.current?.(dark);
       }
-      const path = sanitizeHomeAssistantPath(data.route?.path);
-      if (!path || path === pathnameRef.current) return;
-      navigate(path);
+      if (data.route !== undefined) {
+        const rawPath = data.route?.path;
+        if (rawPath === "" || rawPath === null) {
+          lastHostRouteRef.current = null;
+          return;
+        }
+        const path = sanitizeHomeAssistantPath(rawPath);
+        if (path && path !== lastHostRouteRef.current) {
+          lastHostRouteRef.current = path;
+          if (path !== pathnameRef.current) {
+            navigateRef.current(path);
+          }
+        }
+      }
     };
 
     window.addEventListener("message", handleMessage);
@@ -86,7 +104,8 @@ export function useHomeAssistantPanel(
     return () => {
       window.removeEventListener("message", handleMessage);
       parent.postMessage(unsubscribe, window.location.origin);
+      lastHostRouteRef.current = null;
       darkCallbackRef.current?.(null);
     };
-  }, [active, navigate]);
+  }, [active]);
 }

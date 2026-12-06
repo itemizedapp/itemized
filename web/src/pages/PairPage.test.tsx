@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PairPage } from "./PairPage";
 import { AppRoutes } from "../App";
@@ -191,5 +191,85 @@ describe("PairPage", () => {
     await waitFor(() => {
       expect(screen.getByTestId("pairing-user-code")).toHaveTextContent("ABCD-1234");
     });
+  });
+
+  it("resets decision state across sequential pairing codes", async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/pairing/CODE-1111") {
+        return new Response(
+          JSON.stringify({
+            user_code: "CODE-1111",
+            client_name: "Home Assistant",
+            status: "pending",
+            expires_at: "2026-12-05T20:00:00Z",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/auth/pairing/CODE-1111/deny" && init?.method === "POST") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url === "/api/auth/pairing/CODE-2222") {
+        return new Response(
+          JSON.stringify({
+            user_code: "CODE-2222",
+            client_name: "CLI",
+            status: "pending",
+            expires_at: "2026-12-05T20:00:00Z",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    function PairNavButton() {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => navigate("/pair")}>
+          Navigate to /pair
+        </button>
+      );
+    }
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/pair/CODE-1111"]}>
+          <PairNavButton />
+          <Routes>
+            <Route path="/pair" element={<PairPage user={USER} />} />
+            <Route path="/pair/:code" element={<PairPage user={USER} />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByTestId("pairing-user-code")).toHaveTextContent("CODE-1111");
+
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(await screen.findByText(/Pairing request denied/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Navigate to /pair" }));
+    const input = await screen.findByLabelText(/Pairing code/i);
+    fireEvent.change(input, { target: { value: "code-2222" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(await screen.findByTestId("pairing-user-code")).toHaveTextContent("CODE-2222");
+    expect(screen.queryByText(/Pairing request denied/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  });
+
+  it("shows invalid code feedback after manual code entry", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderPair("/pair");
+    const input = await screen.findByLabelText(/Pairing code/i);
+    fireEvent.change(input, { target: { value: "BAD-CODE" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(await screen.findByText(/Pairing code not found or expired/i)).toBeInTheDocument();
   });
 });

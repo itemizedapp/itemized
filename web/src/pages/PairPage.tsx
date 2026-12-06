@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, KeyRound, ShieldAlert, XCircle } from "lucide-react";
@@ -25,6 +25,12 @@ export const PairPage: React.FC<PairPageProps> = ({ user, demoMode = false }) =>
   const [decision, setDecision] = useState<"approved" | "denied" | null>(null);
 
   const trimmedCode = (code ?? "").trim();
+
+  useEffect(() => {
+    setDecision(null);
+    setActionError(null);
+    setSubmitting(null);
+  }, [trimmedCode]);
 
   const {
     data: pairing,
