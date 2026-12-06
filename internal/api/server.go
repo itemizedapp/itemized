@@ -44,10 +44,14 @@ type Server struct {
 	LLM                *llm.Classifier
 	NotifyStore        *notify.Store
 	NotifyDispatcher   *notify.Dispatcher
-	ShoppingBroker     *ShoppingBroker
-	StaticFS           fs.FS
-	LoginLimiter       *loginRateLimiter
-	DemoUPCLimiter     *loginRateLimiter
+	ShoppingBroker      *ShoppingBroker
+	EventBroker         *EventBroker
+	Pairing             *pairingStore
+	StaticFS            fs.FS
+	LoginLimiter        *loginRateLimiter
+	PairingStartLimiter *loginRateLimiter
+	PairingPollLimiter  *loginRateLimiter
+	DemoUPCLimiter      *loginRateLimiter
 	DemoMode           bool
 	DemoManager        *demo.Manager
 	TrustProxy         bool
@@ -72,9 +76,13 @@ func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
 		LLM:              llm.NewClassifier(),
 		NotifyStore:      notifyStore,
 		NotifyDispatcher: notify.NewDispatcher(notifyStore, webPushCh),
-		ShoppingBroker:   newShoppingBroker(),
-		StaticFS:         staticFS,
-		LoginLimiter:     newLoginRateLimiter(defaultLoginRateLimit, defaultLoginRateWindow),
+		ShoppingBroker:      newShoppingBroker(),
+		EventBroker:         newEventBroker(),
+		Pairing:             newPairingStore(),
+		StaticFS:            staticFS,
+		LoginLimiter:        newLoginRateLimiter(defaultLoginRateLimit, defaultLoginRateWindow),
+		PairingStartLimiter: newLoginRateLimiter(defaultPairingStartRateLim, defaultPairingRateLimWindow),
+		PairingPollLimiter:  newLoginRateLimiter(defaultPairingPollRateLim, defaultPairingRateLimWindow),
 		TrustProxy:       strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true"),
 		BasePath:         "/",
 		AuthMode:         AuthModeLocal,
@@ -103,6 +111,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
 	mux.HandleFunc("GET /api/auth/oidc/login", s.handleOIDCLogin)
 	mux.HandleFunc("GET /api/auth/oidc/callback", s.handleOIDCCallback)
+	mux.HandleFunc("POST /api/auth/pairing", s.handleStartPairing)
+	mux.HandleFunc("POST /api/auth/pairing/poll", s.handlePollPairing)
 
 	// Protected API routes
 	authed := http.NewServeMux()
@@ -111,9 +121,13 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /api/auth/tokens", s.handleListAPITokens)
 	authed.HandleFunc("POST /api/auth/tokens", s.handleCreateAPIToken)
 	authed.HandleFunc("DELETE /api/auth/tokens/{id}", s.handleDeleteAPIToken)
+	authed.HandleFunc("GET /api/auth/pairing/{code}", s.handleGetPairing)
+	authed.HandleFunc("POST /api/auth/pairing/{code}/approve", s.handleApprovePairing)
+	authed.HandleFunc("POST /api/auth/pairing/{code}/deny", s.handleDenyPairing)
 	authed.HandleFunc("GET /api/summary", s.handleSummary)
 	authed.HandleFunc("GET /api/resolve", s.handleResolveProductName)
 	authed.HandleFunc("GET /api/integrations", s.handleIntegrations)
+	authed.HandleFunc("GET /api/events", s.handleEvents)
 
 	// Shopping list (pending-aware check-off resource)
 	authed.HandleFunc("GET /api/shopping-list", s.handleListShoppingList)
@@ -644,6 +658,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			"receipt_scan_enabled": false,
 			"printers_enabled":     printersEnabled,
 			"currency_code":        s.currencyCode(r.Context()),
+			"pairing_enabled":      false,
 			"demo_mode":            true,
 			"user":                 u,
 		}
@@ -676,7 +691,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		oidcEnabled = oidcCfg.Enabled()
 		oidcForce = oidcCfg.ForceActive()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"initialized":          count > 0,
 		"auth_mode":            s.AuthMode,
 		"oidc_enabled":         oidcEnabled,
@@ -685,9 +700,14 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"receipt_scan_enabled": s.llmConfig(r.Context()).ReceiptEnabled(),
 		"printers_enabled":     printersEnabled,
 		"currency_code":        s.currencyCode(r.Context()),
+		"pairing_enabled":      true,
 		"demo_mode":            false,
 		"user":                 currentUser,
-	})
+	}
+	if s.isHomeAssistantMode() && s.HAAppSlug != "" {
+		resp["ha_app_slug"] = s.HAAppSlug
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {

@@ -34,16 +34,17 @@ function renderSettings(
     initialEntry?: string;
     withTheme?: boolean;
     authMode?: "local" | "home_assistant";
+    haAppSlug?: string;
   } = {}
 ) {
-  const { demoMode = false, initialEntry = "/settings", withTheme = false, authMode = "local" } = options;
+  const { demoMode = false, initialEntry = "/settings", withTheme = false, authMode = "local", haAppSlug } = options;
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const content = (
     <MemoryRouter initialEntries={[initialEntry]}>
       <LocationProbe />
-      <SettingsPage user={user} demoMode={demoMode} authMode={authMode} />
+      <SettingsPage user={user} demoMode={demoMode} authMode={authMode} haAppSlug={haAppSlug} />
     </MemoryRouter>
   );
   const result = render(
@@ -1081,5 +1082,53 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
       driver: "browser_pdf",
       media_type: "die_cut",
     });
+  });
+
+  it("shows HA internal URL helper and notifications notice in home_assistant mode, and omits them in local mode", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/tokens") return new Response(JSON.stringify({ tokens: [] }), { status: 200 });
+        if (url === "/api/notifications/config") {
+          return new Response(JSON.stringify({ configured: true, vapid_public_key: "k" }), { status: 200 });
+        }
+        if (url === "/api/notifications/preferences") {
+          return new Response(
+            JSON.stringify({ due_soon_enabled: true, due_soon_days: 3, notify_hour: 8, timezone: "UTC" }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/notifications/targets") return new Response(JSON.stringify({ targets: [] }), { status: 200 });
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const { unmount } = renderSettings(MEMBER_USER, {
+      initialEntry: "/settings?tab=api-tokens",
+      authMode: "home_assistant",
+      haAppSlug: "727c692a_itemized",
+    });
+
+    const helper = await screen.findByTestId("ha-integration-helper");
+    expect(helper).toBeInTheDocument();
+    expect(within(helper).getByDisplayValue("http://727c692a-itemized:8080")).toBeInTheDocument();
+    expect(within(helper).getByRole("link", { name: /Install itemized-hass in HACS/i })).toHaveAttribute(
+      "href",
+      "https://my.home-assistant.io/redirect/hacs_repository/?owner=itemizedapp&repository=itemized-hass&category=integration"
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(await screen.findByTestId("ha-notifications-notice")).toBeInTheDocument();
+    unmount();
+
+    // Local mode omits both helpers.
+    renderSettings(MEMBER_USER, {
+      initialEntry: "/settings?tab=api-tokens",
+      authMode: "local",
+      haAppSlug: "727c692a_itemized",
+    });
+    expect(screen.queryByTestId("ha-integration-helper")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(screen.queryByTestId("ha-notifications-notice")).not.toBeInTheDocument();
   });
 });

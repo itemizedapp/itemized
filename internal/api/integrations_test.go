@@ -91,6 +91,7 @@ func TestIntegrationsDiscovery(t *testing.T) {
 			"shopping_list.remove":   true,
 			"shopping_list.put_away": true,
 			"products.resolve":       true,
+			"events.stream":          true,
 		}
 		if len(rawCaps) != len(wantCaps) {
 			t.Fatalf("capabilities = %v, want %v", rawCaps, wantCaps)

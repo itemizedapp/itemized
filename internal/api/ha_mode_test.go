@@ -312,3 +312,29 @@ func TestHomeAssistantModeBaseURLAndQRPayloads(t *testing.T) {
 		t.Fatalf("canonical override base URL = %q", got)
 	}
 }
+
+func TestHomeAssistantModeAuthStatusFields(t *testing.T) {
+	srv, _ := newHATestServer(t)
+	srv.HAAppSlug = "727c692a_itemized"
+	h := srv.Handler()
+
+	rec := haRequest(t, h, http.MethodGet, "/api/auth/status", nil, "127.0.0.1:1234", nil)
+	body, _ := decodeStatus(t, rec)
+	if body["pairing_enabled"] != true {
+		t.Fatalf("HA status pairing_enabled = %v, want true", body["pairing_enabled"])
+	}
+	if body["ha_app_slug"] != "727c692a_itemized" {
+		t.Fatalf("HA status ha_app_slug = %v, want 727c692a_itemized", body["ha_app_slug"])
+	}
+
+	// Local mode omits ha_app_slug even if HAAppSlug was set.
+	srv.AuthMode = AuthModeLocal
+	rec = haRequest(t, srv.Handler(), http.MethodGet, "/api/auth/status", nil, "127.0.0.1:1234", nil)
+	body, _ = decodeStatus(t, rec)
+	if body["pairing_enabled"] != true {
+		t.Fatalf("local status pairing_enabled = %v, want true", body["pairing_enabled"])
+	}
+	if _, exists := body["ha_app_slug"]; exists {
+		t.Fatalf("local status unexpectedly included ha_app_slug: %+v", body)
+	}
+}

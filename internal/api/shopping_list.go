@@ -289,7 +289,7 @@ func (s *Server) handleCheckShoppingListProduct(w http.ResponseWriter, r *http.R
 			writeInternalError(w, "shopping list check commit", err)
 			return
 		}
-		s.ShoppingBroker.Publish("shopping_updated")
+		s.publishShoppingChanged("shopping_updated")
 		item, err := s.shoppingListItem(ctx, productID)
 		if err != nil {
 			writeInternalError(w, "shopping list check reload", err)
@@ -387,7 +387,7 @@ func (s *Server) handleCheckShoppingListProduct(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	s.ShoppingBroker.Publish("shopping_updated")
+	s.publishShoppingChanged("shopping_updated")
 	item, err := s.shoppingListItem(ctx, productID)
 	if err != nil {
 		writeInternalError(w, "shopping list check reload", err)
@@ -521,7 +521,7 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	s.ShoppingBroker.Publish("shopping_updated")
+	s.publishShoppingChanged("shopping_updated")
 	item, err := s.shoppingListItem(ctx, resolvedProductID)
 	if err != nil {
 		writeInternalError(w, "shopping list add load item", err)
@@ -748,7 +748,8 @@ func (s *Server) handlePutAwayShoppingListProduct(w http.ResponseWriter, r *http
 		return
 	}
 
-	s.ShoppingBroker.Publish("shopping_updated")
+	s.publishShoppingChanged("shopping_updated")
+	s.publishInventoryChanged()
 
 	created := make([]Item, 0, len(createdIDs))
 	for _, id := range createdIDs {
@@ -808,7 +809,7 @@ func (s *Server) handleRemoveShoppingListProduct(w http.ResponseWriter, r *http.
 		return
 	}
 
-	s.ShoppingBroker.Publish("shopping_updated")
+	s.publishShoppingChanged("shopping_updated")
 	item, err := s.shoppingListItem(ctx, productID)
 	if err != nil {
 		writeInternalError(w, "shopping list remove reload", err)

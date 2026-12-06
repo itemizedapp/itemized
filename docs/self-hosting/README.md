@@ -123,6 +123,7 @@ HA_APP_SLUG: <add-on slug from Supervisor>
 - Local password setup/login/logout, OIDC, user creation, role editing, and password reset are disabled with HTTP 403. Only Personal API tokens (`Authorization: Bearer itm_...`) are accepted from arbitrary clients; any other Bearer token, including a legacy local session token, is rejected with HTTP 401. Administrators can still delete departed or legacy accounts.
 - `HA_APP_SLUG` makes QR labels encode `<proto>://<host>/app/<slug>/go/{i,p,l}/<id>` by default. Set a canonical `BASE_URL` (for example a Nabu Casa URL) in Settings → General if you need labels printed from a LAN browser to resolve remotely.
 - Browser sessions are stateless in this mode: no `itemized_session` cookie or session row is created, so rotating ingress tokens do not sign users out.
+- Integration pairing & live sync: clients such as `itemized-hass` can pair via `/pair/<code>` (`POST /api/auth/pairing` + `POST /api/auth/pairing/poll`) to receive an explicit-approval `itm_...` token without manual copy-paste, and subscribe to `GET /api/events` (advertised as `events.stream: true` on `GET /api/integrations`) for real-time `inventory.changed` and `shopping_list.changed` updates.
 
 Leave `AUTH_MODE` unset or set it to `local` for Docker Compose, Unraid, binary, or reverse-proxy deployments. Flipping back to `local` re-enables local sign-in, and itemized allows first-run admin setup when no local password accounts remain.
 

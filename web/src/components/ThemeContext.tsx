@@ -11,6 +11,7 @@ interface ThemeContextValue {
   preference: ThemePreference;
   resolvedTheme: ResolvedTheme;
   setPreference: (next: ThemePreference) => void;
+  setExternalDark: (dark: boolean | null) => void;
 }
 
 export function normalizeThemePreference(raw: unknown): ThemePreference {
@@ -36,9 +37,14 @@ function readStoredPreference(): ThemePreference {
   }
 }
 
-export function resolveTheme(preference: ThemePreference, systemDark: boolean): ResolvedTheme {
+export function resolveTheme(
+  preference: ThemePreference,
+  systemDark: boolean,
+  externalDark: boolean | null = null
+): ResolvedTheme {
   if (preference === "dark") return "dark";
   if (preference === "light") return "light";
+  if (externalDark !== null) return externalDark ? "dark" : "light";
   return systemDark ? "dark" : "light";
 }
 
@@ -56,6 +62,7 @@ const ThemeContext = createContext<ThemeContextValue>({
   preference: "system",
   resolvedTheme: "light",
   setPreference: () => {},
+  setExternalDark: () => {},
 });
 
 export function useTheme(): ThemeContextValue {
@@ -69,8 +76,9 @@ interface ThemeProviderProps {
 export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
   const [preference, setPreferenceState] = useState<ThemePreference>(() => readStoredPreference());
   const [systemDark, setSystemDark] = useState<boolean>(() => getSystemDark());
+  const [externalDark, setExternalDark] = useState<boolean | null>(null);
 
-  const resolvedTheme = resolveTheme(preference, systemDark);
+  const resolvedTheme = resolveTheme(preference, systemDark, externalDark);
 
   const setPreference = useCallback((next: ThemePreference) => {
     const normalized = normalizeThemePreference(next);
@@ -103,7 +111,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
   }, []);
 
   return (
-    <ThemeContext.Provider value={{ preference, resolvedTheme, setPreference }}>
+    <ThemeContext.Provider value={{ preference, resolvedTheme, setPreference, setExternalDark }}>
       {children}
     </ThemeContext.Provider>
   );

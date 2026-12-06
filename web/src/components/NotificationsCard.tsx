@@ -14,6 +14,7 @@ import { LEARN_MORE_CLASS } from "./settings/styles";
 
 interface NotificationsCardProps {
   demoMode?: boolean;
+  authMode?: "local" | "home_assistant";
   onFlash: (msg: string) => void;
   onError: (msg: string) => void;
 }
@@ -92,7 +93,12 @@ export function detectPushEnvironment(): {
   };
 }
 
-export const NotificationsCard: React.FC<NotificationsCardProps> = ({ demoMode = false, onFlash, onError }) => {
+export const NotificationsCard: React.FC<NotificationsCardProps> = ({
+  demoMode = false,
+  authMode = "local",
+  onFlash,
+  onError,
+}) => {
   const qc = useQueryClient();
   const { openHelpForScreen } = useHelp();
   const env = detectPushEnvironment();
@@ -289,6 +295,18 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({ demoMode =
         </div>
         {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
       </div>
+
+      {!demoMode && authMode === "home_assistant" && (
+        <div
+          role="note"
+          data-testid="ha-notifications-notice"
+          className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs text-indigo-950 dark:border-indigo-500/40 dark:bg-indigo-500/10 dark:text-indigo-200"
+        >
+          Browser Web Push is unreliable inside Home Assistant Ingress and Companion App WebViews because Ingress
+          paths rotate. Use the <strong>itemized-hass</strong> integration with Home Assistant Companion App
+          notifications for expiration and shopping reminders instead.
+        </div>
+      )}
 
       {!demoMode && !env.isSecureContext && (
         <div

@@ -838,7 +838,7 @@ func (s *Server) handleDismissShoppingProduct(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusUnprocessableEntity, "unable to dismiss product")
 		return
 	}
-	s.ShoppingBroker.Publish("shopping_updated")
+	s.publishShoppingChanged("shopping_updated")
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
 }
@@ -855,7 +855,7 @@ func (s *Server) handleUndismissShoppingProduct(w http.ResponseWriter, r *http.R
 		writeInternalError(w, "undismiss product", err)
 		return
 	}
-	s.ShoppingBroker.Publish("shopping_updated")
+	s.publishShoppingChanged("shopping_updated")
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
 }
@@ -1202,7 +1202,7 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	s.ShoppingBroker.Publish("cart_updated")
+	s.publishShoppingChanged("cart_updated")
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"cart_item_id": cartItemID,
@@ -1361,7 +1361,7 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	s.ShoppingBroker.Publish("cart_updated")
+	s.publishShoppingChanged("cart_updated")
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
 }
@@ -1395,7 +1395,7 @@ func (s *Server) handleDeleteShoppingCartItem(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusNotFound, "cart item not found")
 		return
 	}
-	s.ShoppingBroker.Publish("cart_updated")
+	s.publishShoppingChanged("cart_updated")
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
 }
@@ -1405,7 +1405,7 @@ func (s *Server) handleClearShoppingCart(w http.ResponseWriter, r *http.Request)
 		writeInternalError(w, "clear shopping cart", err)
 		return
 	}
-	s.ShoppingBroker.Publish("cart_updated")
+	s.publishShoppingChanged("cart_updated")
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
 }
@@ -1608,7 +1608,8 @@ func (s *Server) handleCommitShoppingCart(w http.ResponseWriter, r *http.Request
 	}
 	pdfURLs := s.browserMixedBatchPDFURLs(printCtx, pdfEntries)
 
-	s.ShoppingBroker.Publish("cart_committed")
+	s.publishShoppingChanged("cart_committed")
+	s.publishInventoryChanged()
 
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	if allCreated == nil {
@@ -1723,7 +1724,8 @@ func (s *Server) handleTransferPutAwayItems(w http.ResponseWriter, r *http.Reque
 	}
 
 	pdfURLs := s.browserBatchPDFURLs(r.Context(), printer.EntityItem, reprintItemIDs)
-	s.ShoppingBroker.Publish("put_away_updated")
+	s.publishShoppingChanged("put_away_updated")
+	s.publishInventoryChanged()
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	remaining := 0
 	if state != nil {
@@ -1743,7 +1745,7 @@ func (s *Server) handleCompletePutAway(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "complete put-away", err)
 		return
 	}
-	s.ShoppingBroker.Publish("put_away_updated")
+	s.publishShoppingChanged("put_away_updated")
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
 }

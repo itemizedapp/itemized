@@ -1,12 +1,22 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, HelpCircle, KeyRound, Trash2 } from "lucide-react";
+import { Check, Copy, ExternalLink, HelpCircle, KeyRound, Trash2 } from "lucide-react";
 import { apiFetch, APIToken } from "../../api";
 import { useHelp } from "../HelpContext";
 import { CARD_CLASS, INLINE_INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps } from "./styles";
 
-export const ApiTokensPanel: React.FC<SettingsFeedbackProps> = ({
+const HACS_INSTALL_URL =
+  "https://my.home-assistant.io/redirect/hacs_repository/?owner=itemizedapp&repository=itemized-hass&category=integration";
+
+interface ApiTokensPanelProps extends SettingsFeedbackProps {
+  authMode?: "local" | "home_assistant";
+  haAppSlug?: string;
+}
+
+export const ApiTokensPanel: React.FC<ApiTokensPanelProps> = ({
   demoMode = false,
+  authMode = "local",
+  haAppSlug,
   onFlash,
   onError,
 }) => {
@@ -24,6 +34,11 @@ export const ApiTokensPanel: React.FC<SettingsFeedbackProps> = ({
   const [creatingToken, setCreatingToken] = useState(false);
   const [revealedToken, setRevealedToken] = useState<{ name: string; token: string } | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [copiedHAUrl, setCopiedHAUrl] = useState(false);
+
+  const trimmedSlug = (haAppSlug ?? "").trim();
+  const haInternalUrl =
+    authMode === "home_assistant" && trimmedSlug ? `http://${trimmedSlug.replace(/_/g, "-")}:8080` : null;
 
   const handleCreateToken = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,6 +88,17 @@ export const ApiTokensPanel: React.FC<SettingsFeedbackProps> = ({
     }
   };
 
+  const handleCopyHAUrl = async () => {
+    if (!haInternalUrl) return;
+    try {
+      await navigator.clipboard?.writeText(haInternalUrl);
+      setCopiedHAUrl(true);
+      window.setTimeout(() => setCopiedHAUrl(false), 2000);
+    } catch {
+      // Fallback: user can still copy from the input manually
+    }
+  };
+
   return (
     <section className={CARD_CLASS}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -94,6 +120,49 @@ export const ApiTokensPanel: React.FC<SettingsFeedbackProps> = ({
         </div>
         {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
       </div>
+
+      {haInternalUrl && (
+        <div
+          data-testid="ha-integration-helper"
+          className="space-y-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5 dark:border-indigo-500/40 dark:bg-indigo-500/10"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-indigo-950 dark:text-indigo-100">
+              Home Assistant Integration
+            </span>
+            <a
+              href={HACS_INSTALL_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
+            >
+              Install itemized-hass in HACS <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+          <p className="text-xs text-indigo-900/90 dark:text-indigo-200">
+            <strong>itemized-hass</strong> detects this App automatically and pairs via your browser. If you enter the
+            server manually, use this internal URL:
+          </p>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              readOnly
+              aria-label="Home Assistant internal server URL"
+              value={haInternalUrl}
+              onFocus={(e) => e.currentTarget.select()}
+              className="min-w-0 flex-1 rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-indigo-500/40 dark:bg-slate-950 dark:text-indigo-100"
+            />
+            <button
+              type="button"
+              onClick={() => void handleCopyHAUrl()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500/40 dark:bg-slate-900 dark:text-indigo-200 dark:hover:bg-slate-800"
+            >
+              {copiedHAUrl ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedHAUrl ? "Copied" : "Copy"}
+            </button>
+          </div>
+        </div>
+      )}
 
       <form onSubmit={handleCreateToken} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <input

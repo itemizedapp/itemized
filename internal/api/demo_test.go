@@ -64,14 +64,16 @@ func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
 		t.Fatalf("GET /api/auth/status expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 	var statusResp struct {
-		Initialized        bool   `json:"initialized"`
-		DemoMode           bool   `json:"demo_mode"`
-		DemoResetAt        string `json:"demo_reset_at"`
-		OIDCEnabled        bool   `json:"oidc_enabled"`
-		OIDCForce          bool   `json:"oidc_force"`
-		LLMEnabled         bool   `json:"llm_enabled"`
-		ReceiptScanEnabled bool   `json:"receipt_scan_enabled"`
-		PrintersEnabled    bool   `json:"printers_enabled"`
+		Initialized        bool    `json:"initialized"`
+		DemoMode           bool    `json:"demo_mode"`
+		DemoResetAt        string  `json:"demo_reset_at"`
+		OIDCEnabled        bool    `json:"oidc_enabled"`
+		OIDCForce          bool    `json:"oidc_force"`
+		LLMEnabled         bool    `json:"llm_enabled"`
+		ReceiptScanEnabled bool    `json:"receipt_scan_enabled"`
+		PrintersEnabled    bool    `json:"printers_enabled"`
+		PairingEnabled     bool    `json:"pairing_enabled"`
+		HAAppSlug          *string `json:"ha_app_slug"`
 		User               *struct {
 			ID    int64  `json:"id"`
 			Email string `json:"email"`
@@ -81,7 +83,7 @@ func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&statusResp); err != nil {
 		t.Fatalf("decode status: %v", err)
 	}
-	if !statusResp.DemoMode || !statusResp.Initialized || statusResp.OIDCEnabled || statusResp.OIDCForce || statusResp.LLMEnabled || statusResp.ReceiptScanEnabled || !statusResp.PrintersEnabled {
+	if !statusResp.DemoMode || !statusResp.Initialized || statusResp.OIDCEnabled || statusResp.OIDCForce || statusResp.LLMEnabled || statusResp.ReceiptScanEnabled || !statusResp.PrintersEnabled || statusResp.PairingEnabled || statusResp.HAAppSlug != nil {
 		t.Fatalf("unexpected demo status flags: %+v", statusResp)
 	}
 	if statusResp.DemoResetAt != "2026-11-25T18:00:00Z" {

@@ -30,6 +30,7 @@ func (s *Server) handleIntegrations(w http.ResponseWriter, _ *http.Request) {
 			"shopping_list.remove":   true,
 			"shopping_list.put_away": true,
 			"products.resolve":       true,
+			"events.stream":          true,
 		},
 	})
 }

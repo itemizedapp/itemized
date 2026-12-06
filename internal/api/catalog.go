@@ -197,6 +197,7 @@ func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := res.LastInsertId()
 	_, byID, _ := s.listAllCategories(r.Context())
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusCreated, map[string]any{"category": byID[id]})
 }
 
@@ -265,6 +266,7 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, byID, _ := s.listAllCategories(r.Context())
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"category": byID[id]})
 }
 
@@ -283,6 +285,7 @@ func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "category not found")
 		return
 	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -402,6 +405,7 @@ func (s *Server) handleCreateLocation(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := res.LastInsertId()
 	_, byID, _ := s.listAllLocations(r.Context())
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusCreated, map[string]any{"location": byID[id]})
 }
 
@@ -476,6 +480,7 @@ func (s *Server) handleUpdateLocation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, byID, _ := s.listAllLocations(r.Context())
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"location": byID[id]})
 }
 
@@ -494,6 +499,7 @@ func (s *Server) handleDeleteLocation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "location not found")
 		return
 	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -1158,6 +1164,7 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := s.getProductByID(r.Context(), id)
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusCreated, map[string]any{"product": p})
 }
 
@@ -1371,6 +1378,7 @@ func (s *Server) handleMergeProducts(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "merge products load target", err)
 		return
 	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"product":      p,
 		"merged_count": mergedCount,
@@ -1918,6 +1926,7 @@ func (s *Server) handleReclassifyApply(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "reclassify apply commit", err)
 		return
 	}
+	s.publishInventoryChanged()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"renamed": renamedCount,
@@ -1985,6 +1994,7 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := s.getProductByID(r.Context(), id)
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"product": p})
 }
 
@@ -2003,6 +2013,7 @@ func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "product not found")
 		return
 	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -2028,6 +2039,7 @@ func (s *Server) handleToggleShoppingList(w http.ResponseWriter, r *http.Request
 		return
 	}
 	p, _ := s.getProductByID(r.Context(), id)
+	s.publishShoppingChanged("shopping_updated")
 	writeJSON(w, http.StatusOK, map[string]any{"product": p})
 }
 
@@ -2100,6 +2112,7 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vid, _ := res.LastInsertId()
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"variant": Variant{
 			ID: vid, ProductID: productID, Name: req.Name,
@@ -2150,6 +2163,7 @@ func (s *Server) handleUpdateVariant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "variant not found")
 		return
 	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -2168,6 +2182,7 @@ func (s *Server) handleDeleteVariant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "variant not found")
 		return
 	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -2206,6 +2221,7 @@ func (s *Server) handleCreateBarcode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := res.LastInsertId()
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"barcode": Barcode{
 			ID: id, VariantID: variantID, Barcode: req.Barcode, DefaultQuantity: req.DefaultQuantity,
@@ -2229,6 +2245,7 @@ func (s *Server) handleDeleteBarcode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "barcode not found")
 		return
 	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

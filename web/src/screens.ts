@@ -18,6 +18,8 @@ export const APP_SCREENS: AppScreen[] = [
   { id: "locations", kind: "route", label: "Locations", routePath: "/locations" },
   { id: "location-detail", kind: "route", label: "Location Detail", routePath: "/locations/:id" },
   { id: "qr-action", kind: "route", label: "QR Quick Action", routePath: "/go/:kind/:id" },
+  { id: "pair", kind: "route", label: "Pair Client", routePath: "/pair" },
+  { id: "pair-code", kind: "route", label: "Pair Client Code", routePath: "/pair/:code" },
   { id: "settings", kind: "route", label: "Settings", routePath: "/settings" },
   { id: "help", kind: "route", label: "Help", routePath: "/help" },
   { id: "help-article", kind: "route", label: "Help Article", routePath: "/help/*" },
@@ -53,6 +55,8 @@ export function screenIdForPathname(pathname: string): string {
   if (pathname === "/locations") return "locations";
   if (/^\/locations\/[^/]+$/.test(pathname)) return "location-detail";
   if (/^\/go\/[^/]+\/[^/]+$/.test(pathname)) return "qr-action";
+  if (pathname === "/pair") return "pair";
+  if (/^\/pair\/[^/]+$/.test(pathname)) return "pair-code";
   if (pathname === "/settings") return "settings";
   if (pathname === "/help") return "help";
   if (/^\/help\/[^/]+$/.test(pathname)) return "help-article";

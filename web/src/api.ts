@@ -36,6 +36,8 @@ export interface AuthStatus {
   receipt_scan_enabled?: boolean;
   printers_enabled?: boolean;
   currency_code?: string;
+  pairing_enabled?: boolean;
+  ha_app_slug?: string;
   demo_mode?: boolean;
   demo_reset_at?: string;
   user: User | null;

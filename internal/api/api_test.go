@@ -1283,15 +1283,16 @@ func TestForceOIDCSettingAndLoginEnforcement(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
 	adminTok := loginResp.Token
 
-	// Default status: oidc_enabled=false, oidc_force=false
+	// Default status: oidc_enabled=false, oidc_force=false, pairing_enabled=true
 	rec = doReq(t, h, http.MethodGet, "/api/auth/status", nil, "")
 	var statusResp struct {
-		Initialized bool `json:"initialized"`
-		OIDCEnabled bool `json:"oidc_enabled"`
-		OIDCForce   bool `json:"oidc_force"`
+		Initialized    bool `json:"initialized"`
+		OIDCEnabled    bool `json:"oidc_enabled"`
+		OIDCForce      bool `json:"oidc_force"`
+		PairingEnabled bool `json:"pairing_enabled"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &statusResp)
-	if !statusResp.Initialized || statusResp.OIDCEnabled || statusResp.OIDCForce {
+	if !statusResp.Initialized || statusResp.OIDCEnabled || statusResp.OIDCForce || !statusResp.PairingEnabled {
 		t.Fatalf("unexpected initial auth status: %+v", statusResp)
 	}
 

@@ -15,6 +15,7 @@ import { SearchPage } from "./pages/SearchPage";
 import { CategoriesPage, LocationDetailPage, LocationsPage } from "./pages/TaxonomyPages";
 import { SettingsPage } from "./pages/SettingsPage";
 import { QrActionPage } from "./pages/QrActionPage";
+import { PairPage } from "./pages/PairPage";
 import { ShoppingPage } from "./pages/ShoppingPage";
 import { StoreLayoutsPage } from "./pages/StoreLayoutsPage";
 
@@ -31,7 +32,7 @@ export interface AppRoutesProps {
 export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { setPreference } = useTheme();
+  const { setPreference, setExternalDark } = useTheme();
   const { data: authStatus, isLoading } = useQuery({
     queryKey: ["auth-status"],
     queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
@@ -41,7 +42,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
     typeof window !== "undefined" &&
     window.parent !== window &&
     (authStatus?.auth_mode === "home_assistant" || appBasePath.startsWith("/api/hassio_ingress/"));
-  useHomeAssistantPanel(embeddedInHomeAssistant);
+  useHomeAssistantPanel(embeddedInHomeAssistant, setExternalDark);
 
   useEffect(() => {
     const userTheme = authStatus?.user?.theme;
@@ -99,7 +100,9 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
       <Route path="/locations" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Locations" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><LocationsPage /></Layout>} />
       <Route path="/locations/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Location" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><LocationDetailPage /></Layout>} />
       <Route path="/go/:kind/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Quick Action" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><QrActionPage /></Layout>} />
-      <Route path="/settings" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Settings" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} splitPane><SettingsPage user={authStatus.user} demoMode={demoMode} authMode={authMode} /></Layout>} />
+      <Route path="/pair" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Pair Client" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><PairPage user={authStatus.user} demoMode={demoMode} /></Layout>} />
+      <Route path="/pair/:code" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Pair Client" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><PairPage user={authStatus.user} demoMode={demoMode} /></Layout>} />
+      <Route path="/settings" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Settings" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} splitPane><SettingsPage user={authStatus.user} demoMode={demoMode} authMode={authMode} haAppSlug={authStatus.ha_app_slug} /></Layout>} />
       <Route path="/help" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Help" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">Loading Help...</div>}><LazyHelpPage /></Suspense></Layout>} />
       <Route path="/help/*" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Help" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">Loading Help...</div>}><LazyHelpPage /></Suspense></Layout>} />
       <Route path="*" element={<Navigate to="/" replace />} />

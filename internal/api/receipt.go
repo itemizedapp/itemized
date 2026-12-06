@@ -230,7 +230,7 @@ func (s *Server) handleApplyReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.ShoppingBroker.Publish("cart_updated")
+	s.publishShoppingChanged("cart_updated")
 	state, err := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	if err != nil {
 		writeInternalError(w, "load shopping state after receipt apply", err)

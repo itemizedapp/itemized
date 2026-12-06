@@ -426,7 +426,8 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "create items commit", err)
 		return
 	}
-	s.ShoppingBroker.Publish("shopping_updated")
+	s.publishShoppingChanged("shopping_updated")
+	s.publishInventoryChanged()
 
 	var created []Item
 	for _, id := range createdIDs {
@@ -531,6 +532,7 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	updated, _ := s.getItemByID(r.Context(), id)
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"item": updated})
 }
 
@@ -583,6 +585,7 @@ func (s *Server) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "item not found")
 		return
 	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -616,6 +619,7 @@ func (s *Server) handleConsumeItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	updated, _ := s.getItemByID(r.Context(), id)
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"item": updated, "previous": prev, "already_consumed": false})
 }
 
@@ -666,6 +670,7 @@ func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Req
 		writeInternalError(w, "consume next reload item", err)
 		return
 	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"item": updated, "previous": prev})
 }
 
@@ -712,6 +717,7 @@ func (s *Server) handleOpenItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	updated, _ := s.getItemByID(r.Context(), id)
+	s.publishInventoryChanged()
 	warnings := s.reprintIfDueDateChanged(r.Context(), r, p, prev.DueOnDate, updated)
 	pdfURLs := s.reprintPDFURLsIfDueDateChanged(r.Context(), p, prev.DueOnDate, updated)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -748,6 +754,7 @@ func (s *Server) handleTransferItem(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "transfer item", err)
 		return
 	}
+	s.publishInventoryChanged()
 	warnings := s.reprintIfDueDateChanged(r.Context(), r, p, prev.DueOnDate, updated)
 	pdfURLs := s.reprintPDFURLsIfDueDateChanged(r.Context(), p, prev.DueOnDate, updated)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -961,6 +968,10 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 
 	if len(bulkPrintJobs) > 0 {
 		warnings = append(warnings, s.printBatchToActivePrinters(r.Context(), bulkPrintJobs)...)
+	}
+
+	if processed > 0 && req.Action != "print_label" {
+		s.publishInventoryChanged()
 	}
 
 	pdfURLs := s.browserBatchPDFURLs(r.Context(), printer.EntityItem, printedIDs)

@@ -169,6 +169,7 @@ func (s *Server) handleStarterTaxonomy(w http.ResponseWriter, r *http.Request) {
 	if locs == nil {
 		locs = []Location{}
 	}
+	s.publishInventoryChanged()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"categories_created": categoriesCreated,

@@ -379,7 +379,8 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		writeInternalError(w, "purchase commit", err)
 		return
 	}
-	s.ShoppingBroker.Publish("shopping_updated")
+	s.publishShoppingChanged("shopping_updated")
+	s.publishInventoryChanged()
 
 	p, _ := s.getProductByID(r.Context(), productID)
 	// Fill auto due date if none was supplied explicitly.
@@ -688,6 +689,7 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "inventory apply commit", err)
 		return
 	}
+	s.publishInventoryChanged()
 
 	var warnings []string
 	for _, tp := range transferPlans {

@@ -68,6 +68,10 @@ func (b *ShoppingBroker) Publish(eventType string) {
 }
 
 func (s *Server) handleShoppingEvents(w http.ResponseWriter, r *http.Request) {
+	serveSSEStream(w, r, s.ShoppingBroker)
+}
+
+func serveSSEStream(w http.ResponseWriter, r *http.Request, broker *ShoppingBroker) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "streaming unsupported")
@@ -80,8 +84,8 @@ func (s *Server) handleShoppingEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	ch := s.ShoppingBroker.Subscribe()
-	defer s.ShoppingBroker.Unsubscribe(ch)
+	ch := broker.Subscribe()
+	defer broker.Unsubscribe(ch)
 
 	// Initial comment so clients and proxies establish the stream immediately.
 	_, _ = fmt.Fprint(w, ": connected\n\n")

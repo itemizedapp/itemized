@@ -38,9 +38,10 @@ interface SettingsPageProps {
   user: User;
   demoMode?: boolean;
   authMode?: "local" | "home_assistant";
+  haAppSlug?: string;
 }
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = false, authMode = "local" }) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = false, authMode = "local", haAppSlug }) => {
   const isAdmin = user.role === "admin";
   const [searchParams, setSearchParams] = useSearchParams();
   const [notice, setNotice] = useState<string | null>(null);
@@ -120,11 +121,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = fal
       )}
 
       {activeTab === "notifications" && (
-        <NotificationsCard demoMode={demoMode} onFlash={flash} onError={reportError} />
+        <NotificationsCard demoMode={demoMode} authMode={authMode} onFlash={flash} onError={reportError} />
       )}
 
       {activeTab === "api-tokens" && (
-        <ApiTokensPanel demoMode={demoMode} onFlash={flash} onError={reportError} />
+        <ApiTokensPanel demoMode={demoMode} authMode={authMode} haAppSlug={haAppSlug} onFlash={flash} onError={reportError} />
       )}
 
       {isAdmin && activeTab === "general" && (

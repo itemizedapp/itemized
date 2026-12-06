@@ -261,7 +261,7 @@ func TestResolveNextItemMatchesSummary(t *testing.T) {
 	srv, h, tok, catID, locID := setupCatalogTestServer(t)
 	productID := createResolveProduct(t, h, tok, catID, locID, "Next Milk", nil)
 
-	due := "2026-12-05"
+	due := todayUTC().AddDate(0, 0, 2).Format("2006-01-02")
 	firstTie := insertResolveItem(t, srv, productID, locID, &due)
 	insertResolveItem(t, srv, productID, locID, &due)
 	insertResolveItem(t, srv, productID, locID, nil)

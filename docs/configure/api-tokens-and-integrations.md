@@ -9,6 +9,8 @@ capabilities:
   - inventory-catalog
 screens:
   - settings/api-tokens
+  - pair
+  - pair-code
 ---
 
 ![Settings page showing the left navigation and Account & Preferences panel](../assets/settings.png)
@@ -28,6 +30,10 @@ curl -H "Authorization: Bearer itm_your_token_here" \
 ```
 
 Tokens inherit your account's role (**Member** or **Admin**) and survive web logouts and password rotations. If a device or key is ever compromised, click **Revoke** next to the token in **Settings → API Tokens** to invalidate it immediately.
+
+## Browser pairing (`/pair`)
+
+Clients that support browser-mediated pairing (such as the `itemized-hass` Home Assistant integration) can request a one-time pairing code via `POST /api/auth/pairing` and open `/pair/<code>` in your browser. Approving the request mints a standard `itm_...` Personal API Token for your account without copying secrets manually.
 
 ## Home Assistant integration
 
