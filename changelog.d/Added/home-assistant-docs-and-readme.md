@@ -1,1 +1,0 @@
-- **Home Assistant App and integration documentation.** Added the [Home Assistant App self-hosting guide](docs/self-hosting/home-assistant.md) and [Home Assistant integration guide](docs/configure/home-assistant.md) for `itemized-hass`, added Home Assistant to the deployment options table in `README.md`, and reframed the REST sensor and blueprint guides as zero-HACS alternatives.

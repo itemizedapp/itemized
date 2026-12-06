@@ -7,6 +7,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.6.3] - 2026-12-05
+
+1.6.3 is a Home Assistant documentation and polish release. It adds a dedicated Home Assistant App self-hosting guide and an `itemized-hass` integration guide, surfaces Home Assistant in the README deployment options, and reframes the REST sensor and blueprint guides as zero-HACS alternatives. It also fixes manual pairing-code entry in the Home Assistant panel so submitting a code at `/pair` no longer resets the page or ignores invalid codes during in-app navigation. No migration or configuration changes are required; pull the new image or replace the binary and restart.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+
+### Added
+
+- **Home Assistant App and integration documentation.** Added the [Home Assistant App self-hosting guide](docs/self-hosting/home-assistant.md) and [Home Assistant integration guide](docs/configure/home-assistant.md) for `itemized-hass`, added Home Assistant to the deployment options table in `README.md`, and reframed the REST sensor and blueprint guides as zero-HACS alternatives.
+
+### Fixed
+
+- **Home Assistant panel manual pairing code entry.** Kept the parent properties subscription stable across in-app navigations and reset pairing page state across code changes so submitting a code at `/pair` no longer snaps back to code entry or ignores invalid codes.
+
 ## [1.6.2] - 2026-12-05
 
 1.6.2 adds browser-mediated pairing for Home Assistant and other integrations, letting a client request a one-time code that you approve at `/pair/<code>` to mint a standard revocable `itm_...` Personal API Token without manual copy-paste. It also adds an authenticated `GET /api/events` SSE stream for real-time inventory and shopping-list invalidation, and polishes the Home Assistant Ingress experience with internal App URL and HACS helpers, notification guidance, and panel dark-mode sync. No database migration or configuration changes are required; pull the new image or replace the binary and restart.
@@ -338,7 +354,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.6.2...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.6.3...HEAD
+[1.6.3]: https://github.com/itemizedapp/itemized/compare/v1.6.2...v1.6.3
 [1.6.2]: https://github.com/itemizedapp/itemized/compare/v1.6.1...v1.6.2
 [1.6.1]: https://github.com/itemizedapp/itemized/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/itemizedapp/itemized/compare/v1.5.1...v1.6.0
