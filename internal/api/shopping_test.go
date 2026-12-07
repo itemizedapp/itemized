@@ -1061,6 +1061,43 @@ func TestShoppingPatchListNeededQuantity(t *testing.T) {
 		t.Fatalf("expected manual flag and quantity cleared, got manual=%d", manual)
 	}
 
+	// A stored quantity keeps the item on the list after the product stops being
+	// low stock (for example by lowering its minimum), so the override can never
+	// become orphaned on a product that disappeared from the list.
+	recovered := e.createProduct(t, map[string]any{"name": "Recovered Override", "minimum_value": 3})
+	e.addStock(t, recovered.ID, 1)
+	if rec = patch(recovered.ID, 4); rec.Code != http.StatusOK {
+		t.Fatalf("override bump expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, e.h, http.MethodPatch, "/api/products/"+itoa(recovered.ID), map[string]any{
+		"name":                            "Recovered Override",
+		"category_id":                     e.catID,
+		"default_location_id":             e.locID,
+		"minimum_value":                   1,
+		"manually_added_to_shopping_list": false,
+		"label_print_mode":                "none",
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("product edit expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	view = findView(getShopping(), recovered.ID)
+	if view.NeededQuantity != 4 {
+		t.Fatalf("expected recovered-stock override to stay on list with needed=4, got needed=%d", view.NeededQuantity)
+	}
+	prodRec := doReq(t, e.h, http.MethodGet, "/api/products/"+itoa(recovered.ID), nil, e.tok)
+	if prodRec.Code != http.StatusOK {
+		t.Fatalf("GET product expected 200, got %d: %s", prodRec.Code, prodRec.Body.String())
+	}
+	var prodResp struct {
+		Product Product `json:"product"`
+	}
+	if err := json.Unmarshal(prodRec.Body.Bytes(), &prodResp); err != nil {
+		t.Fatalf("decode product: %v", err)
+	}
+	if !prodResp.Product.OnShoppingList {
+		t.Fatalf("expected product with stored quantity to report on_shopping_list=true")
+	}
+
 	// A concurrent stock drop raises the floor before a decrement, which is rejected.
 	drop := e.createProduct(t, map[string]any{"name": "Drop Stock Need", "minimum_value": 3})
 	e.addStock(t, drop.ID, 1)

@@ -143,6 +143,7 @@ export const ProductFormPage: React.FC = () => {
       default_due_days_on_thaw: thawDays ? Number(thawDays) : null,
       use_average_for_due_date: useAvg,
       minimum_value: minVal ? Number(minVal) : null,
+      manually_added_to_shopping_list: existing?.product?.manually_added_to_shopping_list ?? false,
       label_print_mode: printMode,
       ...measurementToPayload(measurement),
     };

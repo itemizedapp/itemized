@@ -72,6 +72,43 @@ func (l *loginRateLimiter) Allow(key string) bool {
 	return true
 }
 
+// AllowN charges n tokens against the same window in one atomic check. It is
+// used when a single HTTP request fans out into multiple upstream calls so the
+// limit applies to the work performed rather than the number of requests.
+func (l *loginRateLimiter) AllowN(key string, n int) bool {
+	if l == nil || key == "" || n <= 0 {
+		return true
+	}
+	now := l.nowFunc()
+	cutoff := now.Add(-l.window)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if now.Sub(l.lastCleanup) >= l.window {
+		for k, times := range l.entries {
+			kept := pruneTimes(times, cutoff)
+			if len(kept) == 0 {
+				delete(l.entries, k)
+			} else {
+				l.entries[k] = kept
+			}
+		}
+		l.lastCleanup = now
+	}
+
+	kept := pruneTimes(l.entries[key], cutoff)
+	if len(kept)+n > l.limit {
+		l.entries[key] = kept
+		return false
+	}
+	for i := 0; i < n; i++ {
+		kept = append(kept, now)
+	}
+	l.entries[key] = kept
+	return true
+}
+
 func pruneTimes(times []time.Time, cutoff time.Time) []time.Time {
 	idx := 0
 	for idx < len(times) && !times[idx].After(cutoff) {

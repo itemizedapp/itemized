@@ -78,8 +78,10 @@ type Classifier struct {
 }
 
 const (
-	defaultHTTPTimeout     = 120 * time.Second
-	maxReclassifyBatchSize = 5
+	defaultHTTPTimeout = 120 * time.Second
+	// MaxReclassifyBatchSize is the number of products sent to the provider in
+	// a single request. Callers use it to bound upstream work.
+	MaxReclassifyBatchSize = 5
 )
 
 func NewClassifier() *Classifier {
@@ -182,8 +184,8 @@ func (c *Classifier) ReclassifyNames(ctx context.Context, cfg Config, items []Re
 	}
 
 	out := make([]ReclassifySuggestion, 0, len(items))
-	for start := 0; start < len(items); start += maxReclassifyBatchSize {
-		end := start + maxReclassifyBatchSize
+	for start := 0; start < len(items); start += MaxReclassifyBatchSize {
+		end := start + MaxReclassifyBatchSize
 		if end > len(items) {
 			end = len(items)
 		}

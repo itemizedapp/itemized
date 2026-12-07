@@ -249,6 +249,27 @@ func TestDemoModeLLMSanitizedErrors(t *testing.T) {
 	}
 }
 
+func TestDemoModeReclassifyBatchCap(t *testing.T) {
+	configureDemoEnvLLM(t)
+	_, h := newDemoEnvLLMServer(t)
+
+	// A single request may not fan out into more than one provider batch.
+	rec := doReq(t, h, http.MethodPost, "/api/products/reclassify/suggest", map[string]any{
+		"product_ids": []int64{1, 2, 3, 4, 5, 6},
+	}, "")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("oversized demo batch expected 422, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Rejected batches do not consume the shared LLM allowance.
+	rec = doReq(t, h, http.MethodPost, "/api/products/reclassify/suggest", map[string]any{
+		"product_ids": []int64{1},
+	}, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid demo batch expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestDemoModeLLMRateLimitIndependentOfUPCLimiter(t *testing.T) {
 	configureDemoEnvLLM(t)
 	_, h := newDemoEnvLLMServer(t)

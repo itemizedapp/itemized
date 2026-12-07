@@ -41,13 +41,14 @@ func LoadDigestSnapshot(ctx context.Context, conn *sql.DB, today time.Time) (Dig
 		id         int64
 		name       string
 		minVal     *int
+		shopQty    *int
 		manualShop bool
 		inStock    int
 		nextDue    *string
 	}
 
 	rows, err := conn.QueryContext(ctx, `
-		SELECT id, name, minimum_value, manually_added_to_shopping_list
+		SELECT id, name, minimum_value, manually_added_to_shopping_list, shopping_list_quantity
 		FROM products
 		ORDER BY name COLLATE NOCASE ASC
 	`)
@@ -60,14 +61,18 @@ func LoadDigestSnapshot(ctx context.Context, conn *sql.DB, today time.Time) (Dig
 	order := make([]*prodRow, 0)
 	for rows.Next() {
 		var p prodRow
-		var minVal sql.NullInt64
+		var minVal, shopQty sql.NullInt64
 		var manual int
-		if err := rows.Scan(&p.id, &p.name, &minVal, &manual); err != nil {
+		if err := rows.Scan(&p.id, &p.name, &minVal, &manual, &shopQty); err != nil {
 			return DigestSnapshot{}, fmt.Errorf("scan digest product: %w", err)
 		}
 		if minVal.Valid {
 			v := int(minVal.Int64)
 			p.minVal = &v
+		}
+		if shopQty.Valid {
+			v := int(shopQty.Int64)
+			p.shopQty = &v
 		}
 		p.manualShop = manual != 0
 		byID[p.id] = &p
@@ -111,7 +116,7 @@ func LoadDigestSnapshot(ctx context.Context, conn *sql.DB, today time.Time) (Dig
 
 	var snap DigestSnapshot
 	for _, p := range order {
-		if domain.IsOnShoppingList(p.inStock, p.minVal, p.manualShop) {
+		if domain.IsOnShoppingList(p.inStock, p.minVal, p.manualShop, p.shopQty) {
 			snap.ShoppingList = append(snap.ShoppingList, DigestProduct{
 				Name:          p.name,
 				NextDueOnDate: p.nextDue,

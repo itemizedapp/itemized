@@ -781,7 +781,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		}
 		p.LowStock = domain.IsLowStock(p.InStockCount, p.MinimumValue)
 		p.LowStockAmount = domain.LowStockAmount(p.InStockCount, p.MinimumValue)
-		p.OnShoppingList = domain.IsOnShoppingList(p.InStockCount, p.MinimumValue, p.ManuallyAddedToShoppingList)
+		p.OnShoppingList = domain.IsOnShoppingList(p.InStockCount, p.MinimumValue, p.ManuallyAddedToShoppingList, p.ShoppingListQuantity)
 		if p.NextDueOnDate != nil {
 			if t, err := domain.ParseDate(*p.NextDueOnDate); err == nil && t != nil {
 				p.DueSoon = domain.IsDueSoon(t, today, 7)
@@ -1642,13 +1642,6 @@ func (s *Server) handleReclassifySuggest(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "llm classification is not configured")
 		return
 	}
-	if s.DemoMode && s.DemoLLMLimiter != nil {
-		if !s.DemoLLMLimiter.Allow("ip:" + clientIP(r, s.TrustProxy)) {
-			writeError(w, http.StatusTooManyRequests, "LLM rate limit exceeded (5 per minute in demo mode)")
-			return
-		}
-	}
-
 	seen := make(map[int64]bool, len(req.ProductIDs))
 	ids := make([]int64, 0, len(req.ProductIDs))
 	for _, id := range req.ProductIDs {
@@ -1668,6 +1661,19 @@ func (s *Server) handleReclassifySuggest(w http.ResponseWriter, r *http.Request)
 	if len(ids) > 100 {
 		writeError(w, http.StatusUnprocessableEntity, "at most 100 products may be reclassified per request")
 		return
+	}
+	if s.DemoMode && len(ids) > llm.MaxReclassifyBatchSize {
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("at most %d products may be reclassified per request in demo mode", llm.MaxReclassifyBatchSize))
+		return
+	}
+	// Charge one token per upstream provider batch, not per HTTP request, so a
+	// single call cannot fan out into unbounded paid work in demo mode.
+	if s.DemoMode && s.DemoLLMLimiter != nil {
+		batches := (len(ids) + llm.MaxReclassifyBatchSize - 1) / llm.MaxReclassifyBatchSize
+		if !s.DemoLLMLimiter.AllowN("ip:"+clientIP(r, s.TrustProxy), batches) {
+			writeError(w, http.StatusTooManyRequests, "LLM rate limit exceeded (5 per minute in demo mode)")
+			return
+		}
 	}
 
 	ctx := r.Context()

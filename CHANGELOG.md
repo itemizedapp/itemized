@@ -7,6 +7,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.7.0] - 2026-12-06
+
+1.7.0 adds adjustable shopping-list quantities, so household members can request more units than the low-stock minimum and see those needs sync across devices. It also broadens unknown-barcode lookup to all Open Facts databases (food, products, beauty, and pet food), pauses the Scan camera automatically during Purchase lookup and entry, and lets operators enable AI classification and receipt matching in demo mode through `LLM_*` variables. The additive SQLite migration `014_shopping_list_quantity.sql` applies automatically; no manual steps or new required environment variables are needed.
+
+### Upgrade notes
+
+- Adds an additive SQLite migration (`014_shopping_list_quantity.sql`); existing products default to no custom quantity and no manual steps are required.
+- Setting `LLM_PROVIDER` with `LLM_MODEL` and/or `LLM_RECEIPT_MODEL` alongside `DEMO_MODE=true` enables read-only LLM features with a 5-requests-per-minute per-IP rate limit; unconfigured demo instances remain unchanged.
+
+### Added
+
+- **Adjustable shopping-list quantities.** Use the new **Need [- N +]** stepper on Shopping List cards to request more units than the low-stock minimum, or step a manually added item down to `0` to remove it, with changes synced across household devices and cleared automatically on purchase.
+
+### Changed
+
+- **Demo mode banner and optional AI features.** The demo reset countdown now spans the very top of the window above the logo and header on desktop and mobile, and operators can enable AI UPC classification, bulk reclassification, and receipt matching in demo mode by setting `LLM_*` environment variables while API keys and base URLs stay hidden.
+- **Broader retail barcode lookup.** Unknown barcodes now query all Open Facts databases—OpenFoodFacts, OpenProductsFacts, OpenBeautyFacts, and OpenPetFoodFacts—and the scanner banner names the source database.
+- **Purchase camera auto-pause.** The Scan drawer's live camera now pauses automatically during Purchase lookup and data entry, then resumes after you submit so the next item is ready to scan.
+
 ## [1.6.3] - 2026-12-05
 
 1.6.3 is a Home Assistant documentation and polish release. It adds a dedicated Home Assistant App self-hosting guide and an `itemized-hass` integration guide, surfaces Home Assistant in the README deployment options, and reframes the REST sensor and blueprint guides as zero-HACS alternatives. It also fixes manual pairing-code entry in the Home Assistant panel so submitting a code at `/pair` no longer resets the page or ignores invalid codes during in-app navigation. No migration or configuration changes are required; pull the new image or replace the binary and restart.
@@ -354,7 +373,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.6.3...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/itemizedapp/itemized/compare/v1.6.3...v1.7.0
 [1.6.3]: https://github.com/itemizedapp/itemized/compare/v1.6.2...v1.6.3
 [1.6.2]: https://github.com/itemizedapp/itemized/compare/v1.6.1...v1.6.2
 [1.6.1]: https://github.com/itemizedapp/itemized/compare/v1.6.0...v1.6.1

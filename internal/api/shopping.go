@@ -534,7 +534,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 	toBuyCount := 0
 
 	for _, r := range productRows {
-		onList := domain.IsOnShoppingList(r.inStock, r.minVal, r.isManual)
+		onList := domain.IsOnShoppingList(r.inStock, r.minVal, r.isManual, r.shopQty)
 		if !onList {
 			continue
 		}
