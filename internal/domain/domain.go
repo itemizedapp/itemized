@@ -160,8 +160,11 @@ func LowStockAmount(inStock int, minimumValue *int) *int {
 	return &diff
 }
 
-func IsOnShoppingList(inStock int, minimumValue *int, manuallyAdded bool) bool {
-	return manuallyAdded || IsLowStock(inStock, minimumValue)
+func IsOnShoppingList(inStock int, minimumValue *int, manuallyAdded bool, quantity *int) bool {
+	// A stored target quantity is itself shopping-list intent: it keeps the
+	// product listed even after stock recovers so the override cannot become
+	// orphaned on an item that has disappeared from the list.
+	return manuallyAdded || quantity != nil || IsLowStock(inStock, minimumValue)
 }
 
 // ShoppingListShortage returns the low-stock replenishment floor,

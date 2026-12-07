@@ -123,16 +123,19 @@ func TestDueDateCalculations(t *testing.T) {
 func TestShoppingListAndDuePredicates(t *testing.T) {
 	today := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
 
-	if !IsOnShoppingList(1, intPtr(2), false) {
+	if !IsOnShoppingList(1, intPtr(2), false, nil) {
 		t.Fatalf("expected low stock product on shopping list")
 	}
 	if amt := LowStockAmount(1, intPtr(2)); amt == nil || *amt != 1 {
 		t.Fatalf("expected shortage 1, got %v", amt)
 	}
-	if !IsOnShoppingList(5, intPtr(2), true) {
+	if !IsOnShoppingList(5, intPtr(2), true, nil) {
 		t.Fatalf("expected manually added product on shopping list")
 	}
-	if IsOnShoppingList(2, intPtr(2), false) {
+	if !IsOnShoppingList(5, intPtr(2), false, intPtr(4)) {
+		t.Fatalf("expected product with target quantity on shopping list")
+	}
+	if IsOnShoppingList(2, intPtr(2), false, nil) {
 		t.Fatalf("did not expect sufficient stock product on shopping list")
 	}
 
