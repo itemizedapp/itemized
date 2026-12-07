@@ -51,6 +51,7 @@ function makeShoppingState(overrides: Partial<ShoppingState> = {}): ShoppingStat
             manually_added_to_shopping_list: false,
             reason: "low_stock",
             needed_quantity: 2,
+            min_needed_quantity: 1,
             in_cart_quantity: 0,
             captured: false,
             default_due_days: 7,
@@ -1048,6 +1049,7 @@ describe("ShoppingPage unified workspace", () => {
               manually_added_to_shopping_list: false,
               reason: "low_stock",
               needed_quantity: 1,
+              min_needed_quantity: 1,
               in_cart_quantity: 2,
               captured: true,
               default_due_days: 7,
@@ -1068,6 +1070,7 @@ describe("ShoppingPage unified workspace", () => {
               manually_added_to_shopping_list: false,
               reason: "low_stock",
               needed_quantity: 1,
+              min_needed_quantity: 1,
               in_cart_quantity: 0,
               captured: false,
               default_due_days: 7,
@@ -1088,6 +1091,7 @@ describe("ShoppingPage unified workspace", () => {
               manually_added_to_shopping_list: false,
               reason: "low_stock",
               needed_quantity: 1,
+              min_needed_quantity: 1,
               in_cart_quantity: 0,
               captured: false,
               default_due_days: 7,
@@ -1265,7 +1269,7 @@ describe("ShoppingPage unified workspace", () => {
     expect(within(splitBadge).getByTestId("tab-in-cart-badge")).toHaveTextContent("2");
   });
 
-  it("shows cohesive icon-only Hide and Remove buttons for removable manual items on List and omits Remove for low-stock items", async () => {
+  it("renders a Need stepper on every List card and aligns Hide uniformly without a Remove button", async () => {
     const manualItem = {
       ...makeShoppingState().groups[0].items[0],
       product_id: 21,
@@ -1275,6 +1279,7 @@ describe("ShoppingPage unified workspace", () => {
       manually_added_to_shopping_list: true,
       reason: "manual" as const,
       needed_quantity: 1,
+      min_needed_quantity: 0,
       in_cart_quantity: 0,
       captured: false,
     };
@@ -1282,7 +1287,8 @@ describe("ShoppingPage unified workspace", () => {
       ...manualItem,
       product_id: 22,
       name: "Balsamic Vinegar",
-      in_cart_quantity: 1,
+      needed_quantity: 2,
+      in_cart_quantity: 2,
       captured: true,
     };
     const lowStockOnlyItem = {
@@ -1294,6 +1300,7 @@ describe("ShoppingPage unified workspace", () => {
       manually_added_to_shopping_list: false,
       reason: "low_stock" as const,
       needed_quantity: 2,
+      min_needed_quantity: 2,
     };
     const manualAndLowStockItem = {
       ...makeShoppingState().groups[0].items[0],
@@ -1304,6 +1311,7 @@ describe("ShoppingPage unified workspace", () => {
       manually_added_to_shopping_list: true,
       reason: "manual" as const,
       needed_quantity: 1,
+      min_needed_quantity: 1,
     };
 
     let state = makeShoppingState({
@@ -1330,7 +1338,7 @@ describe("ShoppingPage unified workspace", () => {
           default_due_days: 7,
           calculated_due_days: null,
           default_due_days_on_freeze: null,
-          quantity: 1,
+          quantity: 2,
           purchased_on_date: "2026-12-02",
           due_on_date: null,
           effective_due_on_date: "2026-12-09",
@@ -1346,7 +1354,7 @@ describe("ShoppingPage unified workspace", () => {
       counts: { to_buy: 3, in_cart: 1, needs_details: 0, put_away: 0 },
     });
 
-    const deleteCalls: string[] = [];
+    const patchCalls: { url: string; body: Record<string, unknown> }[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -1355,8 +1363,8 @@ describe("ShoppingPage unified workspace", () => {
         if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
         if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
         if (url === "/api/shopping") return jsonResponse({ shopping: state });
-        if (url === "/api/shopping-list/21" && init?.method === "DELETE") {
-          deleteCalls.push(url);
+        if (url === "/api/shopping/list/21" && init?.method === "PATCH") {
+          patchCalls.push({ url, body: JSON.parse(String(init.body)) });
           state = {
             ...state,
             groups: [
@@ -1367,22 +1375,24 @@ describe("ShoppingPage unified workspace", () => {
             ],
             counts: { ...state.counts, to_buy: 2 },
           };
-          return jsonResponse({ ok: true, still_on_list: false, reason: null });
+          return jsonResponse({ shopping: state, removed: true });
         }
-        if (url === "/api/shopping-list/22" && init?.method === "DELETE") {
-          deleteCalls.push(url);
+        if (url === "/api/shopping/list/22" && init?.method === "PATCH") {
+          patchCalls.push({ url, body: JSON.parse(String(init.body)) });
           state = {
             ...state,
             groups: [
               {
                 ...state.groups[0],
-                items: state.groups[0].items.filter((i) => i.product_id !== 22),
+                items: state.groups[0].items.map((i) =>
+                  i.product_id === 22
+                    ? { ...i, needed_quantity: 3, captured: false }
+                    : i
+                ),
               },
             ],
-            cart_items: [],
-            counts: { ...state.counts, in_cart: 0 },
           };
-          return jsonResponse({ ok: true, still_on_list: false, reason: null });
+          return jsonResponse({ shopping: state, removed: false });
         }
         return jsonResponse({});
       })
@@ -1392,68 +1402,122 @@ describe("ShoppingPage unified workspace", () => {
 
     expect(await screen.findByText("Olive Oil")).toBeInTheDocument();
 
-    // Hide button is icon-only (no visible label) and sits right beside Remove with cohesive p-1 / h-4 w-4 styling
-    const hideOliveBtn = screen.getByRole("button", { name: "Hide Olive Oil for now" });
-    const removeOliveBtn = screen.getByRole("button", { name: "Remove Olive Oil from list" });
-    expect(hideOliveBtn).toHaveTextContent("");
-    expect(hideOliveBtn).toHaveAttribute("title", "Hide for now");
-    expect(hideOliveBtn.className).toContain("p-1");
-    expect(hideOliveBtn.className).toContain("text-slate-400");
-    expect(hideOliveBtn.querySelector("svg")?.getAttribute("class")).toContain("h-4 w-4");
-
-    expect(removeOliveBtn).toHaveTextContent("");
-    expect(removeOliveBtn).toHaveAttribute("title", "Remove from list");
-    expect(removeOliveBtn.className).toContain("p-1");
-    expect(removeOliveBtn.className).toContain("text-slate-400");
-    expect(removeOliveBtn.className).toContain("hover:text-rose-600");
-    expect(removeOliveBtn.querySelector("svg")?.getAttribute("class")).toContain("h-4 w-4");
-    expect(hideOliveBtn.parentElement).toBe(removeOliveBtn.parentElement);
-
-    // Manually added item already staged in In Cart still exposes Remove from list
+    // Every List card has only the icon-only Hide action in its header.
     expect(
-      screen.getByRole("button", { name: "Remove Balsamic Vinegar from list" })
-    ).toBeInTheDocument();
-
-    // Low-stock-only and manual+low-stock items keep Hide but omit Remove from list
+      screen.queryByRole("button", { name: /Remove .* from list/ })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide Olive Oil for now" })).toHaveAttribute(
+      "title",
+      "Hide for now"
+    );
+    expect(screen.getByRole("button", { name: "Hide Balsamic Vinegar for now" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Hide Whole Milk for now" })).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Remove Whole Milk from list" })
-    ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Hide Butter for now" })).toBeInTheDocument();
+
+    // The stepper is visible even on the captured card.
+    const capturedMinus = screen.getByRole("button", {
+      name: "Decrease needed quantity for Balsamic Vinegar",
+    });
+    expect(capturedMinus.parentElement).toHaveTextContent("2");
+
+    // Left-side metadata shows the reason badge; the stepper sits in the right action cluster.
+    const capturedCard = screen.getByText("Balsamic Vinegar").closest(".rounded-2xl") as HTMLElement;
+    expect(within(capturedCard).getByText("Manually added")).toBeInTheDocument();
+    const capturedIncrease = within(capturedCard).getByRole("button", {
+      name: "Increase needed quantity for Balsamic Vinegar",
+    });
+    const needCluster = capturedIncrease.parentElement?.parentElement as HTMLElement;
+    const bottomBar = needCluster.parentElement as HTMLElement;
+    const leftMeta = bottomBar.firstElementChild as HTMLElement;
+    const actionCluster = bottomBar.lastElementChild as HTMLElement;
+    expect(needCluster).toHaveTextContent("Need");
+    expect(actionCluster).not.toHaveTextContent("Quick +");
     expect(
-      screen.queryByRole("button", { name: "Remove Butter from list" })
+      within(actionCluster).getByRole("button", { name: "Add to Cart" })
+    ).toBeInTheDocument();
+    expect(leftMeta).toHaveTextContent("Manually added");
+    expect(
+      within(leftMeta).queryByRole("button", { name: /needed quantity/ })
     ).not.toBeInTheDocument();
 
-    // Remove Olive Oil -> calls DELETE /api/shopping-list/21, removes card, shows toast
-    fireEvent.click(removeOliveBtn);
-    await waitFor(() => expect(deleteCalls).toContain("/api/shopping-list/21"));
+    // Responsive bottom bar: badges + stepper share the upper mobile row, actions wrap below.
+    expect(bottomBar.className).toContain("sm:flex-nowrap");
+    expect(needCluster.className).toContain("shrink-0");
+    expect(actionCluster.className).toContain("w-full");
+    expect(actionCluster.className).toContain("justify-end");
+    expect(actionCluster.className).toContain("sm:w-auto");
+
+    // Low-stock cards explain their floor with an amber Min need badge and stock tooltip.
+    const wholeMilkCard = screen.getByText("Whole Milk").closest(".rounded-2xl") as HTMLElement;
+    expect(within(wholeMilkCard).getByText("Min need 2")).toHaveAttribute(
+      "title",
+      "Minimum stock: 2 (0 in stock)"
+    );
+    const butterCard = screen.getByText("Butter").closest(".rounded-2xl") as HTMLElement;
+    expect(within(butterCard).getByText("Min need 1")).toHaveAttribute(
+      "title",
+      "Minimum stock: 2 (1 in stock)"
+    );
+    expect(within(screen.getByText("Olive Oil").closest(".rounded-2xl") as HTMLElement).getByText("Manually added")).toBeInTheDocument();
+
+    // Low-stock items floor the stepper at their shortage.
+    expect(
+      screen.getByRole("button", { name: "Decrease needed quantity for Whole Milk" })
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Decrease needed quantity for Butter" })
+    ).toBeDisabled();
+
+    // Removing a manual-only item steps 1 -> 0 and deletes staged cart entries.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Decrease needed quantity for Olive Oil" })
+    );
+    await waitFor(() =>
+      expect(patchCalls).toContainEqual({
+        url: "/api/shopping/list/21",
+        body: { needed_quantity: 0 },
+      })
+    );
     expect(await screen.findByText("Removed Olive Oil from shopping list.")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Olive Oil")).not.toBeInTheDocument());
 
-    // Remove Balsamic Vinegar -> calls DELETE /api/shopping-list/22 and clears it from List & Cart
-    fireEvent.click(screen.getByRole("button", { name: "Remove Balsamic Vinegar from list" }));
-    await waitFor(() => expect(deleteCalls).toContain("/api/shopping-list/22"));
-    await waitFor(() => expect(screen.queryByText("Balsamic Vinegar")).not.toBeInTheDocument());
+    // Bumping a captured card un-crosses it and restores Quick +N.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Increase needed quantity for Balsamic Vinegar" })
+    );
+    await waitFor(() =>
+      expect(patchCalls).toContainEqual({
+        url: "/api/shopping/list/22",
+        body: { needed_quantity: 3 },
+      })
+    );
+    const balsamicCard = screen.getByText("Balsamic Vinegar").closest(".rounded-2xl");
+    expect(balsamicCard).not.toBeNull();
+    expect(
+      within(balsamicCard as HTMLElement).getByRole("button", { name: "Quick +1" })
+    ).toBeInTheDocument();
   });
 
-  it("shows fallback notice when DELETE /api/shopping-list/{id} returns still_on_list: true", async () => {
-    const manualItem = {
+  it("refreshes and surfaces a notice when a decrement is rejected below the low-stock floor", async () => {
+    const lowItem = {
       ...makeShoppingState().groups[0].items[0],
       product_id: 31,
       name: "Oat Milk",
       in_stock_count: 1,
-      minimum_value: null,
-      manually_added_to_shopping_list: true,
-      reason: "manual" as const,
-      needed_quantity: 1,
+      minimum_value: 2,
+      manually_added_to_shopping_list: false,
+      reason: "low_stock" as const,
+      needed_quantity: 2,
+      min_needed_quantity: 1,
     };
 
     const state = makeShoppingState({
-      groups: [{ category_id: 1, category_name: "Dairy", unordered: false, items: [manualItem] }],
+      groups: [{ category_id: 1, category_name: "Dairy", unordered: false, items: [lowItem] }],
       dismissed_items: [],
       counts: { to_buy: 1, in_cart: 0, needs_details: 0, put_away: 0 },
     });
 
+    let shoppingFetches = 0;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -1461,9 +1525,12 @@ describe("ShoppingPage unified workspace", () => {
         if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
         if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
         if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
-        if (url === "/api/shopping") return jsonResponse({ shopping: state });
-        if (url === "/api/shopping-list/31" && init?.method === "DELETE") {
-          return jsonResponse({ ok: true, still_on_list: true, reason: "low_stock" });
+        if (url === "/api/shopping") {
+          shoppingFetches += 1;
+          return jsonResponse({ shopping: state });
+        }
+        if (url === "/api/shopping/list/31" && init?.method === "PATCH") {
+          return jsonResponse({ error: "needed_quantity must be at least the low-stock replenishment quantity" }, 422);
         }
         return jsonResponse({});
       })
@@ -1471,12 +1538,19 @@ describe("ShoppingPage unified workspace", () => {
 
     renderShopping("/shopping");
 
-    const removeBtn = await screen.findByRole("button", { name: "Remove Oat Milk from list" });
-    fireEvent.click(removeBtn);
+    const minus = await screen.findByRole("button", {
+      name: "Decrease needed quantity for Oat Milk",
+    });
+    expect(minus).not.toBeDisabled();
+    const fetchesBefore = shoppingFetches;
+    fireEvent.click(minus);
 
     expect(
-      await screen.findByText("Oat Milk stayed on the list because stock is below its minimum.")
+      await screen.findByText(
+        "Oat Milk requires at least its minimum-stock replenishment quantity."
+      )
     ).toBeInTheDocument();
+    await waitFor(() => expect(shoppingFetches).toBeGreaterThan(fetchesBefore));
   });
 
   it("handles partial cart Quick +N, upfront Add to Cart modal, and single Add Details on Needs Details", async () => {

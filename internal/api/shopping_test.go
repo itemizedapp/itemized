@@ -351,7 +351,9 @@ func TestShoppingFullLifecycleAutoMergeCommitPrintAndPutAway(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("dismiss failed: %d", rec.Code)
 	}
-	var disResp struct{ Shopping ShoppingState `json:"shopping"` }
+	var disResp struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &disResp)
 	if len(disResp.Shopping.DismissedItems) != 1 || disResp.Shopping.DismissedItems[0].ProductID != peasID {
 		t.Fatalf("expected peas dismissed, got %+v", disResp.Shopping.DismissedItems)
@@ -422,7 +424,9 @@ func TestShoppingFullLifecycleAutoMergeCommitPrintAndPutAway(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete cart item failed: %d %s", rec.Code, rec.Body.String())
 	}
-	var updResp struct{ Shopping ShoppingState `json:"shopping"` }
+	var updResp struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &updResp)
 	if updResp.Shopping.CartItems[0].EffectiveDueOnDate == nil || *updResp.Shopping.CartItems[0].EffectiveDueOnDate != expected365 {
 		t.Fatalf("expected effective due %s, got %v", expected365, updResp.Shopping.CartItems[0].EffectiveDueOnDate)
@@ -554,7 +558,9 @@ func TestShoppingFullLifecycleAutoMergeCommitPrintAndPutAway(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("put-away done failed: %d %s", rec.Code, rec.Body.String())
 	}
-	var doneResp struct{ Shopping ShoppingState `json:"shopping"` }
+	var doneResp struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &doneResp)
 	if doneResp.Shopping.Counts.PutAway != 0 {
 		t.Fatalf("expected 0 put_away items after Done, got %d", doneResp.Shopping.Counts.PutAway)
@@ -589,7 +595,9 @@ func TestShoppingClearCartAndEnrichWithScan(t *testing.T) {
 		t.Fatalf("check failed: %d", rec.Code)
 	}
 	rec = doReq(t, h, http.MethodGet, "/api/shopping", nil, adminToken)
-	var stateResp struct{ Shopping ShoppingState `json:"shopping"` }
+	var stateResp struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &stateResp)
 	if len(stateResp.Shopping.CartItems) != 1 || stateResp.Shopping.CartItems[0].DetailsConfirmed {
 		t.Fatalf("expected 1 unreviewed cart item, got %+v", stateResp.Shopping.CartItems)
@@ -693,7 +701,9 @@ func TestShoppingCartRejectsVariantFromAnotherProduct(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("add cart item: %d %s", rec.Code, rec.Body.String())
 	}
-	var cartResp struct{ CartItemID int64 `json:"cart_item_id"` }
+	var cartResp struct {
+		CartItemID int64 `json:"cart_item_id"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &cartResp)
 	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/shopping/cart/%d", cartResp.CartItemID), map[string]any{
 		"variant_id":        variantB,
@@ -704,7 +714,9 @@ func TestShoppingCartRejectsVariantFromAnotherProduct(t *testing.T) {
 		t.Fatalf("expected 422 for mismatched variant update, got %d %s", rec.Code, rec.Body.String())
 	}
 	rec = doReq(t, h, http.MethodGet, "/api/shopping", nil, adminToken)
-	var stateResp struct{ Shopping ShoppingState `json:"shopping"` }
+	var stateResp struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &stateResp)
 	if len(stateResp.Shopping.CartItems) != 1 {
 		t.Fatalf("expected 1 cart item, got %d", len(stateResp.Shopping.CartItems))
@@ -929,5 +941,140 @@ func TestShoppingCartStoreAndUnitPriceLifecycle(t *testing.T) {
 		if it.StoreID == nil || *it.StoreID != s2.StoreLayout.ID || it.StoreName != "Costco" || it.PriceCents == nil || *it.PriceCents != 249 {
 			t.Fatalf("item %d missing propagated store/price: %+v", i, it)
 		}
+	}
+}
+
+func TestShoppingPatchListNeededQuantity(t *testing.T) {
+	e := newShoppingListTestEnv(t)
+
+	findView := func(state ShoppingState, productID int64) ShoppingListItemView {
+		t.Helper()
+		for _, g := range state.Groups {
+			for _, it := range g.Items {
+				if it.ProductID == productID {
+					return it
+				}
+			}
+		}
+		t.Fatalf("product %d not present in shopping state", productID)
+		return ShoppingListItemView{}
+	}
+	quantityOf := func(productID int64) int {
+		t.Helper()
+		var q int
+		if err := e.conn.QueryRow(`SELECT COALESCE(shopping_list_quantity, -1) FROM products WHERE id = ?`, productID).Scan(&q); err != nil {
+			t.Fatalf("load shopping_list_quantity for %d: %v", productID, err)
+		}
+		return q
+	}
+	getShopping := func() ShoppingState {
+		t.Helper()
+		rec := doReq(t, e.h, http.MethodGet, "/api/shopping", nil, e.tok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/shopping expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Shopping ShoppingState `json:"shopping"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode shopping: %v", err)
+		}
+		return resp.Shopping
+	}
+	patch := func(productID int64, needed int) *httptest.ResponseRecorder {
+		t.Helper()
+		return doReq(t, e.h, http.MethodPatch, "/api/shopping/list/"+itoa(productID), map[string]any{"needed_quantity": needed}, e.tok)
+	}
+
+	low := e.createProduct(t, map[string]any{"name": "Low Stock Need", "minimum_value": 3})
+	e.addStock(t, low.ID, 1)
+
+	view := findView(getShopping(), low.ID)
+	if view.NeededQuantity != 2 || view.MinNeededQuantity != 2 {
+		t.Fatalf("expected initial needed=2 min=2, got needed=%d min=%d", view.NeededQuantity, view.MinNeededQuantity)
+	}
+
+	// Bump above the low-stock shortage.
+	rec := patch(low.ID, 4)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bump needed expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var bumpResp struct {
+		Shopping ShoppingState `json:"shopping"`
+		Removed  bool          `json:"removed"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &bumpResp)
+	view = findView(bumpResp.Shopping, low.ID)
+	if view.NeededQuantity != 4 || view.MinNeededQuantity != 2 || bumpResp.Removed {
+		t.Fatalf("expected needed=4 min=2 removed=false, got needed=%d min=%d removed=%v", view.NeededQuantity, view.MinNeededQuantity, bumpResp.Removed)
+	}
+	if got := quantityOf(low.ID); got != 4 {
+		t.Fatalf("expected persisted shopping_list_quantity=4, got %d", got)
+	}
+
+	// Lower back to the shortage clears the override without pinning it manually.
+	rec = patch(low.ID, 2)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("lower needed expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := quantityOf(low.ID); got != -1 {
+		t.Fatalf("expected shopping_list_quantity cleared, got %d", got)
+	}
+	var manual int
+	_ = e.conn.QueryRow(`SELECT manually_added_to_shopping_list FROM products WHERE id = ?`, low.ID).Scan(&manual)
+	if manual != 0 {
+		t.Fatalf("expected low-stock override clear to leave manual flag off, got %d", manual)
+	}
+
+	// Values below the floor or above the batch maximum are rejected without mutation.
+	for _, needed := range []int{1, 0, maxBatchQuantity + 1} {
+		rec = patch(low.ID, needed)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("needed=%d expected 422, got %d: %s", needed, rec.Code, rec.Body.String())
+		}
+	}
+	if got := quantityOf(low.ID); got != -1 {
+		t.Fatalf("rejected patches should not mutate quantity, got %d", got)
+	}
+
+	// Stepping a manual-only item to zero removes it and its staged cart rows.
+	manualOnly := e.createProduct(t, map[string]any{"name": "Manual Need", "manually_added_to_shopping_list": true})
+	e.seedPending(t, manualOnly.ID, 2, "")
+	rec = patch(manualOnly.ID, 0)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("remove manual item expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var removeResp struct {
+		Removed bool `json:"removed"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &removeResp)
+	if !removeResp.Removed {
+		t.Fatalf("expected removed=true")
+	}
+	var cartCount int
+	_ = e.conn.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items WHERE product_id = ?`, manualOnly.ID).Scan(&cartCount)
+	if cartCount != 0 {
+		t.Fatalf("expected staged cart rows deleted, got %d", cartCount)
+	}
+	_ = e.conn.QueryRow(`SELECT manually_added_to_shopping_list FROM products WHERE id = ?`, manualOnly.ID).Scan(&manual)
+	if manual != 0 || quantityOf(manualOnly.ID) != -1 {
+		t.Fatalf("expected manual flag and quantity cleared, got manual=%d", manual)
+	}
+
+	// A concurrent stock drop raises the floor before a decrement, which is rejected.
+	drop := e.createProduct(t, map[string]any{"name": "Drop Stock Need", "minimum_value": 3})
+	e.addStock(t, drop.ID, 1)
+	if rec = patch(drop.ID, 4); rec.Code != http.StatusOK {
+		t.Fatalf("initial bump expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := e.conn.Exec(`DELETE FROM items WHERE product_id = ?`, drop.ID); err != nil {
+		t.Fatalf("drop stock: %v", err)
+	}
+	rec = patch(drop.ID, 2)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("decrement below raised floor expected 422, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := quantityOf(drop.ID); got != 4 {
+		t.Fatalf("expected override preserved at 4 after rejected decrement, got %d", got)
 	}
 }

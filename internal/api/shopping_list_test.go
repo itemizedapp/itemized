@@ -966,3 +966,108 @@ func TestShoppingListAuthAndSummaryRegression(t *testing.T) {
 		t.Fatalf("summary changed after pending uncheck:\nbaseline=%s\nafter=%s", baseline, rec.Body.String())
 	}
 }
+
+func TestShoppingListQuantityParityAndClearing(t *testing.T) {
+	e := newShoppingListTestEnv(t)
+
+	findView := func(state ShoppingState, productID int64) ShoppingListItemView {
+		t.Helper()
+		for _, g := range state.Groups {
+			for _, it := range g.Items {
+				if it.ProductID == productID {
+					return it
+				}
+			}
+		}
+		t.Fatalf("product %d not present in shopping state", productID)
+		return ShoppingListItemView{}
+	}
+
+	product := e.createProduct(t, map[string]any{"name": "Parity Quantity"})
+
+	// Adding with an explicit quantity persists the override on both surfaces.
+	rec := doReq(t, e.h, http.MethodPost, "/api/shopping-list", map[string]any{
+		"product_id": product.ID, "quantity": 4,
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/shopping-list with quantity expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var addResp struct {
+		Item ShoppingListItem `json:"item"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &addResp)
+	if addResp.Item.NeededQuantity != 4 || addResp.Item.ShoppingListQuantity == nil || *addResp.Item.ShoppingListQuantity != 4 {
+		t.Fatalf("expected added item needed=4 quantity=4, got needed=%d quantity=%v", addResp.Item.NeededQuantity, addResp.Item.ShoppingListQuantity)
+	}
+
+	listItem := findShoppingItem(t, e.getItems(t), "Parity Quantity")
+	if listItem.NeededQuantity != 4 || listItem.ShoppingListQuantity == nil || *listItem.ShoppingListQuantity != 4 {
+		t.Fatalf("expected GET /api/shopping-list needed=4 quantity=4, got needed=%d quantity=%v", listItem.NeededQuantity, listItem.ShoppingListQuantity)
+	}
+
+	rec = doReq(t, e.h, http.MethodGet, "/api/shopping", nil, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/shopping expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var shoppingResp struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &shoppingResp)
+	view := findView(shoppingResp.Shopping, product.ID)
+	if view.NeededQuantity != 4 || view.MinNeededQuantity != 0 {
+		t.Fatalf("expected shopping needed=4 min=0, got needed=%d min=%d", view.NeededQuantity, view.MinNeededQuantity)
+	}
+
+	// Invalid quantities are rejected.
+	for _, qty := range []int{0, -1, maxBatchQuantity + 1} {
+		rec = doReq(t, e.h, http.MethodPost, "/api/shopping-list", map[string]any{
+			"product_id": product.ID, "quantity": qty,
+		}, e.tok)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("quantity=%d expected 422, got %d: %s", qty, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Integration check-off stages the effective needed quantity.
+	rec = doReq(t, e.h, http.MethodPut, "/api/shopping-list/"+itoa(product.ID), map[string]any{"checked": true}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/shopping-list expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var staged int
+	if err := e.conn.QueryRow(`SELECT COALESCE(SUM(quantity), 0) FROM shopping_cart_items WHERE product_id = ?`, product.ID).Scan(&staged); err != nil {
+		t.Fatalf("load staged quantity: %v", err)
+	}
+	if staged != 4 {
+		t.Fatalf("expected 4 staged units from override, got %d", staged)
+	}
+
+	// Deleting clears both the manual pin and the override.
+	rec = doReq(t, e.h, http.MethodDelete, "/api/shopping-list/"+itoa(product.ID), nil, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/shopping-list expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var stored any
+	if err := e.conn.QueryRow(`SELECT shopping_list_quantity FROM products WHERE id = ?`, product.ID).Scan(&stored); err != nil {
+		t.Fatalf("load quantity after delete: %v", err)
+	}
+	if stored != nil {
+		t.Fatalf("expected shopping_list_quantity NULL after delete, got %v", stored)
+	}
+
+	// Toggling off also clears the override.
+	toggled := e.createProduct(t, map[string]any{"name": "Toggle Quantity", "manually_added_to_shopping_list": true})
+	if _, err := e.conn.Exec(`UPDATE products SET shopping_list_quantity = 4 WHERE id = ?`, toggled.ID); err != nil {
+		t.Fatalf("seed toggle quantity: %v", err)
+	}
+	rec = doReq(t, e.h, http.MethodPost, "/api/products/"+itoa(toggled.ID)+"/toggle-shopping-list", nil, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("toggle off expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var manual int
+	if err := e.conn.QueryRow(`SELECT manually_added_to_shopping_list, shopping_list_quantity FROM products WHERE id = ?`, toggled.ID).Scan(&manual, &stored); err != nil {
+		t.Fatalf("load toggled product: %v", err)
+	}
+	if manual != 0 || stored != nil {
+		t.Fatalf("expected toggle-off to clear manual and quantity, got manual=%d quantity=%v", manual, stored)
+	}
+}

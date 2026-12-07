@@ -599,6 +599,109 @@ func TestUnifiedShoppingMigration(t *testing.T) {
 	}
 }
 
+func TestMigration014ShoppingListQuantity(t *testing.T) {
+	// Fresh database: migration adds a nullable, positive-only column.
+	fresh, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer fresh.Close()
+
+	now := NowUTC()
+	res, err := fresh.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Dairy', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+	res, err = fresh.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Fridge', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+
+	res, err = fresh.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Milk', ?, ?, ?, ?)`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert product: %v", err)
+	}
+	prodID, _ := res.LastInsertId()
+
+	var quantity sql.NullInt64
+	if err := fresh.QueryRow(`SELECT shopping_list_quantity FROM products WHERE id = ?`, prodID).Scan(&quantity); err != nil {
+		t.Fatalf("query default shopping_list_quantity: %v", err)
+	}
+	if quantity.Valid {
+		t.Fatalf("expected default shopping_list_quantity to be NULL, got %d", quantity.Int64)
+	}
+
+	if _, err := fresh.Exec(`UPDATE products SET shopping_list_quantity = 4 WHERE id = ?`, prodID); err != nil {
+		t.Fatalf("set valid shopping_list_quantity: %v", err)
+	}
+	if _, err := fresh.Exec(`UPDATE products SET shopping_list_quantity = 0 WHERE id = ?`, prodID); err == nil {
+		t.Fatalf("expected CHECK violation for shopping_list_quantity = 0")
+	}
+	if _, err := fresh.Exec(`UPDATE products SET shopping_list_quantity = -1 WHERE id = ?`, prodID); err == nil {
+		t.Fatalf("expected CHECK violation for negative shopping_list_quantity")
+	}
+	if _, err := fresh.Exec(`UPDATE products SET shopping_list_quantity = NULL WHERE id = ?`, prodID); err != nil {
+		t.Fatalf("clear shopping_list_quantity: %v", err)
+	}
+
+	// Upgraded database: applying 014 non-destructively preserves existing rows.
+	dbPath := filepath.Join(t.TempDir(), "shopping-quantity.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	preMigration := []string{
+		"001_initial.sql", "002_product_merges.sql", "003_user_theme.sql",
+		"004_user_quick_actions.sql", "005_api_tokens.sql", "006_notifications.sql",
+		"007_universal_label_printing.sql", "008_shopping_mode.sql", "009_shopping_list_pending.sql",
+		"010_unify_shopping.sql", "011_store_and_price_tracking.sql", "012_clean_ingress_base_url.sql",
+		"013_home_assistant_identities.sql",
+	}
+	for _, m := range preMigration {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+	res, err = rawDB.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Dairy', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert legacy category: %v", err)
+	}
+	legacyCatID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Fridge', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert legacy location: %v", err)
+	}
+	legacyLocID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Legacy Milk', ?, ?, ?, ?)`, legacyCatID, legacyLocID, now, now)
+	if err != nil {
+		t.Fatalf("insert legacy product: %v", err)
+	}
+	legacyProdID, _ := res.LastInsertId()
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 014 failed: %v", err)
+	}
+	if err := rawDB.QueryRow(`SELECT shopping_list_quantity FROM products WHERE id = ?`, legacyProdID).Scan(&quantity); err != nil {
+		t.Fatalf("query migrated product: %v", err)
+	}
+	if quantity.Valid {
+		t.Fatalf("expected migrated product shopping_list_quantity NULL, got %d", quantity.Int64)
+	}
+}
+
 func TestMigration011StoreAndPriceTracking(t *testing.T) {
 	conn, err := Open(":memory:")
 	if err != nil {

@@ -78,6 +78,7 @@ type Product struct {
 	LabelPrintMode              string   `json:"label_print_mode"`
 	MinimumValue                *int     `json:"minimum_value"`
 	ManuallyAddedToShoppingList bool     `json:"manually_added_to_shopping_list"`
+	ShoppingListQuantity        *int     `json:"shopping_list_quantity"`
 	VolumeValue                 *float64 `json:"volume_value"`
 	VolumeUnit                  *string  `json:"volume_unit"`
 	WeightValue                 *float64 `json:"weight_value"`
@@ -599,6 +600,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			SELECT p.id, p.legacy_uuid, p.name, p.category_id, p.default_location_id,
 			       p.default_due_days, p.default_due_days_on_open, p.default_due_days_on_freeze, p.default_due_days_on_thaw,
 			       p.use_average_for_due_date, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
+			       p.shopping_list_quantity,
 			       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit, p.length_value, p.length_unit,
 			       p.created_at, p.updated_at
 			FROM products p`
@@ -800,13 +802,14 @@ type rowScanner interface {
 func scanProduct(r rowScanner) (Product, error) {
 	var p Product
 	var lu, volU, wtU, lenU sql.NullString
-	var defDue, openDue, frzDue, thawDue, minVal sql.NullInt64
+	var defDue, openDue, frzDue, thawDue, minVal, shopQty sql.NullInt64
 	var volV, wtV, lenV sql.NullFloat64
 	var useAvg, manShop int
 	err := r.Scan(
 		&p.ID, &lu, &p.Name, &p.CategoryID, &p.DefaultLocationID,
 		&defDue, &openDue, &frzDue, &thawDue,
 		&useAvg, &p.LabelPrintMode, &minVal, &manShop,
+		&shopQty,
 		&volV, &volU, &wtV, &wtU, &lenV, &lenU,
 		&p.CreatedAt, &p.UpdatedAt,
 	)
@@ -821,6 +824,7 @@ func scanProduct(r rowScanner) (Product, error) {
 	p.DefaultDueDaysOnFreeze = nullIntPtr(frzDue)
 	p.DefaultDueDaysOnThaw = nullIntPtr(thawDue)
 	p.MinimumValue = nullIntPtr(minVal)
+	p.ShoppingListQuantity = nullIntPtr(shopQty)
 	p.UseAverageForDueDate = useAvg != 0
 	p.ManuallyAddedToShoppingList = manShop != 0
 	p.VolumeValue, p.VolumeUnit = nullFloatPtr(volV), nullStrPtr(volU)
@@ -1281,6 +1285,31 @@ func (s *Server) mergeProductsTx(ctx context.Context, tx *sql.Tx, targetProductI
 
 	if len(sources) != len(sourceIDs) {
 		return 0, errMergeSourceNotFound
+	}
+
+	// Preserve shopping-list intent from merged sources: if any source was pinned
+	// manually or carried a target quantity, carry the pin and the largest target
+	// onto the destination before the sources are deleted.
+	var sourceManual int
+	var sourceQuantity sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(manually_added_to_shopping_list), 0), MAX(shopping_list_quantity)
+		FROM products WHERE id IN (`+placeholders+`)
+	`, sourceArgs...).Scan(&sourceManual, &sourceQuantity); err != nil {
+		return 0, fmt.Errorf("load source shopping list state: %w", err)
+	}
+	if sourceManual != 0 || sourceQuantity.Valid {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE products
+			SET manually_added_to_shopping_list = CASE WHEN ? != 0 THEN 1 ELSE manually_added_to_shopping_list END,
+			    shopping_list_quantity = CASE WHEN ? IS NOT NULL
+			        THEN MAX(COALESCE(shopping_list_quantity, 0), ?)
+			        ELSE shopping_list_quantity END,
+			    updated_at = ?
+			WHERE id = ?
+		`, sourceManual, sourceQuantity, sourceQuantity, now, targetProductID); err != nil {
+			return 0, fmt.Errorf("carry shopping list state: %w", err)
+		}
 	}
 
 	updateArgs := append([]any{targetProductID, now}, sourceArgs...)
@@ -2033,6 +2062,7 @@ func (s *Server) handleToggleShoppingList(w http.ResponseWriter, r *http.Request
 	res, err := s.DB.ExecContext(r.Context(), `
 		UPDATE products
 		SET manually_added_to_shopping_list = CASE WHEN manually_added_to_shopping_list = 0 THEN 1 ELSE 0 END,
+		    shopping_list_quantity = CASE WHEN manually_added_to_shopping_list = 0 THEN shopping_list_quantity ELSE NULL END,
 		    updated_at = ?
 		WHERE id = ?
 	`, now, id)

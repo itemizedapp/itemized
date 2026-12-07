@@ -35,14 +35,7 @@ type ShoppingListItem struct {
 }
 
 func shoppingListBaseNeed(p Product) int {
-	shortage := 0
-	if p.MinimumValue != nil && p.InStockCount < *p.MinimumValue {
-		shortage = *p.MinimumValue - p.InStockCount
-	}
-	if p.ManuallyAddedToShoppingList && shortage < 1 {
-		return 1
-	}
-	return shortage
+	return domain.ShoppingListNeededQuantity(p.InStockCount, p.MinimumValue, p.ManuallyAddedToShoppingList, p.ShoppingListQuantity)
 }
 
 // buildShoppingListItem derives the shopping-list fields from a product and its
@@ -402,6 +395,23 @@ type shoppingListAddInput struct {
 	CategoryID      int64  `json:"category_id"`
 	DefaultLocation int64  `json:"default_location_id"`
 	MinimumValue    *int   `json:"minimum_value"`
+	Quantity        *int   `json:"quantity"`
+}
+
+func pinProductToShoppingListTx(ctx context.Context, tx *sql.Tx, productID int64, quantity *int, now string) error {
+	if quantity != nil {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE products
+			SET manually_added_to_shopping_list = 1, shopping_list_quantity = ?, updated_at = ?
+			WHERE id = ?
+		`, *quantity, now, productID)
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		UPDATE products SET manually_added_to_shopping_list = 1, updated_at = ?
+		WHERE id = ? AND manually_added_to_shopping_list != 1
+	`, now, productID)
+	return err
 }
 
 func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Request) {
@@ -418,6 +428,10 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 	}
 	if hasProduct && *req.ProductID <= 0 {
 		writeError(w, http.StatusUnprocessableEntity, "product_id must be positive")
+		return
+	}
+	if req.Quantity != nil && !normalizeRequestedQuantity(*req.Quantity) {
+		writeError(w, http.StatusUnprocessableEntity, "quantity must be between 1 and 500")
 		return
 	}
 
@@ -444,10 +458,7 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 			writeInternalError(w, "shopping list add load product", err)
 			return
 		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE products SET manually_added_to_shopping_list = 1, updated_at = ?
-			WHERE id = ? AND manually_added_to_shopping_list != 1
-		`, now, *req.ProductID); err != nil {
+		if err := pinProductToShoppingListTx(ctx, tx, *req.ProductID, req.Quantity, now); err != nil {
 			writeInternalError(w, "shopping list add pin product", err)
 			return
 		}
@@ -463,10 +474,7 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 		}
 		if found {
 			resolvedProductID = existingID
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE products SET manually_added_to_shopping_list = 1, updated_at = ?
-				WHERE id = ? AND manually_added_to_shopping_list != 1
-			`, now, existingID); err != nil {
+			if err := pinProductToShoppingListTx(ctx, tx, existingID, req.Quantity, now); err != nil {
 				writeInternalError(w, "shopping list add pin existing name", err)
 				return
 			}
@@ -511,6 +519,12 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 				return
 			}
 			resolvedProductID = newID
+			if req.Quantity != nil {
+				if err := pinProductToShoppingListTx(ctx, tx, newID, req.Quantity, now); err != nil {
+					writeInternalError(w, "shopping list add set quantity", err)
+					return
+				}
+			}
 			status = http.StatusCreated
 			created = true
 		}
@@ -736,8 +750,8 @@ func (s *Server) handlePutAwayShoppingListProduct(w http.ResponseWriter, r *http
 	remaining := txTotal - requestQuantity
 
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE products SET manually_added_to_shopping_list = 0, updated_at = ?
-		WHERE id = ? AND manually_added_to_shopping_list != 0
+		UPDATE products SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ?
+		WHERE id = ?
 	`, now, productID); err != nil {
 		writeInternalError(w, "put away clear manual flag", err)
 		return
@@ -797,8 +811,8 @@ func (s *Server) handleRemoveShoppingListProduct(w http.ResponseWriter, r *http.
 		return
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE products SET manually_added_to_shopping_list = 0, updated_at = ?
-		WHERE id = ? AND manually_added_to_shopping_list != 0
+		UPDATE products SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ?
+		WHERE id = ?
 	`, db.NowUTC(), productID); err != nil {
 		writeInternalError(w, "shopping list remove clear manual", err)
 		return

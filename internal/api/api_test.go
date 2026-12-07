@@ -3624,3 +3624,88 @@ func TestWarnShadowedBaseURL(t *testing.T) {
 		t.Fatalf("expected no notice when values match, got %q", buf.String())
 	}
 }
+
+func TestShoppingListQuantityClearedOnPurchaseWorkflows(t *testing.T) {
+	e := newShoppingListTestEnv(t)
+
+	quantityOf := func(productID int64) int {
+		t.Helper()
+		var q int
+		if err := e.conn.QueryRow(`SELECT COALESCE(shopping_list_quantity, -1) FROM products WHERE id = ?`, productID).Scan(&q); err != nil {
+			t.Fatalf("load quantity for %d: %v", productID, err)
+		}
+		return q
+	}
+	setQuantity := func(productID int64, q int) {
+		t.Helper()
+		if _, err := e.conn.Exec(`UPDATE products SET shopping_list_quantity = ? WHERE id = ?`, q, productID); err != nil {
+			t.Fatalf("seed quantity for %d: %v", productID, err)
+		}
+	}
+
+	// Direct item creation clears the override.
+	direct := e.createProduct(t, map[string]any{"name": "Direct Override"})
+	setQuantity(direct.ID, 4)
+	rec := doReq(t, e.h, http.MethodPost, "/api/items", map[string]any{
+		"product_id": direct.ID, "quantity": 1, "label_print_mode": "none",
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("direct item creation expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := quantityOf(direct.ID); got != -1 {
+		t.Fatalf("expected direct purchase to clear quantity, got %d", got)
+	}
+
+	// Purchase workflow clears the override.
+	workflow := e.createProduct(t, map[string]any{"name": "Workflow Override"})
+	setQuantity(workflow.ID, 4)
+	rec = doReq(t, e.h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"product_id": workflow.ID, "quantity": 1, "label_print_mode": "none",
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("purchase workflow expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := quantityOf(workflow.ID); got != -1 {
+		t.Fatalf("expected purchase workflow to clear quantity, got %d", got)
+	}
+
+	// Shopping cart commit clears a bumped low-stock override and leaves the item off the list.
+	committed := e.createProduct(t, map[string]any{"name": "Commit Override", "minimum_value": 3})
+	e.addStock(t, committed.ID, 1)
+	setQuantity(committed.ID, 4)
+	rec = doReq(t, e.h, http.MethodPost, "/api/shopping/cart", map[string]any{
+		"product_id": committed.ID, "quantity": 2, "label_print_mode": "none",
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("stage cart expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, e.h, http.MethodPost, "/api/shopping/cart/commit", nil, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("commit expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := quantityOf(committed.ID); got != -1 {
+		t.Fatalf("expected commit to clear quantity, got %d", got)
+	}
+	var manual int
+	if err := e.conn.QueryRow(`SELECT manually_added_to_shopping_list FROM products WHERE id = ?`, committed.ID).Scan(&manual); err != nil {
+		t.Fatalf("load manual flag: %v", err)
+	}
+	if manual != 0 {
+		t.Fatalf("expected manual flag cleared after commit, got %d", manual)
+	}
+	rec = doReq(t, e.h, http.MethodGet, "/api/shopping", nil, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/shopping expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var shoppingResp struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &shoppingResp)
+	for _, g := range shoppingResp.Shopping.Groups {
+		for _, it := range g.Items {
+			if it.ProductID == committed.ID {
+				t.Fatalf("expected committed product off the shopping list, got %+v", it)
+			}
+		}
+	}
+}

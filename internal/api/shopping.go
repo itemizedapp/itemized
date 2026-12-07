@@ -300,6 +300,7 @@ type ShoppingListItemView struct {
 	ManuallyAddedToShoppingList bool    `json:"manually_added_to_shopping_list"`
 	Reason                      *string `json:"reason"`
 	NeededQuantity              int     `json:"needed_quantity"`
+	MinNeededQuantity           int     `json:"min_needed_quantity"`
 	InCartQuantity              int     `json:"in_cart_quantity"`
 	Captured                    bool    `json:"captured"`
 	DefaultDueDays              *int    `json:"default_due_days"`
@@ -480,6 +481,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 		SELECT p.id, p.name, p.category_id, p.default_location_id,
 		       p.default_due_days, p.default_due_days_on_freeze, p.use_average_for_due_date,
 		       p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
+		       p.shopping_list_quantity,
 		       COUNT(i.id) AS in_stock_count
 		FROM products p
 		LEFT JOIN items i ON i.product_id = p.id AND i.consumed_on_date IS NULL
@@ -496,18 +498,19 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 		name, printMode      string
 		defDue, freezeDue    *int
 		minVal               *int
+		shopQty              *int
 		useAvg, isManual     bool
 		inStock              int
 	}
 	var productRows []scannedProductRow
 	for pRows.Next() {
 		var r scannedProductRow
-		var defDue, freezeDue, minVal sql.NullInt64
+		var defDue, freezeDue, minVal, shopQty sql.NullInt64
 		var useAvg, manual int
 		if err := pRows.Scan(
 			&r.pid, &r.name, &r.catID, &r.defLocID,
 			&defDue, &freezeDue, &useAvg,
-			&r.printMode, &minVal, &manual, &r.inStock,
+			&r.printMode, &minVal, &manual, &shopQty, &r.inStock,
 		); err != nil {
 			pRows.Close()
 			return nil, err
@@ -515,6 +518,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 		r.defDue = nullIntPtr(defDue)
 		r.freezeDue = nullIntPtr(freezeDue)
 		r.minVal = nullIntPtr(minVal)
+		r.shopQty = nullIntPtr(shopQty)
 		r.useAvg = useAvg != 0
 		r.isManual = manual != 0
 		productRows = append(productRows, r)
@@ -566,10 +570,8 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 			locFreezer = l.IsFreezer
 		}
 
-		needed := 1
-		if shortage := domain.LowStockAmount(r.inStock, r.minVal); shortage != nil && *shortage > 0 {
-			needed = *shortage
-		}
+		needed := domain.ShoppingListNeededQuantity(r.inStock, r.minVal, r.isManual, r.shopQty)
+		minNeeded := domain.ShoppingListMinimumNeededQuantity(r.inStock, r.minVal)
 		inCart := inCartByProduct[r.pid]
 		captured := inCart >= needed
 		if !captured {
@@ -603,6 +605,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 			ManuallyAddedToShoppingList: r.isManual,
 			Reason:                      reason,
 			NeededQuantity:              needed,
+			MinNeededQuantity:           minNeeded,
 			InCartQuantity:              inCart,
 			Captured:                    captured,
 			DefaultDueDays:              r.defDue,
@@ -841,6 +844,115 @@ func (s *Server) handleDismissShoppingProduct(w http.ResponseWriter, r *http.Req
 	s.publishShoppingChanged("shopping_updated")
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
 	writeJSON(w, http.StatusOK, map[string]any{"shopping": state})
+}
+
+func (s *Server) handleUpdateShoppingListNeededQuantity(w http.ResponseWriter, r *http.Request) {
+	productID, err := parseIDParam(r, "productId")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid product id")
+		return
+	}
+
+	var req struct {
+		NeededQuantity *int `json:"needed_quantity"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.NeededQuantity == nil {
+		writeError(w, http.StatusUnprocessableEntity, "needed_quantity is required")
+		return
+	}
+	needed := *req.NeededQuantity
+	if needed < 0 || needed > maxBatchQuantity {
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("needed_quantity must be between 0 and %d", maxBatchQuantity))
+		return
+	}
+
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		writeInternalError(w, "update list quantity begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+
+	var minVal sql.NullInt64
+	var manual, shopQty sql.NullInt64
+	var inStock int
+	err = tx.QueryRowContext(ctx, `
+		SELECT p.minimum_value, p.manually_added_to_shopping_list, p.shopping_list_quantity,
+		       COUNT(i.id) AS in_stock_count
+		FROM products p
+		LEFT JOIN items i ON i.product_id = p.id AND i.consumed_on_date IS NULL
+		WHERE p.id = ?
+		GROUP BY p.id
+	`, productID).Scan(&minVal, &manual, &shopQty, &inStock)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	}
+	if err != nil {
+		writeInternalError(w, "update list quantity load product", err)
+		return
+	}
+
+	floor := domain.ShoppingListMinimumNeededQuantity(inStock, nullIntPtr(minVal))
+	if needed < floor {
+		writeError(w, http.StatusUnprocessableEntity, "needed_quantity must be at least the low-stock replenishment quantity")
+		return
+	}
+
+	now := db.NowUTC()
+	removed := false
+	if needed == 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM shopping_cart_items WHERE product_id = ?`, productID); err != nil {
+			writeInternalError(w, "update list quantity delete cart", err)
+			return
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE products
+			SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ?
+			WHERE id = ?
+		`, now, productID); err != nil {
+			writeInternalError(w, "update list quantity remove", err)
+			return
+		}
+		removed = true
+	} else {
+		// A purely low-stock item lowered back to its shortage clears the override;
+		// a non-low-stock item keeps its pin so it stays on the list.
+		newManual := manual.Int64 != 0
+		if floor == 0 {
+			newManual = true
+		}
+		var quantity any
+		if floor > 0 && needed == floor {
+			quantity = nil
+		} else {
+			quantity = needed
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE products
+			SET shopping_list_quantity = ?, manually_added_to_shopping_list = ?, updated_at = ?
+			WHERE id = ?
+		`, quantity, boolToInt(newManual), now, productID); err != nil {
+			writeInternalError(w, "update list quantity", err)
+			return
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "update list quantity commit", err)
+		return
+	}
+
+	s.publishShoppingChanged("shopping_updated")
+	state, _ := s.loadShoppingState(ctx, parseOptionalStoreLayoutID(r))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"shopping": state,
+		"removed":  removed,
+	})
 }
 
 func (s *Server) handleUndismissShoppingProduct(w http.ResponseWriter, r *http.Request) {
@@ -1530,8 +1642,8 @@ func (s *Server) handleCommitShoppingCart(w http.ResponseWriter, r *http.Request
 		if !clearedProducts[pl.product.ID] {
 			clearedProducts[pl.product.ID] = true
 			if _, err := tx.ExecContext(r.Context(), `
-				UPDATE products SET manually_added_to_shopping_list = 0, updated_at = ?
-				WHERE id = ? AND manually_added_to_shopping_list != 0
+				UPDATE products SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ?
+				WHERE id = ? AND (manually_added_to_shopping_list != 0 OR shopping_list_quantity IS NOT NULL)
 			`, now, pl.product.ID); err != nil {
 				writeInternalError(w, "commit clear shopping list", err)
 				return

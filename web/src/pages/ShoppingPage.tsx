@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import {
   apiFetch,
+  ApiError,
   Category,
   invalidateInventoryQueries,
   Location,
@@ -35,7 +36,6 @@ import {
   ScanResolution,
   ShoppingCartItem,
   ShoppingCommitResponse,
-  ShoppingListDeleteResponse,
   ShoppingListItemView,
   ShoppingPutAwayItem,
   ShoppingState,
@@ -122,7 +122,7 @@ export const ShoppingPage: React.FC = () => {
   const [newProdCatId, setNewProdCatId] = useState<number>(0);
   const [newProdLocId, setNewProdLocId] = useState<number>(0);
   const [addingToList, setAddingToList] = useState<boolean>(false);
-  const [removingProductId, setRemovingProductId] = useState<number | null>(null);
+  const [adjustingNeededProductIds, setAdjustingNeededProductIds] = useState<number[]>([]);
 
   // Modals & action feedback state
   const [reviewTarget, setReviewTarget] = useState<CartReviewTarget | null>(null);
@@ -456,31 +456,43 @@ export const ShoppingPage: React.FC = () => {
     }
   };
 
-  const handleRemoveFromList = async (item: ShoppingListItemView) => {
-    if (removingProductId === item.product_id) return;
-    setRemovingProductId(item.product_id);
+  const handleStepListNeeded = async (item: ShoppingListItemView, delta: number) => {
+    if (adjustingNeededProductIds.includes(item.product_id)) return;
+    const nextNeeded = item.needed_quantity + delta;
+    if (nextNeeded < item.min_needed_quantity) return;
+    if (nextNeeded > 500) return;
+    setAdjustingNeededProductIds((prev) => [...prev, item.product_id]);
     setPageError(null);
     try {
-      const res = await apiFetch<ShoppingListDeleteResponse>(
-        `/api/shopping-list/${item.product_id}`,
-        { method: "DELETE" }
+      const res = await apiFetch<{ shopping: ShoppingState; removed: boolean }>(
+        `/api/shopping/list/${item.product_id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ needed_quantity: nextNeeded }),
+        }
       );
-      if (res.still_on_list) {
-        showStatusNotice(
-          `${item.name} stayed on the list because stock is below its minimum.`
-        );
-      } else {
+      if (res.shopping) {
+        applyShoppingUpdate(res.shopping);
+      }
+      if (res.removed) {
         showStatusNotice(`Removed ${item.name} from shopping list.`);
       }
-      void qc.invalidateQueries({ queryKey: ["shopping"] });
-      void qc.invalidateQueries({ queryKey: ["shopping-list"] });
-      invalidateInventoryQueries(qc);
     } catch (err) {
-      setPageError(
-        err instanceof Error ? err.message : "Failed to remove item from list"
-      );
+      if (err instanceof ApiError && err.status === 422) {
+        void qc.invalidateQueries({ queryKey: ["shopping"] });
+        void qc.invalidateQueries({ queryKey: ["shopping-list"] });
+        showStatusNotice(
+          `${item.name} requires at least its minimum-stock replenishment quantity.`
+        );
+      } else {
+        setPageError(
+          err instanceof Error ? err.message : "Failed to update needed quantity"
+        );
+      }
     } finally {
-      setRemovingProductId(null);
+      setAdjustingNeededProductIds((prev) =>
+        prev.filter((id) => id !== item.product_id)
+      );
     }
   };
 
@@ -1153,15 +1165,18 @@ export const ShoppingPage: React.FC = () => {
                         item.captured ||
                         (item.needed_quantity > 0 &&
                           item.in_cart_quantity >= item.needed_quantity);
-                      const isLowStock =
-                        item.minimum_value != null &&
-                        item.in_stock_count < item.minimum_value;
-                      const canRemoveFromList =
-                        item.manually_added_to_shopping_list && !isLowStock;
                       const remainingNeeded = Math.max(
                         1,
                         (item.needed_quantity || 1) - item.in_cart_quantity
                       );
+                      const adjustingNeeded = adjustingNeededProductIds.includes(
+                        item.product_id
+                      );
+                      const canDecreaseNeeded =
+                        !adjustingNeeded &&
+                        item.needed_quantity > item.min_needed_quantity;
+                      const canIncreaseNeeded =
+                        !adjustingNeeded && item.needed_quantity < 500;
                       return (
                         <div
                           key={item.product_id}
@@ -1192,18 +1207,6 @@ export const ShoppingPage: React.FC = () => {
                                 >
                                   <EyeOff className="h-4 w-4" />
                                 </button>
-                                {canRemoveFromList && (
-                                  <button
-                                    type="button"
-                                    disabled={removingProductId === item.product_id}
-                                    onClick={() => void handleRemoveFromList(item)}
-                                    aria-label={`Remove ${item.name} from list`}
-                                    title="Remove from list"
-                                    className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 disabled:opacity-50"
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </button>
-                                )}
                               </div>
                             </div>
                             <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
@@ -1214,11 +1217,18 @@ export const ShoppingPage: React.FC = () => {
                             </div>
                           </div>
 
-                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {!isCaptured && item.needed_quantity > 0 && (
-                                <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                                  Need {item.needed_quantity}
+                          <div className="mt-3 flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:flex-none sm:mr-auto">
+                              {item.min_needed_quantity > 0 ? (
+                                <span
+                                  title={`Minimum stock: ${item.minimum_value ?? 0} (${item.in_stock_count} in stock)`}
+                                  className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                                >
+                                  Min need {item.min_needed_quantity}
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                  Manually added
                                 </span>
                               )}
                               {item.in_cart_quantity > 0 && (
@@ -1229,7 +1239,38 @@ export const ShoppingPage: React.FC = () => {
                               )}
                             </div>
 
-                            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                                Need
+                              </span>
+                              <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleStepListNeeded(item, -1)}
+                                  disabled={!canDecreaseNeeded}
+                                  aria-label={`Decrease needed quantity for ${item.name}`}
+                                  title="Decrease needed quantity"
+                                  className="px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
+                                >
+                                  <Minus className="h-3.5 w-3.5" />
+                                </button>
+                                <span className="px-2 text-xs font-semibold text-slate-900 dark:text-white">
+                                  {item.needed_quantity}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleStepListNeeded(item, 1)}
+                                  disabled={!canIncreaseNeeded}
+                                  aria-label={`Increase needed quantity for ${item.name}`}
+                                  title="Increase needed quantity"
+                                  className="px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="flex w-full items-center justify-end gap-1.5 sm:w-auto">
                               {!isCaptured && (
                                 <button
                                   type="button"

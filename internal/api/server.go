@@ -225,6 +225,7 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /api/shopping", s.handleGetShopping)
 	authed.HandleFunc("GET /api/shopping/events", s.handleShoppingEvents)
 	authed.HandleFunc("POST /api/shopping/dismiss", s.handleDismissShoppingProduct)
+	authed.HandleFunc("PATCH /api/shopping/list/{productId}", s.handleUpdateShoppingListNeededQuantity)
 	authed.HandleFunc("DELETE /api/shopping/dismiss/{productId}", s.handleUndismissShoppingProduct)
 	authed.HandleFunc("POST /api/shopping/cart", s.handleAddShoppingCartItem)
 	authed.HandleFunc("PATCH /api/shopping/cart/{cartItemId}", s.handleUpdateShoppingCartItem)

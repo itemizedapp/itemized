@@ -164,6 +164,43 @@ func IsOnShoppingList(inStock int, minimumValue *int, manuallyAdded bool) bool {
 	return manuallyAdded || IsLowStock(inStock, minimumValue)
 }
 
+// ShoppingListShortage returns the low-stock replenishment floor,
+// max(0, minimumValue - inStock). A nil minimumValue yields 0.
+func ShoppingListShortage(inStock int, minimumValue *int) int {
+	if minimumValue == nil || inStock >= *minimumValue {
+		return 0
+	}
+	return *minimumValue - inStock
+}
+
+// ShoppingListMinimumNeededQuantity returns the smallest needed_quantity a
+// shopping-list item may be stepped down to: its low-stock shortage.
+func ShoppingListMinimumNeededQuantity(inStock int, minimumValue *int) int {
+	return ShoppingListShortage(inStock, minimumValue)
+}
+
+// ShoppingListNeededQuantity computes the effective needed quantity for an item
+// on the shopping list:
+//
+//	needed = max(shortage, shoppingListQuantity ?? (manuallyAdded ? 1 : 0))
+//
+// where shortage = max(0, minimumValue - inStock). The persisted override is
+// floored by live stock so a concurrent stock drop still raises the target.
+func ShoppingListNeededQuantity(inStock int, minimumValue *int, manuallyAdded bool, shoppingListQuantity *int) int {
+	needed := ShoppingListShortage(inStock, minimumValue)
+	floor := 0
+	if manuallyAdded {
+		floor = 1
+	}
+	if shoppingListQuantity != nil && *shoppingListQuantity > floor {
+		floor = *shoppingListQuantity
+	}
+	if floor > needed {
+		needed = floor
+	}
+	return needed
+}
+
 func IsDueSoon(nextDue *time.Time, today time.Time, withinDays int) bool {
 	if nextDue == nil {
 		return false

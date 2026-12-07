@@ -35,7 +35,7 @@ On the **List** tab:
 
 - Tap **Add to Cart** to set quantity, store, unit price (accepts math like `9.99 / 3` plus an **Each | Total** toggle that divides total price by quantity), freezer status, variant, and expiration upfront (**Ready**), or **Quick +N** to stage needed quantity with the selected toolbar store (`Needs Details`).
 - Tap the eye-off icon (**Hide for now**) in the top-right corner of any card to move it into **Hidden for now** for the current trip without removing it from your Shopping List.
-- For manually added items, tap **Remove from list** next to the hide icon to unpin it and clear staged cart entries.
+- Every card shows a **Need [- N +]** stepper on the bottom-right, ahead of **Quick +N** and **Add to Cart** (and even after its cart quantity crosses it off). Use **+** to raise the target or **-** to lower it toward the low-stock replenishment floor; the **-** button is disabled at that floor. The bottom-left badge shows an amber **Min need N** (with a tooltip showing minimum and current stock) for low-stock items or **Manually added** for items you pinned. On phone-width screens the badges and **Need** stepper stay together while **Quick +N** / **Add to Cart** wrap onto a right-aligned row below; wider screens collapse them into one row. Stepping a manually added item from `1` to `0` removes it from the list and clears its staged **In Cart** entries, while bumping a crossed-off card above its cart quantity un-crosses it and restores **Quick +N**.
 - On mobile, the bottom dock highlights **Scan** (defaulted to **Add to Cart**) and an **In Cart** shortcut with a cart count badge, while the **Inventory** tab in the top header returns to your last inventory list view.
 
 On the **In Cart** tab:

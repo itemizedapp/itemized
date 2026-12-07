@@ -6,9 +6,9 @@ import (
 	"time"
 )
 
-func intPtr(v int) *int          { return &v }
+func intPtr(v int) *int           { return &v }
 func floatPtr(v float64) *float64 { return &v }
-func strPtr(v string) *string    { return &v }
+func strPtr(v string) *string     { return &v }
 
 func TestValidateMeasurement(t *testing.T) {
 	cases := []struct {
@@ -35,6 +35,48 @@ func TestValidateMeasurement(t *testing.T) {
 				t.Fatalf("ValidateMeasurement() err=%v wantErr=%v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestShoppingListNeededQuantity(t *testing.T) {
+	cases := []struct {
+		name       string
+		inStock    int
+		minValue   *int
+		manual     bool
+		override   *int
+		wantNeeded int
+		wantFloor  int
+	}{
+		{"not on list", 5, intPtr(3), false, nil, 0, 0},
+		{"manual only", 5, nil, true, nil, 1, 0},
+		{"manual only with override", 5, nil, true, intPtr(4), 4, 0},
+		{"low stock no override", 1, intPtr(3), false, nil, 2, 2},
+		{"low stock manual no override", 1, intPtr(3), true, nil, 2, 2},
+		{"low stock with override above floor", 1, intPtr(3), false, intPtr(4), 4, 2},
+		{"low stock override below floor", 1, intPtr(3), false, intPtr(1), 2, 2},
+		{"manual with override below one", 5, intPtr(3), true, intPtr(0), 1, 0},
+		{"override below dropped stock", 0, intPtr(3), false, intPtr(2), 3, 3},
+		{"override above dropped stock", 0, intPtr(3), false, intPtr(4), 4, 3},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ShoppingListNeededQuantity(tc.inStock, tc.minValue, tc.manual, tc.override); got != tc.wantNeeded {
+				t.Fatalf("ShoppingListNeededQuantity() = %d, want %d", got, tc.wantNeeded)
+			}
+			if got := ShoppingListMinimumNeededQuantity(tc.inStock, tc.minValue); got != tc.wantFloor {
+				t.Fatalf("ShoppingListMinimumNeededQuantity() = %d, want %d", got, tc.wantFloor)
+			}
+		})
+	}
+}
+
+func TestShoppingListNeededQuantityDoesNotMutateOverride(t *testing.T) {
+	override := 4
+	_ = ShoppingListNeededQuantity(0, intPtr(3), false, &override)
+	if override != 4 {
+		t.Fatalf("override mutated to %d, want 4", override)
 	}
 }
 

@@ -360,6 +360,7 @@ export interface ShoppingListItemView {
   manually_added_to_shopping_list: boolean;
   reason: "manual" | "low_stock" | null;
   needed_quantity: number;
+  min_needed_quantity: number;
   in_cart_quantity: number;
   captured: boolean;
   default_due_days: number | null;

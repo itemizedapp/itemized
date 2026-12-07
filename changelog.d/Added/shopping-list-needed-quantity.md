@@ -1,0 +1,2 @@
+- **Adjustable shopping-list quantities.** Use the new **Need [- N +]** stepper on Shopping List cards to request more units than the low-stock minimum, or step a manually added item down to `0` to remove it, with changes synced across household devices and cleared automatically on purchase.
+  Upgrade note: Adds an additive SQLite migration (`014_shopping_list_quantity.sql`); existing products default to no custom quantity and no manual steps are required.
