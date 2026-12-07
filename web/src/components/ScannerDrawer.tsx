@@ -704,7 +704,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             }
           }
         } else {
-          setUpcHint("Barcode not found in OpenFoodFacts. Pick an existing product or create a new one.");
+          setUpcHint("Barcode not found in Open Facts databases. Pick an existing product or create a new one.");
           setCreatingNew(true);
         }
 
@@ -1401,7 +1401,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   className="flex items-center gap-2 rounded-lg border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/10 px-3 py-2 text-xs text-indigo-800 dark:text-indigo-200"
                 >
                   <Loader2 className="h-4 w-4 animate-spin text-indigo-600 dark:text-indigo-400" />
-                  <span>Looking up barcode in OpenFoodFacts...</span>
+                  <span>Looking up barcode in Open Facts...</span>
                 </div>
               )}
 

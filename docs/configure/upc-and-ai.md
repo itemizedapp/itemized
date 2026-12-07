@@ -1,6 +1,6 @@
 ---
 title: UPC lookup and AI classification
-summary: Automatically look up unknown retail barcodes via OpenFoodFacts and optionally normalize names with an LLM.
+summary: Automatically look up unknown retail barcodes across the Open Facts databases and optionally normalize names with an LLM.
 audience: user
 entry_point: configure
 order: 2
@@ -14,11 +14,11 @@ screens:
 
 ![New Product form showing standardized naming hints and live duplicate detection](../assets/product-form.png)
 
-When you scan an unknown retail barcode in **Purchase** mode, itemized looks up the UPC/EAN via **OpenFoodFacts** and pre-fills the product details so you do not have to type everything by hand.
+When you scan an unknown retail barcode in **Purchase** mode, itemized looks up the UPC/EAN across the **Open Facts** databases—**OpenFoodFacts**, **OpenProductsFacts**, **OpenBeautyFacts**, and **OpenPetFoodFacts**—and pre-fills the product details so you do not have to type everything by hand. The match banner names the database that supplied the result.
 
 ## Configuring optional AI classification
 
-Out of the box, OpenFoodFacts provides raw product titles and brands. To automatically normalize names into your `Item, Variety, Detail` style and suggest the best matching **Category** and **Location**:
+Out of the box, the Open Facts databases provide raw product titles and brands. To automatically normalize names into your `Item, Variety, Detail` style and suggest the best matching **Category** and **Location**:
 
 1. Open **Settings → AI & Classification**.
 2. Choose a provider: **Anthropic**, **OpenAI**, **Gemini**, or **OpenAI-Compatible (Ollama)**.

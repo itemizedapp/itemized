@@ -4,6 +4,7 @@ export interface UpcLookupResult {
   title: string;
   description?: string;
   measurement?: string;
+  source?: string;
 }
 
 export interface UpcLookupResponse {
@@ -50,5 +51,5 @@ export function classifyUpcProduct(input: {
 }
 
 export function formatUpcHint(result: UpcLookupResult): string {
-  return `OpenFoodFacts: ${result.title || ""}${result.measurement ? ` (${result.measurement})` : ""}`;
+  return `${result.source || "OpenFoodFacts"}: ${result.title || ""}${result.measurement ? ` (${result.measurement})` : ""}`;
 }

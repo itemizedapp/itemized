@@ -202,7 +202,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
 
     // Phase 1: OpenFoodFacts loading indicator appears
     await waitFor(() =>
-      expect(screen.getByText("Looking up barcode in OpenFoodFacts...")).toBeInTheDocument()
+      expect(screen.getByText("Looking up barcode in Open Facts...")).toBeInTheDocument()
     );
 
     // Resolve OpenFoodFacts -> banner + Variant name pre-fill + Phase 2 LLM indicator
@@ -823,7 +823,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     );
 
     expect(screen.queryByPlaceholderText("Product name")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Barcode not found in OpenFoodFacts/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Barcode not found in Open Facts databases/)).not.toBeInTheDocument();
 
     // Switch to Transfer, pick a destination, close, and reopen -> mode stays Transfer, destination resets
     fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
@@ -874,7 +874,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     fireEvent.submit(mainInput.closest("form")!);
 
     await waitFor(() =>
-      expect(screen.getByText("Looking up barcode in OpenFoodFacts...")).toBeInTheDocument()
+      expect(screen.getByText("Looking up barcode in Open Facts...")).toBeInTheDocument()
     );
 
     // Close modal before lookup resolves, then reopen
@@ -1683,13 +1683,13 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     expect(screen.getByText("Matched Bagel (THOMAS' Plain Bagels)")).toBeInTheDocument();
     expect(lookupCalls).toBe(0);
     expect(classifyCalls).toBe(0);
-    expect(screen.queryByText("Looking up barcode in OpenFoodFacts...")).not.toBeInTheDocument();
+    expect(screen.queryByText("Looking up barcode in Open Facts...")).not.toBeInTheDocument();
     expect(screen.queryByText("Classifying product...")).not.toBeInTheDocument();
 
     // 2. Start an unknown barcode lookup + classification, then scan a known barcode before it completes
     submitCode("999888777666");
     await waitFor(() =>
-      expect(screen.getByText("Looking up barcode in OpenFoodFacts...")).toBeInTheDocument()
+      expect(screen.getByText("Looking up barcode in Open Facts...")).toBeInTheDocument()
     );
     resolveUpc(
       new Response(
@@ -3276,5 +3276,107 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       quantity: 3,
       price_cents: 333,
     });
+  });
+
+  it.each([
+    ["OpenBeautyFacts", "Paul Mitchell Awapuhi Shampoo", "150 ml"],
+    ["OpenProductsFacts", "Dish Soap", "1 L"],
+    ["OpenPetFoodFacts", "Salmon Kibble", "5 lb"],
+  ])("attributes the UPC hint banner to %s", async (source, title, measurement) => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/scan/resolve") {
+        return new Response(JSON.stringify({ kind: "unknown", barcode: "012000001291" }), { status: 200 });
+      }
+      if (url === "/api/upc/lookup") {
+        return new Response(
+          JSON.stringify({ found: true, result: { title, measurement, source } }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/upc/classify") {
+        return new Response(JSON.stringify({ enabled: false, classification: null }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ products: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer open={true} initialMode="purchase" onClose={() => {}} categories={[]} locations={[]} />
+      </QueryClientProvider>
+    );
+
+    const mainInput = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(mainInput, { target: { value: "012000001291" } });
+    fireEvent.submit(mainInput.closest("form")!);
+
+    await waitFor(() =>
+      expect(screen.getByText(`${source}: ${title} (${measurement})`)).toBeInTheDocument()
+    );
+  });
+
+  it("defaults the UPC hint banner to OpenFoodFacts when source is omitted", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/scan/resolve") {
+        return new Response(JSON.stringify({ kind: "unknown", barcode: "012000001291" }), { status: 200 });
+      }
+      if (url === "/api/upc/lookup") {
+        return new Response(
+          JSON.stringify({ found: true, result: { title: "Pepsi Cola", measurement: "67.63 fl oz" } }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/upc/classify") {
+        return new Response(JSON.stringify({ enabled: false, classification: null }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ products: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer open={true} initialMode="purchase" onClose={() => {}} categories={[]} locations={[]} />
+      </QueryClientProvider>
+    );
+
+    const mainInput = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(mainInput, { target: { value: "012000001291" } });
+    fireEvent.submit(mainInput.closest("form")!);
+
+    await waitFor(() =>
+      expect(screen.getByText("OpenFoodFacts: Pepsi Cola (67.63 fl oz)")).toBeInTheDocument()
+    );
+  });
+
+  it("shows the Open Facts not-found message", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/scan/resolve") {
+        return new Response(JSON.stringify({ kind: "unknown", barcode: "012000001291" }), { status: 200 });
+      }
+      if (url === "/api/upc/lookup") {
+        return new Response(JSON.stringify({ found: false }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ products: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer open={true} initialMode="purchase" onClose={() => {}} categories={[]} locations={[]} />
+      </QueryClientProvider>
+    );
+
+    const mainInput = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(mainInput, { target: { value: "012000001291" } });
+    fireEvent.submit(mainInput.closest("form")!);
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("Barcode not found in Open Facts databases. Pick an existing product or create a new one.")
+      ).toBeInTheDocument()
+    );
   });
 });

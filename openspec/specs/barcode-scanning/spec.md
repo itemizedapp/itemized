@@ -170,7 +170,7 @@ The Purchase workflow in `Scan` SHALL include a destination toggle between **`Ad
 
 When **`Put Away Immediately`** is selected, submitting SHALL create items immediately via `/api/workflows/purchase`, clear manual shopping-list pins and any stale cart entries for that product, and trigger label printing per `label_print_mode`. When **`Add to Cart`** is selected, submitting SHALL stage into `shopping_cart_items` with `details_confirmed = true` (auto-merging into any existing unreviewed `details_confirmed = false` cart entries for the same product by replacing or decrementing their quantity, and pre-populating `Quantity` with the unreviewed count + banner when an unreviewed entry is detected), reset sub-state with a confirmation banner, and keep the scanner open for continuous scanning.
 
-All barcode resolution, OpenFoodFacts lookup, opt-in LLM classification (`matched_product_id` auto-selection with `"Create new product instead"`), live debounced similar-product suggestions, and required `Category` / `Location` validation for newly created products SHALL apply consistently across both destinations.
+All barcode resolution, Open Facts UPC lookup (OpenFoodFacts, OpenProductsFacts, OpenBeautyFacts, and OpenPetFoodFacts), opt-in LLM classification (`matched_product_id` auto-selection with `"Create new product instead"`), live debounced similar-product suggestions, and required `Category` / `Location` validation for newly created products SHALL apply consistently across both destinations.
 
 #### Scenario: Opening Scan / Action from Shopping defaults Purchase to Add to Cart
 - **WHEN** a user opens `Scan` while on `/shopping`
@@ -198,10 +198,14 @@ All barcode resolution, OpenFoodFacts lookup, opt-in LLM classification (`matche
 
 #### Scenario: Loading indicators during unknown barcode lookup and classification
 - **WHEN** a user scans an unknown retail barcode in Purchase mode
-- **THEN** the UI displays a loading indicator while querying OpenFoodFacts (`Looking up barcode in OpenFoodFacts...`), immediately displays the OpenFoodFacts title banner once returned, and displays a classification loading indicator (`Classifying product...`) while the optional LLM classifier runs in the background before clearing it on completion or failure
+- **THEN** the UI displays a loading indicator while querying Open Facts (`Looking up barcode in Open Facts...`), immediately displays the source-attributed title banner once returned (e.g., `OpenFoodFacts: Pepsi Cola (67.63 fl oz)` or `OpenBeautyFacts: Paul Mitchell Awapuhi Shampoo (150 ml)`, defaulting to `OpenFoodFacts` when `source` is omitted), and displays a classification loading indicator (`Classifying product...`) while the optional LLM classifier runs in the background before clearing it on completion or failure
+
+#### Scenario: Unknown barcode not found across Open Facts databases
+- **WHEN** a user scans an unknown retail barcode in Purchase mode and `/api/upc/lookup` returns `found: false`
+- **THEN** the UI displays `"Barcode not found in Open Facts databases. Pick an existing product or create a new one."` and opens the product selection/creation workflow
 
 #### Scenario: Variant name pre-filled from OpenFoodFacts title
-- **WHEN** OpenFoodFacts returns a product title (e.g., `"Pepsi Cola"`) for an unknown barcode in Purchase mode
+- **WHEN** the Open Facts UPC lookup returns a product title (e.g., `"Pepsi Cola"`) for an unknown barcode in Purchase mode
 - **THEN** the `Variant name` input in `Variant & Barcode Details` is automatically pre-populated with that title while remaining editable by the user
 
 #### Scenario: LLM measurement pre-fill and persistence in Purchase workflow
@@ -229,8 +233,8 @@ All barcode resolution, OpenFoodFacts lookup, opt-in LLM classification (`matche
 - **THEN** the UI displays a debounced list of similar existing products and lets the user click one to switch to that existing product instead of creating a duplicate
 
 #### Scenario: New product without LLM category or default location leaves dropdowns unselected and blocks submission
-- **WHEN** a user enters the Purchase Create New Product form (via an unknown barcode when OpenFoodFacts has no match or LLM classification is disabled/returns `category_id: null`, or via a text search with zero results)
-- **THEN** neither `Category` nor `Location` defaults to the first item in its dropdown, both display unselected placeholders, and submission is prevented until the user explicitly selects both a `Category` and a `Location`
+- **WHEN** a user enters the Purchase Create New Product form (via an unknown barcode when the UPC lookup has no match or LLM classification is disabled/returns `category_id: null`, or via a text search with zero results)
+- **THEN** neither `Category` nor `Location` defaults to the first item in its respective dropdown, both display unselected placeholders, and submission is prevented until the user explicitly selects both a `Category` and a `Location`
 
 #### Scenario: New product with LLM-classified category still requires explicit Location selection
 - **WHEN** a user scans an unknown barcode in Purchase mode and LLM classification returns a valid `category_id` with `matched_product_id: null`

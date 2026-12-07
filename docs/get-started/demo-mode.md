@@ -26,7 +26,7 @@ To keep public demos safe, outbound integrations and destructive account edits a
 - Account email and password changes are disabled.
 - OIDC and LLM settings cannot be modified, and outbound LLM calls are disabled.
 - Outbound Zebra IPP and raw TCP printer connections are simulated instead of reaching LAN hosts.
-- Live OpenFoodFacts UPC lookups are rate-limited to 5 requests per minute.
+- Live Open Facts UPC lookups (OpenFoodFacts, OpenProductsFacts, OpenBeautyFacts, and OpenPetFoodFacts) are rate-limited to 5 requests per minute.
 
 ## Run demo mode locally
 

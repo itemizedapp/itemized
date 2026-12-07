@@ -1,0 +1,1 @@
+- **Broader retail barcode lookup.** Unknown barcodes now query all Open Facts databases—OpenFoodFacts, OpenProductsFacts, OpenBeautyFacts, and OpenPetFoodFacts—and the scanner banner names the source database.

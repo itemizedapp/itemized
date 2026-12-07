@@ -26,6 +26,6 @@ Itemized compiles into a single Go binary (`cmd/itemized`) that embeds the built
 | `internal/llm` | Optional AI product normalization and reclassification clients (Anthropic, OpenAI, Gemini, Ollama) | None |
 | `internal/notify` | Channel-agnostic notification dispatcher, VAPID Web Push delivery, per-user preferences/targets, and daily digest scheduler | None |
 | `internal/printer` | Direct LAN Zebra label printing (IPP ZPL and Raw TCP `:9100`) and Go `text/template` ZPL layouts | `internal/printer/templates` |
-| `internal/upc` | OpenFoodFacts retail barcode (UPC/EAN) lookup client | None |
+| `internal/upc` | Open Facts retail barcode (UPC/EAN) lookup client covering OpenFoodFacts, OpenProductsFacts, OpenBeautyFacts, and OpenPetFoodFacts, with bounded allowlisted redirects | None |
 
 For read/write boundaries of every package, see the [Package map](contributing/packages.md). For an end-to-end request walkthrough, see the [Architecture tour](contributing/architecture-tour.md).
