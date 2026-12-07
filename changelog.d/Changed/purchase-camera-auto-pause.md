@@ -1,0 +1,1 @@
+- **Purchase camera auto-pause.** The Scan drawer's live camera now pauses automatically during Purchase lookup and data entry, then resumes after you submit so the next item is ready to scan.

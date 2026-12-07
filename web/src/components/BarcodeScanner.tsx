@@ -62,6 +62,8 @@ interface BarcodeScannerProps {
   placeholder?: string;
   active?: boolean;
   defaultCameraEnabled?: boolean;
+  cameraEnabled?: boolean;
+  onCameraEnabledChange?: (enabled: boolean) => void;
   flashOnScan?: boolean;
   allowQrCodes?: boolean;
 }
@@ -110,6 +112,8 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
   placeholder = "Scan barcode or type to search...",
   active = true,
   defaultCameraEnabled = false,
+  cameraEnabled: controlledCameraEnabled,
+  onCameraEnabledChange,
   flashOnScan = false,
   allowQrCodes = true,
 }) => {
@@ -123,7 +127,8 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
   allowQrCodesRef.current = allowQrCodes;
   const flashTimerRef = useRef<number | null>(null);
 
-  const [cameraEnabled, setCameraEnabled] = useState(defaultCameraEnabled);
+  const [uncontrolledCameraEnabled, setUncontrolledCameraEnabled] = useState(defaultCameraEnabled);
+  const cameraEnabled = controlledCameraEnabled ?? uncontrolledCameraEnabled;
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const activeDeviceIdRef = useRef<string | null>(null);
@@ -368,6 +373,14 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
     };
   }, [active, cameraEnabled, selectedDeviceId]);
 
+  const toggleCamera = () => {
+    const next = !cameraEnabled;
+    if (controlledCameraEnabled === undefined) {
+      setUncontrolledCameraEnabled(next);
+    }
+    onCameraEnabledChange?.(next);
+  };
+
   const switchCamera = () => {
     if (devices.length <= 1) return;
     const currentId = activeDeviceIdRef.current;
@@ -437,7 +450,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => setCameraEnabled((v) => !v)}
+          onClick={toggleCamera}
           aria-label={cameraEnabled ? "Stop camera" : "Start camera"}
           className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium ${
             cameraEnabled

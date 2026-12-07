@@ -51,6 +51,44 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     expect(onScan).toHaveBeenCalledWith("https://my.itemizedapp.com/go/i/42");
   });
 
+  it("supports a controlled cameraEnabled prop while keeping the uncontrolled fallback", () => {
+    const onCameraEnabledChange = vi.fn();
+    const { rerender, unmount } = render(
+      <BarcodeScanner
+        onScan={vi.fn()}
+        defaultCameraEnabled={false}
+        cameraEnabled={true}
+        onCameraEnabledChange={onCameraEnabledChange}
+      />
+    );
+
+    // autoFocus stays tied to defaultCameraEnabled, not the live controlled value.
+    expect(screen.getByLabelText("Barcode or search input")).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+
+    // Controlled clicks only notify the parent; the prop drives the viewfinder.
+    fireEvent.click(screen.getByRole("button", { name: "Stop camera" }));
+    expect(onCameraEnabledChange).toHaveBeenLastCalledWith(false);
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+
+    rerender(
+      <BarcodeScanner
+        onScan={vi.fn()}
+        defaultCameraEnabled={false}
+        cameraEnabled={false}
+        onCameraEnabledChange={onCameraEnabledChange}
+      />
+    );
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+
+    // Uncontrolled callers still toggle their own internal state on mount.
+    unmount();
+    render(<BarcodeScanner onScan={vi.fn()} defaultCameraEnabled={true} />);
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop camera" }));
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+  });
+
   it("switches modes without unmounting scanner and runs Consume + Undo toast", async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/scan/resolve") {
@@ -307,6 +345,175 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       </QueryClientProvider>
     );
     expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+  });
+
+  it("pauses the Purchase camera on a known scan and resumes after submission", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width: 767px"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/scan/resolve") {
+        return new Response(
+          JSON.stringify({
+            kind: "barcode",
+            variant_id: 10,
+            variant_name: "11 oz Bag",
+            barcode: { id: 1, variant_id: 10, barcode: "028400156363", default_quantity: 1 },
+            product: {
+              id: 3,
+              name: "Tortilla Chips, Nacho Cheese",
+              default_location_id: 1,
+              label_print_mode: "none",
+              use_average_for_due_date: true,
+              default_due_days: null,
+              calculated_due_days: null,
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/workflows/purchase" && init?.method === "POST") {
+        return new Response(JSON.stringify({ items: [{ id: 99 }], print_warnings: [] }), { status: 201 });
+      }
+      return new Response(JSON.stringify({ products: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          onClose={() => {}}
+          categories={[]}
+          locations={[{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }]}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+
+    const input = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(input, { target: { value: "028400156363" } });
+    fireEvent.submit(input.closest("form")!);
+
+    await screen.findByText(/Confirm & Add:/);
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+
+    // Validation/submit stays paused until the POST succeeds.
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Add/i }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/workflows/purchase",
+        expect.objectContaining({ method: "POST" })
+      )
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument());
+  });
+
+  it("pauses the Purchase camera before unknown retail barcode lookup", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width: 767px"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/scan/resolve") {
+        return new Response(JSON.stringify({ kind: "unknown", barcode: "049000028904" }), { status: 200 });
+      }
+      if (url === "/api/upc/lookup") {
+        return new Response(JSON.stringify({ found: false }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ products: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy" }]}
+          locations={[{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }]}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+
+    const input = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(input, { target: { value: "049000028904" } });
+    fireEvent.submit(input.closest("form")!);
+
+    await screen.findByPlaceholderText("Product name");
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+  });
+
+  it("restores an auto-paused Purchase camera when switching to Consume", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width: 767px"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/scan/resolve") {
+        return new Response(
+          JSON.stringify({
+            kind: "barcode",
+            variant_id: 10,
+            variant_name: "11 oz Bag",
+            barcode: { id: 1, variant_id: 10, barcode: "028400156363", default_quantity: 1 },
+            product: {
+              id: 3,
+              name: "Tortilla Chips, Nacho Cheese",
+              default_location_id: 1,
+              label_print_mode: "none",
+              use_average_for_due_date: true,
+              default_due_days: null,
+              calculated_due_days: null,
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ products: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          onClose={() => {}}
+          categories={[]}
+          locations={[{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }]}
+        />
+      </QueryClientProvider>
+    );
+
+    const input = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(input, { target: { value: "028400156363" } });
+    fireEvent.submit(input.closest("form")!);
+
+    await screen.findByText(/Confirm & Add:/);
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+
+    // Switching away restores the camera that this Purchase form auto-paused.
+    fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
   });
 
   it("pre-fills Purchase Due Date from calculated_due_days when scanning a known barcode", async () => {

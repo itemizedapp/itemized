@@ -256,6 +256,32 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const userEditedProdMeasRef = useRef(false);
   const userEditedVarMeasRef = useRef(false);
 
+  // Camera control lifted from BarcodeScanner so Purchase can pause/resume it.
+  const [cameraEnabled, setCameraEnabled] = useState(() => isMobileDevice());
+  const cameraEnabledRef = useRef(cameraEnabled);
+  cameraEnabledRef.current = cameraEnabled;
+  const resumeCameraAfterPurchaseRef = useRef(false);
+
+  const pauseCameraForPurchase = () => {
+    if (cameraEnabledRef.current) {
+      resumeCameraAfterPurchaseRef.current = true;
+      setCameraEnabled(false);
+    }
+  };
+
+  const restoreCameraAfterPurchase = () => {
+    if (resumeCameraAfterPurchaseRef.current) {
+      resumeCameraAfterPurchaseRef.current = false;
+      setCameraEnabled(true);
+    }
+  };
+
+  const handleCameraEnabledChange = (next: boolean) => {
+    // A manual toggle expresses the user's intent, so drop any pending auto-resume.
+    resumeCameraAfterPurchaseRef.current = false;
+    setCameraEnabled(next);
+  };
+
   const { data: storesQueryData } = useQuery({
     queryKey: ["store-layouts"],
     queryFn: () => apiFetch<{ store_layouts: StoreLayout[] }>("/api/store-layouts"),
@@ -461,12 +487,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setPurchaseBarcode(raw.trim());
       setScanTarget(null);
       setStatusMsg(`Captured primary barcode: ${raw.trim()}`);
+      if (mode === "purchase") pauseCameraForPurchase();
       return;
     }
     if (scanTarget === "second_barcode") {
       setSecondBarcode(raw.trim());
       setScanTarget(null);
       setStatusMsg(`Captured second barcode: ${raw.trim()}`);
+      if (mode === "purchase") pauseCameraForPurchase();
       return;
     }
 
@@ -539,6 +567,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       expandVariantSection?: boolean;
     }
   ) => {
+    pauseCameraForPurchase();
     const today = localTodayISO();
     const loc = effectiveLocations.find((l) => l.id === p.default_location_id);
     const defaultFreezer = Boolean(loc?.is_freezer);
@@ -607,6 +636,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     // Unknown barcode or text search
     const isNumericBarcode = /^\d{6,14}$/.test(raw.trim());
     if (isNumericBarcode) {
+      pauseCameraForPurchase();
       const seq = ++lookupSeqRef.current;
       userEditedNameRef.current = false;
       userEditedCatRef.current = false;
@@ -770,6 +800,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setNewProdName(raw);
       setCreatingNew(true);
     }
+    // Either matching products or create-new is shown; both are data entry screens.
+    pauseCameraForPurchase();
   };
 
   const submitPurchase = async (e: React.FormEvent) => {
@@ -849,6 +881,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         const labelName = purchaseProduct && !creatingNew ? purchaseProduct.name : newProdName;
         const addedQty = purchaseQty;
         resetSubState();
+        restoreCameraAfterPurchase();
         setStatusMsg(`Added ${addedQty} × ${labelName} to cart.`);
         invalidateInventory();
       } else {
@@ -865,6 +898,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         }
         const warn = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
         resetSubState();
+        restoreCameraAfterPurchase();
         setStatusMsg(`Added ${res.items.length} × ${res.product.name}${warn}`);
         invalidateInventory();
       }
@@ -1320,6 +1354,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                 onClick={() => {
                   onModeChange(m.id);
                   resetSubState();
+                  restoreCameraAfterPurchase();
                 }}
                 className={`rounded-lg py-1.5 text-xs font-medium transition ${
                   mode === m.id ? m.activeClass : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
@@ -1371,6 +1406,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           <BarcodeScanner
             active={true}
             defaultCameraEnabled={isMobileDevice()}
+            cameraEnabled={cameraEnabled}
+            onCameraEnabledChange={handleCameraEnabledChange}
             flashOnScan={mode === "consume"}
             allowQrCodes={mode !== "purchase"}
             onScan={handleScan}
