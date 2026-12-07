@@ -33,14 +33,20 @@ type receiptApplyRequest struct {
 }
 
 func (s *Server) handleMatchReceipt(w http.ResponseWriter, r *http.Request) {
-	if s.DemoMode {
-		writeError(w, http.StatusForbidden, "disabled in demo mode")
-		return
-	}
 	cfg := s.llmConfig(r.Context())
 	if !cfg.ReceiptEnabled() {
+		if s.DemoMode {
+			writeError(w, http.StatusForbidden, "disabled in demo mode")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "receipt matching is not configured")
 		return
+	}
+	if s.DemoMode && s.DemoLLMLimiter != nil {
+		if !s.DemoLLMLimiter.Allow("ip:" + clientIP(r, s.TrustProxy)) {
+			writeError(w, http.StatusTooManyRequests, "LLM rate limit exceeded (5 per minute in demo mode)")
+			return
+		}
 	}
 
 	var cartCount int
@@ -130,11 +136,11 @@ func (s *Server) handleMatchReceipt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleApplyReceipt(w http.ResponseWriter, r *http.Request) {
-	if s.DemoMode {
-		writeError(w, http.StatusForbidden, "disabled in demo mode")
-		return
-	}
 	if !s.llmConfig(r.Context()).ReceiptEnabled() {
+		if s.DemoMode {
+			writeError(w, http.StatusForbidden, "disabled in demo mode")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "receipt matching is not configured")
 		return
 	}

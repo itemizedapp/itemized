@@ -33,17 +33,19 @@ const (
 	maxBatchQuantity  = 500
 	demoUPCRateLimit  = 5
 	demoUPCRateWindow = time.Minute
+	demoLLMRateLimit  = 5
+	demoLLMRateWindow = time.Minute
 )
 
 type Server struct {
-	DB                 *sql.DB
-	Auth               *auth.Service
-	OIDC               *auth.OIDCManager
-	Printer            *printer.Service
-	UPC                *upc.Client
-	LLM                *llm.Classifier
-	NotifyStore        *notify.Store
-	NotifyDispatcher   *notify.Dispatcher
+	DB                  *sql.DB
+	Auth                *auth.Service
+	OIDC                *auth.OIDCManager
+	Printer             *printer.Service
+	UPC                 *upc.Client
+	LLM                 *llm.Classifier
+	NotifyStore         *notify.Store
+	NotifyDispatcher    *notify.Dispatcher
 	ShoppingBroker      *ShoppingBroker
 	EventBroker         *EventBroker
 	Pairing             *pairingStore
@@ -52,15 +54,16 @@ type Server struct {
 	PairingStartLimiter *loginRateLimiter
 	PairingPollLimiter  *loginRateLimiter
 	DemoUPCLimiter      *loginRateLimiter
-	DemoMode           bool
-	DemoManager        *demo.Manager
-	TrustProxy         bool
-	BasePath           string
-	TrustIngressHeader bool
-	AuthMode           string
-	HATrustedProxies   []netip.Prefix
-	HAAppSlug          string
-	AppVersion         string
+	DemoLLMLimiter      *loginRateLimiter
+	DemoMode            bool
+	DemoManager         *demo.Manager
+	TrustProxy          bool
+	BasePath            string
+	TrustIngressHeader  bool
+	AuthMode            string
+	HATrustedProxies    []netip.Prefix
+	HAAppSlug           string
+	AppVersion          string
 }
 
 func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
@@ -68,14 +71,14 @@ func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
 	webPushCh := notify.NewWebPushChannel(notifyStore)
 	defaultProxies, _ := ParseTrustedProxies("")
 	return &Server{
-		DB:               conn,
-		Auth:             auth.NewService(conn),
-		OIDC:             auth.NewOIDCManager(),
-		Printer:          printer.NewService(),
-		UPC:              upc.NewClient(),
-		LLM:              llm.NewClassifier(),
-		NotifyStore:      notifyStore,
-		NotifyDispatcher: notify.NewDispatcher(notifyStore, webPushCh),
+		DB:                  conn,
+		Auth:                auth.NewService(conn),
+		OIDC:                auth.NewOIDCManager(),
+		Printer:             printer.NewService(),
+		UPC:                 upc.NewClient(),
+		LLM:                 llm.NewClassifier(),
+		NotifyStore:         notifyStore,
+		NotifyDispatcher:    notify.NewDispatcher(notifyStore, webPushCh),
 		ShoppingBroker:      newShoppingBroker(),
 		EventBroker:         newEventBroker(),
 		Pairing:             newPairingStore(),
@@ -83,11 +86,11 @@ func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
 		LoginLimiter:        newLoginRateLimiter(defaultLoginRateLimit, defaultLoginRateWindow),
 		PairingStartLimiter: newLoginRateLimiter(defaultPairingStartRateLim, defaultPairingRateLimWindow),
 		PairingPollLimiter:  newLoginRateLimiter(defaultPairingPollRateLim, defaultPairingRateLimWindow),
-		TrustProxy:       strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true"),
-		BasePath:         "/",
-		AuthMode:         AuthModeLocal,
-		HATrustedProxies: defaultProxies,
-		AppVersion:       "dev",
+		TrustProxy:          strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true"),
+		BasePath:            "/",
+		AuthMode:            AuthModeLocal,
+		HATrustedProxies:    defaultProxies,
+		AppVersion:          "dev",
 	}
 }
 
@@ -96,6 +99,7 @@ func (s *Server) EnableDemoMode(mgr *demo.Manager) {
 	s.DemoMode = true
 	s.DemoManager = mgr
 	s.DemoUPCLimiter = newLoginRateLimiter(demoUPCRateLimit, demoUPCRateWindow)
+	s.DemoLLMLimiter = newLoginRateLimiter(demoLLMRateLimit, demoLLMRateWindow)
 }
 
 func (s *Server) Handler() http.Handler {
@@ -612,7 +616,15 @@ func (s *Server) oidcConfig(ctx context.Context, r *http.Request) auth.OIDCConfi
 
 func (s *Server) llmConfig(ctx context.Context) llm.Config {
 	if s.DemoMode {
-		return llm.Config{}
+		// Demo mode resolves LLM configuration exclusively from the process
+		// environment so visitors cannot read or mutate it via SQLite settings.
+		return llm.Config{
+			Provider:     strings.TrimSpace(os.Getenv("LLM_PROVIDER")),
+			Model:        strings.TrimSpace(os.Getenv("LLM_MODEL")),
+			ReceiptModel: strings.TrimSpace(os.Getenv("LLM_RECEIPT_MODEL")),
+			APIKey:       strings.TrimSpace(os.Getenv("LLM_API_KEY")),
+			BaseURL:      strings.TrimSpace(os.Getenv("LLM_BASE_URL")),
+		}
 	}
 	return llm.Config{
 		Provider:     s.getSetting(ctx, "llm_provider", "LLM_PROVIDER", ""),
@@ -649,13 +661,14 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			writeInternalError(w, "demo auth status user", err)
 			return
 		}
+		llmCfg := s.llmConfig(r.Context())
 		resp := map[string]any{
 			"initialized":          true,
 			"auth_mode":            AuthModeLocal,
 			"oidc_enabled":         false,
 			"oidc_force":           false,
-			"llm_enabled":          false,
-			"receipt_scan_enabled": false,
+			"llm_enabled":          llmCfg.Enabled(),
+			"receipt_scan_enabled": llmCfg.ReceiptEnabled(),
 			"printers_enabled":     printersEnabled,
 			"currency_code":        s.currencyCode(r.Context()),
 			"pairing_enabled":      false,
@@ -1075,6 +1088,11 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	oidcCfg := s.oidcConfig(ctx, r)
 	llmCfg := s.llmConfig(ctx)
+	llmBaseURL := llmCfg.BaseURL
+	if s.DemoMode {
+		// Never expose internal LLM hostnames or URL-embedded credentials.
+		llmBaseURL = ""
+	}
 	resolution := s.resolveBaseURL(ctx, r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"base_url":               resolution.URL,
@@ -1090,7 +1108,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"llm_provider":           llmCfg.Provider,
 		"llm_model":              llmCfg.Model,
 		"llm_receipt_model":      llmCfg.ReceiptModel,
-		"llm_base_url":           llmCfg.BaseURL,
+		"llm_base_url":           llmBaseURL,
 		"llm_has_api_key":        llmCfg.APIKey != "",
 	})
 }

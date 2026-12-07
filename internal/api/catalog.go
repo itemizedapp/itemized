@@ -1613,6 +1613,12 @@ func (s *Server) handleReclassifySuggest(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "llm classification is not configured")
 		return
 	}
+	if s.DemoMode && s.DemoLLMLimiter != nil {
+		if !s.DemoLLMLimiter.Allow("ip:" + clientIP(r, s.TrustProxy)) {
+			writeError(w, http.StatusTooManyRequests, "LLM rate limit exceeded (5 per minute in demo mode)")
+			return
+		}
+	}
 
 	seen := make(map[int64]bool, len(req.ProductIDs))
 	ids := make([]int64, 0, len(req.ProductIDs))

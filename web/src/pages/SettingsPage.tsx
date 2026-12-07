@@ -102,7 +102,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = fal
     >
       {demoMode && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200">
-          Demo mode is active: Account changes, Push Notifications, API Tokens, OIDC, LLM configuration, and outbound printer connections are disabled.
+          Demo mode is active: Account changes, Push Notifications, API Tokens, OIDC, LLM configuration (LLM features may still run when the operator configures them via environment variables), and outbound printer connections are disabled.
         </div>
       )}
       {notice && (

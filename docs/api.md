@@ -28,7 +28,7 @@ Every error response returns a JSON object `{"error": "<message>"}` with one of 
 | `409` | `conflict` | Uniqueness or referential integrity conflict (duplicate product name, email in use, or resource in use). |
 | `413` | `request body too large` | JSON request body exceeded the 1 MiB limit. |
 | `422` | `validation error` | Request JSON was valid but failed domain validation (missing required fields, invalid hierarchy, or invalid template). |
-| `429` | `rate limited` | Too many login attempts or demo-mode UPC lookups in the rate-limit window. |
+| `429` | `rate limited` | Too many login attempts, demo-mode UPC lookups, or demo-mode LLM requests in the rate-limit window. |
 | `500` | `internal server error` | Unexpected server or database error. |
 | `502` | `upstream unavailable` | External OIDC, OpenFoodFacts, LLM, or LAN printer endpoint failed or could not be reached. |
 
@@ -387,6 +387,8 @@ GET /api/settings
 # expect-keys: base_url, due_date_average_count
 ```
 
+In Demo Mode, `llm_provider`, `llm_model`, and `llm_receipt_model` reflect the operator's `LLM_*` environment variables. `llm_base_url` is always returned as `""`, and `llm_api_key` is never included (`llm_has_api_key` reports whether a key is configured). `PATCH /api/settings` ignores every `llm_*` field in Demo Mode, and `GET /api/auth/status` reports `llm_enabled` / `receipt_scan_enabled` from the environment configuration. When an AI feature is unconfigured in Demo Mode, `POST /api/upc/classify` returns `enabled: false`, reclassification returns HTTP `400`, and receipt endpoints return HTTP `403`.
+
 ### Onboarding
 
 ```http run
@@ -455,7 +457,7 @@ Stores are managed via `/api/store-layouts` (name-only creation is supported wit
 
 Cart items (`POST /api/shopping/cart`, `PATCH /api/shopping/cart/{cartItemId}`), direct purchases (`POST /api/workflows/purchase`, `POST /api/items`), and item updates (`PATCH /api/items/{id}`) accept optional `store_id` and minor-unit `unit_price_cents` / `price_cents` integers. `GET /api/products/{id}` returns a cross-lifecycle `price_history` summary (`last_purchase`, `lowest_price`, and grouped `entries` with normalized unit prices). The household `currency_code` (default `"USD"`) is configured via `PATCH /api/settings` and returned on both `GET /api/settings` and `GET /api/auth/status`.
 
-Receipt matching is available when `GET /api/auth/status` reports `receipt_scan_enabled: true` (a shared `llm_provider` plus `llm_receipt_model` outside Demo Mode). `POST /api/shopping/cart/match-receipt` accepts `multipart/form-data` with 1–4 `files` (JPEG, PNG, or WebP magic bytes; 5 MiB each, 12 MiB total) and returns `matched_store_id`, `store_name`, `receipt_date`, `lines`, and `unmatched_line_indices` without persisting images. `POST /api/shopping/cart/apply-receipt` accepts `{"store_id": 3, "updates": [{"cart_item_id": 1, "unit_price_cents": 499}]}` (or `clear_store: true`), validates all IDs and non-negative prices, updates the reviewed cart rows atomically, broadcasts one `cart_updated` SSE event, and returns the refreshed `shopping` state. Invalid references or negative prices return `422` without changing any cart rows.
+Receipt matching is available when `GET /api/auth/status` reports `receipt_scan_enabled: true` (a shared `llm_provider` plus `llm_receipt_model` outside Demo Mode, or `LLM_PROVIDER` + `LLM_RECEIPT_MODEL` in Demo Mode). In Demo Mode without that environment configuration, receipt endpoints return HTTP `403`. LLM-backed requests in Demo Mode share a 5-requests-per-minute per-IP rate limit and return HTTP `429` when exceeded; failures are reported as sanitized generic errors without exposing the API key, base URL, or upstream response body. `POST /api/shopping/cart/match-receipt` accepts `multipart/form-data` with 1–4 `files` (JPEG, PNG, or WebP magic bytes; 5 MiB each, 12 MiB total) and returns `matched_store_id`, `store_name`, `receipt_date`, `lines`, and `unmatched_line_indices` without persisting images. `POST /api/shopping/cart/apply-receipt` accepts `{"store_id": 3, "updates": [{"cart_item_id": 1, "unit_price_cents": 499}]}` (or `clear_store: true`), validates all IDs and non-negative prices, updates the reviewed cart rows atomically, broadcasts one `cart_updated` SSE event, and returns the refreshed `shopping` state. Invalid references or negative prices return `422` without changing any cart rows.
 
 ```http run
 POST /api/store-layouts

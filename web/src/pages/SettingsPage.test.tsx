@@ -559,9 +559,62 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(screen.getByPlaceholderText("Client ID")).toBeDisabled();
 
     fireEvent.click(within(nav).getByRole("button", { name: "AI & Classification" }));
+    expect(screen.getByText("Disabled in demo mode")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Model name")).toBeDisabled();
     expect(screen.getByPlaceholderText("Vision model name")).toBeDisabled();
-    expect(screen.getByPlaceholderText("Base URL (optional)")).toBeDisabled();
+    expect(screen.getByPlaceholderText("Managed by environment")).toBeDisabled();
+    expect(screen.getByPlaceholderText("Not configured")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save AI Settings" })).toBeDisabled();
+  });
+
+  it("keeps env-configured LLM fields read-only and never shows the API key in demo mode", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/settings") {
+        return new Response(
+          JSON.stringify({
+            base_url: "https://demo.itemizedapp.com",
+            due_date_average_count: 3,
+            oidc_issuer: "",
+            oidc_client_id: "",
+            oidc_has_secret: false,
+            oidc_auto_provision: false,
+            oidc_force: false,
+            llm_provider: "openai",
+            llm_model: "gpt-4o-mini",
+            llm_receipt_model: "gpt-4o",
+            llm_base_url: "",
+            llm_has_api_key: true,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/users") {
+        return new Response(JSON.stringify({ users: [ADMIN_USER] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { demoMode: true, initialEntry: "/settings?tab=ai" });
+
+    expect(await screen.findByText("Configured via environment (read-only in demo mode)")).toBeInTheDocument();
+    expect(screen.getByLabelText("LLM Provider")).toBeDisabled();
+    expect(screen.getByLabelText("LLM Provider")).toHaveValue("openai");
+    expect(screen.getByLabelText("Product Classification Model")).toBeDisabled();
+    expect(screen.getByLabelText("Product Classification Model")).toHaveValue("gpt-4o-mini");
+    expect(screen.getByLabelText("Receipt Matching Model")).toBeDisabled();
+    expect(screen.getByLabelText("Receipt Matching Model")).toHaveValue("gpt-4o");
+
+    const baseUrl = screen.getByPlaceholderText("Managed by environment");
+    expect(baseUrl).toBeDisabled();
+    expect(baseUrl).toHaveValue("");
+
+    const apiKey = screen.getByPlaceholderText("Configured via environment");
+    expect(apiKey).toBeDisabled();
+    expect(apiKey).toHaveValue("");
+    expect(screen.queryByText("demo-secret-key")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save AI Settings" })).toBeDisabled();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/settings", expect.objectContaining({ method: "PATCH" }));
   });
 
   it("invalidates auth-status when adding or deleting a printer", async () => {

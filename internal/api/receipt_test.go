@@ -114,6 +114,7 @@ func addReceiptCartItem(t *testing.T, h http.Handler, tok string, productID int6
 }
 
 func TestReceiptMatchGuardsAndUploadValidation(t *testing.T) {
+	clearDemoLLMEnv(t)
 	_, h, tok, _, _ := setupCatalogTestServer(t)
 
 	// Disabled model rejects before reading a body.
@@ -248,6 +249,7 @@ func TestReceiptMatchEndpoint(t *testing.T) {
 }
 
 func TestApplyReceiptAtomicAndSingleSSE(t *testing.T) {
+	clearDemoLLMEnv(t)
 	srv, h, tok, catID, locID := setupCatalogTestServer(t)
 	configureReceiptMatching(t, h, tok)
 

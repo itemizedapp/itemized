@@ -110,6 +110,104 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     expect(sidebarFooter?.className).toContain("pb-[calc(0.75rem+env(safe-area-inset-bottom))]");
   });
 
+  it("renders the demo banner full-width above the logo and header on desktop and mobile, including with the drawer open", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/categories") return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        return new Response(JSON.stringify({ status_counts: {} }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Layout
+            user={{ id: 1, email: "demo@itemizedapp.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Inventory"
+            demoMode={true}
+            demoResetAt={new Date(Date.now() + 25 * 60 * 1000).toISOString()}
+          >
+            <div>Main Content</div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const banner = screen.getByTestId("demo-banner");
+    const header = screen.getByRole("banner");
+    const root = banner.closest("div.h-dvh");
+
+    // Full-width opaque banner that absorbs the safe-area inset.
+    expect(root?.className).toContain("flex-col");
+    expect(banner.className).toContain("bg-amber-50");
+    expect(banner.className).toContain("dark:bg-amber-950");
+    expect(banner.className).toContain("pt-[calc(0.375rem+env(safe-area-inset-top))]");
+    expect(banner.parentElement).toBe(root);
+
+    // Banner comes before the header and the desktop sidebar logo.
+    expect(banner.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const bannersBefore = screen.getAllByTestId("brand-logo");
+    expect(bannersBefore.length).toBeGreaterThanOrEqual(1);
+    for (const logo of bannersBefore) {
+      expect(banner.compareDocumentPosition(logo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(banner.contains(logo)).toBe(false);
+    }
+
+    // In demo mode the header sits statically below the banner rather than fixed.
+    expect(header.className).not.toContain("fixed");
+    expect(header.className).not.toContain("pt-[env(safe-area-inset-top)]");
+    expect(header.className).toContain("static");
+    expect(header.className).toContain("h-16");
+
+    // Opening the mobile drawer keeps it anchored below the banner.
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+    const logosWithDrawer = screen.getAllByTestId("brand-logo");
+    const drawerLogo = logosWithDrawer.find((logo) => logo.closest("div.absolute") !== null);
+    expect(drawerLogo).toBeDefined();
+    const drawer = drawerLogo!.closest("div.absolute") as HTMLElement;
+    expect(drawer.className).toContain("inset-0");
+    expect(drawer.className).toContain("z-50");
+    expect(banner.compareDocumentPosition(drawer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(banner.contains(drawer)).toBe(false);
+  });
+
+  it("preserves the fixed mobile header and fixed drawer when demoMode is false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/categories") return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        return new Response(JSON.stringify({ status_counts: {} }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Inventory"
+          >
+            <div>Main Content</div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.queryByTestId("demo-banner")).not.toBeInTheDocument();
+    expect(screen.getByRole("banner").className).toContain("fixed");
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+    const logos = screen.getAllByTestId("brand-logo");
+    const drawerLogo = logos.find((logo) => logo.closest("div.fixed.inset-0.z-50") !== null);
+    expect(drawerLogo).toBeDefined();
+  });
+
   it("closes Quick Search and Keyboard Shortcuts modals on backdrop click while keeping them open on inside clicks", async () => {
     vi.stubGlobal(
       "fetch",

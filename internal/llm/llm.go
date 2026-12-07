@@ -84,8 +84,27 @@ const (
 
 func NewClassifier() *Classifier {
 	return &Classifier{
-		HTTPClient: &http.Client{Timeout: defaultHTTPTimeout},
+		HTTPClient: newHTTPClient(),
 	}
+}
+
+// newHTTPClient returns the default outbound LLM HTTP client with redirect
+// protection so provider credentials in headers are never forwarded across hosts.
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout:       defaultHTTPTimeout,
+		CheckRedirect: rejectCrossHostRedirect,
+	}
+}
+
+func rejectCrossHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) == 0 {
+		return nil
+	}
+	if !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+		return fmt.Errorf("refusing cross-host redirect from %s to %s", via[0].URL.Host, req.URL.Host)
+	}
+	return nil
 }
 
 // Classify normalizes a raw UPC title and quantity using the configured LLM provider.
@@ -297,7 +316,7 @@ func (c *Classifier) client() *http.Client {
 	if c.HTTPClient != nil {
 		return c.HTTPClient
 	}
-	return &http.Client{Timeout: defaultHTTPTimeout}
+	return newHTTPClient()
 }
 
 func (c *Classifier) callOpenAI(ctx context.Context, cfg Config, prompt string) (string, error) {

@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +19,270 @@ import (
 	"itemized/internal/upc"
 )
 
+func clearDemoLLMEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{"LLM_PROVIDER", "LLM_MODEL", "LLM_RECEIPT_MODEL", "LLM_BASE_URL", "LLM_API_KEY"} {
+		t.Setenv(key, "")
+	}
+}
+
+func configureDemoEnvLLM(t *testing.T) {
+	t.Helper()
+	t.Setenv("LLM_PROVIDER", "openai")
+	t.Setenv("LLM_MODEL", "gpt-4o-mini")
+	t.Setenv("LLM_RECEIPT_MODEL", "gpt-4o")
+	t.Setenv("LLM_BASE_URL", "https://internal-llm.local/v1")
+	t.Setenv("LLM_API_KEY", "demo-secret-key")
+}
+
+// newDemoEnvLLMServer builds a demo-mode server with env-configured LLM and a
+// mock provider that answers classification, reclassification, and receipt calls.
+func newDemoEnvLLMServer(t *testing.T) (*Server, http.Handler) {
+	t.Helper()
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	mgr, err := demo.NewManagerWithClock(conn, time.Hour, func() time.Time {
+		return time.Date(2026, 11, 25, 17, 15, 0, 0, time.UTC)
+	})
+	if err != nil {
+		t.Fatalf("new demo manager: %v", err)
+	}
+
+	spaFS := fstest.MapFS{
+		"index.html": {Data: []byte("<!doctype html><html><body>itemized-spa</body></html>")},
+	}
+	srv := NewServer(conn, spaFS)
+	srv.EnableDemoMode(mgr)
+
+	// SQLite LLM rows must be ignored in favor of the environment.
+	for key, value := range map[string]string{
+		"llm_provider":      "anthropic",
+		"llm_model":         "claude-from-db",
+		"llm_receipt_model": "claude-receipt-from-db",
+		"llm_base_url":      "http://db-llm.local/v1",
+		"llm_api_key":       "db-secret-key",
+	} {
+		if err := srv.setSetting(context.Background(), key, value); err != nil {
+			t.Fatalf("seed setting %s: %v", key, err)
+		}
+	}
+
+	upcStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":0}`))
+	}))
+	t.Cleanup(upcStub.Close)
+	srv.UPC = &upc.Client{BaseURL: upcStub.URL, HTTPClient: upcStub.Client()}
+
+	srv.LLM.HTTPClient = &http.Client{
+		Transport: apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(r.Body)
+			body := string(b)
+			var content string
+			switch {
+			case strings.Contains(body, "grocery receipt parser"):
+				content = `{"matched_store_id":null,"store_name":"","receipt_date":null,"lines":[]}`
+			case strings.Contains(body, "standardizing product names"):
+				content = `{"items":[]}`
+			default:
+				content = `{"matched_product_id":null,"product_name":"Milk, Whole","product_value":1,"product_unit_type":"volume","product_unit":"gal","category_id":null}`
+			}
+			payload := fmt.Sprintf(`{"choices":[{"message":{"content":%q}}]}`, content)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(payload)),
+			}, nil
+		}),
+	}
+
+	return srv, srv.Handler()
+}
+
+func TestDemoModeEnvConfiguredLLM(t *testing.T) {
+	configureDemoEnvLLM(t)
+	srv, h := newDemoEnvLLMServer(t)
+
+	// 1. Auth status reflects env config, not hardcoded false.
+	rec := doReq(t, h, http.MethodGet, "/api/auth/status", nil, "")
+	var status struct {
+		LLMEnabled         bool `json:"llm_enabled"`
+		ReceiptScanEnabled bool `json:"receipt_scan_enabled"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&status); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
+	if !status.LLMEnabled || !status.ReceiptScanEnabled {
+		t.Fatalf("expected env LLM enabled in demo mode, got %+v", status)
+	}
+
+	// 2. Settings expose env values, redact base URL and API key.
+	rec = doReq(t, h, http.MethodGet, "/api/settings", nil, "")
+	var settings map[string]any
+	if err := json.NewDecoder(rec.Body).Decode(&settings); err != nil {
+		t.Fatalf("decode settings: %v", err)
+	}
+	if settings["llm_provider"] != "openai" || settings["llm_model"] != "gpt-4o-mini" || settings["llm_receipt_model"] != "gpt-4o" {
+		t.Fatalf("expected env LLM config in settings, got %+v", settings)
+	}
+	if settings["llm_base_url"] != "" {
+		t.Fatalf("expected llm_base_url redacted in demo mode, got %q", settings["llm_base_url"])
+	}
+	if settings["llm_has_api_key"] != true {
+		t.Fatalf("expected llm_has_api_key true, got %v", settings["llm_has_api_key"])
+	}
+	if _, ok := settings["llm_api_key"]; ok {
+		t.Fatalf("expected no llm_api_key field, got %+v", settings)
+	}
+
+	// 3. PATCH cannot override env values; SQLite rows stay untouched.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{
+		"llm_provider":      "gemini",
+		"llm_model":         "attacker-model",
+		"llm_receipt_model": "attacker-receipt",
+		"llm_base_url":      "http://attacker.example/v1",
+		"llm_api_key":       "attacker-key",
+	}, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH settings expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var after map[string]any
+	_ = json.NewDecoder(rec.Body).Decode(&after)
+	if after["llm_provider"] != "openai" || after["llm_model"] != "gpt-4o-mini" || after["llm_base_url"] != "" {
+		t.Fatalf("expected env LLM config immutable, got %+v", after)
+	}
+	var dbProvider string
+	if err := srv.DB.QueryRow(`SELECT value FROM settings WHERE key = 'llm_provider'`).Scan(&dbProvider); err != nil {
+		t.Fatalf("load db llm_provider: %v", err)
+	}
+	if dbProvider != "anthropic" {
+		t.Fatalf("expected SQLite llm_provider untouched, got %q", dbProvider)
+	}
+
+	// 4. Classification uses the env-configured provider.
+	rec = doReq(t, h, http.MethodPost, "/api/upc/classify", map[string]string{"title": "Horizon Whole Milk", "quantity": "1 gal"}, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"enabled":true`) || !strings.Contains(rec.Body.String(), "Milk, Whole") {
+		t.Fatalf("POST /api/upc/classify expected env classification, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 5. Bulk reclassification works.
+	var products struct {
+		Products []Product `json:"products"`
+	}
+	rec = doReq(t, h, http.MethodGet, "/api/products?status=all", nil, "")
+	_ = json.NewDecoder(rec.Body).Decode(&products)
+	if len(products.Products) == 0 {
+		t.Fatalf("expected seeded products")
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/products/reclassify/suggest", map[string]any{
+		"product_ids": []int64{products.Products[0].ID},
+	}, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/products/reclassify/suggest expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 6. Receipt matching and apply work when env-configured.
+	cart := addReceiptCartItem(t, h, "", products.Products[0].ID, 1, false)
+	rec = doReceiptUpload(t, h, "", []receiptTestFile{{name: "r.jpg", data: receiptJPEG}})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"lines":[]`) {
+		t.Fatalf("POST match-receipt expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart/apply-receipt", map[string]any{
+		"updates": []map[string]any{{"cart_item_id": cart, "unit_price_cents": 399}},
+	}, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST apply-receipt expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDemoModeEnvLLMUnconfiguredReceiptReturns403(t *testing.T) {
+	clearDemoLLMEnv(t)
+	_, h := newDemoEnvLLMServer(t)
+	rec := doReceiptUpload(t, h, "", []receiptTestFile{{name: "r.jpg", data: receiptJPEG}})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unconfigured receipt in demo mode, got %d: %s", rec.Code, rec.Body.String())
+	}
+	// Classification reports enabled:false without calling upstream.
+	rec = doReq(t, h, http.MethodPost, "/api/upc/classify", map[string]string{"title": "Milk"}, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"enabled":false`) {
+		t.Fatalf("expected enabled:false for unconfigured classify, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDemoModeLLMSanitizedErrors(t *testing.T) {
+	configureDemoEnvLLM(t)
+	srv, h := newDemoEnvLLMServer(t)
+	srv.LLM.HTTPClient = &http.Client{
+		Transport: apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusInternalServerError,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader("upstream failure at internal-llm.local using demo-secret-key")),
+			}, nil
+		}),
+	}
+
+	rec := doReq(t, h, http.MethodPost, "/api/upc/classify", map[string]string{"title": "Horizon Whole Milk"}, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "classification unavailable") {
+		t.Fatalf("expected sanitized classification warning, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "demo-secret-key") || strings.Contains(rec.Body.String(), "internal-llm.local") {
+		t.Fatalf("classification response leaked upstream details: %s", rec.Body.String())
+	}
+
+	products := struct {
+		Products []Product `json:"products"`
+	}{}
+	rec = doReq(t, h, http.MethodGet, "/api/products?status=all", nil, "")
+	_ = json.NewDecoder(rec.Body).Decode(&products)
+	addReceiptCartItem(t, h, "", products.Products[0].ID, 1, false)
+	rec = doReceiptUpload(t, h, "", []receiptTestFile{{name: "r.jpg", data: receiptJPEG}})
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "receipt matching failed") {
+		t.Fatalf("expected sanitized receipt error, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "demo-secret-key") || strings.Contains(rec.Body.String(), "internal-llm.local") {
+		t.Fatalf("receipt response leaked upstream details: %s", rec.Body.String())
+	}
+}
+
+func TestDemoModeLLMRateLimitIndependentOfUPCLimiter(t *testing.T) {
+	configureDemoEnvLLM(t)
+	_, h := newDemoEnvLLMServer(t)
+
+	for i := 1; i <= 5; i++ {
+		rec := doReq(t, h, http.MethodPost, "/api/upc/classify", map[string]string{"title": "Horizon Whole Milk"}, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("classify #%d expected 200, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	rec := doReq(t, h, http.MethodPost, "/api/upc/classify", map[string]string{"title": "Horizon Whole Milk"}, "")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("6th classify expected 429, got %d: %s", rec.Code, rec.Body.String())
+	}
+	// Limit is shared across LLM endpoints.
+	rec = doReq(t, h, http.MethodPost, "/api/products/reclassify/suggest", map[string]any{"product_ids": []int64{1}}, "")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("reclassify expected shared 429, got %d: %s", rec.Code, rec.Body.String())
+	}
+	// UPC lookup limiter is independent: its allowance is untouched.
+	for i := 1; i <= 5; i++ {
+		rec = doReq(t, h, http.MethodPost, "/api/upc/lookup", map[string]string{"barcode": "004190007561"}, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("UPC lookup #%d expected 200, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/upc/lookup", map[string]string{"barcode": "004190007561"}, "")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("6th UPC lookup expected 429, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
+	clearDemoLLMEnv(t)
 	conn, err := db.Open(":memory:")
 	if err != nil {
 		t.Fatalf("open db: %v", err)

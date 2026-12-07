@@ -418,7 +418,7 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleInventorySummary(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		LocationID      int64 `json:"location_id"`
+		LocationID      int64   `json:"location_id"`
 		ScannedItemIDs  []int64 `json:"scanned_item_ids"`
 		ScannedProducts []struct {
 			ProductID int64 `json:"product_id"`
@@ -752,6 +752,12 @@ func (s *Server) handleUPCClassify(w http.ResponseWriter, r *http.Request) {
 	if !cfg.Enabled() {
 		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "classification": nil})
 		return
+	}
+	if s.DemoMode && s.DemoLLMLimiter != nil {
+		if !s.DemoLLMLimiter.Allow("ip:" + clientIP(r, s.TrustProxy)) {
+			writeError(w, http.StatusTooManyRequests, "LLM rate limit exceeded (5 per minute in demo mode)")
+			return
+		}
 	}
 	cats, _, err := s.listAllCategories(r.Context())
 	if err != nil {
@@ -1386,12 +1392,12 @@ func (s *Server) handleTestPrinter(w http.ResponseWriter, r *http.Request) {
 	}
 	override := s.getTemplateOverride(r.Context(), printer.EntityItem)
 	payload := printer.LabelPayload{
-		EntityType:  printer.EntityItem,
-		ItemID:      0,
-		ProductName: "Itemized Test Label",
+		EntityType:   printer.EntityItem,
+		ItemID:       0,
+		ProductName:  "Itemized Test Label",
 		LocationName: "Pantry",
-		Barcode:     s.baseURL(r.Context(), r),
-		DueOnDate:   todayUTC().Format(domain.DateLayout),
+		Barcode:      s.baseURL(r.Context(), r),
+		DueOnDate:    todayUTC().Format(domain.DateLayout),
 	}
 
 	if p.Driver == printer.DriverBrowserPDF || r.URL.Query().Get("format") == "pdf" {
@@ -1502,12 +1508,12 @@ func (s *Server) handleResetLabelTemplate(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handlePreviewLabelTemplate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		EntityType string           `json:"entity_type"`
+		EntityType string            `json:"entity_type"`
 		Template   *printer.Template `json:"template"`
-		WidthMM    float64          `json:"width_mm"`
-		HeightMM   float64          `json:"height_mm"`
-		DPI        int              `json:"dpi"`
-		MediaType  string           `json:"media_type"`
+		WidthMM    float64           `json:"width_mm"`
+		HeightMM   float64           `json:"height_mm"`
+		DPI        int               `json:"dpi"`
+		MediaType  string            `json:"media_type"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return

@@ -54,6 +54,18 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
     }
   };
 
+  const envConfigured = demoMode && Boolean(settings?.llm_provider);
+  const statusLabel = envConfigured
+    ? "Configured via environment (read-only in demo mode)"
+    : "Disabled in demo mode";
+  const apiKeyPlaceholder = demoMode
+    ? settings?.llm_has_api_key
+      ? "Configured via environment"
+      : "Not configured"
+    : settings?.llm_has_api_key
+      ? "API key saved"
+      : "API Key";
+
   return (
     <form onSubmit={handleSave} className={CARD_CLASS}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -73,7 +85,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
             Normalize scanned UPC names and match receipt photos to cart prices. Leave a model blank to disable that feature.
           </p>
         </div>
-        {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
+        {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">{statusLabel}</span>}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -108,9 +120,9 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
         />
         <input
           disabled={demoMode}
-          value={llmBaseUrl}
+          value={demoMode ? "" : llmBaseUrl}
           onChange={(e) => setLlmBaseUrl(e.target.value)}
-          placeholder="Base URL (optional)"
+          placeholder={demoMode ? "Managed by environment" : "Base URL (optional)"}
           className={INLINE_INPUT_CLASS}
         />
         <input
@@ -118,7 +130,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
           type="password"
           value={llmApiKey}
           onChange={(e) => setLlmApiKey(e.target.value)}
-          placeholder={settings?.llm_has_api_key ? "API key saved" : "API Key"}
+          placeholder={apiKeyPlaceholder}
           className={INLINE_INPUT_CLASS}
         />
       </div>

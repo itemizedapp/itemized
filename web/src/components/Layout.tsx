@@ -258,7 +258,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-white border-r border-slate-200 dark:bg-slate-900 dark:border-slate-800">
-      <div className="flex h-[calc(4rem+env(safe-area-inset-top))] items-center justify-between border-b border-slate-200 px-4 pt-[env(safe-area-inset-top)] dark:border-slate-800">
+      <div className={demoMode ? "flex h-16 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800" : "flex h-[calc(4rem+env(safe-area-inset-top))] items-center justify-between border-b border-slate-200 px-4 pt-[env(safe-area-inset-top)] dark:border-slate-800"}>
         <Link to="/" className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white">
           <BrandLogo className="h-8 w-8 shrink-0" />
           <span>itemized</span>
@@ -462,19 +462,32 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
   );
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[80] focus:rounded-lg focus:bg-indigo-600 focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
       >
         Skip to content
       </a>
+      {demoMode && (
+        <div
+          role="status"
+          data-testid="demo-banner"
+          className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 pb-1.5 pt-[calc(0.375rem+env(safe-area-inset-top))] text-xs font-medium text-amber-900 lg:pt-1.5 dark:border-amber-500/30 dark:bg-amber-950 dark:text-amber-200"
+        >
+          <RefreshCw className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
+          <span>
+            <strong className="font-semibold text-amber-950 dark:text-amber-100">Demo Mode</strong> — {formatDemoCountdown(demoResetAt, nowMs)}
+          </span>
+        </div>
+      )}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
       {/* Desktop persistent sidebar */}
       <aside className="hidden w-64 shrink-0 lg:block">{sidebarContent}</aside>
 
       {/* Mobile slide-out drawer */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div className={`${demoMode ? "absolute" : "fixed"} inset-0 z-50 flex lg:hidden`}>
           <div className="w-72 max-w-[85vw]">{sidebarContent}</div>
           <div className="flex-1 bg-slate-950/50 dark:bg-black/60" onClick={() => setMobileMenuOpen(false)} />
         </div>
@@ -496,8 +509,8 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
 
         return (
           <>
-            <div className="flex min-w-0 flex-1 flex-col overflow-hidden pt-[calc(4rem+env(safe-area-inset-top))] lg:pt-0">
-              <header className="fixed inset-x-0 top-0 z-30 flex h-[calc(4rem+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 pt-[env(safe-area-inset-top)] dark:border-slate-800 dark:bg-slate-900 lg:static">
+            <div className={`flex min-w-0 flex-1 flex-col overflow-hidden ${demoMode ? "" : "pt-[calc(4rem+env(safe-area-inset-top))] lg:pt-0"}`}>
+              <header className={`flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 dark:border-slate-800 dark:bg-slate-900 ${demoMode ? "static h-16" : "fixed inset-x-0 top-0 z-30 h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] lg:static"}`}>
                 <div className="flex h-full min-w-0 items-center gap-3">
                   <button
                     type="button"
@@ -568,19 +581,6 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                 </div>
               </header>
 
-              {demoMode && (
-                <div
-                  role="status"
-                  data-testid="demo-banner"
-                  className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs font-medium text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200"
-                >
-                  <RefreshCw className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
-                  <span>
-                    <strong className="font-semibold text-amber-950 dark:text-amber-100">Demo Mode</strong> — {formatDemoCountdown(demoResetAt, nowMs)}
-                  </span>
-                </div>
-              )}
-
               <main
                 id="main-content"
                 tabIndex={-1}
@@ -623,6 +623,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
           </>
         );
       })()}
+      </div>
 
       {/* Unified Scanner Drawer */}
       <ScannerDrawer

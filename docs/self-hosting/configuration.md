@@ -42,6 +42,8 @@ Settings marked **Editable in UI** can be changed anytime under the **Admin** pa
 | `DEMO_MODE` | `false` | `true` | No | [Demo mode](../get-started/demo-mode.md) |
 | `DEMO_RESET_INTERVAL` | `1h` | `30m` | No | [Demo mode](../get-started/demo-mode.md) |
 
+When `DEMO_MODE=true`, LLM configuration is read exclusively from the `LLM_*` environment variables; any `llm_*` values stored in the database are ignored, and visitors cannot change these settings through the UI or `PATCH /api/settings`. `LLM_API_KEY` is never returned by the API, `LLM_BASE_URL` is redacted to an empty string in demo mode, and AI endpoints share a 5-requests-per-minute per-IP rate limit. Leaving `LLM_PROVIDER` unset keeps all LLM features disabled.
+
 `BASE_URL` must be a stable public URL, never a rotating `/api/hassio_ingress/<token>` address. Itemized rejects Base URL values containing `/api/hassio_ingress/`, and an automatic migration removes such values previously saved in Settings.
 
 `AUTH_MODE=home_assistant` is an opt-in deployment mode for the `itemized-ha-app` add-on. It trusts `X-Remote-User-*` and `X-Ingress-Path` only from the direct peers in `HA_TRUSTED_PROXIES`, accepts only `itm_...` Personal API Tokens as Bearer credentials, and honors `X-Forwarded-Proto`/`X-Forwarded-Host` for QR/base URLs only from those trusted peers. It disables local/OIDC sign-in and user management, and derives QR label URLs from `HA_APP_SLUG`. Leave `AUTH_MODE` unset or `local` for every other deployment.

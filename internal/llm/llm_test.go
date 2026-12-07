@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -324,6 +326,50 @@ func TestConfigEnabledIndependentOfReceiptModel(t *testing.T) {
 	}
 	if (Config{ReceiptModel: "gpt-4o"}).ReceiptEnabled() {
 		t.Fatalf("expected receipt disabled without provider")
+	}
+}
+
+func TestClassifierBlocksCrossHostRedirects(t *testing.T) {
+	var mu sync.Mutex
+	targetHits := 0
+	leakedHeaders := http.Header{}
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		targetHits++
+		leakedHeaders = r.Header.Clone()
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"product_name\":\"Milk, Whole\"}"}}]}`))
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", target.URL+r.URL.Path)
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+
+	cases := []Config{
+		{Provider: "openai", Model: "gpt-4o-mini", APIKey: "secret-openai", BaseURL: redirector.URL},
+		{Provider: "anthropic", Model: "claude-3-5-haiku-latest", APIKey: "secret-anthropic", BaseURL: redirector.URL},
+		{Provider: "gemini", Model: "gemini-2.5-flash", APIKey: "secret-gemini", BaseURL: redirector.URL},
+	}
+	for _, cfg := range cases {
+		c := NewClassifier()
+		if _, err := c.Classify(context.Background(), cfg, "Horizon Whole Milk", "1 gal", nil); err == nil {
+			t.Fatalf("expected cross-host redirect to be rejected for provider %s", cfg.Provider)
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if targetHits != 0 {
+		t.Fatalf("expected redirect target to receive 0 requests, got %d", targetHits)
+	}
+	for _, header := range []string{"Authorization", "x-api-key", "x-goog-api-key"} {
+		if got := leakedHeaders.Get(header); got != "" {
+			t.Fatalf("expected %s not to be forwarded to redirect target, got %q", header, got)
+		}
 	}
 }
 
