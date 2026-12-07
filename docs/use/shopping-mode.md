@@ -19,7 +19,7 @@ Itemized brings your shopping list, barcode purchasing, label printing, and pant
 
 ## Shared stores
 
-On the **List** tab (in the toolbar below the tabs), pick a saved store from the **Store** selector (`All Stores` or a saved store), tap the gear button (**Manage Stores**) to open **Stores** (`/shopping/stores`) where you can add, edit, or delete shared stores, and tap **+ Add to List** to add items to your list. Selecting a store is also remembered when staging items into **In Cart** (`Quick +N`, **Add to Cart**, or **Scan to Cart**). Each store can optionally define:
+On the **List** tab toolbar, pick a saved store (`All Stores` by default), tap the gear (**Manage Stores**) to add, edit, or delete stores at `/shopping/stores`, and tap **+ Add to List** to add items. The selected store is remembered when staging via **Quick +N**, **Add to Cart**, or **Scan to Cart**. Each store can optionally define:
 
 - **Category order** matching the aisles of that store.
 - **Excluded categories** you prefer to buy elsewhere (excluding a parent category automatically hides its subcategories).
@@ -33,10 +33,10 @@ All household devices share the same live **List**, **In Cart**, and **Put Away*
 
 On the **List** tab:
 
-- Tap **Add to Cart** to set quantity, store, unit price (accepts math like `9.99 / 3` plus an **Each | Total** toggle that divides total price by quantity), freezer status, variant, and expiration upfront (**Ready**), or **Quick +N** to stage needed quantity with the selected toolbar store (`Needs Details`).
+- Tap **Add to Cart** to set quantity, store, unit price (math like `9.99 / 3`, plus **Each | Total**), freezer status, variant, and expiration upfront (**Ready**), or **Quick +N** to stage the needed quantity with the selected store (`Needs Details`).
 - Tap the eye-off icon (**Hide for now**) in the top-right corner of any card to move it into **Hidden for now** for the current trip without removing it from your Shopping List.
-- Every card shows a **Need [- N +]** stepper on the bottom-right, ahead of **Quick +N** and **Add to Cart** (and even after its cart quantity crosses it off). Use **+** to raise the target or **-** to lower it toward the low-stock replenishment floor; the **-** button is disabled at that floor. The bottom-left badge shows an amber **Min need N** (with a tooltip showing minimum and current stock) for low-stock items or **Manually added** for items you pinned. On phone-width screens the badges and **Need** stepper stay together while **Quick +N** / **Add to Cart** wrap onto a right-aligned row below; wider screens collapse them into one row. Stepping a manually added item from `1` to `0` removes it from the list and clears its staged **In Cart** entries, while bumping a crossed-off card above its cart quantity un-crosses it and restores **Quick +N**.
-- On mobile, the bottom dock highlights **Scan** (defaulted to **Add to Cart**) and an **In Cart** shortcut with a cart count badge, while the **Inventory** tab in the top header returns to your last inventory list view.
+- Every card shows a **Need [- N +]** stepper before **Quick +N** / **Add to Cart**, even when crossed off. Use **+** to raise the target or **-** to lower it to the low-stock floor (disabled there). The bottom-left badge shows amber **Min need N** (hover for stock counts) for low-stock items or **Manually added** for pinned items. Stepping a pinned item from `1` to `0` removes it and its staged **In Cart** entries; bumping a crossed-off card above its cart quantity restores **Quick +N**.
+- On mobile, the bottom dock highlights **Scan** (defaulted to **Add to Cart**) and an **In Cart** shortcut with a count badge; the **Inventory** tab returns to your last inventory list.
 
 On the **In Cart** tab:
 
@@ -48,6 +48,6 @@ On the **In Cart** tab:
 
 ![Put Away tab listing newly committed inventory items with Set Location and Done controls](../assets/shopping-mode-transfer.png)
 
-When you tap **Finish & Print** (or **Finish Shopping** when no label printer is enabled), itemized prompts if any items still have **Needs Details**, offering a guided **Review items (N)** step-through queue (`Skip`, `Save & Next`, `Save & Finish & Print`) or **Use defaults & Print anyway**. Committing creates inventory items, clears manual list flags, prints labels in one batch (or opens a consolidated PDF), and moves you to **Put Away**.
+When you tap **Finish & Print** (or **Finish Shopping** without a printer), itemized offers a guided **Review items (N)** queue (`Skip`, `Save & Next`, `Save & Finish & Print`) or **Use defaults & Print anyway** for any **Needs Details** entries. Committing creates inventory items, clears manual list flags, prints labels in one batch (or opens a consolidated PDF), and opens **Put Away**.
 
-On **Put Away**, items stay in their default locations automatically unless you move them: check items you want to place somewhere else and tap **Set Location** to either scan a location QR label or choose a destination from the hierarchy, reprint tags with **Reprint Labels**, or tap **Done** to finish and return to **List**.
+On **Put Away**, items keep their default locations unless you move them: check items and tap **Set Location** to scan a location QR or choose a destination, **Reprint Labels** to reprint tags, or **Done** to return to **List**.
