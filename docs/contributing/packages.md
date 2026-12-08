@@ -1,11 +1,12 @@
 ---
 title: Package map
-summary: Complete inventory of every Go package under internal/, including what state or external services each package can write to.
+summary: Complete inventory of every Go package under internal/ plus the public app embedding facade, including what state or external services each package can write to.
 audience: developer
 entry_point: under-the-hood
 order: 6
 capabilities:
   - self-hosted-deployment
+  - embeddable-app
 screens: []
 ---
 
@@ -27,3 +28,7 @@ This page maps every Go package under `internal/` and documents its write bounda
 - **`internal/printer/fonts`**: Embedded open-source sans-serif TrueType font loaders (`Go Regular` and `Go Bold`) for pure-Go label rasterization. **Writes**: Read-only embedded font assets.
 - **`internal/printer/templates`**: Embedded default structured JSON label templates (`item.json`, `product.json`, `location.json`). **Writes**: Read-only embedded assets rendered by `internal/printer`.
 - **`internal/upc`**: Client for Open Facts retail barcode lookup across OpenFoodFacts, OpenProductsFacts, OpenBeautyFacts, and OpenPetFoodFacts, including bounded, allowlisted redirect handling. **Writes**: Read-only outbound HTTP GET requests to Open Facts domains; does not write to SQLite.
+
+## Public `app` embedding facade
+
+The top-level `app` package is the only public Go entry point for embedding itemized in another program; everything under `internal/` stays private. External callers import `itemized/app`, open an isolated database with `app.OpenDB(path)`, construct an instance with `app.New(app.Config{...})`, and serve `Instance.Handler()`. `Config` supports `BaseURL` / `DisableEnvFallback` for per-instance isolation, injected `HTTPClient` / `LLMHTTPClient` clients, an operator-managed `LLMOverride`, `DisableNetworkPrinters`, and an optional `Timezone`. Call `Instance.RunNotifications(ctx, now)` on your own schedule, inspect pending work with `NotificationSchedule`, and release the database with `app.CheckpointAndClose(conn)`. **Writes**: Each instance owns its own SQLite database and outbound network paths; the package itself adds no global process state.
