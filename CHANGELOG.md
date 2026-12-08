@@ -7,6 +7,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.7.1] - 2026-12-07
+
+1.7.1 lets households choose an IANA timezone under **Settings → General** so daily notification digests are evaluated in local time instead of the server container's timezone. It also introduces the public `itemized/app` Go package for embedding isolated instances in other applications, with operator-managed LLM configuration, injectable HTTP clients, and browser-PDF-only printing for embedders. Existing self-hosted deployments require no migration; pull the new image or replace the binary and restart.
+
+### Upgrade notes
+
+- Adds an optional `timezone` Instance Configuration setting under **Settings → General**; leaving it blank keeps the existing container `TZ` behavior.
+- **No manual migration steps or new required environment variables.** The public `itemized/app` package is additive and does not affect existing deployments. Pull the new image or replace the binary and restart.
+
+### Added
+
+- **Household notification timezone.** Set an IANA timezone under Settings → General so daily digests are evaluated in your local zone instead of the server's container timezone.
+- **Operator-managed deployments.** The new public `itemized/app` Go package lets external applications embed isolated Itemized instances with programmatic Base URL, HTTP clients, operator-managed LLM configuration, and on-demand notification scheduling.
+- **Browser-PDF-only printing.** Embedders can disable network printers entirely, restricting label printing to `browser_pdf` and blocking outbound printer connections even for legacy printer records.
+
 ## [1.7.0] - 2026-12-06
 
 1.7.0 adds adjustable shopping-list quantities, so household members can request more units than the low-stock minimum and see those needs sync across devices. It also broadens unknown-barcode lookup to all Open Facts databases (food, products, beauty, and pet food), pauses the Scan camera automatically during Purchase lookup and entry, and lets operators enable AI classification and receipt matching in demo mode through `LLM_*` variables. The additive SQLite migration `014_shopping_list_quantity.sql` applies automatically; no manual steps or new required environment variables are needed.
@@ -373,7 +388,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/itemizedapp/itemized/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/itemizedapp/itemized/compare/v1.6.3...v1.7.0
 [1.6.3]: https://github.com/itemizedapp/itemized/compare/v1.6.2...v1.6.3
 [1.6.2]: https://github.com/itemizedapp/itemized/compare/v1.6.1...v1.6.2
