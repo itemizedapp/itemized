@@ -25,6 +25,7 @@ import {
   PrinterDriver,
   PrinterMediaType,
   PrinterRecord,
+  PrintersResponse,
   TextAlign,
 } from "../../api";
 import { useHelp } from "../HelpContext";
@@ -212,9 +213,13 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
 
   const { data: printersData } = useQuery({
     queryKey: ["printers"],
-    queryFn: () => apiFetch<{ printers: PrinterRecord[] }>("/api/printers"),
+    queryFn: () => apiFetch<PrintersResponse>("/api/printers"),
   });
   const printers = printersData?.printers || [];
+  const networkPrintersEnabled = printersData?.network_printers_enabled !== false;
+  const availableDriverOptions = networkPrintersEnabled
+    ? DRIVER_OPTIONS
+    : DRIVER_OPTIONS.filter((opt) => opt.value === "browser_pdf");
 
   // Add/Edit printer form state
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -229,10 +234,17 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
   const [pMediaType, setPMediaType] = useState<PrinterMediaType>("die_cut");
   const [pAutoDetect, setPAutoDetect] = useState(false);
 
+  useEffect(() => {
+    if (!networkPrintersEnabled && editingId == null) {
+      setPDriver("browser_pdf");
+      setPDPI(defaultDPIForDriver("browser_pdf"));
+    }
+  }, [networkPrintersEnabled, editingId]);
+
   const resetPrinterForm = () => {
     setEditingId(null);
     setPName("");
-    setPDriver("brother_ql_tcp");
+    setPDriver(networkPrintersEnabled ? "brother_ql_tcp" : "browser_pdf");
     setPEndpoint("");
     setPPreset("dk1209");
     setPWidthMM(62);
@@ -538,7 +550,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               }}
               className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 sm:col-span-8`}
             >
-              {DRIVER_OPTIONS.map((opt) => (
+              {availableDriverOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>

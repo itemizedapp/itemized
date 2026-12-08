@@ -273,9 +273,22 @@ func (s *Scheduler) Start(ctx context.Context) {
 
 // RunOnce evaluates all active users at the current local time and dispatches any due digests.
 func (s *Scheduler) RunOnce(ctx context.Context) {
-	now := s.Now()
-	todayStr := now.Format(domain.DateLayout)
-	todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	s.RunOnceAt(ctx, s.Now())
+}
+
+// RunOnceAt evaluates all active users at the supplied instant, interpreting
+// digest windows and dedup dates in the resolved household timezone. External
+// schedulers can call it directly instead of starting a background loop.
+func (s *Scheduler) RunOnceAt(ctx context.Context, now time.Time) {
+	localNow := now
+	if s.Store != nil {
+		loc, _ := s.Store.ResolveLocation(ctx)
+		if loc != nil {
+			localNow = now.In(loc)
+		}
+	}
+	todayStr := localNow.Format(domain.DateLayout)
+	todayDate := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, time.UTC)
 
 	prefs, err := s.Store.ListActivePreferences(ctx)
 	if err != nil {
@@ -290,7 +303,7 @@ func (s *Scheduler) RunOnce(ctx context.Context) {
 	var snap DigestSnapshot
 
 	for _, pref := range prefs {
-		if !isDueWindow(now, pref.DigestTime) {
+		if !isDueWindow(localNow, pref.DigestTime) {
 			continue
 		}
 

@@ -384,8 +384,10 @@ GET /api/label-templates
 GET /api/settings
 
 # expect-status: 200
-# expect-keys: base_url, due_date_average_count
+# expect-keys: base_url, due_date_average_count, timezone, timezone_configured
 ```
+
+`timezone` is the effective household IANA timezone used to evaluate notification digests, resolved from the persisted `timezone` setting, then the configured instance default, then the container `TZ`. `timezone_configured` is the raw persisted override (`""` when unset). `PATCH /api/settings` accepts `timezone` (validated with Go's `time.LoadLocation`; invalid names and `Local` return HTTP `422`) and clears the override when sent as `""`.
 
 In Demo Mode, `llm_provider`, `llm_model`, and `llm_receipt_model` reflect the operator's `LLM_*` environment variables. `llm_base_url` is always returned as `""`, and `llm_api_key` is never included (`llm_has_api_key` reports whether a key is configured). `PATCH /api/settings` ignores every `llm_*` field in Demo Mode, and `GET /api/auth/status` reports `llm_enabled` / `receipt_scan_enabled` from the environment configuration. When an AI feature is unconfigured in Demo Mode, `POST /api/upc/classify` returns `enabled: false`, reclassification returns HTTP `400`, and receipt endpoints return HTTP `403`.
 

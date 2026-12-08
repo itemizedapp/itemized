@@ -181,6 +181,60 @@ func TestHomeAssistantUserProvisioningAndSync(t *testing.T) {
 	}
 }
 
+type countingTransport struct {
+	calls int
+	base  http.RoundTripper
+}
+
+func (t *countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.calls++
+	return t.base.RoundTrip(req)
+}
+
+func TestOIDCManagerRoutesRequestsThroughInjectedHTTPClient(t *testing.T) {
+	var discoveryHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, ".well-known/openid-configuration") {
+			http.NotFound(w, r)
+			return
+		}
+		discoveryHits++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"issuer": "` + "http://" + r.Host + `",
+			"authorization_endpoint": "` + "http://" + r.Host + `/authorize",
+			"token_endpoint": "` + "http://" + r.Host + `/token",
+			"jwks_uri": "` + "http://" + r.Host + `/jwks",
+			"response_types_supported": ["code"],
+			"subject_types_supported": ["public"],
+			"id_token_signing_alg_values_supported": ["RS256"]
+		}`))
+	}))
+	defer srv.Close()
+
+	transport := &countingTransport{base: http.DefaultTransport}
+	mgr := NewOIDCManager()
+	mgr.HTTPClient = &http.Client{Transport: transport}
+
+	authURL, err := mgr.BeginAuth(context.Background(), OIDCConfig{
+		Issuer:      srv.URL,
+		ClientID:    "client",
+		RedirectURL: "https://app.example.com/callback",
+	}, SessionKindCookie, "/")
+	if err != nil {
+		t.Fatalf("BeginAuth: %v", err)
+	}
+	if authURL == "" {
+		t.Fatalf("BeginAuth returned empty URL")
+	}
+	if discoveryHits == 0 {
+		t.Fatalf("expected OIDC discovery to hit the test provider")
+	}
+	if transport.calls == 0 {
+		t.Fatalf("expected OIDC discovery to route through injected HTTPClient")
+	}
+}
+
 func TestOIDCUserLinkingAndAutoProvision(t *testing.T) {
 	conn, err := db.Open(":memory:")
 	if err != nil {

@@ -948,6 +948,11 @@ func (s *Server) printBatchToActivePrinters(ctx context.Context, jobs []printer.
 		if pr.Driver == printer.DriverBrowserPDF {
 			continue
 		}
+		// When network printers are disabled, never dial legacy non-browser
+		// printer rows.
+		if s.DisableNetworkPrinters {
+			continue
+		}
 		errs := s.Printer.PrintBatch(ctx, pr.toConfig(), resolved)
 		for _, printErr := range errs {
 			log.Printf("label print failed on printer %d (%s, driver=%s): %v", pr.ID, pr.Name, pr.Driver, printErr)
@@ -1072,7 +1077,10 @@ func (s *Server) handleListPrinters(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "list printers", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"printers": list})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"printers":                 list,
+		"network_printers_enabled": !s.DisableNetworkPrinters,
+	})
 }
 
 func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
@@ -1099,6 +1107,10 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 	}
 	if !printer.IsValidDriver(req.Driver) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid driver")
+		return
+	}
+	if s.DisableNetworkPrinters && req.Driver != printer.DriverBrowserPDF {
+		writeError(w, http.StatusForbidden, "network printers are disabled")
 		return
 	}
 	if req.Name == "" {
@@ -1224,6 +1236,10 @@ func (s *Server) handleUpdatePrinter(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid driver")
 		return
 	}
+	if s.DisableNetworkPrinters && req.Driver != printer.DriverBrowserPDF {
+		writeError(w, http.StatusForbidden, "network printers are disabled")
+		return
+	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Endpoint = strings.TrimSpace(req.Endpoint)
 	if req.Name == "" {
@@ -1345,6 +1361,10 @@ func (s *Server) handleDetectPrinterMedia(w http.ResponseWriter, r *http.Request
 		writeInternalError(w, "load printer for media detection", err)
 		return
 	}
+	if s.DisableNetworkPrinters && p.Driver != printer.DriverBrowserPDF {
+		writeError(w, http.StatusForbidden, "network printers are disabled")
+		return
+	}
 	if !printer.IsIPPDriver(p.Driver) {
 		writeError(w, http.StatusUnprocessableEntity, "auto-detect is only supported for IPP printers")
 		return
@@ -1388,6 +1408,10 @@ func (s *Server) handleTestPrinter(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeInternalError(w, "test printer load", err)
+		return
+	}
+	if s.DisableNetworkPrinters && p.Driver != printer.DriverBrowserPDF {
+		writeError(w, http.StatusForbidden, "network printers are disabled")
 		return
 	}
 	override := s.getTemplateOverride(r.Context(), printer.EntityItem)

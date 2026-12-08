@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -61,12 +62,25 @@ func SanitizeNextPath(raw string) string {
 type OIDCManager struct {
 	mu     sync.Mutex
 	states map[string]pendingOIDCState
+
+	// HTTPClient, when non-nil, is used for OIDC discovery, token exchange, and
+	// ID token verification (JWKS) via oidc.ClientContext. Embedders inject a
+	// hardened client here.
+	HTTPClient *http.Client
 }
 
 func NewOIDCManager() *OIDCManager {
 	return &OIDCManager{
 		states: make(map[string]pendingOIDCState),
 	}
+}
+
+// withHTTPClient attaches the manager's injected client to ctx when configured.
+func (m *OIDCManager) withHTTPClient(ctx context.Context) context.Context {
+	if m.HTTPClient != nil {
+		return oidc.ClientContext(ctx, m.HTTPClient)
+	}
+	return ctx
 }
 
 func pkceChallenge(verifier string) string {
@@ -78,6 +92,7 @@ func (m *OIDCManager) BeginAuth(ctx context.Context, cfg OIDCConfig, sessionKind
 	if !cfg.Enabled() {
 		return "", errors.New("oidc is not configured")
 	}
+	ctx = m.withHTTPClient(ctx)
 	provider, err := oidc.NewProvider(ctx, cfg.Issuer)
 	if err != nil {
 		return "", fmt.Errorf("discover oidc provider: %w", err)
@@ -142,6 +157,7 @@ func (m *OIDCManager) CompleteAuth(ctx context.Context, cfg OIDCConfig, state, c
 		return nil, errors.New("invalid or expired oidc state")
 	}
 
+	ctx = m.withHTTPClient(ctx)
 	provider, err := oidc.NewProvider(ctx, cfg.Issuer)
 	if err != nil {
 		return nil, fmt.Errorf("discover oidc provider: %w", err)

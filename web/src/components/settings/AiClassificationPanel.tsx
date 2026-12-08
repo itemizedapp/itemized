@@ -54,17 +54,23 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
     }
   };
 
+  const llmManaged = settings?.llm_managed === true;
+  const disabled = demoMode || llmManaged;
   const envConfigured = demoMode && Boolean(settings?.llm_provider);
-  const statusLabel = envConfigured
-    ? "Configured via environment (read-only in demo mode)"
-    : "Disabled in demo mode";
-  const apiKeyPlaceholder = demoMode
-    ? settings?.llm_has_api_key
-      ? "Configured via environment"
-      : "Not configured"
-    : settings?.llm_has_api_key
-      ? "API key saved"
-      : "API Key";
+  const statusLabel = llmManaged
+    ? "Managed by operator"
+    : envConfigured
+      ? "Configured via environment (read-only in demo mode)"
+      : "Disabled in demo mode";
+  const apiKeyPlaceholder = llmManaged
+    ? "Managed by operator"
+    : demoMode
+      ? settings?.llm_has_api_key
+        ? "Configured via environment"
+        : "Not configured"
+      : settings?.llm_has_api_key
+        ? "API key saved"
+        : "API Key";
 
   return (
     <form onSubmit={handleSave} className={CARD_CLASS}>
@@ -85,12 +91,14 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
             Normalize scanned UPC names and match receipt photos to cart prices. Leave a model blank to disable that feature.
           </p>
         </div>
-        {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">{statusLabel}</span>}
+        {(demoMode || llmManaged) && (
+          <span className="text-xs text-amber-700 dark:text-amber-300">{statusLabel}</span>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <select
-          disabled={demoMode}
+          disabled={disabled}
           aria-label="LLM Provider"
           value={llmProvider}
           onChange={(e) => setLlmProvider(e.target.value)}
@@ -103,7 +111,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
           <option value="openai-compatible">OpenAI-Compatible (Ollama)</option>
         </select>
         <input
-          disabled={demoMode}
+          disabled={disabled}
           aria-label="Product Classification Model"
           value={llmModel}
           onChange={(e) => setLlmModel(e.target.value)}
@@ -111,7 +119,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
           className={INLINE_INPUT_CLASS}
         />
         <input
-          disabled={demoMode}
+          disabled={disabled}
           aria-label="Receipt Matching Model"
           value={llmReceiptModel}
           onChange={(e) => setLlmReceiptModel(e.target.value)}
@@ -119,14 +127,14 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
           className={INLINE_INPUT_CLASS}
         />
         <input
-          disabled={demoMode}
-          value={demoMode ? "" : llmBaseUrl}
+          disabled={disabled}
+          value={disabled ? "" : llmBaseUrl}
           onChange={(e) => setLlmBaseUrl(e.target.value)}
-          placeholder={demoMode ? "Managed by environment" : "Base URL (optional)"}
+          placeholder={llmManaged ? "Managed by operator" : demoMode ? "Managed by environment" : "Base URL (optional)"}
           className={INLINE_INPUT_CLASS}
         />
         <input
-          disabled={demoMode}
+          disabled={disabled}
           type="password"
           value={llmApiKey}
           onChange={(e) => setLlmApiKey(e.target.value)}
@@ -137,7 +145,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
 
       <button
         type="submit"
-        disabled={demoMode}
+        disabled={disabled}
         className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
       >
         Save AI Settings

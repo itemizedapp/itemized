@@ -38,32 +38,40 @@ const (
 )
 
 type Server struct {
-	DB                  *sql.DB
-	Auth                *auth.Service
-	OIDC                *auth.OIDCManager
-	Printer             *printer.Service
-	UPC                 *upc.Client
-	LLM                 *llm.Classifier
-	NotifyStore         *notify.Store
-	NotifyDispatcher    *notify.Dispatcher
-	ShoppingBroker      *ShoppingBroker
-	EventBroker         *EventBroker
-	Pairing             *pairingStore
-	StaticFS            fs.FS
-	LoginLimiter        *loginRateLimiter
-	PairingStartLimiter *loginRateLimiter
-	PairingPollLimiter  *loginRateLimiter
-	DemoUPCLimiter      *loginRateLimiter
-	DemoLLMLimiter      *loginRateLimiter
-	DemoMode            bool
-	DemoManager         *demo.Manager
-	TrustProxy          bool
-	BasePath            string
-	TrustIngressHeader  bool
-	AuthMode            string
-	HATrustedProxies    []netip.Prefix
-	HAAppSlug           string
-	AppVersion          string
+	DB                     *sql.DB
+	Auth                   *auth.Service
+	OIDC                   *auth.OIDCManager
+	Printer                *printer.Service
+	UPC                    *upc.Client
+	LLM                    *llm.Classifier
+	LLMOverride            *llm.Config
+	NotifyStore            *notify.Store
+	NotifyDispatcher       *notify.Dispatcher
+	ShoppingBroker         *ShoppingBroker
+	EventBroker            *EventBroker
+	Pairing                *pairingStore
+	StaticFS               fs.FS
+	LoginLimiter           *loginRateLimiter
+	PairingStartLimiter    *loginRateLimiter
+	PairingPollLimiter     *loginRateLimiter
+	DemoUPCLimiter         *loginRateLimiter
+	DemoLLMLimiter         *loginRateLimiter
+	DemoMode               bool
+	DemoManager            *demo.Manager
+	TrustProxy             bool
+	BaseURLOverride        string
+	DisableEnvFallback     bool
+	DisableNetworkPrinters bool
+	BasePath               string
+	TrustIngressHeader     bool
+	AuthMode               string
+	HATrustedProxies       []netip.Prefix
+	HAAppSlug              string
+	AppVersion             string
+
+	// OnNotificationPrefsChanged is an optional embedder hook invoked after
+	// notification preferences or the household timezone change.
+	OnNotificationPrefsChanged func(context.Context, notify.NotificationScheduleSnapshot)
 }
 
 func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
@@ -436,7 +444,7 @@ func (s *Server) getSetting(ctx context.Context, key, envFallback, defaultVal st
 	if err == nil && strings.TrimSpace(val) != "" {
 		return strings.TrimSpace(val)
 	}
-	if envFallback != "" {
+	if envFallback != "" && !s.DisableEnvFallback {
 		if ev := strings.TrimSpace(os.Getenv(envFallback)); ev != "" {
 			return ev
 		}
@@ -475,16 +483,22 @@ func (s *Server) storedBaseURL(ctx context.Context) string {
 // baseURLResolution is the effective durable URL and where it came from.
 type baseURLResolution struct {
 	URL        string
-	Source     string // "env", "db", or "request"
+	Source     string // "managed", "env", "db", or "request"
 	Configured string // explicit persisted override, normalized, or ""
 }
 
-// resolveBaseURL applies precedence: BASE_URL env > persisted settings.base_url >
-// request-derived fallback.
+// resolveBaseURL applies precedence: BaseURLOverride (managed) > BASE_URL env >
+// persisted settings.base_url > request-derived fallback. The environment step
+// is skipped entirely when DisableEnvFallback is set.
 func (s *Server) resolveBaseURL(ctx context.Context, r *http.Request) baseURLResolution {
 	stored := s.storedBaseURL(ctx)
-	if env := normalizeBaseURL(os.Getenv("BASE_URL")); env != "" {
-		return baseURLResolution{URL: env, Source: "env", Configured: stored}
+	if managed := normalizeBaseURL(s.BaseURLOverride); managed != "" {
+		return baseURLResolution{URL: managed, Source: "managed", Configured: stored}
+	}
+	if !s.DisableEnvFallback {
+		if env := normalizeBaseURL(os.Getenv("BASE_URL")); env != "" {
+			return baseURLResolution{URL: env, Source: "env", Configured: stored}
+		}
 	}
 	if stored != "" {
 		return baseURLResolution{URL: stored, Source: "db", Configured: stored}
@@ -570,6 +584,9 @@ func (s *Server) baseURL(ctx context.Context, r *http.Request) string {
 // WarnShadowedBaseURL logs a startup notice when BASE_URL takes precedence over
 // a different persisted settings.base_url value.
 func (s *Server) WarnShadowedBaseURL(ctx context.Context) {
+	if s.DisableEnvFallback || normalizeBaseURL(s.BaseURLOverride) != "" {
+		return
+	}
 	env := normalizeBaseURL(os.Getenv("BASE_URL"))
 	if env == "" {
 		return
@@ -616,6 +633,11 @@ func (s *Server) oidcConfig(ctx context.Context, r *http.Request) auth.OIDCConfi
 }
 
 func (s *Server) llmConfig(ctx context.Context) llm.Config {
+	if s.LLMOverride != nil {
+		// Operator-managed configuration is resolved exclusively from the
+		// injected override and never touches SQLite settings or the environment.
+		return *s.LLMOverride
+	}
 	if s.DemoMode {
 		// Demo mode resolves LLM configuration exclusively from the process
 		// environment so visitors cannot read or mutate it via SQLite settings.
@@ -638,6 +660,9 @@ func (s *Server) llmConfig(ctx context.Context) llm.Config {
 
 func (s *Server) hasPrinters(ctx context.Context) (bool, error) {
 	q := `SELECT COUNT(1) FROM printers WHERE enabled = 1`
+	if s.DisableNetworkPrinters {
+		q = `SELECT COUNT(1) FROM printers WHERE enabled = 1 AND driver = 'browser_pdf'`
+	}
 	if s.DemoMode {
 		q = `SELECT COUNT(1) FROM printers`
 	}
@@ -664,17 +689,18 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		llmCfg := s.llmConfig(r.Context())
 		resp := map[string]any{
-			"initialized":          true,
-			"auth_mode":            AuthModeLocal,
-			"oidc_enabled":         false,
-			"oidc_force":           false,
-			"llm_enabled":          llmCfg.Enabled(),
-			"receipt_scan_enabled": llmCfg.ReceiptEnabled(),
-			"printers_enabled":     printersEnabled,
-			"currency_code":        s.currencyCode(r.Context()),
-			"pairing_enabled":      false,
-			"demo_mode":            true,
-			"user":                 u,
+			"initialized":              true,
+			"auth_mode":                AuthModeLocal,
+			"oidc_enabled":             false,
+			"oidc_force":               false,
+			"llm_enabled":              llmCfg.Enabled(),
+			"receipt_scan_enabled":     llmCfg.ReceiptEnabled(),
+			"printers_enabled":         printersEnabled,
+			"network_printers_enabled": !s.DisableNetworkPrinters,
+			"currency_code":            s.currencyCode(r.Context()),
+			"pairing_enabled":          false,
+			"demo_mode":                true,
+			"user":                     u,
 		}
 		if s.DemoManager != nil {
 			resp["demo_reset_at"] = s.DemoManager.NextResetAt().UTC().Format(time.RFC3339)
@@ -706,17 +732,18 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		oidcForce = oidcCfg.ForceActive()
 	}
 	resp := map[string]any{
-		"initialized":          count > 0,
-		"auth_mode":            s.AuthMode,
-		"oidc_enabled":         oidcEnabled,
-		"oidc_force":           oidcForce,
-		"llm_enabled":          s.llmConfig(r.Context()).Enabled(),
-		"receipt_scan_enabled": s.llmConfig(r.Context()).ReceiptEnabled(),
-		"printers_enabled":     printersEnabled,
-		"currency_code":        s.currencyCode(r.Context()),
-		"pairing_enabled":      true,
-		"demo_mode":            false,
-		"user":                 currentUser,
+		"initialized":              count > 0,
+		"auth_mode":                s.AuthMode,
+		"oidc_enabled":             oidcEnabled,
+		"oidc_force":               oidcForce,
+		"llm_enabled":              s.llmConfig(r.Context()).Enabled(),
+		"receipt_scan_enabled":     s.llmConfig(r.Context()).ReceiptEnabled(),
+		"printers_enabled":         printersEnabled,
+		"network_printers_enabled": !s.DisableNetworkPrinters,
+		"currency_code":            s.currencyCode(r.Context()),
+		"pairing_enabled":          true,
+		"demo_mode":                false,
+		"user":                     currentUser,
 	}
 	if s.isHomeAssistantMode() && s.HAAppSlug != "" {
 		resp["ha_app_slug"] = s.HAAppSlug
@@ -1085,17 +1112,44 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 
 // --- Settings Handlers ---
 
+// notifyPrefsChanged invokes the optional embedder callback with a fresh
+// notification schedule snapshot.
+func (s *Server) notifyPrefsChanged(ctx context.Context) {
+	if s.OnNotificationPrefsChanged == nil || s.NotifyStore == nil {
+		return
+	}
+	snap, err := s.NotifyStore.NotificationSchedule(ctx)
+	if err != nil {
+		log.Printf("notifications: build schedule snapshot: %v", err)
+		return
+	}
+	s.OnNotificationPrefsChanged(ctx, snap)
+}
+
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	oidcCfg := s.oidcConfig(ctx, r)
 	llmCfg := s.llmConfig(ctx)
+	llmManaged := s.LLMOverride != nil
+	llmProvider := llmCfg.Provider
+	llmModel := llmCfg.Model
+	llmReceiptModel := llmCfg.ReceiptModel
 	llmBaseURL := llmCfg.BaseURL
-	if s.DemoMode {
-		// Never expose internal LLM hostnames or URL-embedded credentials.
+	if s.DemoMode || llmManaged {
+		// Never expose internal LLM hostnames or URL-embedded credentials, and
+		// never reveal provider/model metadata for operator-managed configs.
 		llmBaseURL = ""
 	}
+	if llmManaged {
+		llmProvider = ""
+		llmModel = ""
+		llmReceiptModel = ""
+	}
 	resolution := s.resolveBaseURL(ctx, r)
+	_, resolvedTZ := s.NotifyStore.ResolveLocation(ctx)
 	writeJSON(w, http.StatusOK, map[string]any{
+		"timezone":               resolvedTZ,
+		"timezone_configured":    s.getSetting(ctx, "timezone", "", ""),
 		"base_url":               resolution.URL,
 		"base_url_source":        resolution.Source,
 		"base_url_configured":    resolution.Configured,
@@ -1106,9 +1160,10 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"oidc_has_secret":        oidcCfg.ClientSecret != "",
 		"oidc_auto_provision":    oidcCfg.AutoProvision,
 		"oidc_force":             oidcCfg.ForceActive(),
-		"llm_provider":           llmCfg.Provider,
-		"llm_model":              llmCfg.Model,
-		"llm_receipt_model":      llmCfg.ReceiptModel,
+		"llm_managed":            llmManaged,
+		"llm_provider":           llmProvider,
+		"llm_model":              llmModel,
+		"llm_receipt_model":      llmReceiptModel,
 		"llm_base_url":           llmBaseURL,
 		"llm_has_api_key":        llmCfg.APIKey != "",
 	})
@@ -1129,6 +1184,15 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if s.LLMOverride != nil {
+		for _, key := range []string{"llm_provider", "llm_model", "llm_receipt_model", "llm_api_key", "llm_base_url"} {
+			if _, ok := req[key]; ok {
+				writeError(w, http.StatusForbidden, "LLM configuration is managed by the operator")
+				return
+			}
+		}
+	}
+
 	if rawURL, hasURL := req["base_url"]; hasURL {
 		urlStr, ok := rawURL.(string)
 		if !ok {
@@ -1140,7 +1204,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, "base_url must not contain an /api/hassio_ingress/ path")
 			return
 		}
-		if env := normalizeBaseURL(os.Getenv("BASE_URL")); env != "" {
+		if managed := normalizeBaseURL(s.BaseURLOverride); managed != "" {
+			if normalized != managed {
+				writeError(w, http.StatusConflict, "base_url is managed by the operator")
+				return
+			}
+			// Identical to the managed value: accept the request without persisting.
+			delete(req, "base_url")
+		} else if env := normalizeBaseURL(os.Getenv("BASE_URL")); env != "" && !s.DisableEnvFallback {
 			if normalized != env {
 				writeError(w, http.StatusConflict, "base_url is managed by the BASE_URL environment variable")
 				return
@@ -1152,6 +1223,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 
 	allowed := map[string]bool{
 		"base_url":               true,
+		"timezone":               true,
 		"due_date_average_count": true,
 		"currency_code":          true,
 		"oidc_issuer":            !s.DemoMode,
@@ -1178,6 +1250,20 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req["currency_code"] = normCur
+	}
+
+	if rawTZ, hasTZ := req["timezone"]; hasTZ {
+		tzStr, ok := rawTZ.(string)
+		if !ok {
+			writeError(w, http.StatusUnprocessableEntity, "invalid timezone")
+			return
+		}
+		tzStr = strings.TrimSpace(tzStr)
+		if err := notify.ValidateTimezone(tzStr); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		req["timezone"] = tzStr
 	}
 
 	if !s.DemoMode {
@@ -1214,6 +1300,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	tzChanged := false
 	for k, v := range req {
 		if !allowed[k] || v == nil {
 			continue
@@ -1232,10 +1319,30 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
+		if k == "timezone" {
+			tzStr := strings.TrimSpace(fmt.Sprintf("%v", v))
+			if tzStr != s.getSetting(r.Context(), "timezone", "", "") {
+				tzChanged = true
+			}
+			var err error
+			if tzStr == "" {
+				err = s.deleteSetting(r.Context(), k)
+			} else {
+				err = s.setSetting(r.Context(), k, tzStr)
+			}
+			if err != nil {
+				writeInternalError(w, "update setting", err)
+				return
+			}
+			continue
+		}
 		if err := s.setSetting(r.Context(), k, fmt.Sprintf("%v", v)); err != nil {
 			writeInternalError(w, "update setting", err)
 			return
 		}
+	}
+	if tzChanged {
+		s.notifyPrefsChanged(r.Context())
 	}
 	s.handleGetSettings(w, r)
 }

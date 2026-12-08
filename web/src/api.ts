@@ -35,6 +35,7 @@ export interface AuthStatus {
   llm_enabled?: boolean;
   receipt_scan_enabled?: boolean;
   printers_enabled?: boolean;
+  network_printers_enabled?: boolean;
   currency_code?: string;
   pairing_enabled?: boolean;
   ha_app_slug?: string;
@@ -185,6 +186,11 @@ export interface PrinterRecord {
   auto_detect_media?: boolean;
 }
 
+export interface PrintersResponse {
+  printers: PrinterRecord[];
+  network_printers_enabled?: boolean;
+}
+
 export type AnchorPosition =
   | "top_left"
   | "top_center"
@@ -248,8 +254,10 @@ export interface PrintLabelResponse {
 
 export interface AppSettings {
   base_url: string;
-  base_url_source: "env" | "db" | "request";
+  base_url_source: "managed" | "env" | "db" | "request";
   base_url_configured: string;
+  timezone: string;
+  timezone_configured: string;
   due_date_average_count: number;
   currency_code?: string;
   oidc_issuer: string;
@@ -257,6 +265,7 @@ export interface AppSettings {
   oidc_has_secret: boolean;
   oidc_auto_provision: boolean;
   oidc_force: boolean;
+  llm_managed?: boolean;
   llm_provider: string;
   llm_model: string;
   llm_receipt_model: string;

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -9,12 +10,20 @@ import (
 	"itemized/internal/notify"
 )
 
+func (s *Server) resolvedTimezone(ctx context.Context) string {
+	if s.NotifyStore == nil {
+		return notify.LocalTimezoneName()
+	}
+	_, name := s.NotifyStore.ResolveLocation(ctx)
+	return name
+}
+
 func (s *Server) handleGetNotificationConfig(w http.ResponseWriter, r *http.Request) {
 	if s.DemoMode {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"enabled":          false,
 			"vapid_public_key": "",
-			"timezone":         notify.LocalTimezoneName(),
+			"timezone":         s.resolvedTimezone(r.Context()),
 		})
 		return
 	}
@@ -27,7 +36,7 @@ func (s *Server) handleGetNotificationConfig(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":          true,
 		"vapid_public_key": keys.PublicKey,
-		"timezone":         notify.LocalTimezoneName(),
+		"timezone":         s.resolvedTimezone(r.Context()),
 	})
 }
 
@@ -42,7 +51,7 @@ func (s *Server) handleGetNotificationPreferences(w http.ResponseWriter, r *http
 		"digest_time":           prefs.DigestTime,
 		"expiration_enabled":    prefs.ExpirationEnabled,
 		"shopping_list_enabled": prefs.ShoppingListEnabled,
-		"timezone":              notify.LocalTimezoneName(),
+		"timezone":              s.resolvedTimezone(r.Context()),
 	})
 }
 
@@ -88,11 +97,12 @@ func (s *Server) handleUpdateNotificationPreferences(w http.ResponseWriter, r *h
 		writeInternalError(w, "update notification preferences", err)
 		return
 	}
+	s.notifyPrefsChanged(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"digest_time":           updated.DigestTime,
 		"expiration_enabled":    updated.ExpirationEnabled,
 		"shopping_list_enabled": updated.ShoppingListEnabled,
-		"timezone":              notify.LocalTimezoneName(),
+		"timezone":              s.resolvedTimezone(r.Context()),
 	})
 }
 

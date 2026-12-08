@@ -63,6 +63,145 @@ func TestVAPIDKeysIdempotent(t *testing.T) {
 	}
 }
 
+func TestResolveLocationPrecedence(t *testing.T) {
+	conn, _, _ := openTestDB(t)
+	ctx := context.Background()
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+
+	store := notify.NewStore(conn)
+	store.DefaultTimezone = ny
+	if _, name := store.ResolveLocation(ctx); name != "America/New_York" {
+		t.Fatalf("default timezone = %q, want America/New_York", name)
+	}
+
+	if _, err := conn.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES ('timezone', ?, ?)`, "Asia/Tokyo", db.NowUTC()); err != nil {
+		t.Fatalf("persist timezone: %v", err)
+	}
+	if _, name := store.ResolveLocation(ctx); name != "Asia/Tokyo" {
+		t.Fatalf("persisted timezone = %q, want Asia/Tokyo", name)
+	}
+}
+
+func TestSchedulerRunOnceAtHonorsHouseholdTimezone(t *testing.T) {
+	conn, u1, _ := openTestDB(t)
+	seedDigestInventory(t, conn, true, false)
+	store := notify.NewStore(conn)
+	ctx := context.Background()
+
+	if _, err := store.UpdatePreferences(ctx, u1, "08:30", true, false); err != nil {
+		t.Fatalf("update prefs: %v", err)
+	}
+	if _, err := store.UpsertWebPushTarget(ctx, u1, "Phone", notify.WebPushConfig{
+		Endpoint: "https://push.example.com/u1",
+		P256DH:   "key",
+		Auth:     "auth",
+	}); err != nil {
+		t.Fatalf("upsert target: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES ('timezone', 'America/New_York', ?)`, db.NowUTC()); err != nil {
+		t.Fatalf("persist timezone: %v", err)
+	}
+
+	mock := &mockChannel{}
+	sched := notify.NewScheduler(store, notify.NewDispatcher(store, mock))
+
+	// 08:30 UTC is 03:30 in New York (EST) in December: not due.
+	sched.RunOnceAt(ctx, time.Date(2026, 12, 1, 8, 30, 0, 0, time.UTC))
+	if msgs := mock.messages(); len(msgs) != 0 {
+		t.Fatalf("digest fired at 03:30 local: %+v", msgs)
+	}
+
+	// 13:30 UTC is 08:30 in New York: due.
+	sched.RunOnceAt(ctx, time.Date(2026, 12, 1, 13, 30, 0, 0, time.UTC))
+	if msgs := mock.messages(); len(msgs) != 1 {
+		t.Fatalf("expected one expiration digest at 08:30 local, got %d", len(msgs))
+	}
+}
+
+func TestNotificationScheduleSnapshot(t *testing.T) {
+	conn, u1, u2 := openTestDB(t)
+	store := notify.NewStore(conn)
+	ctx := context.Background()
+	if _, err := store.UpdatePreferences(ctx, u1, "09:45", true, false); err != nil {
+		t.Fatalf("prefs u1: %v", err)
+	}
+	if _, err := store.UpdatePreferences(ctx, u2, "07:15", false, true); err != nil {
+		t.Fatalf("prefs u2: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES ('timezone', 'Europe/Paris', ?)`, db.NowUTC()); err != nil {
+		t.Fatalf("persist timezone: %v", err)
+	}
+	snap, err := store.NotificationSchedule(ctx)
+	if err != nil {
+		t.Fatalf("NotificationSchedule: %v", err)
+	}
+	if snap.Timezone != "Europe/Paris" || snap.ActiveUserCount != 2 || snap.EarliestDigest != "07:15" {
+		t.Fatalf("unexpected snapshot: %+v", snap)
+	}
+	if len(snap.DigestTimes) != 2 {
+		t.Fatalf("digest times = %v, want 2 distinct", snap.DigestTimes)
+	}
+}
+
+func TestLocalTimezoneNameIsUsable(t *testing.T) {
+	name := notify.LocalTimezoneName()
+	if name == "" {
+		t.Fatalf("LocalTimezoneName returned empty string")
+	}
+	if name != "Local" {
+		if _, err := time.LoadLocation(name); err != nil {
+			t.Fatalf("LocalTimezoneName = %q is not a loadable location: %v", name, err)
+		}
+	}
+}
+
+func TestValidateTimezone(t *testing.T) {
+	if err := notify.ValidateTimezone(""); err != nil {
+		t.Fatalf("empty timezone should be allowed: %v", err)
+	}
+	if err := notify.ValidateTimezone("America/New_York"); err != nil {
+		t.Fatalf("valid timezone rejected: %v", err)
+	}
+	for _, invalid := range []string{"Local", "local", "Mars/Olympus"} {
+		if err := notify.ValidateTimezone(invalid); err == nil {
+			t.Fatalf("ValidateTimezone(%q) = nil, want error", invalid)
+		}
+	}
+}
+
+func TestGetBaseURLIsolationForEmbeddedStores(t *testing.T) {
+	conn, _, _ := openTestDB(t)
+	ctx := context.Background()
+
+	t.Setenv("BASE_URL", "https://env.example.com/")
+
+	isolated := notify.NewStore(conn)
+	isolated.BaseURLOverride = "https://managed.example.com/"
+	isolated.DisableEnvFallback = true
+	if got := isolated.GetBaseURL(ctx); got != "https://managed.example.com" {
+		t.Fatalf("isolated GetBaseURL = %q, want managed override", got)
+	}
+
+	envStore := notify.NewStore(conn)
+	if got := envStore.GetBaseURL(ctx); got != "https://env.example.com" {
+		t.Fatalf("envStore GetBaseURL = %q, want env fallback", got)
+	}
+
+	// Persisted settings.base_url is used when env fallback is disabled and no
+	// override is supplied.
+	fallback := notify.NewStore(conn)
+	fallback.DisableEnvFallback = true
+	if _, err := conn.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES ('base_url', ?, ?)`, "https://persisted.example.com/", db.NowUTC()); err != nil {
+		t.Fatalf("persist base_url: %v", err)
+	}
+	if got := fallback.GetBaseURL(ctx); got != "https://persisted.example.com" {
+		t.Fatalf("fallback GetBaseURL = %q, want persisted value", got)
+	}
+}
+
 func TestGetBaseURLPrefersEnvForVAPIDSubscriber(t *testing.T) {
 	conn, u1, _ := openTestDB(t)
 	store := notify.NewStore(conn)
@@ -328,6 +467,7 @@ func TestSchedulerSeparateDigestsDeduplicationAndSkipping(t *testing.T) {
 	seedDigestInventory(t, conn, true, true)
 
 	store := notify.NewStore(conn)
+	store.DefaultTimezone = time.UTC
 	ctx := context.Background()
 
 	// u1: both enabled + enrolled target
@@ -394,6 +534,7 @@ func TestSchedulerSkipsEmptyDigest(t *testing.T) {
 	seedDigestInventory(t, conn, false, true) // only shopping list, no expiring items
 
 	store := notify.NewStore(conn)
+	store.DefaultTimezone = time.UTC
 	ctx := context.Background()
 	_, _ = store.UpdatePreferences(ctx, u1, "08:30", true, true)
 	_, _ = store.UpsertWebPushTarget(ctx, u1, "Phone", notify.WebPushConfig{

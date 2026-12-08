@@ -365,6 +365,71 @@ describe("SettingsPage role-based visibility and navigation", () => {
     });
   });
 
+  it("renders an operator-managed Base URL read-only and saves the household timezone", async () => {
+    const patchPayloads: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/settings" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patchPayloads.push(body);
+        return new Response(JSON.stringify(body), { status: 200 });
+      }
+      if (url === "/api/settings") {
+        return new Response(
+          JSON.stringify({
+            base_url: "https://managed.example.com",
+            base_url_source: "managed",
+            base_url_configured: "",
+            timezone: "UTC",
+            timezone_configured: "",
+            due_date_average_count: 3,
+            currency_code: "USD",
+            oidc_issuer: "",
+            oidc_client_id: "",
+            oidc_has_secret: false,
+            oidc_auto_provision: false,
+            oidc_force: false,
+            llm_managed: false,
+            llm_provider: "",
+            llm_model: "",
+            llm_base_url: "",
+            llm_has_api_key: false,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+
+    const baseUrlInput = (await screen.findByLabelText(/Base URL/i)) as HTMLInputElement;
+    await waitFor(() => expect(baseUrlInput).toHaveValue("https://managed.example.com"));
+    expect(baseUrlInput).toHaveAttribute("readonly");
+    expect(screen.getByText("Managed by operator")).toBeInTheDocument();
+
+    const grid = baseUrlInput.closest("label")?.parentElement;
+    expect(grid).toHaveClass("sm:grid-cols-2");
+    expect(baseUrlInput.closest("label")).toHaveClass("justify-between");
+    expect(baseUrlInput).toHaveClass("h-10");
+
+    const timezoneSelect = screen.getByLabelText("Household Timezone") as HTMLSelectElement;
+    expect(timezoneSelect.tagName).toBe("SELECT");
+    expect(timezoneSelect).toHaveClass("h-10");
+    expect(timezoneSelect).toHaveValue("");
+    expect(within(timezoneSelect).getByRole("option", { name: "Server default (UTC)" })).toBeInTheDocument();
+
+    fireEvent.change(timezoneSelect, { target: { value: "UTC" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));
+
+    await waitFor(() => expect(patchPayloads).toHaveLength(1));
+    expect(patchPayloads[0]).toEqual({
+      due_date_average_count: 3,
+      currency_code: "USD",
+      timezone: "UTC",
+    });
+  });
+
   it("omits base_url when saving unrelated settings without editing it", async () => {
     const patchPayloads: Array<Record<string, unknown>> = [];
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -615,6 +680,72 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(screen.queryByText("demo-secret-key")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save AI Settings" })).toBeDisabled();
     expect(fetchMock).not.toHaveBeenCalledWith("/api/settings", expect.objectContaining({ method: "PATCH" }));
+  });
+
+  it("renders operator-managed LLM settings as read-only", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/settings") {
+        return new Response(
+          JSON.stringify({
+            base_url: "https://managed.example.com",
+            due_date_average_count: 3,
+            timezone: "UTC",
+            timezone_configured: "",
+            oidc_issuer: "",
+            oidc_client_id: "",
+            oidc_has_secret: false,
+            oidc_auto_provision: false,
+            oidc_force: false,
+            llm_managed: true,
+            llm_provider: "",
+            llm_model: "",
+            llm_receipt_model: "",
+            llm_base_url: "",
+            llm_has_api_key: true,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/users") {
+        return new Response(JSON.stringify({ users: [ADMIN_USER] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=ai" });
+
+    expect(await screen.findByText("Managed by operator")).toBeInTheDocument();
+    expect(screen.getByLabelText("LLM Provider")).toBeDisabled();
+    expect(screen.getByLabelText("Product Classification Model")).toBeDisabled();
+    expect(screen.getByLabelText("Receipt Matching Model")).toBeDisabled();
+    const managedInputs = screen.getAllByPlaceholderText("Managed by operator");
+    expect(managedInputs.length).toBeGreaterThan(0);
+    managedInputs.forEach((input) => expect(input).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Save AI Settings" })).toBeDisabled();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/settings", expect.objectContaining({ method: "PATCH" }));
+  });
+
+  it("filters printer drivers to browser_pdf when network printers are disabled", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/printers") {
+        return new Response(JSON.stringify({ printers: [], network_printers_enabled: false }), { status: 200 });
+      }
+      if (url === "/api/label-templates") {
+        return new Response(JSON.stringify({ templates: [] }), { status: 200 });
+      }
+      if (url === "/api/settings") {
+        return new Response(JSON.stringify({ base_url: "https://managed.example.com" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=printing" });
+
+    const driverSelect = (await screen.findByLabelText("Printer driver")) as HTMLSelectElement;
+    await waitFor(() => expect(driverSelect).toHaveValue("browser_pdf"));
+    expect(Array.from(driverSelect.options).map((opt) => opt.value)).toEqual(["browser_pdf"]);
   });
 
   it("invalidates auth-status when adding or deleting a printer", async () => {

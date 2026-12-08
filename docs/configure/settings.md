@@ -22,7 +22,7 @@ Open **Settings** by clicking your email address in the bottom-left sidebar foot
 
 ## Admin panels (administrators only)
 
-- **General** (`/settings?tab=general`): Set the **Base URL** encoded in printed QR labels, the **Due Date Rolling Average Count**, and the household **Currency** (`USD` by default) used to format and parse prices. See [Inventory and expiration tracking](../use/inventory-and-expiration.md).
+- **General** (`/settings?tab=general`): Set the **Base URL** encoded in printed QR labels, the **Due Date Rolling Average Count**, the household **Currency** (`USD` by default) used to format and parse prices, and the household **Timezone** (IANA name such as `America/New_York`) used to evaluate daily notification digests. See [Inventory and expiration tracking](../use/inventory-and-expiration.md) and [Push notifications](push-notifications.md).
 - **Users & SSO** (`/settings?tab=users-sso`): Create, promote/demote, or remove household accounts, and configure optional OIDC single sign-on, auto-provisioning, and forced OIDC login. See [Household accounts and OIDC SSO](accounts-and-sso.md).
 - **AI & Classification** (`/settings?tab=ai`): Connect Anthropic, OpenAI, Gemini, or local Ollama for automatic UPC normalization and bulk reclassification, plus an independent vision model for receipt matching. See [UPC lookup and AI classification](upc-and-ai.md).
 - **Label Printing** (`/settings?tab=printing`): Configure Zebra, Brother QL, TSPL, CUPS/IPP, or local browser printers and customize layouts with the Visual Label Designer. See [Label printing and visual label designer](label-printing.md).

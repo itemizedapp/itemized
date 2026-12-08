@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { HelpCircle } from "lucide-react";
 import { apiFetch, AppSettings } from "../../api";
@@ -10,6 +10,16 @@ import { CARD_CLASS, INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps } from
 interface GeneralSettingsPanelProps extends SettingsFeedbackProps {
   settings?: AppSettings;
 }
+
+const TIMEZONE_OPTIONS: string[] = (() => {
+  const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
+  if (typeof intl.supportedValuesOf !== "function") return [];
+  try {
+    return intl.supportedValuesOf("timeZone");
+  } catch {
+    return [];
+  }
+})();
 
 export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
   settings,
@@ -23,15 +33,28 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
   const [baseUrlDirty, setBaseUrlDirty] = useState(false);
   const [avgCount, setAvgCount] = useState(3);
   const [currencyCode, setCurrencyCode] = useState(DEFAULT_CURRENCY_CODE);
-  const envManaged = settings?.base_url_source === "env";
+  const [timezone, setTimezone] = useState("");
+  const [timezoneDirty, setTimezoneDirty] = useState(false);
+  const managed = settings?.base_url_source === "env" || settings?.base_url_source === "managed";
+  const managedBy = settings?.base_url_source === "managed" ? "operator" : "BASE_URL";
+  const timezoneOptions = useMemo(() => {
+    const options = new Set(TIMEZONE_OPTIONS);
+    options.add("UTC");
+    const configured = settings?.timezone_configured?.trim();
+    if (configured) options.add(configured);
+    return Array.from(options).sort((a, b) => a.localeCompare(b));
+  }, [settings?.timezone_configured]);
+  const serverDefaultTimezone = settings?.timezone?.trim() || "server local timezone";
 
   useEffect(() => {
     if (!settings) return;
-    setBaseUrl(settings.base_url_source === "env" ? settings.base_url : settings.base_url_configured ?? "");
+    setBaseUrl(managed ? settings.base_url : settings.base_url_configured ?? "");
     setBaseUrlDirty(false);
     setAvgCount(settings.due_date_average_count);
     setCurrencyCode(normalizeCurrencyCode(settings.currency_code));
-  }, [settings]);
+    setTimezone(settings.timezone_configured ?? "");
+    setTimezoneDirty(false);
+  }, [settings, managed]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,7 +63,10 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
         due_date_average_count: Number(avgCount) || 3,
         currency_code: currencyCode,
       };
-      if (!envManaged && baseUrlDirty) {
+      if (timezoneDirty) {
+        payload.timezone = timezone.trim();
+      }
+      if (!managed && baseUrlDirty) {
         payload.base_url = baseUrl;
       }
       await apiFetch("/api/settings", {
@@ -70,12 +96,12 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
           </button>
         </div>
         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-          Configure your public URL for printed QR labels, household currency, and default due-date averaging.
+          Configure your public URL for printed QR labels, household currency, timezone, and default due-date averaging.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
           Base URL (encoded in QR labels)
           <input
             value={baseUrl}
@@ -83,17 +109,17 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
               setBaseUrl(e.target.value);
               setBaseUrlDirty(true);
             }}
-            readOnly={envManaged}
-            placeholder={envManaged ? undefined : settings?.base_url}
-            aria-readonly={envManaged || undefined}
-            className={`${INPUT_CLASS} ${envManaged ? "cursor-not-allowed opacity-70" : ""}`}
+            readOnly={managed}
+            placeholder={managed ? undefined : settings?.base_url}
+            aria-readonly={managed || undefined}
+            className={`${INPUT_CLASS} ${managed ? "cursor-not-allowed opacity-70" : ""}`}
           />
         </label>
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
+        <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
           Due Date Rolling Average Count
           <NumberInput min={1} fallback={3} required value={avgCount} onChange={setAvgCount} className={INPUT_CLASS} />
         </label>
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
+        <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
           Currency
           <select
             value={currencyCode}
@@ -107,11 +133,31 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
             ))}
           </select>
         </label>
+        <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
+          Household Timezone
+          <select
+            value={timezone}
+            onChange={(e) => {
+              setTimezone(e.target.value);
+              setTimezoneDirty(true);
+            }}
+            className={INPUT_CLASS}
+          >
+            <option value="">Server default ({serverDefaultTimezone})</option>
+            {timezoneOptions.map((tz) => (
+              <option key={tz} value={tz}>
+                {tz}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
-      {envManaged && (
+      {managed && (
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Managed by BASE_URL environment variable
+          {managedBy === "operator"
+            ? "Managed by operator"
+            : "Managed by BASE_URL environment variable"}
         </p>
       )}
 

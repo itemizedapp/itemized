@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -90,6 +91,15 @@ type WebPushConfig struct {
 	Auth     string `json:"auth"`
 }
 
+// NotificationScheduleSnapshot summarizes the household's active digest schedule
+// for an external scheduler.
+type NotificationScheduleSnapshot struct {
+	Timezone        string   `json:"timezone"`
+	ActiveUserCount int      `json:"active_user_count"`
+	EarliestDigest  string   `json:"earliest_digest"` // earliest enabled HH:MM or ""
+	DigestTimes     []string `json:"digest_times"`
+}
+
 // Preferences holds a user's daily digest notification settings.
 type Preferences struct {
 	UserID                   int64   `json:"-"`
@@ -131,6 +141,16 @@ func ValidateDigestTime(v string) error {
 // Store handles SQLite persistence for VAPID keys, user preferences, and targets.
 type Store struct {
 	db *sql.DB
+
+	// BaseURLOverride locks the instance base URL for VAPID subscriber
+	// derivation when running as an embedded instance.
+	BaseURLOverride string
+	// DisableEnvFallback ignores process environment variables (such as
+	// BASE_URL) when running as an embedded instance.
+	DisableEnvFallback bool
+	// DefaultTimezone is the configured instance timezone used when the
+	// household has not persisted a settings.timezone override.
+	DefaultTimezone *time.Location
 }
 
 // NewStore creates a Store backed by conn.
@@ -479,18 +499,138 @@ func (s *Store) RecordTargetError(ctx context.Context, targetID int64, errMsg st
 	return err
 }
 
-// GetBaseURL returns the durable instance base URL. The BASE_URL environment
-// variable takes precedence over a persisted settings.base_url value; trailing
-// slashes are trimmed.
+// GetBaseURL returns the durable instance base URL. BaseURLOverride takes
+// precedence, then the BASE_URL environment variable (skipped when
+// DisableEnvFallback is set) over a persisted settings.base_url value;
+// trailing slashes are trimmed.
 func (s *Store) GetBaseURL(ctx context.Context) string {
-	if env := strings.TrimRight(strings.TrimSpace(os.Getenv("BASE_URL")), "/"); env != "" {
-		return env
+	if managed := strings.TrimRight(strings.TrimSpace(s.BaseURLOverride), "/"); managed != "" {
+		return managed
+	}
+	if !s.DisableEnvFallback {
+		if env := strings.TrimRight(strings.TrimSpace(os.Getenv("BASE_URL")), "/"); env != "" {
+			return env
+		}
 	}
 	val, _ := s.getSetting(ctx, "base_url")
 	return strings.TrimRight(strings.TrimSpace(val), "/")
 }
 
+// ErrInvalidTimezone indicates a timezone value is not a valid IANA location or
+// is the ambiguous "Local" alias.
+var ErrInvalidTimezone = errors.New("timezone must be a valid IANA name such as America/New_York")
+
+// ValidateTimezone validates an optional IANA timezone name. An empty value is
+// allowed and means "clear the override". "Local" is rejected because it would
+// resolve to the host container's timezone rather than an explicit household
+// zone.
+func ValidateTimezone(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	if strings.EqualFold(name, "Local") {
+		return ErrInvalidTimezone
+	}
+	if _, err := time.LoadLocation(name); err != nil {
+		return ErrInvalidTimezone
+	}
+	return nil
+}
+
+// ResolveLocation returns the effective household timezone and its name. The
+// precedence is persisted settings.timezone, then DefaultTimezone, then the
+// container's local timezone (TZ).
+func (s *Store) ResolveLocation(ctx context.Context) (*time.Location, string) {
+	if stored, err := s.getSetting(ctx, "timezone"); err == nil {
+		if stored = strings.TrimSpace(stored); stored != "" && ValidateTimezone(stored) == nil {
+			if loc, err := time.LoadLocation(stored); err == nil {
+				return loc, stored
+			}
+		}
+	}
+	if s.DefaultTimezone != nil {
+		name := s.DefaultTimezone.String()
+		if name == "" || name == "Local" {
+			name = LocalTimezoneName()
+		}
+		return s.DefaultTimezone, name
+	}
+	loc := time.Now().Location()
+	if loc == nil {
+		loc = time.UTC
+	}
+	return loc, LocalTimezoneName()
+}
+
+// NotificationSchedule returns the resolved household timezone along with the
+// count of users that have at least one digest enabled and the distinct digest
+// times they have selected.
+func (s *Store) NotificationSchedule(ctx context.Context) (NotificationScheduleSnapshot, error) {
+	_, tzName := s.ResolveLocation(ctx)
+	snap := NotificationScheduleSnapshot{Timezone: tzName, DigestTimes: []string{}}
+
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT digest_time
+		FROM notification_preferences
+		WHERE expiration_enabled = 1 OR shopping_list_enabled = 1
+		ORDER BY digest_time ASC
+	`)
+	if err != nil {
+		return NotificationScheduleSnapshot{}, fmt.Errorf("load notification schedule: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return NotificationScheduleSnapshot{}, fmt.Errorf("scan notification schedule: %w", err)
+		}
+		snap.DigestTimes = append(snap.DigestTimes, t)
+	}
+	if err := rows.Err(); err != nil {
+		return NotificationScheduleSnapshot{}, err
+	}
+	if len(snap.DigestTimes) > 0 {
+		snap.EarliestDigest = snap.DigestTimes[0]
+	}
+
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(DISTINCT user_id)
+		FROM notification_preferences
+		WHERE expiration_enabled = 1 OR shopping_list_enabled = 1
+	`).Scan(&snap.ActiveUserCount); err != nil {
+		return NotificationScheduleSnapshot{}, fmt.Errorf("count active notification users: %w", err)
+	}
+	return snap, nil
+}
+
+// localTimezoneNameFrom resolves an IANA timezone name from a /etc/localtime
+// symlink such as /usr/share/zoneinfo/America/New_York. It returns "" when the
+// path is not a symlink outside zoneinfo or does not name a valid location.
+func localTimezoneNameFrom(path string) string {
+	target, err := os.Readlink(path)
+	if err != nil {
+		return ""
+	}
+	target = filepath.ToSlash(target)
+	const marker = "zoneinfo/"
+	idx := strings.LastIndex(target, marker)
+	if idx < 0 {
+		return ""
+	}
+	name := strings.Trim(target[idx+len(marker):], "/")
+	if name == "" {
+		return ""
+	}
+	if _, err := time.LoadLocation(name); err != nil {
+		return ""
+	}
+	return name
+}
+
 // LocalTimezoneName returns the server's current local timezone name (from TZ / time.Local).
+// When time.Local reports "Local" it inspects /etc/localtime's zoneinfo/ symlink
+// suffix for an IANA name before falling back to the zone abbreviation.
 func LocalTimezoneName() string {
 	loc := time.Now().Location()
 	if loc == nil {
@@ -498,6 +638,9 @@ func LocalTimezoneName() string {
 	}
 	name := loc.String()
 	if name == "" || name == "Local" {
+		if iana := localTimezoneNameFrom("/etc/localtime"); iana != "" {
+			return iana
+		}
 		tz, _ := time.Now().Zone()
 		if tz != "" {
 			return tz

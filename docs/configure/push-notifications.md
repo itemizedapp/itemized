@@ -34,6 +34,6 @@ Under **Daily Digest Schedule**, configure what you want to receive and when:
 
 - **Expiring & Overdue Items**: Sends a daily summary when items are due soon or overdue, opening directly to **Due Soon** or **Overdue** when tapped. Skipped automatically when nothing is expiring.
 - **Shopping List / Low Stock**: Sends a separate daily alert when products are on your shopping list, opening directly to **Shopping List** when tapped. Skipped when empty.
-- **Daily send time**: Choose a 24-hour send time (default `08:30`), evaluated in the server's local timezone (set via the container `TZ` environment variable).
+- **Daily send time**: Choose a 24-hour send time (default `08:30`), evaluated in the household timezone. Set an IANA **Timezone** (for example `America/New_York`) under **Settings → General** to use a zone other than the server's local timezone; leaving it blank falls back to the container `TZ`.
 
 Select **Save Digest Preferences** to apply changes. Push notifications are disabled in [demo mode](../get-started/demo-mode.md).
