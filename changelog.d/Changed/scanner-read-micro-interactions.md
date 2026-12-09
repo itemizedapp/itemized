@@ -1,1 +1,0 @@
-- **Crisp spatial barcode scan feedback.** Replaced the full-frame green scanner flash with corner-bracket lock-on highlights directly over decoded barcodes (with a center-reticle fallback), cleaner input-bar check confirmation, a soft two-note chime with haptic tap, and a brief 220ms visual hold before Purchase or barcode modal capture collapses the camera.
