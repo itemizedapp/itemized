@@ -157,3 +157,148 @@
   background: #1e293b;
   color: #f8fafc;
 }
+
+@keyframes scan-lockon-brackets {
+  0% {
+    opacity: 0;
+    transform: scale(1.08);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(0.99);
+  }
+  68% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes scan-lockon-fill {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.14;
+  }
+  65% {
+    opacity: 0.08;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes scan-lockon-badge {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.55);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+  40% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  72% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.9);
+  }
+}
+
+@keyframes scan-reticle-snap {
+  0% {
+    transform: scale(1.06);
+  }
+  25% {
+    transform: scale(0.96);
+  }
+  65% {
+    transform: scale(0.98);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes scan-bar-check-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.65);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1.08);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+}
+
+.scan-lockon-brackets {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: scan-lockon-brackets 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.scan-lockon-fill {
+  animation: scan-lockon-fill 420ms ease-out forwards;
+}
+
+.scan-lockon-badge {
+  transform: translate(-50%, -50%);
+  animation: scan-lockon-badge 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.scan-reticle-snap {
+  animation: scan-reticle-snap 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.scan-bar-check-pop {
+  transform: translateY(-50%);
+  animation: scan-bar-check-pop 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes scan-lockon-fade {
+  0% {
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  72% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-lockon-brackets,
+  .scan-lockon-badge {
+    animation: scan-lockon-fade 420ms ease-out forwards;
+  }
+
+  .scan-reticle-snap {
+    animation: none;
+  }
+
+  .scan-bar-check-pop {
+    animation: none;
+  }
+}

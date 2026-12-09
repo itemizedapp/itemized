@@ -17,6 +17,7 @@ vi.mock("zxing-wasm/reader/zxing_reader.wasm?url", () => ({
 }));
 
 import { BarcodeScanner } from "./BarcodeScanner";
+import { BarcodeScanModal } from "./BarcodeScanModal";
 import { SCAN_MODE_STORAGE_KEY, ScannerDrawer } from "./ScannerDrawer";
 
 describe("BarcodeScanner and ScannerDrawer", () => {
@@ -657,6 +658,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       configurable: true,
     });
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
 
     try {
       render(<BarcodeScanner onScan={vi.fn()} defaultCameraEnabled={true} />);
@@ -713,6 +715,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       configurable: true,
     });
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
 
     const drawImage = vi.fn();
     const getImageData = vi.fn((_x: number, _y: number, width: number, height: number) => ({
@@ -799,6 +802,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       configurable: true,
     });
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     prepareZXingModuleMock.mockRejectedValueOnce(new Error("failed to fetch wasm"));
 
     try {
@@ -1262,33 +1266,51 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     expect(body.children.length).toBe(2);
   });
 
-  it("triggers a brief visual flash alongside the beep on Consume scans and clears automatically", async () => {
+  it("triggers clean bar check icon swap and center-reticle fallback across camera-on and camera-off scans and clears automatically", async () => {
     vi.useFakeTimers();
     try {
       const onScan = vi.fn();
       const { rerender } = render(
-        <BarcodeScanner onScan={onScan} defaultCameraEnabled={true} flashOnScan={false} />
+        <BarcodeScanner onScan={onScan} defaultCameraEnabled={true} />
       );
+
+      expect(screen.getByTestId("scan-reticle")).toHaveAttribute("data-reticle-active", "false");
+      expect(screen.getByTestId("scanner-bar-search-icon")).toBeInTheDocument();
 
       const input = screen.getByLabelText("Barcode or search input");
       fireEvent.change(input, { target: { value: "https://itemized.local/go/i/1" } });
       fireEvent.submit(input.closest("form")!);
-      expect(screen.getByTestId("scanner-bar")).toHaveAttribute("data-scan-flash", "false");
-      expect(screen.queryByTestId("scan-flash-overlay")).not.toBeInTheDocument();
 
-      rerender(<BarcodeScanner onScan={onScan} defaultCameraEnabled={true} flashOnScan={true} />);
+      // Camera on: no outer form green ring, input swaps search icon to check, reticle snaps active
+      expect(screen.getByTestId("scanner-bar")).toHaveAttribute("data-scan-feedback", "true");
+      expect(screen.getByTestId("scanner-bar").className).not.toContain("ring-2");
+      expect(screen.getByTestId("scanner-bar-check-icon")).toBeInTheDocument();
+      expect(input.className).not.toContain("border-emerald-500");
+      expect(screen.getByTestId("scan-reticle")).toHaveAttribute("data-reticle-active", "true");
+      expect(screen.getByTestId("scan-lockon-overlay")).toHaveAttribute("data-lockon-mode", "reticle");
+      expect(screen.getByTestId("scan-lockon-check")).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(450);
+      });
+
+      expect(screen.getByTestId("scanner-bar")).toHaveAttribute("data-scan-feedback", "false");
+      expect(screen.getByTestId("scanner-bar-search-icon")).toBeInTheDocument();
+      expect(screen.queryByTestId("scan-lockon-overlay")).not.toBeInTheDocument();
+
+      // Camera off: single subtle emerald border on input alongside check icon swap
+      rerender(<BarcodeScanner onScan={onScan} cameraEnabled={false} />);
       fireEvent.change(input, { target: { value: "https://itemized.local/go/i/2" } });
       fireEvent.submit(input.closest("form")!);
 
-      expect(screen.getByTestId("scanner-bar")).toHaveAttribute("data-scan-flash", "true");
-      expect(screen.getByTestId("scan-flash-overlay")).toBeInTheDocument();
+      expect(screen.getByTestId("scanner-bar-check-icon")).toBeInTheDocument();
+      expect(input.className).toContain("border-emerald-500");
+      expect(screen.getByTestId("scanner-bar").className).not.toContain("ring-2");
 
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(300);
+        await vi.advanceTimersByTimeAsync(450);
       });
-
-      expect(screen.getByTestId("scanner-bar")).toHaveAttribute("data-scan-flash", "false");
-      expect(screen.queryByTestId("scan-flash-overlay")).not.toBeInTheDocument();
+      expect(input.className).not.toContain("border-emerald-500");
     } finally {
       vi.useRealTimers();
     }
@@ -2723,6 +2745,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       configurable: true,
     });
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
       drawImage: vi.fn(),
       getImageData: vi.fn((_x: number, _y: number, width: number, height: number) => ({
@@ -2839,6 +2862,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       configurable: true,
     });
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
       drawImage: vi.fn(),
       getImageData: vi.fn((_x: number, _y: number, width: number, height: number) => ({
@@ -3585,5 +3609,371 @@ describe("BarcodeScanner and ScannerDrawer", () => {
         screen.getByText("Barcode not found in Open Facts databases. Pick an existing product or create a new one.")
       ).toBeInTheDocument()
     );
+  });
+
+  it("renders spatial 4-corner brackets and minimal check badge from BarcodeDetector coordinates and re-triggers cleanly", async () => {
+    const origSecure = Object.getOwnPropertyDescriptor(window, "isSecureContext");
+    const origMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    const origBarcodeDetector = Object.getOwnPropertyDescriptor(window, "BarcodeDetector");
+
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    const stream = { getTracks: () => [{ stop: vi.fn(), getCapabilities: () => ({}), getSettings: () => ({}) }], getVideoTracks: () => [] };
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(stream),
+        enumerateDevices: vi.fn().mockResolvedValue([]),
+      },
+      configurable: true,
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+    let scanStep = 0;
+    class SpatialBarcodeDetector {
+      static async getSupportedFormats() {
+        return ["qr_code", "upc_a"];
+      }
+      detect() {
+        scanStep += 1;
+        if (scanStep === 1) {
+          return Promise.resolve([
+            {
+              rawValue: "049000028904",
+              format: "upc_a",
+              cornerPoints: [
+                { x: 300, y: 350 },
+                { x: 900, y: 350 },
+                { x: 900, y: 354 },
+                { x: 300, y: 354 },
+              ],
+            },
+          ]);
+        }
+        return Promise.resolve([
+          {
+            rawValue: "049000099999",
+            format: "upc_a",
+            cornerPoints: [
+              { x: 200, y: 200 },
+              { x: 700, y: 200 },
+              { x: 700, y: 205 },
+              { x: 200, y: 205 },
+            ],
+          },
+        ]);
+      }
+    }
+    Object.defineProperty(window, "BarcodeDetector", {
+      value: SpatialBarcodeDetector,
+      configurable: true,
+    });
+
+    const onScan = vi.fn();
+    try {
+      const { container } = render(<BarcodeScanner onScan={onScan} defaultCameraEnabled={true} />);
+      const video = container.querySelector("video")!;
+      Object.defineProperty(video, "readyState", { value: 4, configurable: true });
+      Object.defineProperty(video, "videoWidth", { value: 1280, configurable: true });
+      Object.defineProperty(video, "videoHeight", { value: 720, configurable: true });
+      Object.defineProperty(video, "clientWidth", { value: 400, configurable: true });
+      Object.defineProperty(video, "clientHeight", { value: 208, configurable: true });
+
+      await waitFor(() => expect(onScan).toHaveBeenCalledWith("049000028904"), { timeout: 2000 });
+      const overlay1 = screen.getByTestId("scan-lockon-overlay");
+      expect(overlay1).toHaveAttribute("data-lockon-mode", "spatial");
+      expect(overlay1.querySelectorAll("g.scan-lockon-brackets path")).toHaveLength(4);
+      expect(screen.getByTestId("scan-lockon-check")).toBeInTheDocument();
+
+      // Immediate second distinct scan re-triggers without blocking
+      await waitFor(() => expect(onScan).toHaveBeenCalledWith("049000099999"), { timeout: 2000 });
+      expect(screen.getByTestId("scan-lockon-overlay")).toHaveAttribute("data-lockon-mode", "spatial");
+    } finally {
+      if (origSecure) Object.defineProperty(window, "isSecureContext", origSecure);
+      if (origMediaDevices) Object.defineProperty(navigator, "mediaDevices", origMediaDevices);
+      if (origBarcodeDetector) {
+        Object.defineProperty(window, "BarcodeDetector", origBarcodeDetector);
+      } else {
+        delete (window as unknown as Record<string, unknown>).BarcodeDetector;
+      }
+    }
+  });
+
+  it("plays a two-note enveloped chime reusing AudioContext and invokes navigator.vibrate safely", () => {
+    const origAudioCtx = Object.getOwnPropertyDescriptor(window, "AudioContext");
+    const origVibrate = Object.getOwnPropertyDescriptor(navigator, "vibrate");
+
+    const oscillators: Array<{
+      frequency: { setValueAtTime: ReturnType<typeof vi.fn> };
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+      connect: ReturnType<typeof vi.fn>;
+      type: string;
+    }> = [];
+    const gains: Array<{
+      gain: { setValueAtTime: ReturnType<typeof vi.fn>; exponentialRampToValueAtTime: ReturnType<typeof vi.fn> };
+      connect: ReturnType<typeof vi.fn>;
+    }> = [];
+    let audioCtxConstructions = 0;
+
+    class MockAudioContext {
+      state = "running";
+      currentTime = 1.0;
+      destination = {};
+      constructor() {
+        audioCtxConstructions += 1;
+      }
+      resume = vi.fn().mockResolvedValue(undefined);
+      createOscillator = vi.fn(() => {
+        const osc = {
+          type: "sine",
+          frequency: { setValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+        oscillators.push(osc);
+        return osc;
+      });
+      createGain = vi.fn(() => {
+        const g = {
+          gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+          connect: vi.fn(),
+        };
+        gains.push(g);
+        return g;
+      });
+    }
+
+    const vibrateMock = vi.fn(() => true);
+    Object.defineProperty(window, "AudioContext", { value: MockAudioContext, configurable: true });
+    Object.defineProperty(navigator, "vibrate", { value: vibrateMock, configurable: true });
+
+    try {
+      render(<BarcodeScanner onScan={vi.fn()} />);
+      const input = screen.getByLabelText("Barcode or search input");
+
+      fireEvent.change(input, { target: { value: "111111" } });
+      fireEvent.submit(input.closest("form")!);
+
+      expect(audioCtxConstructions).toBe(1);
+      expect(oscillators).toHaveLength(2);
+      expect(oscillators[0].frequency.setValueAtTime).toHaveBeenCalledWith(880, 1.0);
+      expect(oscillators[1].frequency.setValueAtTime).toHaveBeenCalledWith(1318.5, 1.05);
+      expect(gains[0].gain.exponentialRampToValueAtTime).toHaveBeenCalledTimes(2);
+      expect(vibrateMock).toHaveBeenCalledWith(20);
+
+      // Second scan reuses the same AudioContext
+      fireEvent.change(input, { target: { value: "222222" } });
+      fireEvent.submit(input.closest("form")!);
+      expect(audioCtxConstructions).toBe(1);
+      expect(oscillators).toHaveLength(4);
+    } finally {
+      if (origAudioCtx) {
+        Object.defineProperty(window, "AudioContext", origAudioCtx);
+      } else {
+        delete (window as unknown as Record<string, unknown>).AudioContext;
+      }
+      if (origVibrate) {
+        Object.defineProperty(navigator, "vibrate", origVibrate);
+      } else {
+        delete (navigator as unknown as Record<string, unknown>).vibrate;
+      }
+    }
+  });
+
+  it("holds Purchase camera open for 220ms while locking out duplicate decodes and recovers on resolve error", async () => {
+    const origSecure = Object.getOwnPropertyDescriptor(window, "isSecureContext");
+    const origMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    const origBarcodeDetector = Object.getOwnPropertyDescriptor(window, "BarcodeDetector");
+
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width: 767px"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    const stream = {
+      getTracks: () => [{ stop: vi.fn(), getCapabilities: () => ({}), getSettings: () => ({}) }],
+      getVideoTracks: () => [],
+    };
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(stream),
+        enumerateDevices: vi.fn().mockResolvedValue([]),
+      },
+      configurable: true,
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+    let shouldFailResolve = true;
+    const resolveCalls: string[] = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/scan/resolve") {
+        const body = JSON.parse(String(init?.body || "{}"));
+        resolveCalls.push(body.input);
+        if (shouldFailResolve) {
+          return new Response(JSON.stringify({ error: "Network fail" }), { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({
+            kind: "barcode",
+            variant_id: 10,
+            variant_name: "11 oz Bag",
+            barcode: { id: 1, variant_id: 10, barcode: "028400156363", default_quantity: 1 },
+            product: {
+              id: 3,
+              name: "Tortilla Chips",
+              default_location_id: 1,
+              label_print_mode: "none",
+              use_average_for_due_date: true,
+              default_due_days: null,
+              calculated_due_days: null,
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ products: [], store_layouts: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    let detectedCode = "011111111111";
+    class PurchaseBarcodeDetector {
+      static async getSupportedFormats() {
+        return ["upc_a"];
+      }
+      detect() {
+        return Promise.resolve([{ rawValue: detectedCode, format: "upc_a" }]);
+      }
+    }
+    Object.defineProperty(window, "BarcodeDetector", {
+      value: PurchaseBarcodeDetector,
+      configurable: true,
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      const { container } = render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer
+            open={true}
+            initialMode="purchase"
+            onClose={() => {}}
+            categories={[]}
+            locations={[{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }]}
+          />
+        </QueryClientProvider>
+      );
+
+      await waitFor(() => expect(container.querySelector("video")).toBeInTheDocument());
+      const video = container.querySelector("video")!;
+      Object.defineProperty(video, "readyState", { value: 4, configurable: true });
+      Object.defineProperty(video, "videoWidth", { value: 1280, configurable: true });
+      Object.defineProperty(video, "videoHeight", { value: 720, configurable: true });
+
+      // Failed resolve unlocks decoding and keeps camera active
+      await waitFor(() => expect(resolveCalls).toContain("011111111111"), { timeout: 2000 });
+      await screen.findByText(/Network fail/i);
+      expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+
+      // Now succeed on a new barcode and verify ~220ms hold + decode lockout before collapse
+      shouldFailResolve = false;
+      detectedCode = "028400156363";
+      await waitFor(() => expect(resolveCalls).toContain("028400156363"), { timeout: 2000 });
+      await screen.findByText(/Confirm & Add:/);
+      // Pause was triggered on video during hold, and camera collapses cleanly after ~220ms
+      expect(pauseSpy).toHaveBeenCalled();
+      await waitFor(
+        () => expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument(),
+        { timeout: 1000 }
+      );
+    } finally {
+      if (origSecure) Object.defineProperty(window, "isSecureContext", origSecure);
+      if (origMediaDevices) Object.defineProperty(navigator, "mediaDevices", origMediaDevices);
+      if (origBarcodeDetector) {
+        Object.defineProperty(window, "BarcodeDetector", origBarcodeDetector);
+      } else {
+        delete (window as unknown as Record<string, unknown>).BarcodeDetector;
+      }
+    }
+  });
+
+  it("holds BarcodeScanModal locked-on frame for ~220ms on camera capture before closing", async () => {
+    const origSecure = Object.getOwnPropertyDescriptor(window, "isSecureContext");
+    const origMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    const origBarcodeDetector = Object.getOwnPropertyDescriptor(window, "BarcodeDetector");
+
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    const stream = {
+      getTracks: () => [{ stop: vi.fn(), getCapabilities: () => ({}), getSettings: () => ({}) }],
+      getVideoTracks: () => [],
+    };
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(stream),
+        enumerateDevices: vi.fn().mockResolvedValue([]),
+      },
+      configurable: true,
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+    let frame = 0;
+    class ModalBarcodeDetector {
+      static async getSupportedFormats() {
+        return ["upc_a"];
+      }
+      detect() {
+        frame += 1;
+        return Promise.resolve([
+          {
+            rawValue: frame === 1 ? "049000028904" : "099999999999",
+            format: "upc_a",
+          },
+        ]);
+      }
+    }
+    Object.defineProperty(window, "BarcodeDetector", {
+      value: ModalBarcodeDetector,
+      configurable: true,
+    });
+
+    const onCapture = vi.fn();
+    const onClose = vi.fn();
+    try {
+      const { container } = render(
+        <BarcodeScanModal
+          open={true}
+          defaultCameraEnabled={true}
+          onCapture={onCapture}
+          onClose={onClose}
+        />
+      );
+      const video = container.querySelector("video")!;
+      Object.defineProperty(video, "readyState", { value: 4, configurable: true });
+      Object.defineProperty(video, "videoWidth", { value: 1280, configurable: true });
+      Object.defineProperty(video, "videoHeight", { value: 720, configurable: true });
+
+      // Lock-on overlay appears first while onClose waits ~220ms
+      await waitFor(() => expect(screen.getByTestId("scan-lockon-overlay")).toBeInTheDocument(), {
+        timeout: 2000,
+      });
+      expect(onCapture).not.toHaveBeenCalled();
+
+      await waitFor(() => expect(onCapture).toHaveBeenCalledWith("049000028904"), { timeout: 1000 });
+      expect(onCapture).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      if (origSecure) Object.defineProperty(window, "isSecureContext", origSecure);
+      if (origMediaDevices) Object.defineProperty(navigator, "mediaDevices", origMediaDevices);
+      if (origBarcodeDetector) {
+        Object.defineProperty(window, "BarcodeDetector", origBarcodeDetector);
+      } else {
+        delete (window as unknown as Record<string, unknown>).BarcodeDetector;
+      }
+    }
   });
 });

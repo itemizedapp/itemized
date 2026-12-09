@@ -1,7 +1,9 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { BarcodeScanner } from "./BarcodeScanner";
+import { BarcodeScanner, type ScanSource } from "./BarcodeScanner";
 import { ModalBackdrop } from "./ModalBackdrop";
+
+const MODAL_CAPTURE_HOLD_MS = 220;
 
 interface BarcodeScanModalProps {
   open: boolean;
@@ -22,11 +24,38 @@ export const BarcodeScanModal: React.FC<BarcodeScanModalProps> = ({
   onCapture,
   onClose,
 }) => {
+  const [decodeLocked, setDecodeLocked] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+  const lastSourceRef = useRef<ScanSource>("manual");
+
+  const clearPendingClose = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!open) {
+      clearPendingClose();
+      setDecodeLocked(false);
+    }
+    return () => {
+      clearPendingClose();
+    };
+  }, [open]);
+
   if (!open) return null;
+
+  const handleClose = () => {
+    clearPendingClose();
+    setDecodeLocked(false);
+    onClose();
+  };
 
   return (
     <ModalBackdrop
-      onClose={onClose}
+      onClose={handleClose}
       ariaLabel={title}
       className="flex items-end justify-center sm:items-center"
     >
@@ -42,7 +71,7 @@ export const BarcodeScanModal: React.FC<BarcodeScanModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close barcode scanner"
             className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
@@ -54,8 +83,26 @@ export const BarcodeScanModal: React.FC<BarcodeScanModalProps> = ({
             active={open}
             allowQrCodes={allowQrCodes}
             defaultCameraEnabled={defaultCameraEnabled}
+            decodeLocked={decodeLocked}
             placeholder="Scan or enter barcode..."
+            onScanCapture={({ source }) => {
+              lastSourceRef.current = source;
+              if (source === "camera") {
+                setDecodeLocked(true);
+              }
+            }}
             onScan={(code) => {
+              if (lastSourceRef.current === "camera") {
+                clearPendingClose();
+                setDecodeLocked(true);
+                closeTimerRef.current = window.setTimeout(() => {
+                  closeTimerRef.current = null;
+                  setDecodeLocked(false);
+                  onCapture(code);
+                  onClose();
+                }, MODAL_CAPTURE_HOLD_MS);
+                return;
+              }
               onCapture(code);
               onClose();
             }}

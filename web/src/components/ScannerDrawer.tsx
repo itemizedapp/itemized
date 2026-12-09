@@ -17,7 +17,7 @@ import {
   usePrintersEnabled,
   Variant,
 } from "../api";
-import { BarcodeScanner, isMobileDevice } from "./BarcodeScanner";
+import { BarcodeScanner, isMobileDevice, type ScanSource } from "./BarcodeScanner";
 import { useHelp } from "./HelpContext";
 import { HierarchyCreateInput, HierarchySelect } from "./HierarchySelect";
 import { ModalBackdrop } from "./ModalBackdrop";
@@ -256,20 +256,65 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const userEditedProdMeasRef = useRef(false);
   const userEditedVarMeasRef = useRef(false);
 
+  const PURCHASE_CAMERA_HOLD_MS = 220;
+
   // Camera control lifted from BarcodeScanner so Purchase can pause/resume it.
   const [cameraEnabled, setCameraEnabled] = useState(() => isMobileDevice());
   const cameraEnabledRef = useRef(cameraEnabled);
   cameraEnabledRef.current = cameraEnabled;
   const resumeCameraAfterPurchaseRef = useRef(false);
+  const [decodeLocked, setDecodeLocked] = useState(false);
+  const purchasePauseTimerRef = useRef<number | null>(null);
+  const lastCameraScanAtRef = useRef<number | null>(null);
+
+  const clearPendingPurchasePause = (unlock = true) => {
+    if (purchasePauseTimerRef.current !== null) {
+      window.clearTimeout(purchasePauseTimerRef.current);
+      purchasePauseTimerRef.current = null;
+    }
+    if (unlock) {
+      setDecodeLocked(false);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (purchasePauseTimerRef.current !== null) {
+        window.clearTimeout(purchasePauseTimerRef.current);
+        purchasePauseTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const pauseCameraForPurchase = () => {
-    if (cameraEnabledRef.current) {
-      resumeCameraAfterPurchaseRef.current = true;
+    if (!cameraEnabledRef.current) {
+      clearPendingPurchasePause(true);
+      lastCameraScanAtRef.current = null;
+      return;
+    }
+    resumeCameraAfterPurchaseRef.current = true;
+    const capturedAt = lastCameraScanAtRef.current;
+    lastCameraScanAtRef.current = null;
+    const remaining =
+      capturedAt !== null ? Math.max(0, PURCHASE_CAMERA_HOLD_MS - (Date.now() - capturedAt)) : 0;
+
+    if (remaining > 0) {
+      clearPendingPurchasePause(false);
+      setDecodeLocked(true);
+      purchasePauseTimerRef.current = window.setTimeout(() => {
+        purchasePauseTimerRef.current = null;
+        setDecodeLocked(false);
+        setCameraEnabled(false);
+      }, remaining);
+    } else {
+      clearPendingPurchasePause(true);
       setCameraEnabled(false);
     }
   };
 
   const restoreCameraAfterPurchase = () => {
+    clearPendingPurchasePause(true);
+    lastCameraScanAtRef.current = null;
     if (resumeCameraAfterPurchaseRef.current) {
       resumeCameraAfterPurchaseRef.current = false;
       setCameraEnabled(true);
@@ -277,7 +322,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   };
 
   const handleCameraEnabledChange = (next: boolean) => {
-    // A manual toggle expresses the user's intent, so drop any pending auto-resume.
+    // A manual toggle expresses the user's intent, so drop any pending auto-resume/pause.
+    clearPendingPurchasePause(true);
+    lastCameraScanAtRef.current = null;
     resumeCameraAfterPurchaseRef.current = false;
     setCameraEnabled(next);
   };
@@ -514,6 +561,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         await handleInventoryScan(raw, resolved);
       }
     } catch (err) {
+      clearPendingPurchasePause(true);
+      lastCameraScanAtRef.current = null;
       setErrorMsg(err instanceof Error ? err.message : "Scan failed");
     }
   };
@@ -1408,8 +1457,16 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             defaultCameraEnabled={isMobileDevice()}
             cameraEnabled={cameraEnabled}
             onCameraEnabledChange={handleCameraEnabledChange}
-            flashOnScan={mode === "consume"}
+            decodeLocked={decodeLocked}
             allowQrCodes={mode !== "purchase"}
+            onScanCapture={({ source }) => {
+              if (mode === "purchase" && source === "camera" && cameraEnabledRef.current) {
+                lastCameraScanAtRef.current = Date.now();
+                setDecodeLocked(true);
+              } else {
+                lastCameraScanAtRef.current = null;
+              }
+            }}
             onScan={handleScan}
           />
 
