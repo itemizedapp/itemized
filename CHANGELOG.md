@@ -7,6 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.8.0] - 2026-12-08
+
+1.8.0 focuses on making everyday inventory edits feel consistent and fast. Product detail now uses one Add Item modal and a unified editor for every field, with variant creation and editing in a dedicated modal that supports mobile barcode scanning, UPC lookup, and multi-barcode pack quantities. Scanner feedback is also reworked: decoded barcodes get corner-bracket lock-on highlights, a softer chime with haptic tap, and a brief hold before the camera closes. Existing self-hosted deployments require no migration; pull the new image or replace the binary and restart.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+
+### Changed
+
+- **Consistent product detail workflows.** Replaced Quick Add Item with a product-scoped Add Item modal, unified single- and multi-item editing across all fields (variant, location, dates, store, price, and notes), standardized variant creation/editing into a modal with mobile 1D barcode scanning, UPC lookup, and multi-barcode pack quantities, and aligned bulk actions, selection highlights, and Consume Undo toasts with the rest of the app.
+- **Crisp spatial barcode scan feedback.** Replaced the full-frame green scanner flash with corner-bracket lock-on highlights directly over decoded barcodes (with a center-reticle fallback), cleaner input-bar check confirmation, a soft two-note chime with haptic tap, and a brief 220ms visual hold before Purchase or barcode modal capture collapses the camera.
+
 ## [1.7.1] - 2026-12-07
 
 1.7.1 lets households choose an IANA timezone under **Settings → General** so daily notification digests are evaluated in local time instead of the server container's timezone. It also introduces the public `itemized/app` Go package for embedding isolated instances in other applications, with operator-managed LLM configuration, injectable HTTP clients, and browser-PDF-only printing for embedders. Existing self-hosted deployments require no migration; pull the new image or replace the binary and restart.
@@ -388,7 +401,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/itemizedapp/itemized/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/itemizedapp/itemized/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/itemizedapp/itemized/compare/v1.6.3...v1.7.0
 [1.6.3]: https://github.com/itemizedapp/itemized/compare/v1.6.2...v1.6.3
