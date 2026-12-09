@@ -1,7 +1,9 @@
+import React, { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MobileDockContext } from "../components/Layout";
 import { ProductDetailPage } from "./ProductDetailPage";
 
 const MOCK_PRODUCT_RESPONSE = {
@@ -151,32 +153,32 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     expect(screen.queryByLabelText("Variant for item #5")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Mobile variant for item #5")).not.toBeInTheDocument();
 
-    // Mobile stacked item card exists and supports bulk selection + bulk variant update
+    // Mobile stacked item card exists and supports bulk selection + bulk variant update via ItemEditModal
     expect(screen.getByTestId("items-mobile-list")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Select item #5"));
-    expect(screen.getByText("1 selected:")).toBeInTheDocument();
+    const bulkBar = screen.getByTestId("items-bulk-bar");
+    expect(bulkBar).toHaveTextContent("1 selected:");
 
-    fireEvent.change(screen.getByLabelText("Bulk variant"), { target: { value: "11" } });
-    fireEvent.click(screen.getByRole("button", { name: "Set Variant" }));
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "Edit" }));
+    const editDialog = screen.getByTestId("item-edit-modal");
+    fireEvent.change(within(editDialog).getByLabelText("Edit variant"), { target: { value: "11" } });
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Save Changes" }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/items/bulk",
+        "/api/items/5",
         expect.objectContaining({
-          method: "POST",
-          body: JSON.stringify({
-            action: "update_variant",
-            item_ids: [5],
-            variant_id: 11,
-          }),
+          method: "PATCH",
+          body: JSON.stringify({ variant_id: 11 }),
         })
       )
     );
 
-    // Edit variant inline
+    // Edit variant via VariantModal
     fireEvent.click(screen.getByRole("button", { name: "Edit variant Default" }));
-    const editInput = screen.getByLabelText("Edit variant name");
+    const variantDialog = screen.getByTestId("variant-modal");
+    const editInput = within(variantDialog).getByLabelText("Variant name");
     fireEvent.change(editInput, { target: { value: "12 oz Can" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(within(variantDialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/variants/10",
@@ -192,6 +194,9 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
 
     const barcodeInput = screen.getByLabelText("Barcode for Default") as HTMLInputElement;
     expect(barcodeInput.value).toBe("049000028904");
+    const addBarcodeBtn = within(barcodeInput.closest("form")!).getByRole("button", { name: "Add" });
+    expect(addBarcodeBtn.className).toContain("hover:text-white");
+    expect(addBarcodeBtn.className).not.toContain("hover:text-slate-900");
     fireEvent.submit(barcodeInput.closest("form")!);
     await waitFor(() => expect(screen.getByText("barcode already exists")).toBeInTheDocument());
   });
@@ -310,7 +315,7 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     expect(defaultBack).toHaveAttribute("href", "/");
   });
 
-  it("renders all bulk item action controls at a uniform h-8 height", async () => {
+  it("renders all bulk item action controls at a uniform h-8 height in the floating bar", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
@@ -346,25 +351,14 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     await waitFor(() => expect(screen.getByLabelText("Select item #5")).toBeInTheDocument());
     fireEvent.click(screen.getByLabelText("Select item #5"));
 
-    const bulkBar = screen.getByText("1 selected:").closest("div")!;
+    const bulkBar = screen.getByTestId("items-bulk-bar");
     const bar = within(bulkBar);
 
-    // Reveal conditional confirmation buttons (Move, Set Due, Set Variant)
-    fireEvent.click(bar.getByRole("button", { name: "Bulk transfer location" }));
-    fireEvent.click(screen.getByRole("button", { name: "Fridge" }));
-    fireEvent.change(bar.getByLabelText("Bulk due date"), { target: { value: "2027-01-17" } });
-    fireEvent.change(bar.getByLabelText("Bulk variant"), { target: { value: "11" } });
-
     const controls = [
+      bar.getByRole("button", { name: "Clear selection" }),
       bar.getByRole("button", { name: "Consume" }),
-      bar.getByRole("button", { name: "Open" }),
-      bar.getByRole("button", { name: "Reprint Labels" }),
-      bar.getByRole("button", { name: "Bulk transfer location" }),
-      bar.getByRole("button", { name: "Move" }),
-      bar.getByLabelText("Bulk due date"),
-      bar.getByRole("button", { name: "Set Due" }),
-      bar.getByLabelText("Bulk variant"),
-      bar.getByRole("button", { name: "Set Variant" }),
+      bar.getByRole("button", { name: "Edit" }),
+      bulkBar.querySelector('button[aria-haspopup="menu"]') as HTMLElement,
     ];
 
     for (const control of controls) {
@@ -522,7 +516,7 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     expect(screen.getByLabelText("Barcode for Legacy Imported Variant")).toBeInTheDocument();
   });
 
-  it("displays existing item notes and supports adding, editing, and clearing notes inline", async () => {
+  it("displays existing item notes and supports adding, editing, and clearing notes via ItemEditModal", async () => {
     let currentNotes: string | null = "Imported from legacy app";
 
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -572,16 +566,19 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     const mobileList = screen.getByTestId("items-mobile-list");
     const desktopTable = screen.getByRole("table");
 
-    // Existing note is rendered in both mobile card and desktop table
-    expect(within(mobileList).getByText("Imported from legacy app")).toBeInTheDocument();
+    // Existing note is rendered in both mobile card (with light-mode bg-slate-50 contrast) and desktop table
+    const mobileNote = within(mobileList).getByText("Imported from legacy app");
+    expect(mobileNote).toBeInTheDocument();
+    expect(mobileNote.parentElement).toHaveClass("bg-slate-50");
     expect(within(desktopTable).getByText("Imported from legacy app")).toBeInTheDocument();
 
-    // Edit note from desktop table
-    fireEvent.click(within(desktopTable).getByRole("button", { name: "Edit note for item #5" }));
-    const desktopTextarea = within(desktopTable).getByLabelText("Notes for item #5");
-    expect(desktopTextarea).toHaveValue("Imported from legacy app");
-    fireEvent.change(desktopTextarea, { target: { value: "  Keep chilled  " } });
-    fireEvent.click(within(desktopTable).getByRole("button", { name: "Save" }));
+    // Edit note from desktop Edit button -> ItemEditModal
+    fireEvent.click(within(desktopTable).getByRole("button", { name: "Desktop edit item #5" }));
+    let editModal = screen.getByTestId("item-edit-modal");
+    const notesTextarea = within(editModal).getByLabelText("Edit notes");
+    expect(notesTextarea).toHaveValue("Imported from legacy app");
+    fireEvent.change(notesTextarea, { target: { value: "  Keep chilled  " } });
+    fireEvent.click(within(editModal).getByRole("button", { name: "Save Changes" }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -594,11 +591,11 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     );
     await waitFor(() => expect(within(mobileList).getByText("Keep chilled")).toBeInTheDocument());
 
-    // Clear note from mobile card
-    fireEvent.click(within(mobileList).getByRole("button", { name: "Edit note for item #5" }));
-    const mobileTextarea = within(mobileList).getByLabelText("Notes for item #5");
-    fireEvent.change(mobileTextarea, { target: { value: "   " } });
-    fireEvent.click(within(mobileList).getByRole("button", { name: "Save" }));
+    // Clear note from mobile Edit button -> ItemEditModal
+    fireEvent.click(within(mobileList).getByRole("button", { name: "Edit item #5" }));
+    editModal = screen.getByTestId("item-edit-modal");
+    fireEvent.change(within(editModal).getByLabelText("Edit notes"), { target: { value: "   " } });
+    fireEvent.click(within(editModal).getByRole("button", { name: "Save Changes" }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -609,16 +606,15 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
         })
       )
     );
-    await waitFor(() =>
-      expect(within(mobileList).getByRole("button", { name: "Add note for item #5" })).toBeInTheDocument()
-    );
+    await waitFor(() => expect(within(mobileList).queryByText("Keep chilled")).not.toBeInTheDocument());
 
     // Add a new note to an item with null notes
-    fireEvent.click(within(mobileList).getByRole("button", { name: "Add note for item #5" }));
-    fireEvent.change(within(mobileList).getByLabelText("Notes for item #5"), {
+    fireEvent.click(within(mobileList).getByRole("button", { name: "Edit item #5" }));
+    editModal = screen.getByTestId("item-edit-modal");
+    fireEvent.change(within(editModal).getByLabelText("Edit notes"), {
       target: { value: "Opened Friday" },
     });
-    fireEvent.click(within(mobileList).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(editModal).getByRole("button", { name: "Save Changes" }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -820,12 +816,13 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(mobileCards).toHaveLength(2);
       expect(within(mobileCards[0]).queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
       expect(within(mobileCards[0]).getByRole("button", { name: "Consume" })).toBeInTheDocument();
+      expect(within(mobileCards[0]).getByRole("button", { name: "Edit item #50" })).toBeInTheDocument();
       const openedCardGrid = within(mobileCards[0]).getByRole("button", { name: "Consume" }).parentElement!;
-      expect(openedCardGrid).toHaveClass(printersEnabled ? "grid-cols-2" : "grid-cols-1");
+      expect(openedCardGrid).toHaveClass(printersEnabled ? "grid-cols-3" : "grid-cols-2");
 
       expect(within(mobileCards[1]).getByRole("button", { name: "Open" })).toBeInTheDocument();
       const unopenedCardGrid = within(mobileCards[1]).getByRole("button", { name: "Consume" }).parentElement!;
-      expect(unopenedCardGrid).toHaveClass(printersEnabled ? "grid-cols-3" : "grid-cols-2");
+      expect(unopenedCardGrid).toHaveClass(printersEnabled ? "grid-cols-4" : "grid-cols-3");
 
       // Desktop table: opened row has no Open button; unopened row has Open button.
       const desktopRows = screen.getAllByRole("row").slice(1);
@@ -834,19 +831,30 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(within(desktopRows[0]).getByRole("button", { name: "Consume" })).toBeInTheDocument();
       expect(within(desktopRows[1]).getByRole("button", { name: "Open" })).toBeInTheDocument();
 
-      // Bulk selection: selecting only already-opened item #50 hides bulk Open button.
+      // Bulk selection: selecting only already-opened item #50 hides Open in More menu (and omits More completely when printers are off).
       fireEvent.click(screen.getByLabelText("Select item #50"));
-      const bulkBar = screen.getByText("1 selected:").parentElement!;
+      const bulkBar = screen.getByTestId("items-bulk-bar");
       expect(within(bulkBar).getByRole("button", { name: "Consume" })).toBeInTheDocument();
-      expect(within(bulkBar).queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
+      expect(within(bulkBar).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+      const moreBtn = bulkBar.querySelector('button[aria-haspopup="menu"]');
+      if (printersEnabled) {
+        expect(moreBtn).not.toBeNull();
+        fireEvent.click(moreBtn!);
+        const menu = screen.getByTestId("items-bulk-more-menu");
+        expect(within(menu).queryByRole("menuitem", { name: "Open" })).not.toBeInTheDocument();
+        expect(within(menu).getByRole("menuitem", { name: "Reprint Labels" })).toBeInTheDocument();
+        fireEvent.click(moreBtn!);
+      } else {
+        expect(moreBtn).toBeNull();
+      }
 
-      // Selecting unopened item #51 as well shows bulk Open button with semantic amber color tokens.
+      // Selecting unopened item #51 as well shows Open in More menu.
       fireEvent.click(screen.getByLabelText("Select item #51"));
-      const mixedBulkBar = screen.getByText("2 selected:").parentElement!;
-      expect(within(mixedBulkBar).getByRole("button", { name: "Consume" }).className).toContain("bg-amber-600");
-      const bulkOpenBtn = within(mixedBulkBar).getByRole("button", { name: "Open" });
-      expect(bulkOpenBtn.className).toContain("bg-amber-50");
-      expect(bulkOpenBtn.className).toContain("border-amber-300");
+      const mixedMoreBtn = bulkBar.querySelector('button[aria-haspopup="menu"]')!;
+      expect(mixedMoreBtn).not.toBeNull();
+      fireEvent.click(mixedMoreBtn);
+      const mixedMenu = screen.getByTestId("items-bulk-more-menu");
+      expect(within(mixedMenu).getByRole("menuitem", { name: "Open" })).toBeInTheDocument();
 
       unmount();
     };
@@ -855,12 +863,12 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     await runCheck(false);
   });
 
-  it("opens returned browser PDF batch URLs on bulk Reprint Labels and Quick Add Item", async () => {
+  it("opens returned browser PDF batch URLs on bulk Reprint Labels and Add Item modal", async () => {
     const batchBulkUrl = "/api/labels/batch/pdf?entity_type=item&ids=5,6&printer_id=1";
-    const quickAddPdfUrl = "/api/labels/batch/pdf?entity_type=item&ids=7&printer_id=1";
+    const addModalPdfUrl = "/api/labels/batch/pdf?entity_type=item&ids=7&printer_id=1";
     const twoItemProduct = {
       ...MOCK_PRODUCT_RESPONSE,
-      product: { ...MOCK_PRODUCT_RESPONSE.product, in_stock_count: 2 },
+      product: { ...MOCK_PRODUCT_RESPONSE.product, default_location_id: 1, in_stock_count: 2 },
       items: [
         MOCK_PRODUCT_RESPONSE.items[0],
         { ...MOCK_PRODUCT_RESPONSE.items[0], id: 6 },
@@ -884,13 +892,13 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       if (url === "/api/items/bulk" && init?.method === "POST") {
         return new Response(JSON.stringify({ processed: 2, pdf_urls: [batchBulkUrl] }), { status: 200 });
       }
-      if (url === "/api/items" && init?.method === "POST") {
-        return new Response(JSON.stringify({ item: { id: 7 }, pdf_urls: [quickAddPdfUrl] }), { status: 201 });
+      if (url === "/api/workflows/purchase" && init?.method === "POST") {
+        return new Response(JSON.stringify({ product: twoItemProduct.product, items: [{ id: 7 }], pdf_urls: [addModalPdfUrl] }), { status: 201 });
       }
       if (url === "/api/items/5/open" && init?.method === "POST") {
         return new Response(JSON.stringify({ item: { id: 5 }, pdf_urls: ["/api/labels/item/5/pdf?printer_id=1"] }), { status: 200 });
       }
-      if (url === batchBulkUrl || url === quickAddPdfUrl || url === "/api/labels/item/5/pdf?printer_id=1") {
+      if (url === batchBulkUrl || url === addModalPdfUrl || url === "/api/labels/item/5/pdf?printer_id=1") {
         return new Response("%PDF-1.4\n%%EOF\n", { status: 200, headers: { "Content-Type": "application/pdf" } });
       }
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -912,16 +920,22 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       await waitFor(() => expect(screen.getByLabelText("Select item #5")).toBeInTheDocument());
       fireEvent.click(screen.getByLabelText("Select item #5"));
       fireEvent.click(screen.getByLabelText("Select item #6"));
-      fireEvent.click(screen.getByRole("button", { name: "Reprint Labels" }));
+
+      const bulkBar = screen.getByTestId("items-bulk-bar");
+      fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+      fireEvent.click(within(screen.getByTestId("items-bulk-more-menu")).getByRole("menuitem", { name: "Reprint Labels" }));
 
       await waitFor(() =>
         expect(fetchMock).toHaveBeenCalledWith(batchBulkUrl, expect.objectContaining({ credentials: "include" }))
       );
 
-      fireEvent.click(screen.getByRole("button", { name: /Quick Add Item/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Add Item" }));
+      const addModal = screen.getByTestId("add-item-modal");
+      fireEvent.click(within(addModal).getByRole("button", { name: "Add Item" }));
       await waitFor(() =>
-        expect(fetchMock).toHaveBeenCalledWith(quickAddPdfUrl, expect.objectContaining({ credentials: "include" }))
+        expect(fetchMock).toHaveBeenCalledWith(addModalPdfUrl, expect.objectContaining({ credentials: "include" }))
       );
+      await waitFor(() => expect(screen.queryByTestId("add-item-modal")).not.toBeInTheDocument());
 
       const desktopRows = screen.getAllByRole("row").slice(1);
       fireEvent.click(within(desktopRows[0]).getByRole("button", { name: "Open" }));
@@ -936,7 +950,11 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     }
   });
 
-  it("displays print_warnings on item Print, bulk Reprint Labels, and Quick Add actions", async () => {
+  it("displays print_warnings on item Print, bulk Reprint Labels, and Add Item modal actions", async () => {
+    const productWithLoc = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: { ...MOCK_PRODUCT_RESPONSE.product, default_location_id: 1 },
+    };
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -954,7 +972,7 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
           );
         }
         if (url === "/api/products/1") {
-          return new Response(JSON.stringify(MOCK_PRODUCT_RESPONSE), { status: 200 });
+          return new Response(JSON.stringify(productWithLoc), { status: 200 });
         }
         if (url === "/api/locations") {
           return new Response(
@@ -976,9 +994,9 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
             { status: 200 }
           );
         }
-        if (url === "/api/items" && method === "POST") {
+        if (url === "/api/workflows/purchase" && method === "POST") {
           return new Response(
-            JSON.stringify({ items: [{ id: 99 }], print_warnings: ["Zebra ZSB: offline"] }),
+            JSON.stringify({ product: productWithLoc.product, items: [{ id: 99 }], print_warnings: ["Zebra ZSB: offline"] }),
             { status: 201 }
           );
         }
@@ -999,22 +1017,26 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
 
     await waitFor(() => expect(screen.getByLabelText("Select item #5")).toBeInTheDocument());
 
-    // 1. Item-level Print button surfaces print_warnings
+    // 1. Item-level Print button surfaces print_warnings in floating toast
     const printButtons = screen.getAllByRole("button", { name: "Print" });
     fireEvent.click(printButtons[0]);
     expect(await screen.findByText("Print warning: Zebra ZSB: ipp print-job failed")).toBeInTheDocument();
 
     // 2. Bulk Reprint Labels surfaces print_warnings
     fireEvent.click(screen.getByLabelText("Select item #5"));
-    fireEvent.click(screen.getByRole("button", { name: "Reprint Labels" }));
+    const bulkBar = screen.getByTestId("items-bulk-bar");
+    fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(within(screen.getByTestId("items-bulk-more-menu")).getByRole("menuitem", { name: "Reprint Labels" }));
     expect(await screen.findByText("Print warning: Zebra ZSB: bulk busy")).toBeInTheDocument();
 
-    // 3. Quick Add Item surfaces print_warnings
-    fireEvent.click(screen.getByRole("button", { name: /Quick Add Item/i }));
-    expect(await screen.findByText("Added 1 item. Print warning: Zebra ZSB: offline")).toBeInTheDocument();
+    // 3. Add Item modal surfaces print_warnings and closes
+    fireEvent.click(screen.getByRole("button", { name: "Add Item" }));
+    const addModal = screen.getByTestId("add-item-modal");
+    fireEvent.click(within(addModal).getByRole("button", { name: "Add Item" }));
+    expect(await screen.findByText("Added 1 item(s). Print warning: Zebra ZSB: offline")).toBeInTheDocument();
   });
 
-  it("renders Price History (Last Price, Lowest Price, unit price, grouped rows), empty state without $0.00, and inline item store/price editing", async () => {
+  it("renders Price History (Last Price, Lowest Price, unit price, grouped rows), empty state without $0.00, and ItemEditModal store/price editing", async () => {
     let patchBody: Record<string, unknown> | null = null;
     const populatedResponse = {
       ...MOCK_PRODUCT_RESPONSE,
@@ -1128,12 +1150,13 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     expect(within(phSection).getByText("($0.25 / oz)")).toBeInTheDocument();
     expect(within(phSection).getByText("×3")).toBeInTheDocument();
 
-    // Edit item #5 store and price inline (mobile card)
+    // Edit item #5 store and price via ItemEditModal
     const mobileList = screen.getByTestId("items-mobile-list");
-    fireEvent.click(within(mobileList).getByLabelText("Edit store or price for item #5"));
-    fireEvent.change(within(mobileList).getByLabelText("Store for item #5"), { target: { value: "1" } });
-    fireEvent.change(within(mobileList).getByLabelText("Price for item #5"), { target: { value: "4.25" } });
-    fireEvent.click(within(mobileList).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(mobileList).getByRole("button", { name: "Edit item #5" }));
+    const editModal = screen.getByTestId("item-edit-modal");
+    fireEvent.change(within(editModal).getByLabelText("Edit store"), { target: { value: "1" } });
+    fireEvent.change(within(editModal).getByLabelText("Edit price"), { target: { value: "4.25" } });
+    fireEvent.click(within(editModal).getByRole("button", { name: "Save Changes" }));
 
     await waitFor(() => expect(patchBody).not.toBeNull());
     expect(patchBody).toEqual({ store_id: 1, price_cents: 425 });
@@ -1171,7 +1194,7 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     expect(within(emptyPh).queryByText("$0.00")).not.toBeInTheDocument();
   });
 
-  it("evaluates arithmetic expressions in inline item price editor", async () => {
+  it("evaluates arithmetic expressions in ItemEditModal price field", async () => {
     let patchBody: Record<string, unknown> | null = null;
     vi.stubGlobal(
       "fetch",
@@ -1232,14 +1255,279 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     );
 
     const mobileList = await screen.findByTestId("items-mobile-list");
-    fireEvent.click(within(mobileList).getByLabelText("Edit store or price for item #5"));
-    const priceInput = within(mobileList).getByLabelText("Price for item #5");
+    fireEvent.click(within(mobileList).getByRole("button", { name: "Edit item #5" }));
+    const editModal = screen.getByTestId("item-edit-modal");
+    const priceInput = within(editModal).getByLabelText("Edit price");
     fireEvent.change(priceInput, { target: { value: "9.99 / 3" } });
     fireEvent.blur(priceInput);
     expect(priceInput).toHaveValue("3.33");
 
-    fireEvent.click(within(mobileList).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(editModal).getByRole("button", { name: "Save Changes" }));
     await waitFor(() => expect(patchBody).not.toBeNull());
-    expect(patchBody).toEqual({ store_id: 2, price_cents: 333 });
+    expect(patchBody).toEqual({ price_cents: 333 });
+  });
+
+  it("opens AddItemModal without scanner, exposes variants, submits purchase workflow, and closes on save", async () => {
+    let purchaseBody: Record<string, unknown> | null = null;
+    const productResp = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: { ...MOCK_PRODUCT_RESPONSE.product, default_location_id: 2 },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, printers_enabled: false, currency_code: "USD", user: { id: 1, email: "a@b.c", role: "admin" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(productResp), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(
+            JSON.stringify({
+              locations: [
+                { id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" },
+                { id: 2, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(
+            JSON.stringify({ store_layouts: [{ id: 1, name: "Aldi", categories: [], created_at: "", updated_at: "" }] }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/workflows/purchase" && init?.method === "POST") {
+          purchaseBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return new Response(
+            JSON.stringify({ product: productResp.product, items: [{ id: 10 }, { id: 11 }] }),
+            { status: 201 }
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add Item" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Add Item" }));
+
+    const modal = screen.getByTestId("add-item-modal");
+    expect(within(modal).queryByLabelText("Barcode or search input")).not.toBeInTheDocument();
+
+    // Variant selector is immediately accessible without expanding Variant & Barcode Details
+    fireEvent.change(within(modal).getByLabelText("Existing variant"), { target: { value: "11" } });
+    fireEvent.change(within(modal).getByLabelText("Quantity"), { target: { value: "2" } });
+    fireEvent.change(within(modal).getByLabelText("Store"), { target: { value: "1" } });
+    fireEvent.change(within(modal).getByLabelText("Unit price"), { target: { value: "4.50" } });
+    fireEvent.click(within(modal).getByRole("button", { name: "Add 2 Items" }));
+
+    await waitFor(() => expect(purchaseBody).not.toBeNull());
+    expect(purchaseBody).toMatchObject({
+      product_id: 1,
+      variant_id: 11,
+      quantity: 2,
+      location_id: 2,
+      store_id: 1,
+      price_cents: 450,
+    });
+    await waitFor(() => expect(screen.queryByTestId("add-item-modal")).not.toBeInTheDocument());
+    expect(screen.getByTestId("product-detail-status-toast")).toHaveTextContent("Added 2 items.");
+  });
+
+  it("supports multi-item partial edit with Each/Total pricing, mobile dock takeover, Consume Undo, VariantModal, and Escape dismissal", async () => {
+    let bulkUpdateBody: Record<string, unknown> | null = null;
+    let undoPatchCalled = false;
+    let createVariantBody: Record<string, unknown> | null = null;
+
+    const twoItemsResponse = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: { ...MOCK_PRODUCT_RESPONSE.product, in_stock_count: 2 },
+      items: [
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 5,
+          variant_id: 10,
+          variant_name: "Default",
+          store_id: 1,
+          store_name: "Aldi",
+          price_cents: 299,
+          notes: "Note A",
+        },
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 6,
+          variant_id: 11,
+          variant_name: "12-Pack",
+          store_id: 1,
+          store_name: "Aldi",
+          price_cents: 499,
+          notes: "Note B",
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, printers_enabled: true, currency_code: "USD", user: { id: 1, email: "a@b.c", role: "admin" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(twoItemsResponse), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(
+            JSON.stringify({
+              locations: [
+                { id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" },
+                { id: 2, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer" },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(
+            JSON.stringify({ store_layouts: [{ id: 1, name: "Aldi", categories: [], created_at: "", updated_at: "" }] }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/items/bulk" && init?.method === "POST") {
+          const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
+          if (parsed.action === "update") {
+            bulkUpdateBody = parsed;
+          }
+          return new Response(JSON.stringify({ processed: 2, pdf_urls: [] }), { status: 200 });
+        }
+        if (url === "/api/items/5/consume" && init?.method === "POST") {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url === "/api/items/5" && init?.method === "PATCH") {
+          const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
+          if (parsed.consumed_on_date === null) {
+            undoPatchCalled = true;
+          }
+          return new Response(JSON.stringify({ item: twoItemsResponse.items[0] }), { status: 200 });
+        }
+        if (url === "/api/products/1/variants" && init?.method === "POST") {
+          createVariantBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return new Response(JSON.stringify({ variant: { id: 20 } }), { status: 201 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const parentEscapeSpy = vi.fn();
+    window.addEventListener("keydown", parentEscapeSpy);
+
+    const Host: React.FC = () => {
+      const [dock, setDock] = useState<React.ReactNode | null>(null);
+      return (
+        <MobileDockContext.Provider value={{ setMobileDock: setDock }}>
+          <ProductDetailPage />
+          <div data-testid="test-mobile-dock-host">{dock}</div>
+        </MobileDockContext.Provider>
+      );
+    };
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={["/products/1"]}>
+            <Routes>
+              <Route path="/products/:id" element={<Host />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      await waitFor(() => expect(screen.getByLabelText("Select item #5")).toBeInTheDocument());
+
+      // Select both items: card/row get indigo highlights and mobile dock takes over
+      fireEvent.click(screen.getByLabelText("Select item #5"));
+      fireEvent.click(screen.getByLabelText("Select item #6"));
+      expect(screen.getByTestId("item-mobile-card-5").className).toContain("border-indigo-400");
+      expect(screen.getByTestId("item-desktop-row-5").className).toContain("bg-indigo-50/70");
+
+      const dock = screen.getByTestId("items-mobile-bulk-dock");
+      expect(dock).toHaveTextContent("Clear (2)");
+      fireEvent.click(within(dock).getByRole("button", { name: "Edit" }));
+
+      // Multi-item ItemEditModal: Total mode divides across 2 items, untouched fields stay omitted
+      const editModal = screen.getByTestId("item-edit-modal");
+      expect(within(editModal).getByRole("heading", { name: "Edit 2 Items" })).toBeInTheDocument();
+      expect(within(editModal).getByLabelText("Edit notes")).toHaveAttribute("placeholder", "Multiple values (unchanged)");
+
+      fireEvent.click(within(editModal).getByRole("radio", { name: "Total" }));
+      fireEvent.change(within(editModal).getByLabelText("Edit total price"), { target: { value: "10.00" } });
+      expect(within(editModal).getByTestId("edit-derived-unit-price")).toHaveTextContent("= $5.00 each (÷ 2)");
+      fireEvent.click(within(editModal).getByRole("button", { name: "Clear Notes" }));
+      fireEvent.click(within(editModal).getByRole("button", { name: "Save Changes (2)" }));
+
+      await waitFor(() => expect(bulkUpdateBody).not.toBeNull());
+      expect(bulkUpdateBody).toEqual({
+        action: "update",
+        item_ids: [5, 6],
+        fields: {
+          price_cents: 500,
+          notes: null,
+        },
+      });
+
+      // Single-item Consume shows 8s Undo toast and reverts consumed_on_date: null
+      const desktopRows = screen.getAllByRole("row").slice(1);
+      fireEvent.click(within(desktopRows[0]).getByRole("button", { name: "Consume" }));
+      const undoToast = await screen.findByTestId("consume-undo-toast");
+      expect(undoToast).toHaveTextContent("Consumed 1 Coca-Cola Original Taste Soda");
+      fireEvent.click(within(undoToast).getByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(undoPatchCalled).toBe(true));
+
+      // VariantModal uses MeasurementFields and submits variant creation
+      fireEvent.click(screen.getByRole("button", { name: "Add Variant" }));
+      const variantModal = screen.getByTestId("variant-modal");
+      fireEvent.change(within(variantModal).getByLabelText("Variant name"), { target: { value: "2-Liter" } });
+      fireEvent.click(within(variantModal).getByRole("button", { name: /Measurement \(Optional\)/i }));
+      fireEvent.change(within(variantModal).getByLabelText("Variant measurement type"), { target: { value: "volume" } });
+      fireEvent.change(within(variantModal).getByLabelText("Variant measurement value"), { target: { value: "2" } });
+      fireEvent.change(within(variantModal).getByLabelText("Variant measurement unit"), { target: { value: "l" } });
+      fireEvent.click(within(variantModal).getByRole("button", { name: "Save Variant" }));
+
+      await waitFor(() => expect(createVariantBody).not.toBeNull());
+      expect(createVariantBody).toMatchObject({
+        name: "2-Liter",
+        volume_value: 2,
+        volume_unit: "l",
+      });
+
+      // Escape closes AddItemModal without bubbling to window navigation shortcuts
+      fireEvent.click(screen.getByRole("button", { name: "Add Item" }));
+      expect(screen.getByTestId("add-item-modal")).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByTestId("add-item-modal")).not.toBeInTheDocument();
+      expect(parentEscapeSpy).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", parentEscapeSpy);
+    }
   });
 });

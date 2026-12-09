@@ -1,0 +1,293 @@
+import React, { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { X } from "lucide-react";
+import {
+  apiFetch,
+  invalidateInventoryQueries,
+  Item,
+  Location,
+  openPDFForPrint,
+  Product,
+  StoreLayout,
+  useCurrencyCode,
+  usePrintersEnabled,
+  Variant,
+} from "../../api";
+import { computeUnitPriceMinorUnits, parsePriceInputToMinorUnits, PriceEntryMode } from "../../utils/currency";
+import { computeDefaultDueISO, localTodayISO } from "../../utils/dueDate";
+import { HierarchyCreateInput } from "../HierarchySelect";
+import { EMPTY_MEASUREMENT, MeasurementDraft, measurementToVariantWorkflowPayload } from "../MeasurementFields";
+import { ModalBackdrop } from "../ModalBackdrop";
+import { PurchaseItemForm } from "../shopping/PurchaseItemForm";
+
+interface AddItemModalProps {
+  product: Product;
+  variants: Variant[];
+  locations: Location[];
+  stores: StoreLayout[];
+  onCreateLocation?: (input: HierarchyCreateInput) => Promise<Location>;
+  onStoreCreated?: (store: StoreLayout) => void;
+  onClose: () => void;
+  onAdded: (result: { count: number; printWarnings?: string[] }) => void;
+}
+
+export const AddItemModal: React.FC<AddItemModalProps> = ({
+  product,
+  variants,
+  locations,
+  stores,
+  onCreateLocation,
+  onStoreCreated,
+  onClose,
+  onAdded,
+}) => {
+  const qc = useQueryClient();
+  const printersEnabled = usePrintersEnabled();
+  const currencyCode = useCurrencyCode();
+
+  const [quantity, setQuantity] = useState(1);
+  const [purchasedOn, setPurchasedOn] = useState(() => localTodayISO());
+  const [purchaseLocId, setPurchaseLocId] = useState<number>(product.default_location_id || 0);
+  const [dueManuallyEdited, setDueManuallyEdited] = useState(false);
+  const [dueOn, setDueOn] = useState(() => {
+    const loc = locations.find((l) => l.id === product.default_location_id);
+    return computeDefaultDueISO(
+      localTodayISO(),
+      Boolean(loc?.is_freezer),
+      product.default_due_days ?? null,
+      product.calculated_due_days ?? null,
+      product.default_due_days_on_freeze ?? null
+    );
+  });
+  const [labelPrintMode, setLabelPrintMode] = useState<"none" | "single" | "per_item">(product.label_print_mode);
+  const [storeId, setStoreId] = useState<number | null>(null);
+  const [unitPriceInput, setUnitPriceInput] = useState("");
+  const [priceMode, setPriceMode] = useState<PriceEntryMode>("each");
+  const [notes, setNotes] = useState("");
+
+  const [variantId, setVariantId] = useState<number | null>(null);
+  const [showVariantSection, setShowVariantSection] = useState(false);
+  const [variantName, setVariantName] = useState("");
+  const [primaryBarcode, setPrimaryBarcode] = useState("");
+  const [primaryBarcodeQty, setPrimaryBarcodeQty] = useState(1);
+  const [secondBarcode, setSecondBarcode] = useState("");
+  const [secondBarcodeQty, setSecondBarcodeQty] = useState(1);
+  const [variantMeasurement, setVariantMeasurement] = useState<MeasurementDraft>(EMPTY_MEASUREMENT);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        if (!submitting) {
+          onClose();
+        }
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [submitting, onClose]);
+
+  useEffect(() => {
+    if (dueManuallyEdited) return;
+    const loc = locations.find((l) => l.id === purchaseLocId);
+    setDueOn(
+      computeDefaultDueISO(
+        purchasedOn || localTodayISO(),
+        Boolean(loc?.is_freezer),
+        product.default_due_days ?? null,
+        product.calculated_due_days ?? null,
+        product.default_due_days_on_freeze ?? null
+      )
+    );
+  }, [
+    dueManuallyEdited,
+    purchasedOn,
+    purchaseLocId,
+    locations,
+    product.default_due_days,
+    product.calculated_due_days,
+    product.default_due_days_on_freeze,
+  ]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setErrorMsg(null);
+
+    if (!purchaseLocId) {
+      setErrorMsg("Please select a location.");
+      return;
+    }
+
+    const parsedPriceInput = parsePriceInputToMinorUnits(unitPriceInput, currencyCode);
+    if (parsedPriceInput === "invalid") {
+      setErrorMsg(
+        priceMode === "total"
+          ? "Enter a valid non-negative total price."
+          : "Enter a valid non-negative unit price."
+      );
+      return;
+    }
+    const parsedPrice = computeUnitPriceMinorUnits(parsedPriceInput, priceMode, quantity);
+
+    setSubmitting(true);
+    try {
+      const payload: Record<string, unknown> = {
+        product_id: product.id,
+        variant_id: variantId,
+        variant_name: variantName.trim() || undefined,
+        ...(variantId == null ? measurementToVariantWorkflowPayload(variantMeasurement) : {}),
+        barcode: primaryBarcode.trim() || undefined,
+        barcode_quantity: primaryBarcodeQty,
+        second_barcode: secondBarcode.trim() || undefined,
+        second_barcode_quantity: secondBarcodeQty,
+        ...(storeId != null ? { store_id: storeId } : {}),
+        ...(parsedPrice != null ? { price_cents: parsedPrice } : {}),
+        location_id: purchaseLocId,
+        purchased_on_date: purchasedOn || undefined,
+        due_on_date: dueOn || undefined,
+        quantity,
+        notes: notes.trim() || undefined,
+        label_print_mode: labelPrintMode,
+      };
+
+      const res = await apiFetch<{ product: Product; items: Item[]; print_warnings?: string[]; pdf_urls?: string[] }>(
+        "/api/workflows/purchase",
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }
+      );
+
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
+
+      invalidateInventoryQueries(qc);
+      onAdded({ count: res.items?.length ?? quantity, printWarnings: res.print_warnings });
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to add item");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ModalBackdrop
+      onClose={() => {
+        if (!submitting) onClose();
+      }}
+      ariaLabel={`Add item to ${product.name}`}
+      className="flex items-end justify-center sm:items-center"
+    >
+      <div
+        data-testid="add-item-modal"
+        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+          <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
+            Add Item
+          </h2>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            aria-label="Close add item modal"
+            className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-3 overflow-y-auto p-4">
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200"
+            >
+              {errorMsg}
+            </div>
+          )}
+
+          <PurchaseItemForm
+            heading={product.name}
+            destination="immediate"
+            creatingNew={false}
+            onSubmit={(e) => void handleSubmit(e)}
+            printersEnabled={printersEnabled}
+            categories={[]}
+            locations={locations}
+            onCreateLocation={onCreateLocation}
+            newProdName=""
+            onNewProdNameChange={() => {}}
+            newProdCatId={0}
+            onNewProdCatIdChange={() => {}}
+            newProdLocId={0}
+            onNewProdLocIdChange={() => {}}
+            newProdDueDays=""
+            onNewProdDueDaysChange={() => {}}
+            newProdUseAvg={true}
+            onNewProdUseAvgChange={() => {}}
+            newProdMeasurement={EMPTY_MEASUREMENT}
+            onNewProdMeasurementChange={() => {}}
+            quantity={quantity}
+            onQuantityChange={setQuantity}
+            purchasedOn={purchasedOn}
+            onPurchasedOnChange={setPurchasedOn}
+            dueOn={dueOn}
+            onDueOnChange={(val) => {
+              setDueOn(val);
+              setDueManuallyEdited(true);
+            }}
+            labelPrintMode={labelPrintMode}
+            onLabelPrintModeChange={setLabelPrintMode}
+            goingToFreezer={false}
+            onGoingToFreezerChange={() => {}}
+            purchaseLocId={purchaseLocId}
+            onPurchaseLocIdChange={setPurchaseLocId}
+            stores={stores}
+            storeId={storeId}
+            onStoreIdChange={setStoreId}
+            onStoreCreated={onStoreCreated}
+            unitPriceInput={unitPriceInput}
+            onUnitPriceInputChange={setUnitPriceInput}
+            priceMode={priceMode}
+            onPriceModeChange={setPriceMode}
+            currencyCode={currencyCode}
+            notes={notes}
+            onNotesChange={setNotes}
+            variants={variants}
+            variantId={variantId}
+            onVariantIdChange={(id) => {
+              setVariantId(id);
+              if (id != null) {
+                setVariantName("");
+              }
+            }}
+            showVariantSelectorInline={true}
+            showVariantSection={showVariantSection}
+            onToggleVariantSection={() => setShowVariantSection((v) => !v)}
+            variantName={variantName}
+            onVariantNameChange={setVariantName}
+            primaryBarcode={primaryBarcode}
+            onPrimaryBarcodeChange={setPrimaryBarcode}
+            primaryBarcodeQty={primaryBarcodeQty}
+            onPrimaryBarcodeQtyChange={setPrimaryBarcodeQty}
+            secondBarcode={secondBarcode}
+            onSecondBarcodeChange={setSecondBarcode}
+            secondBarcodeQty={secondBarcodeQty}
+            onSecondBarcodeQtyChange={setSecondBarcodeQty}
+            variantMeasurement={variantMeasurement}
+            onVariantMeasurementChange={setVariantMeasurement}
+            submitLabel={submitting ? "Adding..." : quantity > 1 ? `Add ${quantity} Items` : "Add Item"}
+            submitDisabled={submitting || !purchaseLocId}
+          />
+        </div>
+      </div>
+    </ModalBackdrop>
+  );
+};

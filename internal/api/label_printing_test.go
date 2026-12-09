@@ -494,6 +494,24 @@ func TestBrowserPDFOpenAndFreezeThawReprints(t *testing.T) {
 		}
 	}
 
+	// 6b. Bulk update with location_id change (Fridge -> Freezer) without due_on_date also triggers batch pdf_url.
+	rec = doReq(t, h, http.MethodPost, "/api/items/bulk", map[string]any{
+		"action":   "update",
+		"item_ids": []int64{purch.Items[1].ID, purch.Items[2].ID},
+		"fields": map[string]any{
+			"location_id": freezerID,
+			"notes":       "Moved via bulk edit",
+		},
+	}, adminTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bulk update freeze failed: %d %s", rec.Code, rec.Body.String())
+	}
+	bulkResp.PDFURLs = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &bulkResp)
+	if len(bulkResp.PDFURLs) != 1 || !strings.HasPrefix(bulkResp.PDFURLs[0], "/api/labels/batch/pdf?entity_type=item&ids=") {
+		t.Fatalf("expected batch pdf_url on bulk update freeze, got %+v", bulkResp.PDFURLs)
+	}
+
 	// 7. Single-mode product does NOT return pdf_urls on open even when due date changes.
 	rec = doReq(t, h, http.MethodPost, "/api/workflows/purchase", map[string]any{
 		"new_product": map[string]any{

@@ -3709,3 +3709,263 @@ func TestShoppingListQuantityClearedOnPurchaseWorkflows(t *testing.T) {
 		}
 	}
 }
+
+func TestBulkUpdateItems(t *testing.T) {
+	e := newShoppingListTestEnv(t)
+
+	rec := doReq(t, e.h, http.MethodPost, "/api/locations", map[string]any{"name": "Chest Freezer", "is_freezer": true}, e.tok)
+	var freezerResp struct{ Location Location }
+	_ = json.Unmarshal(rec.Body.Bytes(), &freezerResp)
+
+	rec = doReq(t, e.h, http.MethodPost, "/api/store-layouts", map[string]any{"name": "Trader Joe's"}, e.tok)
+	var storeResp struct {
+		StoreLayout StoreLayout `json:"store_layout"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &storeResp)
+
+	prod := e.createProduct(t, map[string]any{
+		"name":                       "Bulk Edit Soup",
+		"default_due_days":           14,
+		"default_due_days_on_freeze": 90,
+		"default_due_days_on_thaw":   5,
+	})
+	otherProd := e.createProduct(t, map[string]any{"name": "Other Soup"})
+
+	rec = doReq(t, e.h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", prod.ID), map[string]any{"name": "16 oz"}, e.tok)
+	var v1Resp struct{ Variant Variant }
+	_ = json.Unmarshal(rec.Body.Bytes(), &v1Resp)
+
+	rec = doReq(t, e.h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", otherProd.ID), map[string]any{"name": "Other Variant"}, e.tok)
+	var otherVarResp struct{ Variant Variant }
+	_ = json.Unmarshal(rec.Body.Bytes(), &otherVarResp)
+
+	rec = doReq(t, e.h, http.MethodPost, "/api/items", map[string]any{
+		"product_id":        prod.ID,
+		"quantity":          2,
+		"purchased_on_date": "2026-12-01",
+		"due_on_date":       "2026-12-15",
+		"notes":             "Original note",
+		"label_print_mode":  "none",
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("seed items failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var seedResp struct{ Items []Item }
+	_ = json.Unmarshal(rec.Body.Bytes(), &seedResp)
+	if len(seedResp.Items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(seedResp.Items))
+	}
+	id1, id2 := seedResp.Items[0].ID, seedResp.Items[1].ID
+
+	// Partial update: sets variant, store, price, trimmed notes while preserving omitted dates and location.
+	rec = doReq(t, e.h, http.MethodPost, "/api/items/bulk", map[string]any{
+		"action":   "update",
+		"item_ids": []int64{id1, id2},
+		"fields": map[string]any{
+			"variant_id":  v1Resp.Variant.ID,
+			"store_id":    storeResp.StoreLayout.ID,
+			"price_cents": 499,
+			"notes":       "  Updated batch  ",
+		},
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bulk update expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var bulkResp struct {
+		Processed int `json:"processed"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &bulkResp)
+	if bulkResp.Processed != 2 {
+		t.Fatalf("expected processed=2, got %d", bulkResp.Processed)
+	}
+
+	rec = doReq(t, e.h, http.MethodGet, fmt.Sprintf("/api/products/%d", prod.ID), nil, e.tok)
+	var detail struct{ Items []Item }
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	for _, it := range detail.Items {
+		if it.VariantID == nil || *it.VariantID != v1Resp.Variant.ID {
+			t.Fatalf("expected variant_id=%d, got %+v", v1Resp.Variant.ID, it.VariantID)
+		}
+		if it.StoreID == nil || *it.StoreID != storeResp.StoreLayout.ID {
+			t.Fatalf("expected store_id=%d, got %+v", storeResp.StoreLayout.ID, it.StoreID)
+		}
+		if it.PriceCents == nil || *it.PriceCents != 499 {
+			t.Fatalf("expected price_cents=499, got %+v", it.PriceCents)
+		}
+		if it.Notes == nil || *it.Notes != "Updated batch" {
+			t.Fatalf("expected trimmed note, got %+v", it.Notes)
+		}
+		if it.DueOnDate == nil || *it.DueOnDate != "2026-12-15" {
+			t.Fatalf("expected omitted due_on_date preserved, got %+v", it.DueOnDate)
+		}
+	}
+
+	// Explicit null clears and whitespace notes clearing.
+	rec = doReq(t, e.h, http.MethodPost, "/api/items/bulk", map[string]any{
+		"action":   "update",
+		"item_ids": []int64{id1},
+		"fields": map[string]any{
+			"store_id":    nil,
+			"price_cents": nil,
+			"variant_id":  nil,
+			"notes":       "   ",
+		},
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bulk clear expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, e.h, http.MethodGet, fmt.Sprintf("/api/products/%d", prod.ID), nil, e.tok)
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	for _, it := range detail.Items {
+		if it.ID == id1 {
+			if it.StoreID != nil || it.PriceCents != nil || it.VariantID != nil || it.Notes != nil {
+				t.Fatalf("expected item %d cleared, got %+v", id1, it)
+			}
+		} else if it.ID == id2 {
+			if it.StoreID == nil || it.PriceCents == nil || it.Notes == nil {
+				t.Fatalf("expected item %d untouched, got %+v", id2, it)
+			}
+		}
+	}
+
+	// Location change into freezer without due_on_date applies freeze rules; with explicit due_on_date keeps explicit date.
+	rec = doReq(t, e.h, http.MethodPost, "/api/items/bulk", map[string]any{
+		"action":   "update",
+		"item_ids": []int64{id1},
+		"fields": map[string]any{
+			"location_id": freezerResp.Location.ID,
+		},
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bulk freeze move expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, e.h, http.MethodGet, fmt.Sprintf("/api/products/%d", prod.ID), nil, e.tok)
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	var frozenDue string
+	for _, it := range detail.Items {
+		if it.ID == id1 && it.DueOnDate != nil {
+			frozenDue = *it.DueOnDate
+		}
+	}
+	if frozenDue == "" || frozenDue == "2026-12-15" {
+		t.Fatalf("expected freeze rule to update due_on_date from 2026-12-15, got %q", frozenDue)
+	}
+
+	rec = doReq(t, e.h, http.MethodPost, "/api/items/bulk", map[string]any{
+		"action":   "update",
+		"item_ids": []int64{id2},
+		"fields": map[string]any{
+			"location_id": freezerResp.Location.ID,
+			"due_on_date": "2027-01-20",
+		},
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bulk move with explicit due_on_date expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, e.h, http.MethodGet, fmt.Sprintf("/api/products/%d", prod.ID), nil, e.tok)
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	for _, it := range detail.Items {
+		if it.ID == id2 {
+			if it.DueOnDate == nil || *it.DueOnDate != "2027-01-20" {
+				t.Fatalf("expected explicit due_on_date=2027-01-20 preserved, got %+v", it.DueOnDate)
+			}
+		}
+	}
+
+	// Validation failures return 422 and leave items untouched.
+	badCases := []map[string]any{
+		{"action": "update", "item_ids": []int64{id1}, "fields": map[string]any{}},
+		{"action": "update", "item_ids": []int64{id1}, "fields": map[string]any{"unknown_col": "x"}},
+		{"action": "update", "item_ids": []int64{id1}, "fields": map[string]any{"store_id": 99999}},
+		{"action": "update", "item_ids": []int64{id1}, "fields": map[string]any{"location_id": 99999}},
+		{"action": "update", "item_ids": []int64{id1}, "fields": map[string]any{"variant_id": otherVarResp.Variant.ID}},
+		{"action": "update", "item_ids": []int64{id1}, "fields": map[string]any{"price_cents": -10, "notes": "Should rollback"}},
+		{"action": "update", "item_ids": []int64{id1}, "fields": map[string]any{"due_on_date": "not-a-date"}},
+	}
+	for i, body := range badCases {
+		rec = doReq(t, e.h, http.MethodPost, "/api/items/bulk", body, e.tok)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("case %d expected 422, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	rec = doReq(t, e.h, http.MethodGet, fmt.Sprintf("/api/products/%d", prod.ID), nil, e.tok)
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	for _, it := range detail.Items {
+		if it.ID == id1 && it.Notes != nil {
+			t.Fatalf("expected item %d notes to stay nil after 422s, got %q", id1, *it.Notes)
+		}
+	}
+}
+
+func TestCreateVariantWithBarcodesAtomic(t *testing.T) {
+	e := newShoppingListTestEnv(t)
+	prod := e.createProduct(t, map[string]any{"name": "Soda, Cola"})
+
+	// Creating a variant with multiple barcodes persists all of them atomically.
+	rec := doReq(t, e.h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", prod.ID), map[string]any{
+		"name":         "12-Pack",
+		"volume_value": 12,
+		"volume_unit":  "fl_oz",
+		"barcodes": []map[string]any{
+			{"barcode": " 049000028904 ", "default_quantity": 0},
+			{"barcode": "049000028911", "default_quantity": 12},
+		},
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var createResp struct {
+		Variant Variant `json:"variant"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &createResp)
+	if len(createResp.Variant.Barcodes) != 2 {
+		t.Fatalf("expected 2 barcodes in response, got %+v", createResp.Variant.Barcodes)
+	}
+	if createResp.Variant.Barcodes[0].Barcode != "049000028904" || createResp.Variant.Barcodes[0].DefaultQuantity != 1 {
+		t.Fatalf("expected trimmed barcode and default_quantity=1, got %+v", createResp.Variant.Barcodes[0])
+	}
+	if createResp.Variant.Barcodes[1].Barcode != "049000028911" || createResp.Variant.Barcodes[1].DefaultQuantity != 12 {
+		t.Fatalf("expected second barcode qty=12, got %+v", createResp.Variant.Barcodes[1])
+	}
+
+	// Duplicate barcode on the second entry rolls back both the new variant and the first barcode.
+	rec = doReq(t, e.h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", prod.ID), map[string]any{
+		"name": "Should Rollback",
+		"barcodes": []map[string]any{
+			{"barcode": "999999999999", "default_quantity": 1},
+			{"barcode": "049000028911", "default_quantity": 6},
+		},
+	}, e.tok)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 conflict on duplicate barcode, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Blank barcode returns 422 and rolls back cleanly.
+	rec = doReq(t, e.h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", prod.ID), map[string]any{
+		"name": "Blank Barcode Variant",
+		"barcodes": []map[string]any{
+			{"barcode": "   ", "default_quantity": 1},
+		},
+	}, e.tok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 on blank barcode, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doReq(t, e.h, http.MethodGet, fmt.Sprintf("/api/products/%d", prod.ID), nil, e.tok)
+	var detail struct {
+		Variants []Variant `json:"variants"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	for _, v := range detail.Variants {
+		if v.Name == "Should Rollback" || v.Name == "Blank Barcode Variant" {
+			t.Fatalf("expected rolled-back variant %q not to exist", v.Name)
+		}
+	}
+	var count int
+	if err := e.conn.QueryRow(`SELECT COUNT(*) FROM barcodes WHERE barcode = '999999999999'`).Scan(&count); err != nil {
+		t.Fatalf("count barcode: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("expected first barcode rolled back, count=%d", count)
+	}
+}

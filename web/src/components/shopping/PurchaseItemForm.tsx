@@ -81,6 +81,7 @@ export interface PurchaseItemFormProps {
   variants?: Variant[];
   variantId: number | null;
   onVariantIdChange?: (id: number | null) => void;
+  showVariantSelectorInline?: boolean;
   showVariantSection: boolean;
   onToggleVariantSection: () => void;
   variantName: string;
@@ -158,6 +159,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   variants = [],
   variantId,
   onVariantIdChange,
+  showVariantSelectorInline = false,
   showVariantSection,
   onToggleVariantSection,
   variantName,
@@ -368,6 +370,28 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         </div>
       )}
 
+      {/* Inline Variant Selector when pre-mapped to an existing product with variants */}
+      {showVariantSelectorInline && !creatingNew && variants.length > 0 && onVariantIdChange && (
+        <label className="block text-xs text-slate-600 dark:text-slate-400">
+          Variant (optional)
+          <select
+            aria-label="Existing variant"
+            value={variantId ? String(variantId) : ""}
+            onChange={(e) =>
+              onVariantIdChange(e.target.value ? Number(e.target.value) : null)
+            }
+            className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+          >
+            <option value="">Default / create new variant</option>
+            {variants.map((v) => (
+              <option key={v.id} value={String(v.id)}>
+                {v.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
       {/* Optional Store & Unit Price */}
       {(onStoreIdChange || onUnitPriceInputChange) && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -503,7 +527,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         </button>
         {showVariantSection && (
           <div className="mt-2 space-y-2">
-            {!creatingNew && variants.length > 0 && onVariantIdChange && (
+            {!showVariantSelectorInline && !creatingNew && variants.length > 0 && onVariantIdChange && (
               <label className="block text-xs text-slate-600 dark:text-slate-400">
                 Existing Variant
                 <select

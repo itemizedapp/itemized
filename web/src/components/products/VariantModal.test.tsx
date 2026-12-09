@@ -1,0 +1,245 @@
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { VariantModal } from "./VariantModal";
+
+function renderVariantModal(
+  props: Partial<React.ComponentProps<typeof VariantModal>> = {}
+) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onClose = props.onClose ?? vi.fn();
+  const onSaved = props.onSaved ?? vi.fn();
+  return {
+    onClose,
+    onSaved,
+    ...render(
+      <QueryClientProvider client={qc}>
+        <VariantModal
+          productId={1}
+          variant={null}
+          onClose={onClose}
+          onSaved={onSaved}
+          {...props}
+        />
+      </QueryClientProvider>
+    ),
+  };
+}
+
+describe("VariantModal", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("enables 1D camera by default on mobile, auto-pauses on capture, runs UPC+LLM lookup, and submits multiple barcodes atomically", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: query.includes("max-width: 767px") || query.includes("pointer: coarse"),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }))
+    );
+
+    let postBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/scan/resolve") {
+        return new Response(JSON.stringify({ kind: "unknown" }), { status: 200 });
+      }
+      if (url === "/api/upc/lookup") {
+        return new Response(
+          JSON.stringify({
+            found: true,
+            result: { title: "16 oz Bottle", measurement: "16 oz", source: "OpenFoodFacts" },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/upc/classify") {
+        return new Response(
+          JSON.stringify({
+            enabled: true,
+            classification: {
+              product_name: "Cola 16 oz",
+              product_value: 16,
+              product_unit_type: "volume",
+              product_unit: "fl_oz",
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/products/1/variants" && init?.method === "POST") {
+        postBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return new Response(JSON.stringify({ variant: { id: 30 } }), { status: 201 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { onClose, onSaved } = renderVariantModal();
+
+    // Mobile starts camera active in 1D-only mode
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Scan or enter barcode to look up variant...")).toBeInTheDocument();
+
+    // Scan first UPC -> camera auto-pauses, primary barcode fills, UPC + classify populate name & measurement
+    const scanInput = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(scanInput, { target: { value: "049000028904" } });
+    fireEvent.submit(scanInput.closest("form")!);
+
+    await waitFor(() => expect(screen.getByLabelText("Variant name")).toHaveValue("16 oz Bottle"));
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Primary barcode")).toHaveValue("049000028904");
+    expect(screen.getByText(/OpenFoodFacts: 16 oz Bottle/)).toBeInTheDocument();
+
+    // MeasurementFields auto-expanded and populated from classification
+    await waitFor(() => expect(screen.getByLabelText("Variant measurement type")).toHaveValue("volume"));
+    expect(screen.getByLabelText("Variant measurement value")).toHaveValue("16");
+    expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("fl_oz");
+
+    // User manually refines name; second barcode scan appends row without overwriting manual name
+    fireEvent.change(screen.getByLabelText("Variant name"), { target: { value: "16 oz Glass Bottle" } });
+    fireEvent.change(scanInput, { target: { value: "049000028911" } });
+    fireEvent.submit(scanInput.closest("form")!);
+
+    await waitFor(() => expect(screen.getByLabelText("Barcode 2")).toHaveValue("049000028911"));
+    expect(screen.getByLabelText("Variant name")).toHaveValue("16 oz Glass Bottle");
+
+    // Adjust pack quantities and add a third row via + Add another barcode
+    fireEvent.change(screen.getByLabelText("Primary pack quantity"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Pack quantity 2"), { target: { value: "6" } });
+    fireEvent.click(screen.getByRole("button", { name: /Add another barcode/i }));
+    fireEvent.change(screen.getByLabelText("Barcode 3"), { target: { value: "049000028928" } });
+    fireEvent.change(screen.getByLabelText("Pack quantity 3"), { target: { value: "12" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Variant" }));
+
+    await waitFor(() => expect(postBody).not.toBeNull());
+    expect(postBody).toEqual({
+      name: "16 oz Glass Bottle",
+      volume_value: 16,
+      volume_unit: "fl_oz",
+      weight_value: null,
+      weight_unit: null,
+      length_value: null,
+      length_unit: null,
+      barcodes: [
+        { barcode: "049000028904", default_quantity: 1 },
+        { barcode: "049000028911", default_quantity: 6 },
+        { barcode: "049000028928", default_quantity: 12 },
+      ],
+    });
+    expect(onSaved).toHaveBeenCalledWith("Variant created.");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps camera off by default on desktop and surfaces duplicate barcode conflicts on scan and save", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }))
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/scan/resolve") {
+          const body = JSON.parse(String(init?.body)) as { input: string };
+          if (body.input === "111111111111") {
+            return new Response(
+              JSON.stringify({
+                kind: "barcode",
+                product: { id: 9, name: "Pepsi" },
+                variant_name: "12-Pack",
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response(JSON.stringify({ kind: "unknown" }), { status: 200 });
+        }
+        if (url === "/api/products/1/variants" && init?.method === "POST") {
+          return new Response(JSON.stringify({ error: "barcode already exists" }), { status: 409 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const { onClose } = renderVariantModal();
+
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+
+    // Scanning an already-linked barcode surfaces a clear conflict warning without adding it
+    const scanInput = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(scanInput, { target: { value: "111111111111" } });
+    fireEvent.submit(scanInput.closest("form")!);
+
+    expect(
+      await screen.findByText("Barcode 111111111111 is already linked to Pepsi (12-Pack).")
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Primary barcode")).toHaveValue("");
+
+    // Manual entry hitting server 409 shows error and keeps modal open
+    fireEvent.change(screen.getByLabelText("Variant name"), { target: { value: "6-Pack" } });
+    fireEvent.change(screen.getByLabelText("Primary barcode"), { target: { value: "222222222222" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Variant" }));
+
+    expect(await screen.findByText("barcode already exists")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("omits scanner and barcode rows in Edit Variant mode", async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/variants/10" && init?.method === "PATCH") {
+          patchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const { onClose, onSaved } = renderVariantModal({
+      variant: {
+        id: 10,
+        product_id: 1,
+        name: "Old Name",
+        volume_value: 12,
+        volume_unit: "fl_oz",
+        weight_value: null,
+        weight_unit: null,
+        length_value: null,
+        length_unit: null,
+        barcodes: [],
+      },
+    });
+
+    const modal = screen.getByTestId("variant-modal");
+    expect(within(modal).queryByLabelText("Barcode or search input")).not.toBeInTheDocument();
+    expect(within(modal).queryByLabelText("Primary barcode")).not.toBeInTheDocument();
+
+    fireEvent.change(within(modal).getByLabelText("Variant name"), { target: { value: "12 oz Can" } });
+    fireEvent.click(within(modal).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(patchBody).not.toBeNull());
+    expect(patchBody).toMatchObject({ name: "12 oz Can", volume_value: 12, volume_unit: "fl_oz" });
+    expect(onSaved).toHaveBeenCalledWith("Variant updated.");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

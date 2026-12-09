@@ -2127,6 +2127,10 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 		WeightUnit  *string  `json:"weight_unit"`
 		LengthValue *float64 `json:"length_value"`
 		LengthUnit  *string  `json:"length_unit"`
+		Barcodes    []struct {
+			Barcode         string `json:"barcode"`
+			DefaultQuantity int    `json:"default_quantity"`
+		} `json:"barcodes"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -2144,8 +2148,26 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	for i := range req.Barcodes {
+		req.Barcodes[i].Barcode = strings.TrimSpace(req.Barcodes[i].Barcode)
+		if req.Barcodes[i].Barcode == "" {
+			writeError(w, http.StatusUnprocessableEntity, "barcode is required")
+			return
+		}
+		if req.Barcodes[i].DefaultQuantity <= 0 {
+			req.Barcodes[i].DefaultQuantity = 1
+		}
+	}
+
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "create variant begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+
 	now := db.NowUTC()
-	res, err := s.DB.ExecContext(r.Context(), `
+	res, err := tx.ExecContext(r.Context(), `
 		INSERT INTO variants (product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, productID, req.Name, req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit, now, now)
@@ -2154,6 +2176,36 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vid, _ := res.LastInsertId()
+
+	createdBarcodes := make([]Barcode, 0, len(req.Barcodes))
+	for _, b := range req.Barcodes {
+		bRes, err := tx.ExecContext(r.Context(), `
+			INSERT INTO barcodes (variant_id, barcode, default_quantity, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?)
+		`, vid, b.Barcode, b.DefaultQuantity, now, now)
+		if err != nil {
+			if strings.Contains(strings.ToLower(err.Error()), "unique") {
+				writeError(w, http.StatusConflict, "barcode already exists")
+				return
+			}
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		bid, _ := bRes.LastInsertId()
+		createdBarcodes = append(createdBarcodes, Barcode{
+			ID:              bid,
+			VariantID:       vid,
+			Barcode:         b.Barcode,
+			DefaultQuantity: b.DefaultQuantity,
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		})
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "create variant commit", err)
+		return
+	}
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"variant": Variant{
@@ -2161,7 +2213,7 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 			VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
 			WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
 			LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
-			Barcodes: []Barcode{}, CreatedAt: now, UpdatedAt: now,
+			Barcodes: createdBarcodes, CreatedAt: now, UpdatedAt: now,
 		},
 	})
 }

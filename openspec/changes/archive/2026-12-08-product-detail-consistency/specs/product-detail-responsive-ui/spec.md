@@ -1,0 +1,44 @@
+## MODIFIED Requirements
+
+### Requirement: Responsive Items in Stock presentation without horizontal scrolling
+The `Items in Stock` section on `/products/:id` SHALL render each item as a self-contained vertical card on mobile viewports (displaying a padded selection checkbox, item variant/location, optional store name and formatted price when set, purchased/opened/due dates, item notes when present in a subtle contrasting surface, and single-row action buttons: `Open` only when `opened_on_date` is unset, `Consume`, `Edit`, and—when a printer is configured—`Print`) with zero horizontal scrolling, and SHALL render the full multi-column table with read-only item store/price, notes, and non-wrapping action buttons (omitting `Open` when `opened_on_date` is set and omitting `Print` when no printers are configured, plus `Edit`) on desktop viewports. Selected rows and mobile cards SHALL display an indigo selection highlight, and per-item `Edit` SHALL open the unified item edit modal pre-populated with that item's fields instead of inline store/price or note micro-editors. When items are selected, bulk actions SHALL appear in a sticky bottom floating bar on desktop (`>= 1024px`) and replace the mobile bottom navigation dock on smaller viewports (`< 1024px`) with an upward `More` sheet containing `Select all` / `Deselect all`, `Open` (when at least one selected item is unopened), and `Reprint Labels` (when printers are configured). Status, error, and 8-second Consume Undo feedback SHALL render as floating bottom toasts matching the inventory list views.
+
+#### Scenario: Viewing and acting on items on mobile
+- **WHEN** `printers_enabled` is `true` and a user views `Items in Stock` on a mobile viewport for an unopened item
+- **THEN** the item renders in a stacked card with all metadata, a padded selection checkbox, and `Open`, `Consume`, `Edit`, and `Print` action buttons fitting cleanly within the viewport width without horizontal overflow
+- **AND** selecting item checkboxes highlights the selected card and replaces the mobile bottom dock with the bulk item action dock
+
+#### Scenario: Viewing items on mobile and desktop without a printer configured
+- **WHEN** `printers_enabled` is `false` and a user views `Items in Stock` on `/products/:id` for an unopened item
+- **THEN** per-item `Print` buttons are omitted from both mobile item cards and desktop table rows while `Open`, `Consume`, and `Edit` remain cleanly balanced
+
+#### Scenario: Already-opened item omits Open button on mobile and desktop
+- **WHEN** an item in `Items in Stock` on `/products/:id` already has `opened_on_date` set
+- **THEN** the per-item `Open` button is not rendered in either the desktop table row or the mobile item card
+- **AND** on mobile, the remaining action buttons (`Consume`, `Edit`, and—when `printers_enabled` is `true`—`Print`) adjust into a balanced row without an empty button slot
+
+#### Scenario: Bulk actions bar omits Open when all selected items are already opened
+- **WHEN** a user selects one or more items on `/products/:id` and every selected item already has `opened_on_date` set
+- **THEN** opening `More` in the floating bulk bar (desktop) or bottom dock sheet (mobile) does not render `Open`
+- **AND** when the selection includes at least one unopened item, `Open` is rendered in `More`
+
+#### Scenario: Viewing and editing item notes on product detail
+- **WHEN** an item on `/products/:id` has `notes` (for example from a legacy import)
+- **THEN** the note text is displayed for that item in both mobile card and desktop table views (using a subtle contrasting surface on mobile cards)
+- **AND** clicking the item's `Edit` button opens the unified item edit modal pre-filled with the current note and all other item fields, allowing the user to save updated text or clear the note via `PATCH /api/items/:id` and see the refreshed value
+
+#### Scenario: Adding a note to an item with no existing note
+- **WHEN** an item on `/products/:id` has `notes: null` and a user clicks the item's `Edit` button, enters text in `Notes`, and saves
+- **THEN** the UI sends `PATCH /api/items/:id` with the trimmed note text and displays the saved note on the item
+
+#### Scenario: Viewing and editing item store and price on product detail
+- **WHEN** an item in `Items in Stock` on `/products/:id` has `store_name` and `price_cents` (or neither set)
+- **THEN** both mobile card and desktop table views display the store and formatted price when present and provide an `Edit` button that opens the unified item edit modal, saving updated `store_id` and `price_cents` (or `null` to clear) via `PATCH /api/items/:id` and refreshing both the item list and Price History section
+
+#### Scenario: Inline item price supports arithmetic expressions
+- **WHEN** a user edits an item's price in the unified edit modal on `/products/:id` (mobile or desktop) and enters `"9.99 / 3"`
+- **THEN** blurring or pressing `Enter` resolves the input to `"3.33"` and saving sends `price_cents: 333` via `PATCH /api/items/:id`
+
+#### Scenario: Consuming an item shows an Undo toast
+- **WHEN** a user consumes an item (single or bulk) on `/products/:id`
+- **THEN** a floating toast appears with an `Undo` button for 8 seconds that reverts `consumed_on_date` to `null` via `PATCH /api/items/:id` and restores the item to stock

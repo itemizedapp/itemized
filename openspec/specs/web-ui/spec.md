@@ -198,15 +198,24 @@ The Products view SHALL display matching inventory list views (`In Stock`, `Due 
 - **THEN** the product entry (table row on desktop and card on mobile) displays `"Fridge"` instead of `"Pantry"`
 
 ### Requirement: Product detail view and bulk item management
-The Product detail view SHALL display product metadata (default measurement when set, `~X` rolling-average due days, and human-readable `Label Mode` when a printer is configured), a header showing the wrapping product name and wrapping category subtitle (omitting location from the header), variants, barcodes, and header actions, and SHALL list `Item` records (Variant then Location, omitting `#id`) with single-item and uniform-height bulk actions (`Consume` in solid `amber`, `Open` in tinted/outlined `amber`, `Move` / `Set Variant` in `indigo`, `Set Due` in `emerald`, and omitting `Reprint Labels` when no printers are configured).
+The Product detail view SHALL display product metadata (default measurement when set, `~X` rolling-average due days, and human-readable `Label Mode` when a printer is configured), a header showing the wrapping product name and wrapping category subtitle (omitting location from the header), variants, barcodes, header actions, an **`Add Item`** button in the `Items in Stock` header, and a list of `Item` records (Variant then Location, omitting `#id`) with single-item actions (`Open` when unopened, `Consume`, `Edit`, `Print` when a printer is configured). Clicking **`Add Item`** SHALL open a product-scoped purchase modal reusing the shared purchase form (without a top barcode scanner strip, pre-mapped to the current product with variant selection readily accessible) that submits via `POST /api/workflows/purchase` and closes immediately on save. Selecting one or more items SHALL display a sticky floating bottom bulk bar on desktop (`>= 1024px`) and replace the mobile bottom navigation dock (`< 1024px`) with **`Clear (N)`**, primary **`Consume`** (`amber`), primary **`Edit`** (`indigo`), and **`More`** (`Open` when any selected item is unopened, `Reprint Labels` when a printer is configured, plus `Select all` / `Deselect all` on mobile). Clicking **`Edit`** on one item or on a multi-item selection SHALL open a unified item edit modal supporting all item fields (`Variant`, `Location`, `Purchased Date`, `Opened Date`, `Due Date`, `Store`, `Price` with `Each | Total` mode for multiple items, and `Notes`), leaving untouched fields unchanged when editing multiple items and closing on `Escape` without navigating away from the page.
+
+#### Scenario: Adding items via the product-scoped Add Item modal
+- **WHEN** a user clicks `Add Item` on `/products/:id`
+- **THEN** a modal dialog opens containing the shared purchase form pre-mapped to the current product (without a top barcode scanner strip, with its existing variant selector accessible when variants exist, default location, and auto-calculated due date)
+- **AND** submitting the form sends `POST /api/workflows/purchase`, handles any returned label PDFs or print warnings, refreshes the product detail view, and closes the modal immediately
 
 #### Scenario: Bulk transfer of selected items
-- **WHEN** a user selects multiple unconsumed items on a Product detail page and applies a bulk Transfer to a target location
-- **THEN** all selected items update to the target location and the UI refreshes immediately without a full page reload
+- **WHEN** a user selects multiple unconsumed items on a Product detail page, opens `Edit` in the floating bulk bar or mobile dock, chooses a target `Location`, and saves
+- **THEN** the system sends `POST /api/items/bulk` (`action: "update"`) with the selected `location_id`, updates all selected items to the target location (applying freeze/thaw due-date rules unless `Due Date` was explicitly set), and refreshes the UI immediately without a full page reload
 
 #### Scenario: Bulk item action controls render at uniform height
-- **WHEN** a user selects one or more unconsumed items on a Product detail page so the bulk item actions bar is displayed
-- **THEN** all visible interactive controls in the bulk actions bar (`Consume` in solid `amber`, `Open` in tinted/outlined `amber`, `Reprint Labels` when a printer is configured, the `Transfer to...` location selector, the bulk due-date input, the `Set variant...` selector, and any revealed confirmation buttons `Move` in `indigo`, `Set Due` in `emerald`, and `Set Variant` in `indigo`) render with the same uniform control height and aligned vertical centers
+- **WHEN** a user selects one or more unconsumed items on a Product detail page
+- **THEN** desktop (`>= 1024px`) renders a sticky bottom floating bulk bar whose interactive controls (`Clear`, `Consume` in `amber`, `Edit` in `indigo`, and `More` when secondary actions apply) share a uniform `h-8` height and aligned vertical centers, while mobile/tablet (`< 1024px`) replaces the bottom `Scan` dock with `Clear (N)`, `Consume`, `Edit`, and `More` (opening an upward sheet with `Select all` / `Deselect all` and secondary actions)
+
+#### Scenario: Mass editing selected items across multiple fields
+- **WHEN** a user selects multiple items on `/products/:id`, clicks `Edit` in the bulk bar/dock, modifies `Location`, `Store`, `Price` (in `Each` or `Total` mode), `Purchased Date`, `Opened Date`, `Due Date`, or `Notes`, and saves
+- **THEN** only modified or explicitly cleared fields are sent via `POST /api/items/bulk` (`action: "update"`), untouched fields on each item remain unchanged, and the UI refreshes immediately without a full page reload
 
 #### Scenario: Displaying product default measurement
 - **WHEN** a product has a volume, weight, or length measurement configured
@@ -214,7 +223,7 @@ The Product detail view SHALL display product metadata (default measurement when
 
 #### Scenario: Displaying and adjusting an item's variant on the Product detail page
 - **WHEN** a user views an in-stock item on a Product detail page
-- **THEN** item `#id` numbers are omitted, the item displays its attached variant first in larger neutral text followed by its full location path in smaller muted text with no `"Variant:"` or `"Location:"` prefixes (falling back to location on the primary line when no variant is attached), and selecting the item's checkbox allows changing or clearing its variant via the bulk action bar (`POST /api/items/bulk` with `action: "update_variant"`)
+- **THEN** item `#id` numbers are omitted, the item displays its attached variant first in larger neutral text followed by its full location path in smaller muted text with no `"Variant:"` or `"Location:"` prefixes (falling back to location on the primary line when no variant is attached), and selecting the item or clicking `Edit` allows changing or clearing its variant in the unified item edit modal
 
 #### Scenario: Product header shows next-due item location instead of default location
 - **WHEN** a user views a Product detail page with a long product name and/or long category hierarchy
@@ -230,7 +239,11 @@ The Product detail view SHALL display product metadata (default measurement when
 
 #### Scenario: Omitting Label Mode tile and Reprint Labels action when no printers are configured
 - **WHEN** `printers_enabled` is `false` and a user views `/products/:id` (and selects one or more items)
-- **THEN** the `Label Mode` metadata tile is omitted from the metadata summary grid and the `Reprint Labels` button is omitted from the bulk item actions bar
+- **THEN** the `Label Mode` metadata tile is omitted from the metadata summary grid and `Reprint Labels` is omitted from the bulk `More` menu (hiding desktop `More` entirely when all selected items are also already opened)
+
+#### Scenario: Pressing Escape closes product detail modals without leaving the page
+- **WHEN** the Add Item, Item Edit, or Variant modal is open on `/products/:id` and the user presses `Escape`
+- **THEN** the active modal closes and the user remains on `/products/:id`
 
 ### Requirement: Collapsible optional measurement editor on product form
 The Product create and edit form SHALL provide a tucked-away, expandable `Measurement (Optional)` section allowing users to set, adjust, or clear a product's unit type (`volume`, `weight`, `length`), numeric value, and unit without cluttering the default form layout.
