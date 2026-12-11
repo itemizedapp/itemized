@@ -46,6 +46,7 @@ interface ScannerDrawerProps {
   requestedMode?: ScanMode;
   defaultPurchaseDestination?: PurchaseDestination;
   defaultStoreId?: number | null;
+  defaultLocationId?: number | null;
   onClose: () => void;
   categories: Category[];
   locations: Location[];
@@ -103,6 +104,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   requestedMode,
   defaultPurchaseDestination = "immediate",
   defaultStoreId = null,
+  defaultLocationId = null,
   onClose,
   categories,
   locations,
@@ -141,6 +143,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
       consumeReason={consumeReason}
       onConsumeReasonChange={setConsumeReason}
       defaultStoreId={defaultStoreId}
+      defaultLocationId={defaultLocationId}
       onClose={onClose}
       categories={categories}
       locations={locations}
@@ -156,6 +159,7 @@ interface ScannerDrawerContentProps {
   consumeReason: "used" | "spoiled";
   onConsumeReasonChange: (reason: "used" | "spoiled") => void;
   defaultStoreId: number | null;
+  defaultLocationId: number | null;
   onClose: () => void;
   categories: Category[];
   locations: Location[];
@@ -169,6 +173,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   consumeReason,
   onConsumeReasonChange,
   defaultStoreId,
+  defaultLocationId,
   onClose,
   categories,
   locations,
@@ -396,6 +401,13 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [invConsumeIds, setInvConsumeIds] = useState<number[]>([]);
   const [invTransferIds, setInvTransferIds] = useState<number[]>([]);
   const [invCreateMap, setInvCreateMap] = useState<Record<number, { selected: boolean; due_on_date: string }>>({});
+
+  // A direct Audit action launches Scanner in Inventory mode with its location pre-selected.
+  useEffect(() => {
+    if (mode !== "inventory" || defaultLocationId == null) return;
+    const target = effectiveLocations.find((l) => l.id === defaultLocationId);
+    if (target) setInvLocation(target);
+  }, [mode, defaultLocationId, effectiveLocations]);
 
   useEffect(() => {
     return () => {
@@ -1373,6 +1385,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setInvScannedProducts([]);
       setStatusMsg(`Audit applied: ${res.consumed} consumed, ${res.transferred} transferred, ${res.created} created.`);
       invalidateInventory();
+      void qc.invalidateQueries({ queryKey: ["locations"] });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Apply failed");
     }

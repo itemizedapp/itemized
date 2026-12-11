@@ -685,6 +685,11 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if _, err := tx.ExecContext(ctx, `UPDATE locations SET last_audited_at = ?, updated_at = ? WHERE id = ?`, now, now, req.LocationID); err != nil {
+		writeInternalError(w, "inventory apply stamp audit", err)
+		return
+	}
+
 	if err := tx.Commit(); err != nil {
 		writeInternalError(w, "inventory apply commit", err)
 		return

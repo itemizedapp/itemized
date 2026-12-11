@@ -286,6 +286,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     const baseUrlInput = await screen.findByLabelText(/Base URL/i);
     fireEvent.change(baseUrlInput, { target: { value: "https://pantry.example.com" } });
     fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "EUR" } });
+    fireEvent.change(screen.getByLabelText("Location Audit Interval (days)"), { target: { value: "30" } });
     fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));
 
     await waitFor(() => {
@@ -294,6 +295,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(patchPayloads[1]).toEqual({
       base_url: "https://pantry.example.com",
       due_date_average_count: 3,
+      audit_interval_days: 30,
       currency_code: "EUR",
     });
 
@@ -361,6 +363,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     await waitFor(() => expect(patchPayloads).toHaveLength(1));
     expect(patchPayloads[0]).toEqual({
       due_date_average_count: 3,
+      audit_interval_days: 90,
       currency_code: "EUR",
     });
   });
@@ -425,6 +428,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     await waitFor(() => expect(patchPayloads).toHaveLength(1));
     expect(patchPayloads[0]).toEqual({
       due_date_average_count: 3,
+      audit_interval_days: 90,
       currency_code: "USD",
       timezone: "UTC",
     });
@@ -475,6 +479,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     await waitFor(() => expect(patchPayloads).toHaveLength(1));
     expect(patchPayloads[0]).toEqual({
       due_date_average_count: 3,
+      audit_interval_days: 90,
       currency_code: "EUR",
     });
   });
@@ -524,6 +529,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(patchPayloads[0]).toEqual({
       base_url: "",
       due_date_average_count: 3,
+      audit_interval_days: 90,
       currency_code: "USD",
     });
   });

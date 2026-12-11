@@ -36,7 +36,7 @@ Open **Scan** from the sidebar or mobile bottom dock and select a mode (color-co
 - **Consume**: Scan an item QR or retail barcode to mark the soonest-due matching item as consumed. Use the **Used** / **Spoiled** disposition toggle in the header to record why it left stock; the toggle defaults to **Used** and resets whenever the scanner closes or reopens.
 - **Open**: Scan an item or product to mark it opened and apply its **Days After Opening** rule.
 - **Transfer**: Scan a destination **Location** QR (or pick one), then scan items to move them there—automatically applying freeze or thaw due-date rules when moving into or out of a freezer.
-- **Inventory Audit**: Scan a **Location** QR, then scan every item physically present in that location. Review the summary to reconcile missing or unexpected items in one step; units consumed by the audit are recorded as **Missing**.
+- **Inventory Audit**: Scan a **Location** QR, then scan every item physically present in that location. Review the summary to reconcile missing or unexpected items in one step; units consumed by the audit are recorded as **Missing**. Applying the audit—even with zero discrepancies—records the location's last-audited time. Populated locations also offer an **Audit** button on `/locations` and `/locations/:id` that opens this mode with the location pre-selected.
 
 ## Using a USB or Bluetooth scanner
 

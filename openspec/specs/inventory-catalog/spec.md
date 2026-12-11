@@ -14,11 +14,15 @@ All authenticated household users SHALL share a single inventory namespace witho
 - **THEN** user B sees the exact same product and item
 
 ### Requirement: Hierarchical categories and locations
-The system SHALL support nested `Category` and `Location` trees via optional `parent_id` references and an `is_freezer` flag on each `Location`. Updating a `Category` or `Location` SHALL support renaming, changing or clearing `parent_id`, and toggling `is_freezer` (for locations), while rejecting blank names and self- or descendant-parent cycles with HTTP 422 Unprocessable Entity.
+The system SHALL support nested `Category` and `Location` trees via optional `parent_id`, `is_freezer`, optional `last_audited_at`, and direct in-stock `item_count` on `Location` responses. Updating a `Category` or `Location` SHALL support renaming, changing/clearing `parent_id`, and toggling `is_freezer`, while rejecting blank names and parent cycles with HTTP 422.
 
 #### Scenario: Location hierarchy display and freezer flag
 - **WHEN** a location has a parent location and `is_freezer` set to true
 - **THEN** the system preserves the hierarchy path and exposes `is_freezer` for transfer due-date calculations
+
+#### Scenario: Location responses include last_audited_at and item_count
+- **WHEN** a client requests `GET /api/locations` or `GET /api/locations/{id}`
+- **THEN** each `Location` object includes `last_audited_at` (`null` if never audited, or RFC3339 UTC timestamp of its most recent completed audit) and `item_count` (count of unconsumed items directly in that location)
 
 #### Scenario: Updating a category name and parent
 - **WHEN** a client sends `PATCH /api/categories/{id}` with a new non-empty `name` and a valid `parent_id` (or `null` for top-level)
@@ -265,7 +269,7 @@ The system SHALL support case-insensitive fuzzy and multi-word search on `GET /a
 - **THEN** the system returns that product
 
 ### Requirement: Instance settings
-The system SHALL persist instance-wide configuration in `Setting` records, including `base_url` (for QR code generation), `due_date_average_count`, `currency_code` (default `"USD"`), optional LLM settings, and optional OIDC settings. Updating instance settings (`PATCH /api/settings`) SHALL be restricted to authenticated administrators.
+The system SHALL persist instance-wide configuration in `Setting` records, including `base_url`, `due_date_average_count`, `currency_code` (default `"USD"`), `audit_interval_days` (default `90`, `0..3650`), optional LLM settings, and optional OIDC settings. Updating settings (`PATCH /api/settings`) SHALL be restricted to administrators, and `audit_interval_days` SHALL be exposed in `GET /api/settings` and `GET /api/auth/status`.
 
 #### Scenario: Updating due-date average count
 - **WHEN** an administrator updates `due_date_average_count` in settings
@@ -278,6 +282,11 @@ The system SHALL persist instance-wide configuration in `Setting` records, inclu
 #### Scenario: Non-admin attempts to update instance settings
 - **WHEN** an authenticated `member` sends `PATCH /api/settings`
 - **THEN** the system rejects the request with HTTP 403 Forbidden and leaves stored settings unchanged
+
+#### Scenario: Default and configurable audit_interval_days setting
+- **WHEN** `audit_interval_days` has not been configured
+- **THEN** `GET /api/settings` and `GET /api/auth/status` return `"audit_interval_days": 90`
+- **AND** when an administrator sends `PATCH /api/settings` with `{"audit_interval_days": 30}` (or `0` to disable), the system persists and returns the updated value, while rejecting negative or out-of-range values with HTTP 422
 
 ### Requirement: Bounded batch item creation
 Item creation, purchase workflow, and inventory-apply endpoints SHALL enforce a maximum `quantity` of 500 items per request to prevent accidental or abusive database and print-job exhaustion.

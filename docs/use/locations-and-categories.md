@@ -35,3 +35,11 @@ Switch between the **Locations** and **Categories** tabs in the sidebar and clic
 ## Printing location QR labels
 
 Open any location's detail page (`/locations/:id`) and select **Print Label** to print a scannable location QR code. Scanning that QR code in **Scan** sets the target location for **Transfer** or **Location Inventory Audit** workflows.
+
+## Location audit freshness
+
+Each location tracks when it was last audited so storage areas do not silently drift out of sync. Locations that have been audited show `Audited today` or `Audited Xd ago` on `/locations` and `/locations/:id`. A location that has never been audited shows `Never audited` only when it currently holds items—empty parent folders such as *Kitchen* stay quiet until they contain stock.
+
+When an administrator sets **Location Audit Interval (days)** under **Settings → General** (default `90`, `0` disables reminders), populated locations audited longer ago than that interval—or never audited—display a subtle **Overdue for audit** badge. When any populated locations are overdue, `/locations` shows a compact summary callout above the list.
+
+Every populated location offers an **Audit** button. Selecting it opens the Scanner in **Inventory Audit** mode with that location already selected, so you can scan the shelf immediately. Finishing an audit—even one with zero discrepancies—resets the location's freshness to **Audited today**. To disable reminders entirely, set the audit interval to `0`; freshness labels still appear, but overdue badges and the callout are hidden.

@@ -4034,4 +4034,43 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       }
     }
   });
+
+  it("pre-selects the target location when opened in Inventory mode from an Audit action", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          requestedMode="inventory"
+          defaultLocationId={2}
+          onClose={() => {}}
+          categories={[]}
+          locations={[
+            { id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" },
+            { id: 2, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Kitchen > Pantry" },
+          ]}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByRole("button", { name: "Audit location" })).toHaveTextContent("Kitchen > Pantry");
+  });
+
+  it("does not pre-select a location when no defaultLocationId is supplied", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          requestedMode="inventory"
+          onClose={() => {}}
+          categories={[]}
+          locations={[{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }]}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByRole("button", { name: "Audit location" })).toHaveTextContent("-- Choose location --");
+  });
 });
+

@@ -117,6 +117,11 @@ Content-Type: application/json
 # capture: location_id=location.id
 ```
 
+Every `Location` object (`GET /api/locations`, `GET /api/locations/{id}`, and create/update responses) includes `last_audited_at` and `item_count` alongside the existing fields:
+
+- `last_audited_at` is `null` until the location has been audited, otherwise the RFC3339 UTC timestamp of its most recent completed Inventory Audit (stamped by `POST /api/workflows/inventory/apply`, including zero-change clean audits).
+- `item_count` is the number of unconsumed items whose `location_id` is exactly this location (child locations are counted separately).
+
 ### Products, variants, and barcodes
 
 ```http run
@@ -391,8 +396,10 @@ GET /api/label-templates
 GET /api/settings
 
 # expect-status: 200
-# expect-keys: base_url, due_date_average_count, timezone, timezone_configured
+# expect-keys: base_url, due_date_average_count, currency_code, audit_interval_days, timezone, timezone_configured
 ```
+
+`audit_interval_days` is the household location audit cadence in days: `90` when unconfigured, an integer `0..3650`, and `0` disables overdue audit reminders. `PATCH /api/settings` persists it (administrators only) and rejects non-integer or out-of-range values with HTTP `422`. `GET /api/auth/status` also returns `audit_interval_days` for every authenticated household user, including Demo Mode, so non-admin members can render audit freshness.
 
 `timezone` is the effective household IANA timezone used to evaluate notification digests, resolved from the persisted `timezone` setting, then the configured instance default, then the container `TZ`. `timezone_configured` is the raw persisted override (`""` when unset). `PATCH /api/settings` accepts `timezone` (validated with Go's `time.LoadLocation`; invalid names and `Local` return HTTP `422`) and clears the override when sent as `""`.
 

@@ -37,6 +37,7 @@ export interface AuthStatus {
   printers_enabled?: boolean;
   network_printers_enabled?: boolean;
   currency_code?: string;
+  audit_interval_days?: number;
   pairing_enabled?: boolean;
   ha_app_slug?: string;
   demo_mode?: boolean;
@@ -57,6 +58,8 @@ export interface Location {
   name: string;
   parent_id: number | null;
   is_freezer: boolean;
+  last_audited_at?: string | null;
+  item_count?: number;
   hierarchy_name: string;
 }
 
@@ -308,6 +311,7 @@ export interface AppSettings {
   timezone_configured: string;
   due_date_average_count: number;
   currency_code?: string;
+  audit_interval_days?: number;
   oidc_issuer: string;
   oidc_client_id: string;
   oidc_has_secret: boolean;
@@ -664,6 +668,14 @@ export function useCurrencyCode(): string {
     queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
   });
   return data?.currency_code || "USD";
+}
+
+export function useAuditIntervalDays(): number {
+  const { data } = useQuery({
+    queryKey: ["auth-status"],
+    queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
+  });
+  return data?.audit_interval_days ?? 90;
 }
 
 export function useReceiptMatchEnabled(): boolean {

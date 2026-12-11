@@ -35,6 +35,9 @@ const (
 	demoUPCRateWindow = time.Minute
 	demoLLMRateLimit  = 5
 	demoLLMRateWindow = time.Minute
+
+	defaultAuditIntervalDays = 90
+	maxAuditIntervalDays     = 3650
 )
 
 type Server struct {
@@ -616,6 +619,17 @@ func (s *Server) currencyCode(ctx context.Context) string {
 	return code
 }
 
+// auditIntervalDays returns the configured location audit cadence in days.
+// Missing or invalid stored values fall back to the default.
+func (s *Server) auditIntervalDays(ctx context.Context) int {
+	raw := s.getSetting(ctx, "audit_interval_days", "", strconv.Itoa(defaultAuditIntervalDays))
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < 0 || n > maxAuditIntervalDays {
+		return defaultAuditIntervalDays
+	}
+	return n
+}
+
 func (s *Server) oidcConfig(ctx context.Context, r *http.Request) auth.OIDCConfig {
 	if s.DemoMode {
 		return auth.OIDCConfig{}
@@ -698,6 +712,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			"printers_enabled":         printersEnabled,
 			"network_printers_enabled": !s.DisableNetworkPrinters,
 			"currency_code":            s.currencyCode(r.Context()),
+			"audit_interval_days":      s.auditIntervalDays(r.Context()),
 			"pairing_enabled":          false,
 			"demo_mode":                true,
 			"user":                     u,
@@ -741,6 +756,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"printers_enabled":         printersEnabled,
 		"network_printers_enabled": !s.DisableNetworkPrinters,
 		"currency_code":            s.currencyCode(r.Context()),
+		"audit_interval_days":      s.auditIntervalDays(r.Context()),
 		"pairing_enabled":          true,
 		"demo_mode":                false,
 		"user":                     currentUser,
@@ -1155,6 +1171,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"base_url_configured":    resolution.Configured,
 		"due_date_average_count": s.dueDateAverageCount(ctx),
 		"currency_code":          s.currencyCode(ctx),
+		"audit_interval_days":    s.auditIntervalDays(ctx),
 		"oidc_issuer":            oidcCfg.Issuer,
 		"oidc_client_id":         oidcCfg.ClientID,
 		"oidc_has_secret":        oidcCfg.ClientSecret != "",
@@ -1226,6 +1243,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"timezone":               true,
 		"due_date_average_count": true,
 		"currency_code":          true,
+		"audit_interval_days":    true,
 		"oidc_issuer":            !s.DemoMode,
 		"oidc_client_id":         !s.DemoMode,
 		"oidc_client_secret":     !s.DemoMode,
@@ -1250,6 +1268,20 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req["currency_code"] = normCur
+	}
+
+	if raw, has := req["audit_interval_days"]; has {
+		num, ok := raw.(float64)
+		if !ok {
+			writeError(w, http.StatusUnprocessableEntity, "invalid audit_interval_days")
+			return
+		}
+		n := int(num)
+		if float64(n) != num || n < 0 || n > maxAuditIntervalDays {
+			writeError(w, http.StatusUnprocessableEntity, "audit_interval_days must be an integer between 0 and 3650")
+			return
+		}
+		req["audit_interval_days"] = strconv.Itoa(n)
 	}
 
 	if rawTZ, hasTZ := req["timezone"]; hasTZ {

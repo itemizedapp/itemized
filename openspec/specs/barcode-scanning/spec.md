@@ -347,11 +347,15 @@ In `Transfer` mode, the user SHALL scan one or more `Item` QRs, `Product` QRs, o
 - **THEN** the UI displays `"Unrecognized barcode or QR code."` instead of performing a product-name text search
 
 ### Requirement: Inventory Audit workflow
-In `Inventory` mode, the user SHALL select or scan a `Location`, scan present items/products, review the reconciliation summary, toggle checkboxes, and apply all selected actions in one batch—stamping `consumed_reason = "missing"` on consumed items, applying freeze/thaw due-date rules on transfers, and applying default/rolling-average due dates on created items.
+In `Inventory` mode, the user SHALL select, scan, or pre-select a `Location`, scan present items/products, review the reconciliation summary, toggle checkboxes, and apply all selected actions in one batch—stamping `consumed_reason = "missing"` on consumed items, applying freeze/thaw due-date rules on transfers, applying default/rolling-average due dates on created items, and stamping `locations.last_audited_at` even on zero-change clean audits.
 
 #### Scenario: Reconciling a location audit
-- **WHEN** a user finishes scanning a location and submits the reconciliation summary
-- **THEN** the system atomically applies all selected consume (recording `consumed_reason = "missing"`), transfer (updating freeze/thaw due dates), and create actions and reports the summary counts
+- **WHEN** a user finishes scanning a location and submits the reconciliation summary (with item changes or with zero discrepancies)
+- **THEN** the system atomically applies all selected consume (recording `consumed_reason = "missing"`), transfer (updating freeze/thaw due dates), and create actions, updates `locations.last_audited_at` to the current UTC timestamp, and reports the summary counts
+
+#### Scenario: Opening Scanner directly in Audit mode for a specific location
+- **WHEN** a user clicks **Audit** on a location from `/locations` or `/locations/:id`
+- **THEN** the shared Scanner opens in `Inventory` mode with that location pre-selected and ready for scanning
 
 ### Requirement: Automatic camera pause during Purchase lookup and data entry
 In the shared `Scan` modal, while `Purchase` mode is active (for both `Put Away Immediately` and `Add to Cart`), when the live camera is enabled and a valid scan transitions into lookup or data entry—resolving a known barcode, product, or item; starting Open Facts / LLM lookup for an unknown numeric retail barcode; entering the Purchase form from search results or unmatched search; or capturing a targeted primary or second barcode inside `Variant & Barcode Details`—the system SHALL immediately lock out further camera frame decoding at scan capture, hold the locked-on viewfinder frame briefly (~220ms) while scan resolution runs in parallel, and then toggle the camera off (stopping the active camera stream and collapsing the viewfinder using the existing camera-off state, with no other UI adjustments) so accidental rescans cannot occur during lookup or data entry.

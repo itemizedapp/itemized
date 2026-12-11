@@ -33,7 +33,7 @@ import { KEYBOARD_SHORTCUTS } from "../shortcuts";
 interface ScannerControlContextValue {
   openScanner: (
     mode?: ScanMode,
-    options?: { purchaseDestination?: PurchaseDestination; defaultStoreId?: number | null }
+    options?: { purchaseDestination?: PurchaseDestination; defaultStoreId?: number | null; defaultLocationId?: number | null }
   ) => void;
 }
 
@@ -108,17 +108,19 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
   const [scannerRequestedMode, setScannerRequestedMode] = useState<ScanMode | undefined>(undefined);
   const [scannerPurchaseDest, setScannerPurchaseDest] = useState<PurchaseDestination | undefined>(undefined);
   const [scannerDefaultStoreId, setScannerDefaultStoreId] = useState<number | null>(null);
+  const [scannerDefaultLocationId, setScannerDefaultLocationId] = useState<number | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileDock, setMobileDock] = useState<React.ReactNode | null>(null);
 
   const openScanner = useCallback(
     (
       mode?: ScanMode,
-      options?: { purchaseDestination?: PurchaseDestination; defaultStoreId?: number | null }
+      options?: { purchaseDestination?: PurchaseDestination; defaultStoreId?: number | null; defaultLocationId?: number | null }
     ) => {
       setScannerRequestedMode(mode);
       setScannerPurchaseDest(options?.purchaseDestination);
       setScannerDefaultStoreId(options?.defaultStoreId ?? null);
+      setScannerDefaultLocationId(options?.defaultLocationId ?? null);
       setScannerOpen(true);
     },
     []
@@ -636,11 +638,13 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             : "immediate")
         }
         defaultStoreId={scannerDefaultStoreId}
+        defaultLocationId={scannerDefaultLocationId}
         onClose={() => {
           setScannerOpen(false);
           setScannerRequestedMode(undefined);
           setScannerPurchaseDest(undefined);
           setScannerDefaultStoreId(null);
+          setScannerDefaultLocationId(null);
         }}
         categories={categories}
         locations={locations}

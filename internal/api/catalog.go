@@ -32,6 +32,8 @@ type Location struct {
 	Name          string  `json:"name"`
 	ParentID      *int64  `json:"parent_id"`
 	IsFreezer     bool    `json:"is_freezer"`
+	LastAuditedAt *string `json:"last_audited_at"`
+	ItemCount     int     `json:"item_count"`
 	HierarchyName string  `json:"hierarchy_name,omitempty"`
 	CreatedAt     string  `json:"created_at"`
 	UpdatedAt     string  `json:"updated_at"`
@@ -293,7 +295,7 @@ func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 // --- Locations ---
 
 func (s *Server) listAllLocations(ctx context.Context) ([]Location, map[int64]Location, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, legacy_uuid, name, parent_id, is_freezer, created_at, updated_at FROM locations ORDER BY name COLLATE NOCASE ASC`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, legacy_uuid, name, parent_id, is_freezer, last_audited_at, created_at, updated_at FROM locations ORDER BY name COLLATE NOCASE ASC`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -305,8 +307,9 @@ func (s *Server) listAllLocations(ctx context.Context) ([]Location, map[int64]Lo
 		var l Location
 		var pid sql.NullInt64
 		var lu sql.NullString
+		var lastAudited sql.NullString
 		var freezer int
-		if err := rows.Scan(&l.ID, &lu, &l.Name, &pid, &freezer, &l.CreatedAt, &l.UpdatedAt); err != nil {
+		if err := rows.Scan(&l.ID, &lu, &l.Name, &pid, &freezer, &lastAudited, &l.CreatedAt, &l.UpdatedAt); err != nil {
 			return nil, nil, err
 		}
 		if pid.Valid {
@@ -316,10 +319,50 @@ func (s *Server) listAllLocations(ctx context.Context) ([]Location, map[int64]Lo
 		if lu.Valid {
 			l.LegacyUUID = &lu.String
 		}
+		if lastAudited.Valid {
+			v := lastAudited.String
+			l.LastAuditedAt = &v
+		}
 		l.IsFreezer = freezer != 0
 		list = append(list, l)
 		byID[l.ID] = l
 	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	// Attach direct in-stock item counts per location.
+	if len(list) > 0 {
+		counts := make(map[int64]int)
+		countRows, err := s.DB.QueryContext(ctx, `
+			SELECT location_id, COUNT(*)
+			FROM items
+			WHERE consumed_on_date IS NULL AND location_id IS NOT NULL
+			GROUP BY location_id
+		`)
+		if err != nil {
+			return nil, nil, err
+		}
+		for countRows.Next() {
+			var locID int64
+			var n int
+			if err := countRows.Scan(&locID, &n); err != nil {
+				countRows.Close()
+				return nil, nil, err
+			}
+			counts[locID] = n
+		}
+		if err := countRows.Err(); err != nil {
+			countRows.Close()
+			return nil, nil, err
+		}
+		countRows.Close()
+		for i := range list {
+			list[i].ItemCount = counts[list[i].ID]
+			byID[list[i].ID] = list[i]
+		}
+	}
+
 	for i := range list {
 		list[i].HierarchyName = buildLocationPath(list[i].ID, byID)
 		byID[list[i].ID] = list[i]

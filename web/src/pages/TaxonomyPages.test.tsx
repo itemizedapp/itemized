@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CategoriesPage, LocationsPage, LocationDetailPage } from "./TaxonomyPages";
+import { ScannerControlContext } from "../components/Layout";
 import type { Category, Location } from "../api";
 
 function renderWithProviders(ui: React.ReactElement, initialEntries: string[] = ["/"]) {
@@ -374,5 +375,115 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
     expect(snowflake?.getAttribute("class")).toContain("text-slate-400");
     expect(snowflake?.getAttribute("class")).toContain("dark:text-slate-500");
     expect(snowflake?.getAttribute("class")).not.toContain("text-sky-400");
+  });
+});
+
+describe("Location audit freshness", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+
+  const locations: Location[] = [
+    { id: 1, name: "Kitchen", parent_id: null, is_freezer: false, hierarchy_name: "Kitchen", item_count: 0, last_audited_at: null },
+    { id: 2, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry", item_count: 8, last_audited_at: daysAgo(105) },
+    { id: 3, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge", item_count: 4, last_audited_at: daysAgo(5) },
+  ];
+
+  function mockLocations(auditIntervalDays: number) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations }), { status: 200 });
+        }
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ printers_enabled: false, audit_interval_days: auditIntervalDays }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+  }
+
+  it("shows freshness and overdue badges only on populated locations, plus an overdue callout", async () => {
+    mockLocations(90);
+    const openScanner = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ScannerControlContext.Provider value={{ openScanner }}>
+          <MemoryRouter>
+            <LocationsPage />
+          </MemoryRouter>
+        </ScannerControlContext.Provider>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("Pantry")).toBeInTheDocument();
+    expect(screen.getByText("Audited 105d ago")).toBeInTheDocument();
+    expect(screen.getByText("Audited 5d ago")).toBeInTheDocument();
+    expect(screen.getByText("1 populated location is due for an audit.")).toBeInTheDocument();
+    // Kitchen is empty and never audited, so it shows neither a status nor a badge.
+    expect(screen.queryByText("Never audited")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Overdue for audit")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Audit Pantry" }));
+    expect(openScanner).toHaveBeenCalledWith("inventory", { defaultLocationId: 2 });
+  });
+
+  it("hides overdue badges and the callout when audit reminders are disabled", async () => {
+    mockLocations(0);
+    renderWithProviders(<LocationsPage />);
+
+    expect(await screen.findByText("Pantry")).toBeInTheDocument();
+    expect(screen.getByText("Audited 105d ago")).toBeInTheDocument();
+    expect(screen.queryByText("Overdue for audit")).not.toBeInTheDocument();
+    expect(screen.queryByText(/due for an audit/)).not.toBeInTheDocument();
+  });
+
+  it("offers a direct Audit action on the location detail view", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations/2") {
+          return new Response(
+            JSON.stringify({ location: locations[1], items: [] }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations }), { status: 200 });
+        }
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ printers_enabled: false, audit_interval_days: 90 }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+    const openScanner = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ScannerControlContext.Provider value={{ openScanner }}>
+          <MemoryRouter initialEntries={["/locations/2"]}>
+            <Routes>
+              <Route path="/locations/:id" element={<LocationDetailPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ScannerControlContext.Provider>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("Pantry")).toBeInTheDocument();
+    expect(screen.getByText("Audited 105d ago")).toBeInTheDocument();
+    expect(screen.getByText("Overdue for audit")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Audit" }));
+    expect(openScanner).toHaveBeenCalledWith("inventory", { defaultLocationId: 2 });
   });
 });

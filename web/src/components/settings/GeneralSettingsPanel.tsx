@@ -32,6 +32,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
   const [baseUrl, setBaseUrl] = useState("");
   const [baseUrlDirty, setBaseUrlDirty] = useState(false);
   const [avgCount, setAvgCount] = useState(3);
+  const [auditIntervalDays, setAuditIntervalDays] = useState(90);
   const [currencyCode, setCurrencyCode] = useState(DEFAULT_CURRENCY_CODE);
   const [timezone, setTimezone] = useState("");
   const [timezoneDirty, setTimezoneDirty] = useState(false);
@@ -51,6 +52,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
     setBaseUrl(managed ? settings.base_url : settings.base_url_configured ?? "");
     setBaseUrlDirty(false);
     setAvgCount(settings.due_date_average_count);
+    setAuditIntervalDays(settings.audit_interval_days ?? 90);
     setCurrencyCode(normalizeCurrencyCode(settings.currency_code));
     setTimezone(settings.timezone_configured ?? "");
     setTimezoneDirty(false);
@@ -61,6 +63,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
     try {
       const payload: Record<string, unknown> = {
         due_date_average_count: Number(avgCount) || 3,
+        audit_interval_days: Number.isFinite(Number(auditIntervalDays)) ? Number(auditIntervalDays) : 90,
         currency_code: currencyCode,
       };
       if (timezoneDirty) {
@@ -118,6 +121,18 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
         <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
           Due Date Rolling Average Count
           <NumberInput min={1} fallback={3} required value={avgCount} onChange={setAvgCount} className={INPUT_CLASS} />
+        </label>
+        <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
+          Location Audit Interval (days)
+          <NumberInput
+            min={0}
+            max={3650}
+            fallback={90}
+            required
+            value={auditIntervalDays}
+            onChange={setAuditIntervalDays}
+            className={INPUT_CLASS}
+          />
         </label>
         <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
           Currency

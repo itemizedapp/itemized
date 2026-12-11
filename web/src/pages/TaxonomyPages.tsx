@@ -2,14 +2,39 @@ import React, { useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Pencil, Printer, Snowflake, Sparkles, Trash2 } from "lucide-react";
-import { apiFetch, Category, invalidateInventoryQueries, Item, Location, openPDFForPrint, PrintLabelResponse, usePrintersEnabled } from "../api";
+import { apiFetch, Category, invalidateInventoryQueries, Item, Location, openPDFForPrint, PrintLabelResponse, useAuditIntervalDays, usePrintersEnabled } from "../api";
 import {
   buildHierarchyTree,
   collectDescendantIds,
   flattenHierarchyTree,
   HierarchySelect,
 } from "../components/HierarchySelect";
+import { useScannerControl } from "../components/Layout";
 import { restoreMainScrollPosition, saveMainScrollPosition } from "../scrollRestore";
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** Whole days elapsed since an RFC3339 timestamp, clamped at zero. */
+export function daysSinceAudit(iso: string): number {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return 0;
+  return Math.max(0, Math.floor((Date.now() - then) / MS_PER_DAY));
+}
+
+/** Human-readable audit freshness, or null when a location was never audited. */
+export function auditFreshnessLabel(lastAuditedAt: string | null | undefined): string | null {
+  if (!lastAuditedAt) return null;
+  const days = daysSinceAudit(lastAuditedAt);
+  return days <= 0 ? "Audited today" : `Audited ${days}d ago`;
+}
+
+/** A populated location is overdue when never audited or audited longer ago than the interval. */
+export function isAuditOverdue(location: Location, intervalDays: number): boolean {
+  if (intervalDays <= 0) return false;
+  if ((location.item_count ?? 0) <= 0) return false;
+  if (!location.last_audited_at) return true;
+  return daysSinceAudit(location.last_audited_at) > intervalDays;
+}
 
 export const CategoriesPage: React.FC = () => {
   const qc = useQueryClient();
@@ -214,6 +239,8 @@ export const CategoriesPage: React.FC = () => {
 export const LocationsPage: React.FC = () => {
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
+  const auditIntervalDays = useAuditIntervalDays();
+  const { openScanner } = useScannerControl();
   const [name, setName] = useState("");
   const [parentId, setParentId] = useState<string>("");
   const [isFreezer, setIsFreezer] = useState(false);
@@ -232,6 +259,8 @@ export const LocationsPage: React.FC = () => {
     queryFn: () => apiFetch<{ locations: Location[] }>("/api/locations"),
   });
   const locations = data?.locations || [];
+  const overdueCount =
+    auditIntervalDays > 0 ? locations.filter((l) => isAuditOverdue(l, auditIntervalDays)).length : 0;
 
   const loadStarterLocations = async () => {
     setSeedingStarter(true);
@@ -319,6 +348,17 @@ export const LocationsPage: React.FC = () => {
         <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">Add</button>
       </form>
 
+      {overdueCount > 0 && (
+        <div className="flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          <span aria-hidden="true">⚠</span>
+          <span>
+            {overdueCount === 1
+              ? "1 populated location is due for an audit."
+              : `${overdueCount} populated locations are due for an audit.`}
+          </span>
+        </div>
+      )}
+
       <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
         {!isLoading && locations.length === 0 ? (
           <div className="space-y-3 p-6 text-center">
@@ -402,11 +442,34 @@ export const LocationsPage: React.FC = () => {
 
           return (
             <div key={l.id} className="flex items-center justify-between py-3 pr-4 text-sm" style={{ paddingLeft: `${depth * 18 + 16}px` }}>
-              <Link to={`/locations/${l.id}`} className="flex items-center gap-2 text-slate-900 dark:text-slate-100 hover:text-indigo-800 dark:hover:text-indigo-300">
-                <span>{l.name}</span>
-                {l.is_freezer && <Snowflake className="h-4 w-4 text-slate-400 dark:text-slate-500" />}
-              </Link>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <Link to={`/locations/${l.id}`} className="flex items-center gap-2 text-slate-900 dark:text-slate-100 hover:text-indigo-800 dark:hover:text-indigo-300">
+                  <span>{l.name}</span>
+                  {l.is_freezer && <Snowflake className="h-4 w-4 text-slate-400 dark:text-slate-500" />}
+                </Link>
+                {(auditFreshnessLabel(l.last_audited_at) || (!l.last_audited_at && (l.item_count ?? 0) > 0)) && (
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {auditFreshnessLabel(l.last_audited_at) ??
+                      ((l.item_count ?? 0) > 0 ? "Never audited" : "")}
+                  </span>
+                )}
+                {isAuditOverdue(l, auditIntervalDays) && (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
+                    Overdue for audit
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-1">
+                {(l.item_count ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openScanner("inventory", { defaultLocationId: l.id })}
+                    aria-label={`Audit ${l.name}`}
+                    className="rounded-lg border border-indigo-200 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500/40 dark:text-indigo-300 dark:hover:bg-indigo-500/15"
+                  >
+                    Audit
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => startEdit(l)}
@@ -456,6 +519,8 @@ export const LocationDetailPage: React.FC = () => {
   const location = useLocation();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
+  const auditIntervalDays = useAuditIntervalDays();
+  const { openScanner } = useScannerControl();
   const currentLocationUrl = `${location.pathname}${location.search}`;
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -528,8 +593,28 @@ export const LocationDetailPage: React.FC = () => {
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-white">{data.location.hierarchy_name}</h2>
           {data.location.is_freezer && <span className="text-xs text-indigo-700 dark:text-indigo-400">Freezer location</span>}
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            {(auditFreshnessLabel(data.location.last_audited_at) || (data.location.item_count ?? 0) > 0) && (
+              <span>
+                {auditFreshnessLabel(data.location.last_audited_at) ??
+                  ((data.location.item_count ?? 0) > 0 ? "Never audited" : "")}
+              </span>
+            )}
+            {isAuditOverdue(data.location, auditIntervalDays) && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
+                Overdue for audit
+              </span>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openScanner("inventory", { defaultLocationId: data.location.id })}
+            className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500/40 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-500/15"
+          >
+            Audit
+          </button>
           <button
             type="button"
             onClick={startEdit}
