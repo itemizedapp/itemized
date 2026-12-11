@@ -1303,12 +1303,12 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(body.children.length).toBe(1);
 
-    // Transfer and Inventory render their default location picker controls
+    // Transfer and Audit render their default location picker controls
     fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
     expect(body.children.length).toBe(2);
     expect(screen.getByText(/Destination Location/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Inventory" }));
+    fireEvent.click(screen.getByRole("button", { name: "Audit" }));
     expect(body.children.length).toBe(2);
     expect(screen.getByText(/Location to Audit/i)).toBeInTheDocument();
 
@@ -2959,8 +2959,8 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       await waitFor(() => expect(readBarcodesMock).toHaveBeenCalled(), { timeout: 2000 });
       expect((readBarcodesMock.mock.calls.at(-1)?.[1] as { formats?: string[] })?.formats).not.toContain("QRCode");
 
-      // Consume, Open, Transfer, Inventory modes: include QRCode
-      for (const label of ["Consume", "Open", "Transfer", "Inventory"]) {
+      // Consume, Open, Transfer, Audit modes: include QRCode
+      for (const label of ["Consume", "Open", "Transfer", "Audit"]) {
         readBarcodesMock.mockClear();
         fireEvent.click(screen.getByRole("button", { name: label }));
         await waitFor(() => expect(readBarcodesMock).toHaveBeenCalled(), { timeout: 2000 });

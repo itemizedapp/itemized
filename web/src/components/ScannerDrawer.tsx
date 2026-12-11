@@ -72,7 +72,7 @@ const MODES: Array<{ id: ScanMode; label: string; activeClass: string }> = [
   { id: "consume", label: "Consume", activeClass: "bg-amber-600 text-white shadow" },
   { id: "open", label: "Open", activeClass: "bg-amber-600 text-white shadow" },
   { id: "transfer", label: "Transfer", activeClass: "bg-indigo-600 text-white shadow" },
-  { id: "inventory", label: "Inventory", activeClass: "bg-indigo-600 text-white shadow" },
+  { id: "inventory", label: "Audit", activeClass: "bg-indigo-600 text-white shadow" },
 ];
 
 function isValidScanMode(value: string | null): value is ScanMode {

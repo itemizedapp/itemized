@@ -2,13 +2,14 @@ schema: spec-driven
 
 rules:
   tasks:
-    - Include a verification task that runs `go test ./...`, `go vet ./...`, and `gopls check` on Go files
+    - Include a verification task that runs `go test ./...`, `go vet ./...`, `gopls check` on Go files, and `make build` (rebuilding `web/dist` and the `itemized` binary)
     - For any user-visible feature, bug fix, config/env change, or security fix, include a final task to add a changelog fragment under `changelog.d/<Security|Added|Changed|Removed|Fixed>/<change-name>.md` following `.agents/rules/changelog.md` (with an indented `Upgrade note:` line for SQLite migrations, new/changed env vars, or operator steps)
 
 operations:
   apply:
     guidance:
       - Before completing implementation, run `go test ./...`, `go vet ./...`, and `gopls check` on modified/all Go files (resolving `gopls` from `PATH` or `$(go env GOPATH)/bin/gopls`) and fix all reported diagnostics
+      - Before completing implementation, run `make build` so `web/dist` and the `./itemized` binary reflect the applied changes
   archive:
     guidance:
       - Before archiving, verify that any user-visible change has a matching fragment under `changelog.d/<Section>/<change-name>.md` per `.agents/rules/changelog.md` (creating it if missing) and run `make release-check` to validate fragment formatting

@@ -1,0 +1,1 @@
+- **Rename Scanner `Inventory` tab to `Audit`.** Renamed the fifth mode tab in **Scan** from **Inventory** to **Audit** to match **Location to Audit** and the **Audit** actions across Locations views without affecting saved scanner preferences.
