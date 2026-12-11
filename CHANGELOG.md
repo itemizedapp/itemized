@@ -7,6 +7,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.9.0] - 2026-12-10
+
+1.9.0 makes it easier to keep a household's inventory honest and affordable. Items can now be marked **Used**, **Spoiled**, or **Missing** with a restorable **Consumed History**, locations show when they were last audited with overdue prompts and a one-click **Audit** action, and Shopping List cards surface the last paid price plus a "Cheaper at" nudge. The Scan screen's fifth tab is now **Audit**, and both new stored fields apply automatically through additive SQLite migrations.
+
+### Upgrade notes
+
+- Adds an additive SQLite migration (`015_consumed_reason.sql`) that stores an optional `consumed_reason` on items; existing consumed rows continue to read as **Used** with no manual step.
+- Adds an additive SQLite migration (`016_location_last_audited.sql`) that stores `locations.last_audited_at`, plus a new `audit_interval_days` instance setting under **Settings → General** (default `90`, or `0` to disable reminders); existing locations start as never audited and require no manual step.
+- **No new required environment variables.** Pull the new image or replace the binary and restart; migrations apply automatically.
+
+### Added
+
+- **Consumed dispositions and history.** Mark items as **Used**, **Spoiled**, or **Missing**, scan spoiled items with a Consume-mode toggle, and review or restore recent consumption from a product's collapsible **Consumed History**.
+- **Location audit freshness.** Locations now show when they were last audited, flag overdue audits on populated locations, summarize overdue storage areas on `/locations`, and offer a one-click **Audit** button that opens the Scanner with that location selected. Configure the household audit cadence—default `90` days, or `0` to disable reminders—under **Settings → General**.
+- **Shopping price hints.** Shopping List cards now show the last paid price and store, plus a quiet "Cheaper at" nudge when another store's recent price is at least 10% lower. Add to Cart and Add Details also show Last and Lowest price references beneath the price field.
+
+### Changed
+
+- **Rename Scanner `Inventory` tab to `Audit`.** Renamed the fifth mode tab in **Scan** from **Inventory** to **Audit** to match **Location to Audit** and the **Audit** actions across Locations views without affecting saved scanner preferences.
+
 ## [1.8.0] - 2026-12-08
 
 1.8.0 focuses on making everyday inventory edits feel consistent and fast. Product detail now uses one Add Item modal and a unified editor for every field, with variant creation and editing in a dedicated modal that supports mobile barcode scanning, UPC lookup, and multi-barcode pack quantities. Scanner feedback is also reworked: decoded barcodes get corner-bracket lock-on highlights, a softer chime with haptic tap, and a brief hold before the camera closes. Existing self-hosted deployments require no migration; pull the new image or replace the binary and restart.
@@ -401,7 +421,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/itemizedapp/itemized/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/itemizedapp/itemized/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/itemizedapp/itemized/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/itemizedapp/itemized/compare/v1.6.3...v1.7.0
