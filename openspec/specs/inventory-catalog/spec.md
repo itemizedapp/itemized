@@ -72,7 +72,7 @@ The system SHALL store `Product` records with a category, default location, opti
 - **THEN** the system returns HTTP 409 Conflict and rolls back the transaction so neither the variant nor the first barcode is persisted
 
 ### Requirement: Individual item lifecycle and due-date rules
-The system SHALL track physical units as `Item` records with integer primary keys, optional `legacy_uuid`, `product_id`, optional `variant_id`, `location_id`, optional `store_id` (with derived `store_name`), optional `price_cents` (integer minor units), purchase/open/due/consumed dates, and `notes`. `Product` and `Location` records SHALL use integer IDs and optional unique `legacy_uuid`. When `use_average_for_due_date` is enabled on a product, the system SHALL expose its rolling-average `calculated_due_days` from the last `due_date_average_count` purchases. Updating an item via `PATCH /api/items/:id` with a `notes` field SHALL trim leading and trailing whitespace and store `null` when the resulting value is empty or explicitly `null`. Updating an item via `PATCH /api/items/:id` SHALL also allow setting or clearing `store_id` and `price_cents` (rejecting unknown `store_id` or negative `price_cents` with HTTP 422). Bulk updating items via `POST /api/items/bulk` (`action: "update"`) SHALL accept a partial `fields` object (`variant_id`, `location_id`, `store_id`, `price_cents`, `purchased_on_date`, `opened_on_date`, `due_on_date`, `notes`), updating only keys present in `fields`, validating referenced IDs and non-negative prices with HTTP 422 before committing, applying freeze/thaw due-date recalculation (and label reprint collection) when `location_id` changes without an explicit `due_on_date` key in `fields`, and trimming/clearing `notes`. Opening an item via `POST /api/items/:id/open` SHALL NOT overwrite `opened_on_date` or `due_on_date` (and SHALL NOT trigger label reprints) when the item already has `opened_on_date` set, returning HTTP 200 with `already_opened: true` and the unchanged item; a fresh open SHALL return HTTP 200 with `already_opened: false`. Bulk opening via `POST /api/items/bulk` (`action: "open"`) SHALL skip items that already have `opened_on_date` or `consumed_on_date` set.
+The system SHALL track physical units as `Item` records with integer primary keys, optional `legacy_uuid`, `product_id`, optional `variant_id`, `location_id`, optional `store_id` (with derived `store_name`), optional `price_cents` (integer minor units), purchase/open/due/consumed dates, optional `consumed_reason` (`"used"`, `"spoiled"`, `"missing"`, or `null` when in stock), and `notes`. `Product` and `Location` records SHALL use integer IDs and optional unique `legacy_uuid`. When `use_average_for_due_date` is enabled on a product, the system SHALL expose its rolling-average `calculated_due_days` from the last `due_date_average_count` purchases. Updating an item via `PATCH /api/items/:id` with a `notes` field SHALL trim leading and trailing whitespace and store `null` when the resulting value is empty or explicitly `null`. Updating an item via `PATCH /api/items/:id` SHALL also allow setting or clearing `store_id` and `price_cents` (rejecting unknown `store_id` or negative `price_cents` with HTTP 422), and setting or clearing `consumed_reason` (`"used"`, `"spoiled"`, `"missing"`) when `consumed_on_date` is set (automatically clearing `consumed_reason` to `null` whenever `consumed_on_date` is cleared). Bulk updating items via `POST /api/items/bulk` (`action: "update"`) SHALL accept a partial `fields` object (`variant_id`, `location_id`, `store_id`, `price_cents`, `purchased_on_date`, `opened_on_date`, `due_on_date`, `notes`), updating only keys present in `fields`, validating referenced IDs and non-negative prices with HTTP 422 before committing, applying freeze/thaw due-date recalculation (and label reprint collection) when `location_id` changes without an explicit `due_on_date` key in `fields`, and trimming/clearing `notes`. Opening an item via `POST /api/items/:id/open` SHALL NOT overwrite `opened_on_date` or `due_on_date` (and SHALL NOT trigger label reprints) when the item already has `opened_on_date` set, returning HTTP 200 with `already_opened: true` and the unchanged item; a fresh open SHALL return HTTP 200 with `already_opened: false`. Bulk opening via `POST /api/items/bulk` (`action: "open"`) SHALL skip items that already have `opened_on_date` or `consumed_on_date` set.
 
 #### Scenario: Automatic due-date calculation on purchase
 - **WHEN** an item is created without an explicit `due_on_date` and the product has `use_average_for_due_date` enabled
@@ -123,11 +123,11 @@ The system SHALL track physical units as `Item` records with integer primary key
 - **THEN** the system returns HTTP 422 Unprocessable Entity and leaves all items unchanged
 
 ### Requirement: Authenticated item listing for integrations
-The system SHALL provide `GET /api/items` for authenticated clients, returning an `items` array whose entries contain `id`, `product_id`, `product_name`, `location_id`, `location_name`, `status`, `due_on_date`, `opened_on_date`, and `created_at`. Results SHALL use deterministic next-due ordering and SHALL be `[]` when no items match.
+The system SHALL provide `GET /api/items` for authenticated clients, returning an `items` array whose entries contain `id`, `product_id`, `product_name`, `location_id`, `location_name`, `status`, `due_on_date`, `opened_on_date`, `consumed_on_date`, `consumed_reason`, and `created_at`. Results SHALL use deterministic next-due ordering and SHALL be `[]` when no items match.
 
 #### Scenario: Default item response supports calendar and notification clients
 - **WHEN** an authenticated client requests `GET /api/items` and unconsumed items exist
-- **THEN** the system returns HTTP 200 with every matching item's integer `id` and `product_id`, string `product_name` and `status`, integer-or-null `location_id`, hierarchy-aware string-or-null `location_name`, nullable ISO date strings `due_on_date` and `opened_on_date`, and an RFC3339 `created_at` timestamp
+- **THEN** the system returns HTTP 200 with every matching item's integer `id` and `product_id`, string `product_name` and `status`, integer-or-null `location_id`, hierarchy-aware string-or-null `location_name`, nullable ISO date strings `due_on_date`, `opened_on_date`, and `consumed_on_date`, nullable `consumed_reason` (`null` while in stock), and an RFC3339 `created_at` timestamp
 
 #### Scenario: Items have deterministic next-due ordering
 - **WHEN** multiple items match the request
@@ -140,6 +140,29 @@ The system SHALL provide `GET /api/items` for authenticated clients, returning a
 #### Scenario: Unauthenticated item request is rejected
 - **WHEN** a client requests `GET /api/items` without valid authentication outside demo mode
 - **THEN** the system rejects the request with HTTP 401 Unauthorized and the standard JSON error response
+
+### Requirement: Item consumption disposition and product consumed history
+The system SHALL track an optional `consumed_reason` (`"used"`, `"spoiled"`, or `"missing"`, `null` while in stock) on `Item` records, defaulting standard consume actions to `"used"`, clearing `consumed_reason` when `consumed_on_date` is cleared, and mapping legacy `NULL` consumed rows to `"used"`. `GET /api/products/:id` SHALL include up to 20 `recent_consumed` items ordered by `consumed_on_date DESC, id DESC`.
+
+#### Scenario: Default consumption records used reason
+- **WHEN** an authenticated client sends `POST /api/items/:id/consume` or `POST /api/products/:id/consume-next` with no body or `{ "reason": "used" }`
+- **THEN** the system sets `consumed_on_date` and `consumed_reason = "used"` and returns HTTP 200 with `"consumed_reason": "used"`
+
+#### Scenario: Marking an item spoiled via consume endpoints
+- **WHEN** an authenticated client sends `POST /api/items/:id/consume`, `POST /api/products/:id/consume-next`, or `POST /api/items/bulk` (`action: "consume"`) with `{ "reason": "spoiled" }`
+- **THEN** the system sets `consumed_on_date` and `consumed_reason = "spoiled"` on each consumed item and returns HTTP 200
+
+#### Scenario: Invalid consume reason is rejected
+- **WHEN** an authenticated client submits `reason: "donated"` (or another unsupported value) to `POST /api/items/:id/consume`, `POST /api/products/:id/consume-next`, or `POST /api/items/bulk` (`action: "consume"`)
+- **THEN** the system rejects the request with HTTP 422 Unprocessable Entity and leaves item state unchanged
+
+#### Scenario: Un-consuming an item clears consumed_reason
+- **WHEN** an item has `consumed_on_date = "2026-12-10"` and `consumed_reason = "spoiled"` and a client sends `PATCH /api/items/:id` with `{"consumed_on_date": null}`
+- **THEN** the system clears both `consumed_on_date` and `consumed_reason` to `null` and returns the item to active stock
+
+#### Scenario: Product detail includes bounded recent consumed history
+- **WHEN** a product has 25 consumed items (including items marked `"used"`, `"spoiled"`, and `"missing"`) and a client requests `GET /api/products/:id`
+- **THEN** the response includes `recent_consumed` containing the 20 most recently consumed items ordered by `consumed_on_date DESC, id DESC` with their `consumed_reason` and metadata
 
 ### Requirement: Item list filters and date semantics
 `GET /api/items` SHALL support combinable `status`, `product_id`, `location_id`, `due_after`, and `due_before` filters. Date bounds SHALL be inclusive `YYYY-MM-DD` calendar dates compared directly with `due_on_date`, without timezone conversion, and malformed filters SHALL return HTTP 400.

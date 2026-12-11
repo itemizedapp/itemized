@@ -26,12 +26,17 @@ On `/products/:id`, the header title and category subtitle SHALL wrap cleanly on
 - **THEN** the `Print Product Label` button is not rendered while `Add to List` / `On List`, `Edit`, and `Delete` remain right-aligned on a single row
 
 ### Requirement: Responsive Items in Stock presentation without horizontal scrolling
-The `Items in Stock` section on `/products/:id` SHALL render each item as a self-contained vertical card on mobile viewports (displaying a padded selection checkbox, item variant/location, optional store name and formatted price when set, purchased/opened/due dates, item notes when present in a subtle contrasting surface, and single-row action buttons: `Open` only when `opened_on_date` is unset, `Consume`, `Edit`, and—when a printer is configured—`Print`) with zero horizontal scrolling, and SHALL render the full multi-column table with read-only item store/price, notes, and non-wrapping action buttons (omitting `Open` when `opened_on_date` is set and omitting `Print` when no printers are configured, plus `Edit`) on desktop viewports. Selected rows and mobile cards SHALL display an indigo selection highlight, and per-item `Edit` SHALL open the unified item edit modal pre-populated with that item's fields instead of inline store/price or note micro-editors. When items are selected, bulk actions SHALL appear in a sticky bottom floating bar on desktop (`>= 1024px`) and replace the mobile bottom navigation dock on smaller viewports (`< 1024px`) with an upward `More` sheet containing `Select all` / `Deselect all`, `Open` (when at least one selected item is unopened), and `Reprint Labels` (when printers are configured). Status, error, and 8-second Consume Undo feedback SHALL render as floating bottom toasts matching the inventory list views.
+The `Items in Stock` section on `/products/:id` SHALL render each item as a self-contained vertical card on mobile viewports (displaying a padded selection checkbox, item variant/location, optional store name and formatted price when set, purchased/opened/due dates, item notes when present in a subtle contrasting surface, primary single-row action buttons `Open` only when `opened_on_date` is unset, `Consume`, `Edit`, and—when a printer is configured—`Print`) with zero horizontal scrolling, and SHALL render the full multi-column table with read-only item store/price, notes, and non-wrapping action buttons (omitting `Open` when `opened_on_date` is set and omitting `Print` when no printers are configured, plus `Edit`) on desktop viewports. Neither mobile cards nor desktop rows SHALL include a per-item `Mark Spoiled` action; spoiling is available only from the bulk `More` menu after selecting one or more items. Selected rows and mobile cards SHALL display an indigo selection highlight, and per-item `Edit` SHALL open the unified item edit modal pre-populated with that item's fields instead of inline store/price or note micro-editors. When items are selected, bulk actions SHALL appear in a sticky bottom floating bar on desktop (`>= 1024px`) and replace the mobile bottom navigation dock on smaller viewports (`< 1024px`) with an upward `More` sheet containing `Select all` / `Deselect all`, `Mark Spoiled`, `Open` (when at least one selected item is unopened), and `Reprint Labels` (when printers are configured). Status, error, and 8-second Consume Undo feedback SHALL render as floating bottom toasts matching the inventory list views (without adding a Mark Spoiled control to the toast).
 
 #### Scenario: Viewing and acting on items on mobile
 - **WHEN** `printers_enabled` is `true` and a user views `Items in Stock` on a mobile viewport for an unopened item
-- **THEN** the item renders in a stacked card with all metadata, a padded selection checkbox, and `Open`, `Consume`, `Edit`, and `Print` action buttons fitting cleanly within the viewport width without horizontal overflow
+- **THEN** the item renders in a stacked card with all metadata, a padded selection checkbox, and primary `Open`, `Consume`, `Edit`, and `Print` buttons fitting cleanly within the viewport width without horizontal overflow, with no per-item `Mark Spoiled` action
 - **AND** selecting item checkboxes highlights the selected card and replaces the mobile bottom dock with the bulk item action dock
+
+#### Scenario: Marking selected items spoiled on product detail
+- **WHEN** a user selects one or more in-stock items on `/products/:id` and chooses `Mark Spoiled` from the bulk `More` menu
+- **THEN** the UI calls `POST /api/items/bulk` (`action: "consume"`, `reason: "spoiled"`), refreshes stock and Consumed History, and displays the standard 8-second `Undo` toast
+- **AND** no per-item row/card `Mark Spoiled` button is rendered
 
 #### Scenario: Viewing items on mobile and desktop without a printer configured
 - **WHEN** `printers_enabled` is `false` and a user views `Items in Stock` on `/products/:id` for an unopened item
@@ -40,11 +45,11 @@ The `Items in Stock` section on `/products/:id` SHALL render each item as a self
 #### Scenario: Already-opened item omits Open button on mobile and desktop
 - **WHEN** an item in `Items in Stock` on `/products/:id` already has `opened_on_date` set
 - **THEN** the per-item `Open` button is not rendered in either the desktop table row or the mobile item card
-- **AND** on mobile, the remaining action buttons (`Consume`, `Edit`, and—when `printers_enabled` is `true`—`Print`) adjust into a balanced row without an empty button slot
+- **AND** on mobile, the remaining primary action buttons (`Consume`, `Edit`, and—when `printers_enabled` is `true`—`Print`) adjust into a balanced row without an empty button slot
 
 #### Scenario: Bulk actions bar omits Open when all selected items are already opened
 - **WHEN** a user selects one or more items on `/products/:id` and every selected item already has `opened_on_date` set
-- **THEN** opening `More` in the floating bulk bar (desktop) or bottom dock sheet (mobile) does not render `Open`
+- **THEN** opening `More` in the floating bulk bar (desktop) or bottom dock sheet (mobile) does not render `Open` while retaining `Mark Spoiled`
 - **AND** when the selection includes at least one unopened item, `Open` is rendered in `More`
 
 #### Scenario: Viewing and editing item notes on product detail
@@ -66,7 +71,7 @@ The `Items in Stock` section on `/products/:id` SHALL render each item as a self
 
 #### Scenario: Consuming an item shows an Undo toast
 - **WHEN** a user consumes an item (single or bulk) on `/products/:id`
-- **THEN** a floating toast appears with an `Undo` button for 8 seconds that reverts `consumed_on_date` to `null` via `PATCH /api/items/:id` and restores the item to stock
+- **THEN** a floating toast appears with an `Undo` button for 8 seconds that reverts `consumed_on_date` and `consumed_reason` to `null` via `PATCH /api/items/:id` and restores the item to stock
 
 ### Requirement: Resilient variant barcode rendering
 The `Variants & Barcodes` section on `/products/:id` SHALL render variants safely when a variant has zero barcodes or when `barcodes` is omitted/null in the API response, without throwing a runtime error.
@@ -85,3 +90,14 @@ The `Variants & Barcodes` section on `/products/:id` SHALL render variants safel
 #### Scenario: Empty price history renders cleanly without clutter
 - **WHEN** a product has no items with `store_id` or `price_cents`
 - **THEN** `/products/:id` renders cleanly without showing bogus `$0.00` figures or throwing errors
+
+### Requirement: Collapsible Consumed History section on product detail
+`/products/:id` SHALL render a compact, collapsible **Consumed History** section (collapsed by default) when `recent_consumed` is non-empty, listing up to 20 recently consumed items with date, metadata, `Spoiled`/`Missing` badges, and a one-click **Restore** button (`PATCH /api/items/:id` with `{"consumed_on_date": null}`).
+
+#### Scenario: Restoring an item from Consumed History
+- **WHEN** a user opens `/products/:id`, expands **Consumed History**, and clicks **Restore** on a consumed (or spoiled) item entry
+- **THEN** the UI sends `PATCH /api/items/:id` with `{"consumed_on_date": null}`, removes the item from **Consumed History**, displays it in **Items in Stock**, and updates stock counts
+
+#### Scenario: Consumed History stays hidden when a product has no consumed items
+- **WHEN** a product has zero consumed items (`recent_consumed` is empty)
+- **THEN** `/products/:id` omits the **Consumed History** section without cluttering the page

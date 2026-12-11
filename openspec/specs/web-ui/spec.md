@@ -623,6 +623,17 @@ When `quick_actions_enabled` is enabled (default `true`), list views SHALL rende
 - **WHEN** the signed-in user has `quick_actions_enabled: false`
 - **THEN** inline `Consume` buttons are hidden across mobile product cards and the trailing action column is omitted from the desktop inventory table, while all actions remain accessible via selection checkboxes and the bulk action bar
 
+### Requirement: Bulk Mark Spoiled action on inventory lists
+Inventory list views SHALL keep row quick-consume defaulting to `"used"` with a clean `Undo`-only toast, and SHALL provide **Mark Spoiled** inside the `ProductsBulkBar` `More` overflow menu when at least one selected product has `in_stock_count > 0`, consuming each selected product's next-due item with `{"reason": "spoiled"}` and showing the standard `Undo` toast.
+
+#### Scenario: Marking selected inventory products spoiled from the bulk More menu
+- **WHEN** a user selects one or more in-stock products on an inventory list (such as `Overdue`), opens the `More` menu on the bulk action bar (or mobile bottom dock sheet), and selects **Mark Spoiled**
+- **THEN** the UI calls `POST /api/products/{id}/consume-next` with `{"reason": "spoiled"}` for each selected in-stock product, refreshes the list and sidebar counts, and displays a toast with `Undo`
+
+#### Scenario: Mark Spoiled is hidden in bulk More menu when no selected products are in stock
+- **WHEN** a user selects only out-of-stock products (`in_stock_count === 0`) on `All Items` and opens `More`
+- **THEN** **Mark Spoiled** is not rendered in the `More` menu
+
 ### Requirement: Quick actions preference toggle in Account settings
 The Settings page (for all roles) SHALL provide a `Quick Actions` preference styled cohesively with `Appearance`—bold heading, concise description explaining one-tap list actions (`Consume` and `Add to Cart`) while noting label-printing power users, and an `Enabled | Disabled` segmented `radiogroup` initialized from `user.quick_actions_enabled`. Changing it SHALL persist via `PATCH /api/auth/account` (or update locally in demo mode) and immediately reflect on list views.
 
