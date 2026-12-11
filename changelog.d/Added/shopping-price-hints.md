@@ -1,1 +1,0 @@
-- **Shopping price hints.** Shopping List cards now show the last paid price and store, plus a quiet "Cheaper at" nudge when another store's recent price is at least 10% lower. Add to Cart and Add Details also show Last and Lowest price references beneath the price field.
