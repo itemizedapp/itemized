@@ -124,6 +124,219 @@ func TestConsumeNextProductItemFEFOAndEdgeCases(t *testing.T) {
 	}
 }
 
+func TestConsumeReasonDispositionsAndProductHistory(t *testing.T) {
+	h, token := setupTestAuthedHandler(t)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Dairy"}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create category: %d %s", rec.Code, rec.Body.String())
+	}
+	var catResp struct {
+		Category Category `json:"category"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Fridge"}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create location: %d %s", rec.Code, rec.Body.String())
+	}
+	var locResp struct {
+		Location Location `json:"location"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &locResp)
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name": "Milk", "category_id": catResp.Category.ID, "default_location_id": locResp.Location.ID,
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create product: %d %s", rec.Code, rec.Body.String())
+	}
+	var prodResp struct {
+		Product Product `json:"product"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodResp)
+	pid := prodResp.Product.ID
+
+	createItems := func(qty int) []int64 {
+		t.Helper()
+		r := doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+			"product_id": pid, "location_id": locResp.Location.ID, "quantity": qty,
+		}, token)
+		if r.Code != http.StatusCreated {
+			t.Fatalf("create items: %d %s", r.Code, r.Body.String())
+		}
+		var resp struct {
+			Items []Item `json:"items"`
+		}
+		_ = json.Unmarshal(r.Body.Bytes(), &resp)
+		ids := make([]int64, len(resp.Items))
+		for i, it := range resp.Items {
+			ids[i] = it.ID
+		}
+		return ids
+	}
+
+	ids := createItems(3)
+	idUsed, idSpoiled, idBulk := ids[0], ids[1], ids[2]
+
+	// Default consumption records "used".
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/items/%d/consume", idUsed), nil, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("default consume: %d %s", rec.Code, rec.Body.String())
+	}
+	var consumeResp struct {
+		Item Item `json:"item"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &consumeResp)
+	if consumeResp.Item.ConsumedReason == nil || *consumeResp.Item.ConsumedReason != "used" {
+		t.Fatalf("default consume reason = %v, want used", consumeResp.Item.ConsumedReason)
+	}
+
+	// Standard consume accepts "spoiled".
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/items/%d/consume", idSpoiled), map[string]any{"reason": "spoiled"}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("spoiled consume: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &consumeResp)
+	if consumeResp.Item.ConsumedReason == nil || *consumeResp.Item.ConsumedReason != "spoiled" {
+		t.Fatalf("spoiled consume reason = %v, want spoiled", consumeResp.Item.ConsumedReason)
+	}
+
+	// Unsupported reasons (including "missing") are rejected without mutating state.
+	for _, bad := range []string{"missing", "donated"} {
+		rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/items/%d/consume", idBulk), map[string]any{"reason": bad}, token)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("consume reason %q expected 422, got %d %s", bad, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Bulk consume accepts "spoiled".
+	rec = doReq(t, h, http.MethodPost, "/api/items/bulk", map[string]any{
+		"action": "consume", "item_ids": []int64{idBulk}, "reason": "spoiled",
+	}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bulk consume: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Product detail exposes the bounded, most-recent-first consumed history.
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", pid), nil, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("product detail: %d %s", rec.Code, rec.Body.String())
+	}
+	var detail struct {
+		RecentConsumed []Item `json:"recent_consumed"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	if len(detail.RecentConsumed) != 3 {
+		t.Fatalf("recent_consumed length = %d, want 3", len(detail.RecentConsumed))
+	}
+	if detail.RecentConsumed[0].ID != idBulk || detail.RecentConsumed[1].ID != idSpoiled || detail.RecentConsumed[2].ID != idUsed {
+		t.Fatalf("recent_consumed order = %d,%d,%d, want %d,%d,%d",
+			detail.RecentConsumed[0].ID, detail.RecentConsumed[1].ID, detail.RecentConsumed[2].ID,
+			idBulk, idSpoiled, idUsed)
+	}
+	if detail.RecentConsumed[0].ConsumedReason == nil || *detail.RecentConsumed[0].ConsumedReason != "spoiled" {
+		t.Fatalf("recent_consumed[0] reason = %v, want spoiled", detail.RecentConsumed[0].ConsumedReason)
+	}
+
+	// Restoring clears both the consumed date and disposition.
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/items/%d", idSpoiled), map[string]any{"consumed_on_date": nil}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("restore item: %d %s", rec.Code, rec.Body.String())
+	}
+	var patchResp struct {
+		Item Item `json:"item"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &patchResp)
+	if patchResp.Item.ConsumedOnDate != nil || patchResp.Item.ConsumedReason != nil {
+		t.Fatalf("restored item dates = %v/%v, want null/null", patchResp.Item.ConsumedOnDate, patchResp.Item.ConsumedReason)
+	}
+
+	// PATCH accepts explicit dispositions, including "missing".
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/items/%d", idBulk), map[string]any{"consumed_reason": "missing"}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch reason: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &patchResp)
+	if patchResp.Item.ConsumedReason == nil || *patchResp.Item.ConsumedReason != "missing" {
+		t.Fatalf("patched reason = %v, want missing", patchResp.Item.ConsumedReason)
+	}
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/items/%d", idBulk), map[string]any{"consumed_reason": "donated"}, token)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("patch invalid reason expected 422, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRecentConsumedHistoryIsBoundedToTwenty(t *testing.T) {
+	h, token := setupTestAuthedHandler(t)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create category: %d %s", rec.Code, rec.Body.String())
+	}
+	var catResp struct {
+		Category Category `json:"category"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Shelf"}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create location: %d %s", rec.Code, rec.Body.String())
+	}
+	var locResp struct {
+		Location Location `json:"location"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &locResp)
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name": "Beans", "category_id": catResp.Category.ID, "default_location_id": locResp.Location.ID,
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create product: %d %s", rec.Code, rec.Body.String())
+	}
+	var prodResp struct {
+		Product Product `json:"product"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodResp)
+	pid := prodResp.Product.ID
+
+	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+		"product_id": pid, "location_id": locResp.Location.ID, "quantity": 25,
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create items: %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	ids := make([]int64, len(created.Items))
+	var maxID int64
+	for i, it := range created.Items {
+		ids[i] = it.ID
+		if it.ID > maxID {
+			maxID = it.ID
+		}
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/items/bulk", map[string]any{
+		"action": "consume", "item_ids": ids,
+	}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bulk consume: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", pid), nil, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("product detail: %d %s", rec.Code, rec.Body.String())
+	}
+	var detail struct {
+		RecentConsumed []Item `json:"recent_consumed"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	if len(detail.RecentConsumed) != 20 {
+		t.Fatalf("recent_consumed length = %d, want 20", len(detail.RecentConsumed))
+	}
+	if detail.RecentConsumed[0].ID != maxID {
+		t.Fatalf("recent_consumed[0] id = %d, want highest id %d", detail.RecentConsumed[0].ID, maxID)
+	}
+}
+
 func TestAccountQuickActionsPreferenceAPI(t *testing.T) {
 	h, token := setupTestAuthedHandler(t)
 

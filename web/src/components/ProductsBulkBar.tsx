@@ -7,6 +7,7 @@ import {
   Loader2,
   MoreHorizontal,
   PackageCheck,
+  PackageX,
   ShoppingBag,
   Sparkles,
   Trash2,
@@ -16,6 +17,7 @@ import { useMobileDock } from "./Layout";
 
 export type BulkBusyAction =
   | "consume"
+  | "mark_spoiled"
   | "mark_bought"
   | "add_to_list"
   | "remove_from_list"
@@ -36,6 +38,7 @@ export interface ProductsBulkBarProps {
   onClearSelection: () => void;
   onToggleSelectAll: () => void;
   onConsume: () => void;
+  onMarkSpoiled: () => void;
   onMarkBought: () => void;
   onAddToList: () => void;
   onRemoveFromList: () => void;
@@ -56,6 +59,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   onClearSelection,
   onToggleSelectAll,
   onConsume,
+  onMarkSpoiled,
   onMarkBought,
   onAddToList,
   onRemoveFromList,
@@ -69,11 +73,13 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   const desktopMoreRef = useRef<HTMLDivElement>(null);
   const onClearSelectionRef = useRef(onClearSelection);
   const onConsumeRef = useRef(onConsume);
+  const onMarkSpoiledRef = useRef(onMarkSpoiled);
   const onMarkBoughtRef = useRef(onMarkBought);
   const onAddToListRef = useRef(onAddToList);
   const onRemoveFromListRef = useRef(onRemoveFromList);
   onClearSelectionRef.current = onClearSelection;
   onConsumeRef.current = onConsume;
+  onMarkSpoiledRef.current = onMarkSpoiled;
   onMarkBoughtRef.current = onMarkBought;
   onAddToListRef.current = onAddToList;
   onRemoveFromListRef.current = onRemoveFromList;
@@ -287,6 +293,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   const showAddToListInMore = canAddToList && !hasAddToListPrimary;
   const showRemoveInMore = canRemoveFromList && !hasRemoveFromListPrimary;
   const hasDesktopSecondaryItems =
+    canConsume ||
     showAddToCartInMore ||
     showAddToListInMore ||
     showRemoveInMore ||
@@ -412,6 +419,22 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
               aria-label="More bulk actions"
               className="absolute bottom-full right-0 mb-2 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
             >
+              {canConsume && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => {
+                    setDesktopMoreOpen(false);
+                    onMarkSpoiled();
+                  }}
+                  className={menuItemClass}
+                >
+                  <PackageX className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+                  <span>Mark Spoiled</span>
+                </button>
+              )}
+
               {showAddToCartInMore && (
                 <button
                   type="button"
@@ -556,6 +579,21 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
               </button>
 
               <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+
+              {canConsume && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setMobileSheetOpen(false);
+                    onMarkSpoiled();
+                  }}
+                  className={sheetItemClass}
+                >
+                  <PackageX className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+                  <span>Mark Spoiled</span>
+                </button>
+              )}
 
               {showAddToCartInMore && (
                 <button

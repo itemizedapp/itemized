@@ -1,0 +1,2 @@
+- **Consumed dispositions and history.** Mark items as **Used**, **Spoiled**, or **Missing**, scan spoiled items with a Consume-mode toggle, and review or restore recent consumption from a product's collapsible **Consumed History**.
+  Upgrade note: Adds an additive SQLite migration (`015_consumed_reason.sql`) that stores an optional `consumed_reason` on items; existing consumed rows continue to read as **Used** with no manual step.

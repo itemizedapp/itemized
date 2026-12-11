@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -34,6 +35,7 @@ type Item struct {
 	OpenedOnDate    *string `json:"opened_on_date"`
 	DueOnDate       *string `json:"due_on_date"`
 	ConsumedOnDate  *string `json:"consumed_on_date"`
+	ConsumedReason  *string `json:"consumed_reason"`
 	Notes           *string `json:"notes"`
 	CreatedAt       string  `json:"created_at"`
 	UpdatedAt       string  `json:"updated_at"`
@@ -43,7 +45,7 @@ func (s *Server) listItemsByProduct(ctx context.Context, productID int64, includ
 	query := `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
-		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
@@ -58,11 +60,29 @@ func (s *Server) listItemsByProduct(ctx context.Context, productID int64, includ
 	return s.queryItems(ctx, query, productID)
 }
 
+// listRecentConsumedByProduct returns the most recently consumed units for a
+// product, most recent first, bounded to 20 rows for product-detail history.
+func (s *Server) listRecentConsumedByProduct(ctx context.Context, productID int64) ([]Item, error) {
+	return s.queryItems(ctx, `
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
+		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
+		       i.created_at, i.updated_at
+		FROM items i
+		JOIN products p ON p.id = i.product_id
+		LEFT JOIN variants v ON v.id = i.variant_id
+		LEFT JOIN store_layouts sl ON sl.id = i.store_id
+		WHERE i.product_id = ? AND i.consumed_on_date IS NOT NULL
+		ORDER BY i.consumed_on_date DESC, i.id DESC
+		LIMIT 20
+	`, productID)
+}
+
 func (s *Server) listItemsByLocation(ctx context.Context, locationID int64) ([]Item, error) {
 	query := `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
-		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
@@ -78,7 +98,7 @@ func (s *Server) getItemByID(ctx context.Context, id int64) (*Item, error) {
 	items, err := s.queryItems(ctx, `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
-		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
@@ -109,12 +129,12 @@ func (s *Server) queryItems(ctx context.Context, query string, args ...any) ([]I
 	var list []Item
 	for rows.Next() {
 		var it Item
-		var lu, purch, opened, due, consumed, notes sql.NullString
+		var lu, purch, opened, due, consumed, reason, notes sql.NullString
 		var vid, lid, sid, priceCents sql.NullInt64
 		if err := rows.Scan(
 			&it.ID, &lu, &it.ProductID, &it.ProductName, &vid, &it.VariantName,
 			&lid, &sid, &it.StoreName, &priceCents,
-			&purch, &opened, &due, &consumed, &notes,
+			&purch, &opened, &due, &consumed, &reason, &notes,
 			&it.CreatedAt, &it.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -133,6 +153,12 @@ func (s *Server) queryItems(ctx context.Context, query string, args ...any) ([]I
 		it.OpenedOnDate = nullStrPtr(opened)
 		it.DueOnDate = nullStrPtr(due)
 		it.ConsumedOnDate = nullStrPtr(consumed)
+		it.ConsumedReason = nullStrPtr(reason)
+		// Legacy consumed rows predate consumed_reason and are treated as "used".
+		if it.ConsumedOnDate != nil && it.ConsumedReason == nil {
+			used := "used"
+			it.ConsumedReason = &used
+		}
 		it.Notes = nullStrPtr(notes)
 		list = append(list, it)
 	}
@@ -188,15 +214,17 @@ func (s *Server) computeProductDueDate(ctx context.Context, product *Product, pu
 // GET /api/items. It intentionally contains only the documented fields rather
 // than serializing the persistence-facing Item type.
 type integrationItem struct {
-	ID           int64   `json:"id"`
-	ProductID    int64   `json:"product_id"`
-	ProductName  string  `json:"product_name"`
-	LocationID   *int64  `json:"location_id"`
-	LocationName *string `json:"location_name"`
-	Status       string  `json:"status"`
-	DueOnDate    *string `json:"due_on_date"`
-	OpenedOnDate *string `json:"opened_on_date"`
-	CreatedAt    string  `json:"created_at"`
+	ID             int64   `json:"id"`
+	ProductID      int64   `json:"product_id"`
+	ProductName    string  `json:"product_name"`
+	LocationID     *int64  `json:"location_id"`
+	LocationName   *string `json:"location_name"`
+	Status         string  `json:"status"`
+	DueOnDate      *string `json:"due_on_date"`
+	OpenedOnDate   *string `json:"opened_on_date"`
+	ConsumedOnDate *string `json:"consumed_on_date"`
+	ConsumedReason *string `json:"consumed_reason"`
+	CreatedAt      string  `json:"created_at"`
 }
 
 // normalizeDatePtr maps NULL and blank date-only values to JSON null.
@@ -293,7 +321,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 	query := `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
-		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.notes,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
@@ -323,15 +351,17 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 			locationName = &name
 		}
 		out = append(out, integrationItem{
-			ID:           it.ID,
-			ProductID:    it.ProductID,
-			ProductName:  it.ProductName,
-			LocationID:   it.LocationID,
-			LocationName: locationName,
-			Status:       itemStatus,
-			DueOnDate:    normalizeDatePtr(it.DueOnDate),
-			OpenedOnDate: normalizeDatePtr(it.OpenedOnDate),
-			CreatedAt:    it.CreatedAt,
+			ID:             it.ID,
+			ProductID:      it.ProductID,
+			ProductName:    it.ProductName,
+			LocationID:     it.LocationID,
+			LocationName:   locationName,
+			Status:         itemStatus,
+			DueOnDate:      normalizeDatePtr(it.DueOnDate),
+			OpenedOnDate:   normalizeDatePtr(it.OpenedOnDate),
+			ConsumedOnDate: normalizeDatePtr(it.ConsumedOnDate),
+			ConsumedReason: it.ConsumedReason,
+			CreatedAt:      it.CreatedAt,
 		})
 	}
 
@@ -523,13 +553,34 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 	opened := patchNullableString(req, "opened_on_date", existing.OpenedOnDate)
 	due := patchNullableString(req, "due_on_date", existing.DueOnDate)
 	consumed := patchNullableString(req, "consumed_on_date", existing.ConsumedOnDate)
+	reason := existing.ConsumedReason
+	if v, ok := req["consumed_reason"]; ok {
+		if v == nil {
+			reason = nil
+		} else if s, ok := v.(string); ok && s == "" {
+			reason = nil
+		} else if s, ok := v.(string); ok {
+			reason = &s
+		} else {
+			writeError(w, http.StatusUnprocessableEntity, "invalid consumed_reason")
+			return
+		}
+	}
+	if err := validateConsumedReason(reason); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	// Restoring an item to stock also clears its disposition.
+	if consumed == nil {
+		reason = nil
+	}
 	notes := patchTrimmedNullableString(req, "notes", existing.Notes)
 
 	now := db.NowUTC()
 	_, err = s.DB.ExecContext(r.Context(), `
-		UPDATE items SET variant_id = ?, location_id = ?, store_id = ?, price_cents = ?, purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, consumed_on_date = ?, notes = ?, updated_at = ?
+		UPDATE items SET variant_id = ?, location_id = ?, store_id = ?, price_cents = ?, purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, consumed_on_date = ?, consumed_reason = ?, notes = ?, updated_at = ?
 		WHERE id = ?
-	`, varID, locID, storeID, priceCents, purch, opened, due, consumed, notes, now, id)
+	`, varID, locID, storeID, priceCents, purch, opened, due, consumed, reason, notes, now, id)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to update item")
 		return
@@ -537,6 +588,48 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 	updated, _ := s.getItemByID(r.Context(), id)
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"item": updated})
+}
+
+// validateConsumedReason accepts the optional stored disposition values.
+func validateConsumedReason(reason *string) error {
+	if reason == nil {
+		return nil
+	}
+	switch *reason {
+	case "used", "spoiled", "missing":
+		return nil
+	default:
+		return fmt.Errorf("invalid consumed_reason")
+	}
+}
+
+// parseConsumeReason decodes an optional {"reason": "used"|"spoiled"} body from
+// a standard consume endpoint. An empty body defaults to "used"; "missing" is
+// reserved for audit reconciliation and item updates.
+func parseConsumeReason(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid json")
+		}
+		return "", false
+	}
+	switch strings.TrimSpace(req.Reason) {
+	case "":
+		return "used", true
+	case "used", "spoiled":
+		return strings.TrimSpace(req.Reason), true
+	default:
+		writeError(w, http.StatusUnprocessableEntity, "invalid reason")
+		return "", false
+	}
 }
 
 func patchNullableString(m map[string]any, key string, current *string) *string {
@@ -598,6 +691,10 @@ func (s *Server) handleConsumeItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid item id")
 		return
 	}
+	reason, ok := parseConsumeReason(w, r)
+	if !ok {
+		return
+	}
 	prev, err := s.getItemByID(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "item not found")
@@ -617,7 +714,7 @@ func (s *Server) handleConsumeItem(w http.ResponseWriter, r *http.Request) {
 	}
 	today := todayUTC().Format(domain.DateLayout)
 	now := db.NowUTC()
-	if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET consumed_on_date = ?, updated_at = ? WHERE id = ?`, today, now, id); err != nil {
+	if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ? WHERE id = ?`, today, reason, now, id); err != nil {
 		writeInternalError(w, "consume item update", err)
 		return
 	}
@@ -630,6 +727,10 @@ func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Req
 	productID, err := parseIDParam(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid product id")
+		return
+	}
+	reason, ok := parseConsumeReason(w, r)
+	if !ok {
 		return
 	}
 	if _, err := s.getProductByID(r.Context(), productID); errors.Is(err, sql.ErrNoRows) {
@@ -664,7 +765,7 @@ func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Req
 
 	today := todayUTC().Format(domain.DateLayout)
 	now := db.NowUTC()
-	if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET consumed_on_date = ?, updated_at = ? WHERE id = ?`, today, now, nextID); err != nil {
+	if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ? WHERE id = ?`, today, reason, now, nextID); err != nil {
 		writeInternalError(w, "consume next update item", err)
 		return
 	}
@@ -889,6 +990,7 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 		LocationID *int64          `json:"location_id"`
 		DueOnDate  *string         `json:"due_on_date"`
 		VariantID  *int64          `json:"variant_id"`
+		Reason     string          `json:"reason"`
 		Fields     json.RawMessage `json:"fields"`
 	}
 	if !decodeJSON(w, r, &req) {
@@ -902,6 +1004,18 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 		s.handleBulkUpdateItems(w, r, req.ItemIDs, req.Fields)
 		return
 	}
+	bulkConsumeReason := "used"
+	if req.Action == "consume" {
+		switch strings.TrimSpace(req.Reason) {
+		case "":
+			bulkConsumeReason = "used"
+		case "used", "spoiled":
+			bulkConsumeReason = strings.TrimSpace(req.Reason)
+		default:
+			writeError(w, http.StatusUnprocessableEntity, "invalid reason")
+			return
+		}
+	}
 
 	var warnings []string
 	var printedIDs []int64
@@ -914,7 +1028,7 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 	for _, id := range req.ItemIDs {
 		switch req.Action {
 		case "consume":
-			if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET consumed_on_date = ?, updated_at = ? WHERE id = ? AND consumed_on_date IS NULL`, todayStr, now, id); err == nil {
+			if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ? WHERE id = ? AND consumed_on_date IS NULL`, todayStr, bulkConsumeReason, now, id); err == nil {
 				processed++
 			}
 		case "open":

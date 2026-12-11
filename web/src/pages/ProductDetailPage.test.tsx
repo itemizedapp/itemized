@@ -817,10 +817,12 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(within(mobileCards[0]).queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
       expect(within(mobileCards[0]).getByRole("button", { name: "Consume" })).toBeInTheDocument();
       expect(within(mobileCards[0]).getByRole("button", { name: "Edit item #50" })).toBeInTheDocument();
+      expect(within(mobileCards[0]).queryByRole("button", { name: /Mark Spoiled/i })).not.toBeInTheDocument();
       const openedCardGrid = within(mobileCards[0]).getByRole("button", { name: "Consume" }).parentElement!;
       expect(openedCardGrid).toHaveClass(printersEnabled ? "grid-cols-3" : "grid-cols-2");
 
       expect(within(mobileCards[1]).getByRole("button", { name: "Open" })).toBeInTheDocument();
+      expect(within(mobileCards[1]).queryByRole("button", { name: /Mark Spoiled/i })).not.toBeInTheDocument();
       const unopenedCardGrid = within(mobileCards[1]).getByRole("button", { name: "Consume" }).parentElement!;
       expect(unopenedCardGrid).toHaveClass(printersEnabled ? "grid-cols-4" : "grid-cols-3");
 
@@ -831,22 +833,24 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(within(desktopRows[0]).getByRole("button", { name: "Consume" })).toBeInTheDocument();
       expect(within(desktopRows[1]).getByRole("button", { name: "Open" })).toBeInTheDocument();
 
-      // Bulk selection: selecting only already-opened item #50 hides Open in More menu (and omits More completely when printers are off).
+      // Bulk selection: selecting only already-opened item #50 hides Open in More
+      // menu while retaining Mark Spoiled (and omitting Reprint Labels when printers are off).
       fireEvent.click(screen.getByLabelText("Select item #50"));
       const bulkBar = screen.getByTestId("items-bulk-bar");
       expect(within(bulkBar).getByRole("button", { name: "Consume" })).toBeInTheDocument();
       expect(within(bulkBar).getByRole("button", { name: "Edit" })).toBeInTheDocument();
       const moreBtn = bulkBar.querySelector('button[aria-haspopup="menu"]');
+      expect(moreBtn).not.toBeNull();
+      fireEvent.click(moreBtn!);
+      const menu = screen.getByTestId("items-bulk-more-menu");
+      expect(within(menu).queryByRole("menuitem", { name: "Open" })).not.toBeInTheDocument();
+      expect(within(menu).getByRole("menuitem", { name: "Mark Spoiled" })).toBeInTheDocument();
       if (printersEnabled) {
-        expect(moreBtn).not.toBeNull();
-        fireEvent.click(moreBtn!);
-        const menu = screen.getByTestId("items-bulk-more-menu");
-        expect(within(menu).queryByRole("menuitem", { name: "Open" })).not.toBeInTheDocument();
         expect(within(menu).getByRole("menuitem", { name: "Reprint Labels" })).toBeInTheDocument();
-        fireEvent.click(moreBtn!);
       } else {
-        expect(moreBtn).toBeNull();
+        expect(within(menu).queryByRole("menuitem", { name: "Reprint Labels" })).not.toBeInTheDocument();
       }
+      fireEvent.click(moreBtn!);
 
       // Selecting unopened item #51 as well shows Open in More menu.
       fireEvent.click(screen.getByLabelText("Select item #51"));
@@ -1529,5 +1533,86 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     } finally {
       window.removeEventListener("keydown", parentEscapeSpy);
     }
+  });
+
+  it("marks items spoiled and restores consumed history", async () => {
+    const consumedItem = {
+      id: 9,
+      product_id: 1,
+      product_name: "Coca-Cola Original Taste Soda",
+      variant_id: 10,
+      variant_name: "Default",
+      location_id: 1,
+      location_name: "Fridge",
+      purchased_on_date: "2026-11-01",
+      opened_on_date: null,
+      due_on_date: "2026-11-20",
+      consumed_on_date: "2026-11-19",
+      consumed_reason: "spoiled",
+      notes: null,
+    };
+    const detail = {
+      ...MOCK_PRODUCT_RESPONSE,
+      recent_consumed: [consumedItem],
+    };
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/status") {
+        return new Response(JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "admin" } }), { status: 200 });
+      }
+      if (url === "/api/products/1" && !init?.method) {
+        return new Response(JSON.stringify(detail), { status: 200 });
+      }
+      if (url === "/api/locations") {
+        return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+      }
+      if (url === "/api/store-layouts") {
+        return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText("Coca-Cola Original Taste Soda")).toBeInTheDocument());
+
+    // Spoiling is bulk-only: no per-item Mark Spoiled control is rendered.
+    expect(screen.queryByRole("button", { name: /Mark Spoiled/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Select item #5"));
+    const bulkBar = screen.getByTestId("items-bulk-bar");
+    fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark Spoiled" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/items/bulk",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ action: "consume", item_ids: [5], reason: "spoiled" }),
+        })
+      )
+    );
+
+    // Consumed History is collapsed by default, shows the Spoiled badge, and restores the item.
+    expect(screen.queryByTestId("consumed-history-item-9")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Consumed History \(1\)/i }));
+    const historyRow = screen.getByTestId("consumed-history-item-9");
+    expect(historyRow).toHaveTextContent("Spoiled");
+    fireEvent.click(within(historyRow).getByRole("button", { name: "Restore item #9" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/items/9",
+        expect.objectContaining({ method: "PATCH", body: JSON.stringify({ consumed_on_date: null }) })
+      )
+    );
   });
 });

@@ -15,6 +15,7 @@ function renderBulkBar(overrides: Partial<ItemsBulkBarProps> = {}) {
     onClearSelection: vi.fn(),
     onToggleSelectAll: vi.fn(),
     onConsume: vi.fn(),
+    onMarkSpoiled: vi.fn(),
     onEdit: vi.fn(),
     onOpen: vi.fn(),
     onReprintLabels: vi.fn(),
@@ -59,14 +60,23 @@ describe("ItemsBulkBar", () => {
     fireEvent.click(bar.querySelector('button[aria-haspopup="menu"]')!);
     const menu = screen.getByTestId("items-bulk-more-menu");
     expect(menu).toBeInTheDocument();
-    fireEvent.click(menu.querySelector("button:nth-child(1)")!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark Spoiled" }));
+    expect(props.onMarkSpoiled).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(bar.querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open" }));
     expect(props.onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("hides Open when all selected items are opened and hides desktop More when printers are disabled", () => {
+  it("hides Open when all selected items are opened while retaining Mark Spoiled without printers", () => {
     renderBulkBar({ hasUnopenedSelected: false, printersEnabled: false });
     const bar = screen.getByTestId("items-bulk-bar");
-    expect(bar.querySelector('button[aria-haspopup="menu"]')).toBeNull();
+    const more = bar.querySelector('button[aria-haspopup="menu"]');
+    expect(more).not.toBeNull();
+    fireEvent.click(more!);
+    const menu = screen.getByTestId("items-bulk-more-menu");
+    expect(screen.getByRole("menuitem", { name: "Mark Spoiled" })).toBeInTheDocument();
+    expect(menu).not.toHaveTextContent("Open");
   });
 
   it("renders mobile dock takeover and upward More sheet with Select all", () => {
@@ -83,6 +93,10 @@ describe("ItemsBulkBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select all (4)" }));
     expect(props.onToggleSelectAll).toHaveBeenCalledTimes(1);
 
+    fireEvent.click(screen.getByRole("button", { name: "Mark Spoiled" }));
+    expect(props.onMarkSpoiled).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(dock.querySelector('button[aria-label="More bulk actions"]')!);
     fireEvent.click(screen.getByRole("button", { name: "Reprint Labels" }));
     expect(props.onReprintLabels).toHaveBeenCalledTimes(1);
   });

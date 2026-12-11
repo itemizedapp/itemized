@@ -205,6 +205,8 @@ GET /api/resolve?q=milk
 | `status` | string | `in_stock` (consumption state only, including opened units) or `consumed`. |
 | `due_on_date` | `YYYY-MM-DD` or null | Date-only due date. Unset and blank values are `null`. |
 | `opened_on_date` | `YYYY-MM-DD` or null | Date-only open date. Unset values are `null`. |
+| `consumed_on_date` | `YYYY-MM-DD` or null | Date-only consumption date, or `null` while the unit is in stock. |
+| `consumed_reason` | `used`, `spoiled`, `missing`, or null | Why the unit left stock. `null` while in stock; legacy consumed rows (no stored reason) report `used`. |
 | `created_at` | string | RFC3339 timestamp recording when the unit was created. |
 
 Results are ordered by `due_on_date` ascending, with undated units last and remaining ties broken by `id` ascending. When no units match, the response is `{"items": []}` rather than `null`.
@@ -259,8 +261,13 @@ GET /api/items?status=bogus
 # expect-keys: error
 ```
 
+`POST /api/items/{id}/consume`, `POST /api/products/{id}/consume-next`, and `POST /api/items/bulk` with `action: "consume"` accept an optional `reason` body of `used` or `spoiled` (an empty body or omitted `reason` defaults to `used`). Any other value, including the reserved `missing` disposition, returns HTTP `422` without changing item state. `PATCH /api/items/{id}` accepts `consumed_reason` of `used`, `spoiled`, or `missing` while `consumed_on_date` is set, and clears `consumed_reason` automatically whenever `consumed_on_date` is cleared to `null`. Inventory Audit reconciliation records `missing` for units it consumes.
+
 ```http run
 POST /api/products/{{product_id}}/consume-next
+Content-Type: application/json
+
+{"reason": "spoiled"}
 
 # expect-status: 200
 # expect-keys: item, previous
@@ -498,11 +505,13 @@ Content-Type: application/json
 # expect-keys: cart_item_id, shopping
 ```
 
+`GET /api/products/{id}` also returns `recent_consumed`: up to 20 consumed units for the product ordered by `consumed_on_date` descending and then item `id` descending. Each entry uses the same item shape as `GET /api/items`, including `consumed_reason`.
+
 ```http run
 GET /api/products/{{product_id}}
 
 # expect-status: 200
-# expect-keys: product, variants, items, price_history
+# expect-keys: product, variants, items, price_history, recent_consumed
 ```
 
 ```http run

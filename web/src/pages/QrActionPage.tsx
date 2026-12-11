@@ -129,6 +129,36 @@ export const QrActionPage: React.FC = () => {
     }
   };
 
+  const handleMarkSpoiled = async (item: Item) => {
+    setBusyKey(`spoil-${item.id}`);
+    setErrorMsg(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ item: Item; already_consumed?: boolean }>(`/api/items/${item.id}/consume`, {
+        method: "POST",
+        body: JSON.stringify({ reason: "spoiled" }),
+      });
+      if (res.already_consumed) {
+        setNotice(`${item.product_name} was already consumed.`);
+      } else {
+        setUndo({
+          message: `Marked spoiled: ${item.product_name}`,
+          itemId: item.id,
+          patch: { consumed_on_date: null },
+        });
+      }
+      if (transferItemId === item.id) {
+        setTransferItemId(null);
+        setTransferDestId(null);
+      }
+      await invalidateAll();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to mark item spoiled");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleOpen = async (item: Item) => {
     setBusyKey(`open-${item.id}`);
     setErrorMsg(null);
@@ -537,7 +567,18 @@ export const QrActionPage: React.FC = () => {
           {isConsumed ? (
             <div className="mt-5 space-y-3">
               <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
-                Already consumed on <span className="font-semibold">{item.consumed_on_date}</span>.
+                Already consumed on <span className="font-semibold">{item.consumed_on_date}</span>
+                {item.consumed_reason === "spoiled" && (
+                  <span className="ml-2 rounded-full bg-rose-100 dark:bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                    Spoiled
+                  </span>
+                )}
+                {item.consumed_reason === "missing" && (
+                  <span className="ml-2 rounded-full bg-slate-200 dark:bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                    Missing
+                  </span>
+                )}
+                .
               </div>
               <button
                 type="button"
@@ -559,6 +600,16 @@ export const QrActionPage: React.FC = () => {
               >
                 <PackageCheck className="h-5 w-5" />
                 {busyKey === `consume-${item.id}` ? "Consuming..." : "Consume"}
+              </button>
+
+              <button
+                type="button"
+                disabled={busyKey === `spoil-${item.id}`}
+                onClick={() => void handleMarkSpoiled(item)}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-4 py-2.5 text-sm font-semibold text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/25 disabled:opacity-50"
+              >
+                <AlertTriangle className="h-4 w-4" />
+                {busyKey === `spoil-${item.id}` ? "Marking..." : "Mark Spoiled"}
               </button>
 
               <div className={`grid gap-2.5 ${isOpened ? "grid-cols-1" : "grid-cols-2"}`}>
@@ -725,6 +776,14 @@ export const QrActionPage: React.FC = () => {
                           >
                             Consume
                           </button>
+                          <button
+                            type="button"
+                            disabled={busyKey === `spoil-${it.id}`}
+                            onClick={() => void handleMarkSpoiled(it)}
+                            className="min-h-[38px] rounded-lg border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-2.5 py-1.5 text-xs font-semibold text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/25 disabled:opacity-50"
+                          >
+                            Mark Spoiled
+                          </button>
                           {!it.opened_on_date && (
                             <button
                               type="button"
@@ -861,6 +920,14 @@ export const QrActionPage: React.FC = () => {
                         className="min-h-[38px] rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
                       >
                         Consume
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyKey === `spoil-${it.id}`}
+                        onClick={() => void handleMarkSpoiled(it)}
+                        className="min-h-[38px] rounded-lg border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-2.5 py-1.5 text-xs font-semibold text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/25 disabled:opacity-50"
+                      >
+                        Mark Spoiled
                       </button>
                       {!it.opened_on_date && (
                         <button

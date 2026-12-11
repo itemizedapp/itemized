@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   CheckSquare,
   Loader2,
+  PackageX,
   MoreHorizontal,
   PackageCheck,
   PackageOpen,
@@ -23,6 +24,7 @@ export interface ItemsBulkBarProps {
   onClearSelection: () => void;
   onToggleSelectAll: () => void;
   onConsume: () => void;
+  onMarkSpoiled: () => void;
   onEdit: () => void;
   onOpen: () => void;
   onReprintLabels: () => void;
@@ -38,6 +40,7 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
   onClearSelection,
   onToggleSelectAll,
   onConsume,
+  onMarkSpoiled,
   onEdit,
   onOpen,
   onReprintLabels,
@@ -55,7 +58,8 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
   onEditRef.current = onEdit;
 
   const busy = busyAction !== null;
-  const hasSecondaryActions = hasUnopenedSelected || printersEnabled;
+  // Mark Spoiled is always available, so the More surface is always present.
+  const hasSecondaryActions = true;
 
   useEffect(() => {
     if (selectedCount === 0) {
@@ -245,6 +249,20 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
                 aria-label="More bulk actions"
                 className="absolute bottom-full right-0 mb-2 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
               >
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => {
+                    setDesktopMoreOpen(false);
+                    onMarkSpoiled();
+                  }}
+                  className={menuItemClass}
+                >
+                  <PackageX className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+                  <span>Mark Spoiled</span>
+                </button>
+
                 {hasUnopenedSelected && (
                   <button
                     type="button"
@@ -324,6 +342,19 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
               {hasSecondaryActions && (
                 <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
               )}
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setMobileSheetOpen(false);
+                  onMarkSpoiled();
+                }}
+                className={sheetItemClass}
+              >
+                <PackageX className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+                <span>Mark Spoiled</span>
+              </button>
 
               {hasUnopenedSelected && (
                 <button

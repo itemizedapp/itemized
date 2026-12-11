@@ -304,6 +304,22 @@ func TestFullAPILifecycle(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("inventory apply failed: %d %s", rec.Code, rec.Body.String())
 	}
+	// Audit reconciliation stamps "missing" on consumed units.
+	rec = doReq(t, h, http.MethodGet, "/api/items?status=consumed", nil, memberTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("consumed list after audit failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var audited listItemsResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &audited)
+	foundMissing := false
+	for _, it := range audited.Items {
+		if it.ID == purchResp.Items[1].ID {
+			foundMissing = it.ConsumedReason != nil && *it.ConsumedReason == "missing"
+		}
+	}
+	if !foundMissing {
+		t.Fatalf("audit consume for item %d did not record consumed_reason=missing: %s", purchResp.Items[1].ID, rec.Body.String())
+	}
 
 	// 12. Offline printer returns non-fatal warning on purchase
 	drv.fail = true

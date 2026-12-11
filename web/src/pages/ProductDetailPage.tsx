@@ -11,6 +11,7 @@ import {
   PriceHistory,
   PrintLabelResponse,
   Product,
+  ProductDetailResponse,
   StoreLayout,
   useCurrencyCode,
   usePrintersEnabled,
@@ -49,6 +50,7 @@ export const ProductDetailPage: React.FC = () => {
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkBusyAction, setBulkBusyAction] = useState<ItemBulkBusyAction>(null);
+  const [consumedHistoryOpen, setConsumedHistoryOpen] = useState(false);
   const [addItemModalOpen, setAddItemModalOpen] = useState(false);
   const [editingItems, setEditingItems] = useState<Item[] | null>(null);
   const [variantModalTarget, setVariantModalTarget] = useState<null | { variant: Variant | null }>(null);
@@ -73,10 +75,7 @@ export const ProductDetailPage: React.FC = () => {
 
   const { data, isLoading } = useQuery({
     queryKey: ["product", id],
-    queryFn: () =>
-      apiFetch<{ product: Product; variants: Variant[]; items: Item[]; price_history?: PriceHistory }>(
-        `/api/products/${id}`
-      ),
+    queryFn: () => apiFetch<ProductDetailResponse>(`/api/products/${id}`),
   });
   const { data: locData } = useQuery({
     queryKey: ["locations"],
@@ -203,6 +202,7 @@ export const ProductDetailPage: React.FC = () => {
     lowest_price: null,
     entries: [],
   };
+  const recentConsumed = data.recent_consumed ?? [];
 
   const getDraft = (vid: number) => barcodeDrafts[vid] || { barcode: "", qty: 1 };
   const setDraft = (vid: number, patch: Partial<{ barcode: string; qty: number }>) => {
@@ -270,7 +270,21 @@ export const ProductDetailPage: React.FC = () => {
     }
   };
 
-  const runBulk = async (action: "consume" | "open" | "print_label") => {
+  const handleRestoreConsumed = async (item: Item) => {
+    setErrorMsg(null);
+    try {
+      await apiFetch(`/api/items/${item.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ consumed_on_date: null }),
+      });
+      refresh();
+      showStatusToast(`Restored ${item.product_name || product.name} to stock.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to restore item");
+    }
+  };
+
+  const runBulk = async (action: "consume" | "open" | "print_label", reason?: "used" | "spoiled") => {
     if (activeSelectedIds.length === 0 || bulkBusyAction !== null) return;
     const targetIds = [...activeSelectedIds];
     setErrorMsg(null);
@@ -281,6 +295,7 @@ export const ProductDetailPage: React.FC = () => {
         body: JSON.stringify({
           action,
           item_ids: targetIds,
+          ...(action === "consume" ? { reason: reason ?? "used" } : {}),
         }),
       });
       for (const pdfUrl of res.pdf_urls || []) {
@@ -289,11 +304,16 @@ export const ProductDetailPage: React.FC = () => {
       setSelectedIds([]);
       refresh();
       if (action === "consume") {
+        const spoiled = reason === "spoiled";
         showUndoToast(
           targetIds,
           targetIds.length === 1
-            ? `Consumed 1 ${product.name}`
-            : `Consumed ${targetIds.length} items`
+            ? spoiled
+              ? `Marked spoiled: ${product.name}`
+              : `Consumed 1 ${product.name}`
+            : spoiled
+              ? `Marked ${targetIds.length} items spoiled`
+              : `Consumed ${targetIds.length} items`
         );
       } else {
         showStatusToast(
@@ -993,6 +1013,70 @@ export const ProductDetailPage: React.FC = () => {
         )}
       </div>
 
+      {/* Collapsible Consumed History */}
+      {recentConsumed.length > 0 && (
+        <div
+          data-testid="consumed-history-section"
+          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4"
+        >
+          <button
+            type="button"
+            aria-expanded={consumedHistoryOpen}
+            onClick={() => setConsumedHistoryOpen((open) => !open)}
+            className="flex w-full items-center justify-between gap-2 text-left"
+          >
+            <h3 className="font-semibold text-slate-900 dark:text-white">
+              Consumed History ({recentConsumed.length})
+            </h3>
+            <span className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
+              {consumedHistoryOpen ? "Hide" : "Show"}
+            </span>
+          </button>
+          {consumedHistoryOpen && (
+            <div className="mt-3 space-y-2">
+              {recentConsumed.map((it) => (
+                <div
+                  key={it.id}
+                  data-testid={`consumed-history-item-${it.id}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900 dark:text-white">
+                      <span>{it.consumed_on_date || "Unknown date"}</span>
+                      {it.variant_name && (
+                        <span className="text-xs text-slate-600 dark:text-slate-400">· {it.variant_name}</span>
+                      )}
+                      {it.consumed_reason === "spoiled" && (
+                        <span className="rounded-full bg-rose-100 dark:bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                          Spoiled
+                        </span>
+                      )}
+                      {it.consumed_reason === "missing" && (
+                        <span className="rounded-full bg-slate-200 dark:bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          Missing
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-400">
+                      {it.location_name || "No location"}
+                      {it.store_name ? ` · ${it.store_name}` : ""}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Restore item #${it.id}`}
+                    onClick={() => void handleRestoreConsumed(it)}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-indigo-300 dark:border-indigo-500/40 bg-indigo-50 dark:bg-indigo-500/15 px-2.5 py-1 text-xs font-semibold text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-500/25"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Restore
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Bulk Item Floating Bar / Mobile Bottom Dock */}
       <ItemsBulkBar
         selectedCount={activeSelectedIds.length}
@@ -1003,7 +1087,8 @@ export const ProductDetailPage: React.FC = () => {
         busyAction={bulkBusyAction}
         onClearSelection={() => setSelectedIds([])}
         onToggleSelectAll={toggleSelectAll}
-        onConsume={() => void runBulk("consume")}
+        onConsume={() => void runBulk("consume", "used")}
+        onMarkSpoiled={() => void runBulk("consume", "spoiled")}
         onEdit={() => {
           if (activeSelectedItems.length > 0) {
             setEditingItems(activeSelectedItems);

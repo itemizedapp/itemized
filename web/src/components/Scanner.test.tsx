@@ -148,6 +148,64 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     );
   });
 
+  it("marks scanned items spoiled with the Consume disposition toggle and resets to Used on reopen", async () => {
+    const consumeBodies: unknown[] = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/scan/resolve") {
+        return new Response(
+          JSON.stringify({
+            kind: "item",
+            item: { id: 10, product_id: 1, product_name: "Milk, Whole", consumed_on_date: null },
+            product: { id: 1, name: "Milk, Whole" },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/items/10/consume") {
+        consumeBodies.push(init?.body ? JSON.parse(String(init.body)) : null);
+        return new Response(
+          JSON.stringify({
+            item: { id: 10, product_id: 1, product_name: "Milk, Whole", consumed_on_date: "2026-11-21", consumed_reason: "spoiled" },
+            previous: { id: 10, product_id: 1, product_name: "Milk, Whole", consumed_on_date: null },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient();
+    const renderDrawer = (open: boolean) => (
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={open}
+          initialMode="consume"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy" }]}
+          locations={[{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }]}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(renderDrawer(true));
+
+    fireEvent.click(screen.getByRole("radio", { name: "Spoiled" }));
+    expect(screen.getByRole("radio", { name: "Spoiled" })).toHaveAttribute("aria-checked", "true");
+
+    const input = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(input, { target: { value: "https://my.itemizedapp.com/go/i/10" } });
+    fireEvent.submit(input.closest("form")!);
+
+    await waitFor(() => expect(screen.getByText(/Marked spoiled Milk, Whole/)).toBeInTheDocument());
+    expect(consumeBodies).toEqual([{ reason: "spoiled" }]);
+
+    // Closing and reopening the scanner resets the transient disposition.
+    rerender(renderDrawer(false));
+    rerender(renderDrawer(true));
+    expect(screen.getByRole("radio", { name: "Used" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "Spoiled" })).toHaveAttribute("aria-checked", "false");
+  });
+
   it("pairs barcode and pack quantity on the same row in Purchase and captures scan into targeted field", async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url === "/api/scan/resolve") {
@@ -1694,7 +1752,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     expect(screen.queryByText("Matching Products")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Apply consume \(1\)/i }));
     await waitFor(() => expect(screen.getByText("Updated 1 item(s).")).toBeInTheDocument());
-    expect(bulkCalls[0]).toEqual({ action: "consume", item_ids: [501], location_id: undefined });
+    expect(bulkCalls[0]).toEqual({ action: "consume", item_ids: [501], location_id: undefined, reason: "used" });
 
     // Switch to Open mode: single match auto-loads items directly
     fireEvent.click(screen.getByRole("button", { name: "Open" }));

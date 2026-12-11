@@ -1354,6 +1354,58 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     });
   });
 
+  it("marks selected in-stock products spoiled from the bulk More menu", async () => {
+    const consumeCalls: Array<{ url: string; body: unknown }> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 });
+        }
+        if (url.endsWith("/consume-next") && init?.method === "POST") {
+          consumeCalls.push({ url, body: JSON.parse(String(init.body)) });
+          const productId = Number(url.split("/")[3]);
+          return new Response(
+            JSON.stringify({ item: { id: 200 + productId, product_id: productId, product_name: "Milk, Whole", location_name: "Fridge" } }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [] }), { status: 200 });
+      })
+    );
+
+    renderProductsPage("/?status=in_stock");
+    const table = await screen.findByTestId("products-table");
+
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Milk" }));
+    const bulkBar = screen.getByTestId("products-bulk-bar");
+    fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark Spoiled" }));
+
+    const toast = await screen.findByTestId("quick-consume-toast");
+    expect(toast).toHaveTextContent("Marked spoiled: Milk, Whole");
+    expect(consumeCalls).toEqual([
+      { url: "/api/products/1/consume-next", body: { reason: "spoiled" } },
+    ]);
+
+    // Standard row quick-consume remains a plain "used" consume with a clean Undo toast.
+    fireEvent.click(within(toast).getByRole("button", { name: /Undo/i }));
+    expect(screen.getAllByRole("button", { name: "Quick consume Milk" }).length).toBeGreaterThan(0);
+  });
+
   it("supports bulk Add to Shopping List and mixed manual + low-stock Remove from List notice", async () => {
     const addCalls: Array<{ body: unknown }> = [];
     const deleteCalls: string[] = [];

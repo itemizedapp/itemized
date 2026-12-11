@@ -1110,11 +1110,17 @@ func (s *Server) handleGetProduct(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "catalog internal error", err)
 		return
 	}
+	recentConsumed, err := s.listRecentConsumedByProduct(r.Context(), id)
+	if err != nil {
+		writeInternalError(w, "catalog internal error", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"product":       p,
-		"variants":      variants,
-		"items":         items,
-		"price_history": priceHistory,
+		"product":         p,
+		"variants":        variants,
+		"items":           items,
+		"price_history":   priceHistory,
+		"recent_consumed": recentConsumed,
 	})
 }
 

@@ -129,7 +129,55 @@ export interface Item {
   opened_on_date: string | null;
   due_on_date: string | null;
   consumed_on_date: string | null;
+  consumed_reason?: ConsumedReason | null;
   notes: string | null;
+}
+
+/** How a consumed unit left stock. `missing` is only set by audit reconciliation. */
+export type ConsumedReason = "used" | "spoiled" | "missing";
+
+export interface ProductDetailResponse {
+  product: Product;
+  variants: Variant[];
+  items: Item[];
+  price_history?: PriceHistory;
+  recent_consumed?: Item[];
+}
+
+export interface ConsumeItemResponse {
+  item: Item;
+  previous: Item;
+  already_consumed?: boolean;
+}
+
+/** Consume a specific item, optionally recording a non-"used" disposition. */
+export function consumeItem(id: number, reason: "used" | "spoiled" = "used"): Promise<ConsumeItemResponse> {
+  return apiFetch<ConsumeItemResponse>(`/api/items/${id}/consume`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
+/** Consume the soonest-due in-stock item of a product. */
+export function consumeNextProductItem(
+  productId: number,
+  reason: "used" | "spoiled" = "used"
+): Promise<ConsumeItemResponse> {
+  return apiFetch<ConsumeItemResponse>(`/api/products/${productId}/consume-next`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
+/** Bulk-consume items, optionally recording a non-"used" disposition. */
+export function bulkConsumeItems(
+  itemIds: number[],
+  reason: "used" | "spoiled" = "used"
+): Promise<PrintLabelResponse> {
+  return apiFetch<PrintLabelResponse>("/api/items/bulk", {
+    method: "POST",
+    body: JSON.stringify({ action: "consume", item_ids: itemIds, reason }),
+  });
 }
 
 export interface PriceHistorySummaryItem {

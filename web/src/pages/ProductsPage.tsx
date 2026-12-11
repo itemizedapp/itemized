@@ -459,6 +459,48 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
+  const handleBulkMarkSpoiled = async () => {
+    const targets = activeSelectedProducts.filter((p) => p.in_stock_count > 0);
+    if (targets.length === 0) return;
+    setBulkAction("mark_spoiled");
+    setBulkError(null);
+    try {
+      const results = await Promise.allSettled(
+        targets.map((p) =>
+          apiFetch<{ item: Item; previous: Item }>(`/api/products/${p.id}/consume-next`, {
+            method: "POST",
+            body: JSON.stringify({ reason: "spoiled" }),
+          })
+        )
+      );
+      const spoiledItems: Item[] = [];
+      const failedIds: number[] = [];
+      results.forEach((res, idx) => {
+        if (res.status === "fulfilled" && res.value?.item) {
+          spoiledItems.push(res.value.item);
+        } else {
+          failedIds.push(targets[idx].id);
+        }
+      });
+      setSelectedIds(failedIds);
+      if (failedIds.length > 0) {
+        setBulkError(`Failed to mark spoiled ${failedIds.length} of ${targets.length} product(s).`);
+      }
+      if (spoiledItems.length > 0) {
+        showUndoToast(
+          spoiledItems.map((item) => item.id),
+          spoiledItems.length === 1
+            ? `Marked spoiled: ${spoiledItems[0].product_name || targets[0].name}`
+            : `Marked ${spoiledItems.length} items spoiled`
+        );
+      }
+      invalidateInventoryQueries(qc);
+      void qc.invalidateQueries({ queryKey: ["product"] });
+    } finally {
+      setBulkAction(null);
+    }
+  };
+
   const handleBulkMarkBought = async () => {
     const idsToMark = [...activeSelectedIds];
     if (idsToMark.length === 0) return;
@@ -1641,6 +1683,7 @@ export const ProductsPage: React.FC = () => {
         }}
         onToggleSelectAll={toggleSelectAll}
         onConsume={() => void handleBulkConsume()}
+        onMarkSpoiled={() => void handleBulkMarkSpoiled()}
         onMarkBought={() => void handleBulkMarkBought()}
         onAddToList={() => void handleBulkAddToShoppingList()}
         onRemoveFromList={() => void handleBulkRemoveFromList()}

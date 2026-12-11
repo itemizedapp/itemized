@@ -189,6 +189,35 @@ describe("QrActionPage", () => {
     expect(await screen.findByRole("button", { name: /On Shopping List/i })).toBeInTheDocument();
   });
 
+  it("marks an in-stock item spoiled from item QR and shows the consumed disposition", async () => {
+    let currentItem = makeItem();
+    const consumeBodies: unknown[] = [];
+
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === "/api/locations") return Promise.resolve(jsonResp({ locations: sampleLocations }));
+      if (url === "/api/scan/resolve") {
+        return Promise.resolve(jsonResp({ kind: "item", item: currentItem, product: sampleProduct }));
+      }
+      if (url === "/api/items/42/consume" && init?.method === "POST") {
+        consumeBodies.push(init.body ? JSON.parse(String(init.body)) : null);
+        const prev = currentItem;
+        currentItem = { ...currentItem, consumed_on_date: "2026-11-27", consumed_reason: "spoiled" };
+        return Promise.resolve(jsonResp({ item: currentItem, previous: prev, already_consumed: false }));
+      }
+      return Promise.reject(new Error(`unexpected fetch ${url}`));
+    });
+
+    renderQrRoute("/go/i/42");
+    expect(await screen.findByText("Milk, Whole")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Mark Spoiled/i }));
+    expect(await screen.findByText(/Marked spoiled: Milk, Whole/i)).toBeInTheDocument();
+    expect(consumeBodies).toEqual([{ reason: "spoiled" }]);
+
+    const consumedNotice = await screen.findByText(/Already consumed on/i);
+    expect(consumedNotice.parentElement).toHaveTextContent("Spoiled");
+  });
+
   it("shows already-consumed state with Restore / Unconsume button for consumed item QR", async () => {
     let currentItem = makeItem({ consumed_on_date: "2026-11-20" });
 

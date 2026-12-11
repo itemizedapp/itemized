@@ -244,6 +244,26 @@ func TestListItemsEndpoint(t *testing.T) {
 		t.Fatalf("undated ordering = %v, %v, want %d, %d", raw.Items[3]["id"], raw.Items[4]["id"], item3, item4)
 	}
 
+	// Consumed legacy rows expose a disposition (NULL maps to "used"), while
+	// in-stock rows keep consumed_reason null.
+	if raw.Items[0]["consumed_reason"] != nil {
+		t.Fatalf("in-stock consumed_reason = %v, want null", raw.Items[0]["consumed_reason"])
+	}
+	rec = doReq(t, h, http.MethodGet, "/api/items?status=consumed", nil, memberTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("consumed list expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var consumedResp listItemsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &consumedResp); err != nil {
+		t.Fatalf("decode consumed list: %v", err)
+	}
+	if len(consumedResp.Items) != 1 || consumedResp.Items[0].ConsumedOnDate == nil {
+		t.Fatalf("consumed list = %+v, want 1 consumed row", consumedResp.Items)
+	}
+	if consumedResp.Items[0].ConsumedReason == nil || *consumedResp.Items[0].ConsumedReason != "used" {
+		t.Fatalf("legacy consumed reason = %v, want used", consumedResp.Items[0].ConsumedReason)
+	}
+
 	type filterCase struct {
 		name       string
 		query      string

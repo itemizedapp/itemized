@@ -109,6 +109,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
 }) => {
   const [mode, setMode] = useState<ScanMode>(() => requestedMode ?? readSavedScanMode() ?? initialMode ?? "purchase");
   const [purchaseDestination, setPurchaseDestination] = useState<PurchaseDestination>(defaultPurchaseDestination);
+  const [consumeReason, setConsumeReason] = useState<"used" | "spoiled">("used");
 
   useEffect(() => {
     if (open && requestedMode) {
@@ -119,6 +120,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   useEffect(() => {
     if (open) {
       setPurchaseDestination(defaultPurchaseDestination);
+      // Never carry a transient "Spoiled" choice into a fresh scanning session.
+      setConsumeReason("used");
     }
   }, [open, defaultPurchaseDestination]);
 
@@ -135,6 +138,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
       onModeChange={handleModeChange}
       purchaseDestination={purchaseDestination}
       onPurchaseDestinationChange={setPurchaseDestination}
+      consumeReason={consumeReason}
+      onConsumeReasonChange={setConsumeReason}
       defaultStoreId={defaultStoreId}
       onClose={onClose}
       categories={categories}
@@ -148,6 +153,8 @@ interface ScannerDrawerContentProps {
   onModeChange: (mode: ScanMode) => void;
   purchaseDestination: PurchaseDestination;
   onPurchaseDestinationChange: (dest: PurchaseDestination) => void;
+  consumeReason: "used" | "spoiled";
+  onConsumeReasonChange: (reason: "used" | "spoiled") => void;
   defaultStoreId: number | null;
   onClose: () => void;
   categories: Category[];
@@ -159,6 +166,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   onModeChange,
   purchaseDestination,
   onPurchaseDestinationChange,
+  consumeReason,
+  onConsumeReasonChange,
   defaultStoreId,
   onClose,
   categories,
@@ -1033,6 +1042,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       }
       const resp = await apiFetch<{ item: Item; previous: Item; already_opened?: boolean; already_consumed?: boolean; pdf_urls?: string[] }>(`/api/items/${res.item.id}/${action}`, {
         method: "POST",
+        body:
+          action === "consume"
+            ? JSON.stringify({ reason: consumeReason })
+            : undefined,
       });
       if (action === "consume" && resp.already_consumed) {
         const itemName = resp.item.product_name || res.product?.name || `Item #${resp.item.id}`;
@@ -1050,7 +1063,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         await openPDFForPrint(pdfUrl);
       }
       setToast({
-        message: `${action === "consume" ? "Consumed" : "Opened"} ${resp.item.product_name}`,
+        message:
+          action === "consume"
+            ? `${consumeReason === "spoiled" ? "Marked spoiled" : "Consumed"} ${resp.item.product_name}`
+            : `Opened ${resp.item.product_name}`,
         itemId: resp.item.id,
         patch: action === "consume"
           ? { consumed_on_date: resp.previous.consumed_on_date }
@@ -1107,6 +1123,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           action,
           item_ids: selectedItemIds,
           location_id: mode === "transfer" ? transferDest?.id : undefined,
+          ...(mode === "consume" ? { reason: consumeReason } : {}),
         }),
       });
       for (const pdfUrl of res.pdf_urls || []) {
@@ -1444,6 +1461,40 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                 }`}
               >
                 Put Away Immediately
+              </button>
+            </div>
+          )}
+          {mode === "consume" && (
+            <div
+              role="radiogroup"
+              aria-label="Consume disposition"
+              className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={consumeReason === "used"}
+                onClick={() => onConsumeReasonChange("used")}
+                className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                  consumeReason === "used"
+                    ? "bg-white text-amber-700 shadow-xs dark:bg-slate-800 dark:text-amber-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                Used
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={consumeReason === "spoiled"}
+                onClick={() => onConsumeReasonChange("spoiled")}
+                className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                  consumeReason === "spoiled"
+                    ? "bg-white text-rose-700 shadow-xs dark:bg-slate-800 dark:text-rose-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                Spoiled
               </button>
             </div>
           )}
