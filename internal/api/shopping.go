@@ -288,25 +288,26 @@ func replaceStoreLayoutCategories(ctx context.Context, tx *sql.Tx, layoutID int6
 // --- Unified Household Shopping State ---
 
 type ShoppingListItemView struct {
-	ProductID                   int64   `json:"product_id"`
-	Name                        string  `json:"name"`
-	CategoryID                  int64   `json:"category_id"`
-	CategoryName                string  `json:"category_name"`
-	DefaultLocationID           int64   `json:"default_location_id"`
-	DefaultLocationName         string  `json:"default_location_name"`
-	DefaultLocationIsFreezer    bool    `json:"default_location_is_freezer"`
-	InStockCount                int     `json:"in_stock_count"`
-	MinimumValue                *int    `json:"minimum_value"`
-	ManuallyAddedToShoppingList bool    `json:"manually_added_to_shopping_list"`
-	Reason                      *string `json:"reason"`
-	NeededQuantity              int     `json:"needed_quantity"`
-	MinNeededQuantity           int     `json:"min_needed_quantity"`
-	InCartQuantity              int     `json:"in_cart_quantity"`
-	Captured                    bool    `json:"captured"`
-	DefaultDueDays              *int    `json:"default_due_days"`
-	CalculatedDueDays           *int    `json:"calculated_due_days"`
-	DefaultDueDaysOnFreeze      *int    `json:"default_due_days_on_freeze"`
-	LabelPrintMode              string  `json:"label_print_mode"`
+	ProductID                   int64              `json:"product_id"`
+	Name                        string             `json:"name"`
+	CategoryID                  int64              `json:"category_id"`
+	CategoryName                string             `json:"category_name"`
+	DefaultLocationID           int64              `json:"default_location_id"`
+	DefaultLocationName         string             `json:"default_location_name"`
+	DefaultLocationIsFreezer    bool               `json:"default_location_is_freezer"`
+	InStockCount                int                `json:"in_stock_count"`
+	MinimumValue                *int               `json:"minimum_value"`
+	ManuallyAddedToShoppingList bool               `json:"manually_added_to_shopping_list"`
+	Reason                      *string            `json:"reason"`
+	NeededQuantity              int                `json:"needed_quantity"`
+	MinNeededQuantity           int                `json:"min_needed_quantity"`
+	InCartQuantity              int                `json:"in_cart_quantity"`
+	Captured                    bool               `json:"captured"`
+	DefaultDueDays              *int               `json:"default_due_days"`
+	CalculatedDueDays           *int               `json:"calculated_due_days"`
+	DefaultDueDaysOnFreeze      *int               `json:"default_due_days_on_freeze"`
+	LabelPrintMode              string             `json:"label_print_mode"`
+	PriceHint                   *ShoppingPriceHint `json:"price_hint"`
 }
 
 type ShoppingCategoryGroup struct {
@@ -324,32 +325,33 @@ type ShoppingDismissedItem struct {
 }
 
 type ShoppingCartItem struct {
-	ID                       int64   `json:"id"`
-	ProductID                int64   `json:"product_id"`
-	ProductName              string  `json:"product_name"`
-	CategoryName             string  `json:"category_name"`
-	VariantID                *int64  `json:"variant_id"`
-	VariantName              string  `json:"variant_name,omitempty"`
-	DefaultLocationID        int64   `json:"default_location_id"`
-	DefaultLocationName      string  `json:"default_location_name"`
-	DefaultLocationIsFreezer bool    `json:"default_location_is_freezer"`
-	DefaultDueDays           *int    `json:"default_due_days"`
-	CalculatedDueDays        *int    `json:"calculated_due_days"`
-	DefaultDueDaysOnFreeze   *int    `json:"default_due_days_on_freeze"`
-	StoreID                  *int64  `json:"store_id"`
-	StoreName                string  `json:"store_name,omitempty"`
-	UnitPriceCents           *int64  `json:"unit_price_cents"`
-	Quantity                 int     `json:"quantity"`
-	PurchasedOnDate          *string `json:"purchased_on_date"`
-	DueOnDate                *string `json:"due_on_date"`
-	EffectiveDueOnDate       *string `json:"effective_due_on_date"`
-	GoingToFreezer           bool    `json:"going_to_freezer"`
-	Notes                    *string `json:"notes"`
-	LabelPrintMode           string  `json:"label_print_mode"`
-	DetailsConfirmed         bool    `json:"details_confirmed"`
-	AddedByUserID            *int64  `json:"added_by_user_id"`
-	CreatedAt                string  `json:"created_at"`
-	UpdatedAt                string  `json:"updated_at"`
+	ID                       int64              `json:"id"`
+	ProductID                int64              `json:"product_id"`
+	ProductName              string             `json:"product_name"`
+	CategoryName             string             `json:"category_name"`
+	VariantID                *int64             `json:"variant_id"`
+	VariantName              string             `json:"variant_name,omitempty"`
+	DefaultLocationID        int64              `json:"default_location_id"`
+	DefaultLocationName      string             `json:"default_location_name"`
+	DefaultLocationIsFreezer bool               `json:"default_location_is_freezer"`
+	DefaultDueDays           *int               `json:"default_due_days"`
+	CalculatedDueDays        *int               `json:"calculated_due_days"`
+	DefaultDueDaysOnFreeze   *int               `json:"default_due_days_on_freeze"`
+	StoreID                  *int64             `json:"store_id"`
+	StoreName                string             `json:"store_name,omitempty"`
+	UnitPriceCents           *int64             `json:"unit_price_cents"`
+	Quantity                 int                `json:"quantity"`
+	PurchasedOnDate          *string            `json:"purchased_on_date"`
+	DueOnDate                *string            `json:"due_on_date"`
+	EffectiveDueOnDate       *string            `json:"effective_due_on_date"`
+	GoingToFreezer           bool               `json:"going_to_freezer"`
+	Notes                    *string            `json:"notes"`
+	LabelPrintMode           string             `json:"label_print_mode"`
+	DetailsConfirmed         bool               `json:"details_confirmed"`
+	AddedByUserID            *int64             `json:"added_by_user_id"`
+	CreatedAt                string             `json:"created_at"`
+	UpdatedAt                string             `json:"updated_at"`
+	PriceHint                *ShoppingPriceHint `json:"price_hint"`
 }
 
 type ShoppingPutAwayItem struct {
@@ -529,6 +531,28 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 	}
 	pRows.Close()
 
+	// Compute historical price hints for every product visible on the list or in the cart.
+	priceProductIDs := make(map[int64]struct{}, len(productRows)+len(cartItems))
+	for _, r := range productRows {
+		if domain.IsOnShoppingList(r.inStock, r.minVal, r.isManual, r.shopQty) {
+			priceProductIDs[r.pid] = struct{}{}
+		}
+	}
+	for _, ci := range cartItems {
+		priceProductIDs[ci.ProductID] = struct{}{}
+	}
+	priceHintStoreID := storeLayoutID
+	if activeLayout == nil {
+		priceHintStoreID = nil
+	}
+	priceHints, err := s.buildShoppingPriceHints(ctx, priceProductIDs, priceHintStoreID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range cartItems {
+		cartItems[i].PriceHint = priceHints[cartItems[i].ProductID]
+	}
+
 	groupMap := make(map[int64]*ShoppingCategoryGroup)
 	var dismissedList []ShoppingDismissedItem
 	toBuyCount := 0
@@ -612,6 +636,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 			CalculatedDueDays:           calcDue,
 			DefaultDueDaysOnFreeze:      r.freezeDue,
 			LabelPrintMode:              r.printMode,
+			PriceHint:                   priceHints[r.pid],
 		}
 
 		grp, exists := groupMap[r.catID]

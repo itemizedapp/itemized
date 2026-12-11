@@ -404,6 +404,30 @@ export interface ShoppingListPutAwayResponse {
   remaining_pending_quantity: number;
 }
 
+export interface ShoppingCheaperStore {
+  store_id: number | null;
+  store_name: string;
+  price_cents: number;
+  purchased_on_date: string;
+  unit_price_cents: number | null;
+  unit_price_unit: string | null;
+  compared_by: "unit_price" | "package_price";
+  savings_percent: number;
+}
+
+export interface ShoppingPriceHint {
+  last_price_cents: number;
+  last_store_id: number | null;
+  last_store_name?: string;
+  last_purchased_on_date: string;
+  from_selected_store: boolean;
+  lowest_price_cents: number;
+  lowest_store_id: number | null;
+  lowest_store_name?: string;
+  lowest_purchased_on_date: string;
+  cheaper_store: ShoppingCheaperStore | null;
+}
+
 export interface ShoppingListItemView {
   product_id: number;
   name: string;
@@ -424,6 +448,7 @@ export interface ShoppingListItemView {
   calculated_due_days: number | null;
   default_due_days_on_freeze: number | null;
   label_print_mode: "none" | "single" | "per_item";
+  price_hint?: ShoppingPriceHint | null;
 }
 
 export interface ShoppingCategoryGroup {
@@ -467,6 +492,7 @@ export interface ShoppingCartItem {
   added_by_user_id: number | null;
   created_at: string;
   updated_at: string;
+  price_hint?: ShoppingPriceHint | null;
 }
 
 export interface ShoppingPutAwayItem {

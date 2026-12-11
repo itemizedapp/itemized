@@ -34,8 +34,9 @@ All household devices share the same live **List**, **In Cart**, and **Put Away*
 On the **List** tab:
 
 - Tap **Add to Cart** to set quantity, store, unit price (math like `9.99 / 3`, plus **Each | Total**), freezer status, variant, and expiration upfront (**Ready**), or **Quick +N** to stage the needed quantity with the selected store (`Needs Details`).
-- Tap the eye-off icon (**Hide for now**) in the top-right corner of any card to move it into **Hidden for now** for the current trip without removing it from your Shopping List.
-- Every card shows a **Need [- N +]** stepper before **Quick +N** / **Add to Cart**, even when crossed off. Use **+** to raise the target or **-** to lower it to the low-stock floor (disabled there). The bottom-left badge shows amber **Min need N** (hover for stock counts) for low-stock items or **Manually added** for pinned items. Stepping a pinned item from `1` to `0` removes it and its staged **In Cart** entries; bumping a crossed-off card above its cart quantity restores **Quick +N**.
+- Tap **Hide for now** on any card to hide it for this trip without removing it from your Shopping List.
+- Every card shows a **Need [- N +]** stepper before **Quick +N** / **Add to Cart**. Use **+** to raise the target or **-** to lower it to the low-stock floor. The bottom-left badge shows amber **Min need N** for low-stock items or **Manually added** for pinned items. Stepping a pinned item from `1` to `0` removes it and its staged **In Cart** entries.
+- When price history exists, cards show the latest paid price (`~$4.29` or `~$4.29 · Costco`) plus a quiet **Cheaper at <Store>** hint when a selected store's recent price is at least 10% higher than another store's.
 - On mobile, the bottom dock highlights **Scan** (defaulted to **Add to Cart**) and an **In Cart** shortcut with a count badge; the **Inventory** tab returns to your last inventory list.
 
 On the **In Cart** tab:

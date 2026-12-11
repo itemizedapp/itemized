@@ -1215,6 +1215,28 @@ export const ShoppingPage: React.FC = () => {
                                 <> &bull; {item.default_location_name}</>
                               ) : null}
                             </div>
+                            {item.price_hint && (
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                                <span
+                                  data-testid={`price-hint-${item.product_id}`}
+                                  className="font-medium text-slate-500 dark:text-slate-400"
+                                >
+                                  {`~${formatMinorUnits(item.price_hint.last_price_cents, currencyCode)}`}
+                                  {!item.price_hint.from_selected_store &&
+                                  item.price_hint.last_store_name
+                                    ? ` · ${item.price_hint.last_store_name}`
+                                    : ""}
+                                </span>
+                                {item.price_hint.cheaper_store && (
+                                  <span
+                                    data-testid={`cheaper-store-${item.product_id}`}
+                                    className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                                  >
+                                    Cheaper at {item.price_hint.cheaper_store.store_name}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
 
                           <div className="mt-3 flex flex-wrap items-center gap-2 sm:flex-nowrap">

@@ -33,6 +33,8 @@ Every **List** card shows a **Need [- N +]** stepper on the bottom-right before 
 
 On the **List** tab in **Shopping**, tap **Add to Cart** to set quantity, variant, freezer status, and expiration upfront (staging directly into **Ready**), or tap **Quick +N** for 1-tap default staging of the remaining needed quantity. Adding items from the bulk action bar on any inventory view—or checking items off via Home Assistant or the `/api/shopping-list` integration—also stages them into **In Cart** with defaults.
 
+When a product has price history, its **List** card shows the latest paid price and store (`~$4.29 · Costco`), plus a quiet **Cheaper at <Store>** hint when a selected store's latest price is at least 10% higher than another store's recent price. The **Add to Cart** and **Add Details** forms show a muted **Last** / **Lowest** price reference beneath the price field.
+
 Because one-tap check-offs skip barcode scanning, those cart entries appear at the top of **In Cart** under **Needs details**. You can:
 
 - Tap **Add Details** on an item (or use **Review items** on **Finish & Print**) to confirm its variant, expiration date, freezer storage, or scan a barcode using the same unified form as **Scan**.

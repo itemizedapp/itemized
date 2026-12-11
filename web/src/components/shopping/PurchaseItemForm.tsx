@@ -1,6 +1,6 @@
 import React from "react";
 import { ChevronDown, ChevronRight, Plus, ScanBarcode, Snowflake } from "lucide-react";
-import { Category, Location, Product, StoreLayout, Variant } from "../../api";
+import { Category, Location, Product, ShoppingPriceHint, StoreLayout, Variant } from "../../api";
 import {
   computeUnitPriceMinorUnits,
   formatMinorUnits,
@@ -72,6 +72,7 @@ export interface PurchaseItemFormProps {
   onPriceModeChange?: (mode: PriceEntryMode) => void;
   currencyCode?: string;
   priceError?: string | null;
+  priceHint?: ShoppingPriceHint | null;
 
   // Notes
   notes: string;
@@ -154,6 +155,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   onPriceModeChange,
   currencyCode = "USD",
   priceError,
+  priceHint,
   notes,
   onNotesChange,
   variants = [],
@@ -491,6 +493,19 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 {priceError && (
                   <span className="mt-1 block text-[11px] text-rose-600 dark:text-rose-400">
                     {priceError}
+                  </span>
+                )}
+                {priceHint && (
+                  <span
+                    data-testid="price-history-hint"
+                    className="mt-1 block text-[11px] text-slate-500 dark:text-slate-400"
+                  >
+                    {`Last: ${formatMinorUnits(priceHint.last_price_cents, currencyCode)}${
+                      priceHint.last_store_name ? ` (${priceHint.last_store_name})` : ""
+                    } · Lowest: ${formatMinorUnits(
+                      priceHint.lowest_price_cents,
+                      currencyCode
+                    )}${priceHint.lowest_store_name ? ` (${priceHint.lowest_store_name})` : ""}`}
                   </span>
                 )}
               </div>

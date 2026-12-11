@@ -111,6 +111,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
 
   const activeProductId = activeCartItem?.product_id ?? activeListItem?.product_id ?? 0;
   const activeProductName = activeCartItem?.product_name ?? activeListItem?.name ?? "Item";
+  const activePriceHint = activeCartItem?.price_hint ?? activeListItem?.price_hint ?? null;
   const activeMeta = useMemo(() => {
     if (activeCartItem) {
       return {
@@ -714,6 +715,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
             priceMode={priceMode}
             onPriceModeChange={setPriceMode}
             currencyCode={currencyCode}
+            priceHint={activePriceHint}
             notes={notes}
             onNotesChange={setNotes}
             variants={variants}

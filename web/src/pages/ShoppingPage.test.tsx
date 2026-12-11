@@ -1879,4 +1879,66 @@ describe("ShoppingPage unified workspace", () => {
     expect(await screen.findByTestId("cart-empty-state")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Match Receipt" })).not.toBeInTheDocument();
   });
+
+  it("renders historical price hints on List cards and in the Add to Cart modal", async () => {
+    const baseItem = makeShoppingState().groups[0].items[0];
+    const shopping = makeShoppingState({
+      groups: [
+        {
+          ...makeShoppingState().groups[0],
+          items: [
+            {
+              ...baseItem,
+              price_hint: {
+                last_price_cents: 599,
+                last_store_id: 1,
+                last_store_name: "Whole Foods",
+                last_purchased_on_date: "2026-12-01",
+                from_selected_store: true,
+                lowest_price_cents: 429,
+                lowest_store_id: 2,
+                lowest_store_name: "Aldi",
+                lowest_purchased_on_date: "2026-11-01",
+                cheaper_store: {
+                  store_id: 3,
+                  store_name: "Costco",
+                  price_cents: 499,
+                  purchased_on_date: "2026-11-15",
+                  unit_price_cents: 20,
+                  unit_price_unit: "oz",
+                  compared_by: "unit_price",
+                  savings_percent: 16.7,
+                },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url.startsWith("/api/shopping")) return jsonResponse({ shopping });
+        if (url === "/api/products/5/variants") return jsonResponse({ variants: [] });
+        return jsonResponse({});
+      })
+    );
+
+    renderShopping("/shopping");
+    const listHint = await screen.findByTestId("price-hint-5");
+    expect(listHint).toHaveTextContent("~$5.99");
+    expect(listHint).not.toHaveTextContent("Whole Foods");
+    expect(screen.getByTestId("cheaper-store-5")).toHaveTextContent("Cheaper at Costco");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to Cart" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add Whole Milk to Cart" });
+    const modalHint = await within(dialog).findByTestId("price-history-hint");
+    expect(modalHint).toHaveTextContent("Last: $5.99 (Whole Foods)");
+    expect(modalHint).toHaveTextContent("Lowest: $4.29 (Aldi)");
+  });
 });

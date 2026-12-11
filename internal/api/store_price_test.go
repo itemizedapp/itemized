@@ -333,3 +333,259 @@ func TestProductPriceHistoryCrossLifecycleGroupingAndStoreDeletion(t *testing.T)
 		t.Fatalf("expected preserved lowest_price after store deletion, got %+v", afterDeleteResp.PriceHistory.LowestPrice)
 	}
 }
+
+func TestShoppingPriceHints(t *testing.T) {
+	type hintEnv struct {
+		h       http.Handler
+		token   string
+		catID   int64
+		locID   int64
+		shopURL string
+	}
+
+	setupHintEnv := func(t *testing.T) hintEnv {
+		t.Helper()
+		_, h, adminTok, _ := setupShoppingTestEnv(t)
+		rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, adminTok)
+		var catOut struct{ Category struct{ ID int64 } }
+		_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
+		rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Shelf"}, adminTok)
+		var locOut struct{ Location struct{ ID int64 } }
+		_ = json.Unmarshal(rec.Body.Bytes(), &locOut)
+		return hintEnv{h: h, token: adminTok, catID: catOut.Category.ID, locID: locOut.Location.ID, shopURL: "/api/shopping"}
+	}
+
+	createProduct := func(t *testing.T, env hintEnv, name string, weight float64, weightUnit string) int64 {
+		t.Helper()
+		body := map[string]any{
+			"name":                name,
+			"category_id":         env.catID,
+			"default_location_id": env.locID,
+			"minimum_value":       100,
+			"label_print_mode":    "none",
+		}
+		if weight > 0 {
+			body["weight_value"] = weight
+			body["weight_unit"] = weightUnit
+		}
+		rec := doReq(t, env.h, http.MethodPost, "/api/products", body, env.token)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create product %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct{ Product Product }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Product.ID
+	}
+
+	createVariant := func(t *testing.T, env hintEnv, productID int64, name string, weight float64, weightUnit string) int64 {
+		t.Helper()
+		rec := doReq(t, env.h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", productID), map[string]any{
+			"name": name, "weight_value": weight, "weight_unit": weightUnit,
+		}, env.token)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create variant: %d %s", rec.Code, rec.Body.String())
+		}
+		var out struct{ Variant Variant }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Variant.ID
+	}
+
+	createStore := func(t *testing.T, env hintEnv, name string) int64 {
+		t.Helper()
+		rec := doReq(t, env.h, http.MethodPost, "/api/store-layouts", map[string]any{"name": name, "categories": []any{}}, env.token)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create store %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			StoreLayout StoreLayout `json:"store_layout"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.StoreLayout.ID
+	}
+
+	addPurchase := func(t *testing.T, env hintEnv, productID int64, variantID *int64, storeID *int64, price int64, date string) {
+		t.Helper()
+		body := map[string]any{
+			"product_id":        productID,
+			"quantity":          1,
+			"price_cents":       price,
+			"purchased_on_date": date,
+		}
+		if variantID != nil {
+			body["variant_id"] = *variantID
+		}
+		if storeID != nil {
+			body["store_id"] = *storeID
+		}
+		rec := doReq(t, env.h, http.MethodPost, "/api/items", body, env.token)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("add purchase: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	getShopping := func(t *testing.T, env hintEnv, url string) ShoppingState {
+		t.Helper()
+		rec := doReq(t, env.h, http.MethodGet, url, nil, env.token)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", url, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Shopping ShoppingState `json:"shopping"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Shopping
+	}
+
+	listHint := func(t *testing.T, state ShoppingState, productID int64) *ShoppingPriceHint {
+		t.Helper()
+		for _, group := range state.Groups {
+			for _, item := range group.Items {
+				if item.ProductID == productID {
+					return item.PriceHint
+				}
+			}
+		}
+		t.Fatalf("product %d not found on shopping list", productID)
+		return nil
+	}
+
+	t.Run("unit price comparison prefers selected store and nudges cheaper store", func(t *testing.T) {
+		env := setupHintEnv(t)
+		productID := createProduct(t, env, "Peanut Butter", 16, "oz")
+		variantID := createVariant(t, env, productID, "Family 2 lb", 2, "lb")
+		wfmID := createStore(t, env, "Whole Foods")
+		costcoID := createStore(t, env, "Costco")
+		addPurchase(t, env, productID, nil, &wfmID, 599, "2026-12-01")
+		addPurchase(t, env, productID, &variantID, &costcoID, 640, "2026-11-15")
+
+		state := getShopping(t, env, fmt.Sprintf("/api/shopping?store_layout_id=%d", wfmID))
+		hint := listHint(t, state, productID)
+		if hint == nil {
+			t.Fatal("expected price hint")
+		}
+		if !hint.FromSelectedStore || hint.LastPriceCents != 599 || hint.LastStoreName != "Whole Foods" {
+			t.Fatalf("unexpected selected-store last price: %+v", hint)
+		}
+		if hint.LowestPriceCents != 599 {
+			t.Fatalf("expected lowest package price 599, got %+v", hint)
+		}
+		if hint.CheaperStore == nil || hint.CheaperStore.StoreName != "Costco" || hint.CheaperStore.ComparedBy != "unit_price" {
+			t.Fatalf("expected Costco unit-price nudge, got %+v", hint.CheaperStore)
+		}
+		if hint.CheaperStore.UnitPriceCents == nil || hint.CheaperStore.UnitPriceUnit == nil || *hint.CheaperStore.UnitPriceUnit != "oz" {
+			t.Fatalf("expected normalized unit price on nudge, got %+v", hint.CheaperStore)
+		}
+
+		// Unfiltered view shows the most recent purchase and never nudges cross-store.
+		unfiltered := getShopping(t, env, "/api/shopping")
+		unfilteredHint := listHint(t, unfiltered, productID)
+		if unfilteredHint == nil || unfilteredHint.FromSelectedStore || unfilteredHint.LastPriceCents != 599 || unfilteredHint.LastStoreName != "Whole Foods" {
+			t.Fatalf("unexpected unfiltered hint: %+v", unfilteredHint)
+		}
+		if unfilteredHint.CheaperStore != nil {
+			t.Fatalf("expected no cheaper-store nudge when unfiltered, got %+v", unfilteredHint.CheaperStore)
+		}
+
+		// Cart items receive the same batched hint metadata.
+		rec := doReq(t, env.h, http.MethodPost, "/api/shopping/cart", map[string]any{
+			"product_id": productID, "quantity": 1, "store_id": wfmID, "unit_price_cents": 599,
+		}, env.token)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("add cart item: %d %s", rec.Code, rec.Body.String())
+		}
+		var cartOut struct {
+			Shopping ShoppingState `json:"shopping"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &cartOut)
+		if len(cartOut.Shopping.CartItems) != 1 || cartOut.Shopping.CartItems[0].PriceHint == nil || cartOut.Shopping.CartItems[0].PriceHint.LastPriceCents != 599 {
+			t.Fatalf("expected cart item price hint, got %+v", cartOut.Shopping.CartItems)
+		}
+	})
+
+	t.Run("falls back to last purchase anywhere when selected store has no history", func(t *testing.T) {
+		env := setupHintEnv(t)
+		productID := createProduct(t, env, "Coffee", 0, "")
+		traderJoesID := createStore(t, env, "Trader Joe's")
+		aldiID := createStore(t, env, "Aldi")
+		addPurchase(t, env, productID, nil, &aldiID, 349, "2026-12-01")
+
+		state := getShopping(t, env, fmt.Sprintf("/api/shopping?store_layout_id=%d", traderJoesID))
+		hint := listHint(t, state, productID)
+		if hint == nil {
+			t.Fatal("expected price hint")
+		}
+		if hint.FromSelectedStore || hint.LastPriceCents != 349 || hint.LastStoreName != "Aldi" || hint.CheaperStore != nil {
+			t.Fatalf("unexpected fallback hint: %+v", hint)
+		}
+	})
+
+	t.Run("ignores outdated historical sale in favor of each store latest price", func(t *testing.T) {
+		env := setupHintEnv(t)
+		productID := createProduct(t, env, "Pasta", 0, "")
+		storeAID := createStore(t, env, "Store A")
+		storeBID := createStore(t, env, "Store B")
+		addPurchase(t, env, productID, nil, &storeBID, 200, "2026-01-10")
+		addPurchase(t, env, productID, nil, &storeBID, 500, "2026-11-10")
+		addPurchase(t, env, productID, nil, &storeAID, 480, "2026-12-01")
+
+		state := getShopping(t, env, fmt.Sprintf("/api/shopping?store_layout_id=%d", storeAID))
+		hint := listHint(t, state, productID)
+		if hint == nil || hint.LastPriceCents != 480 || hint.CheaperStore != nil {
+			t.Fatalf("expected no nudge from older Store B sale, got %+v", hint)
+		}
+		if hint.LowestPriceCents != 200 || hint.LowestStoreName != "Store B" {
+			t.Fatalf("expected all-time lowest price retained, got %+v", hint)
+		}
+	})
+
+	t.Run("skips comparison when measurements are incomparable", func(t *testing.T) {
+		env := setupHintEnv(t)
+		productID := createProduct(t, env, "Juice", 0, "")
+		variantID := createVariant(t, env, productID, "16 oz", 16, "oz")
+		storeAID := createStore(t, env, "Store A")
+		storeBID := createStore(t, env, "Store B")
+		addPurchase(t, env, productID, &variantID, &storeAID, 400, "2026-12-01")
+		addPurchase(t, env, productID, nil, &storeBID, 300, "2026-11-01")
+
+		state := getShopping(t, env, fmt.Sprintf("/api/shopping?store_layout_id=%d", storeAID))
+		hint := listHint(t, state, productID)
+		if hint == nil || hint.CheaperStore != nil {
+			t.Fatalf("expected comparison to be skipped, got %+v", hint)
+		}
+	})
+
+	t.Run("compares raw package prices when neither purchase has measurements", func(t *testing.T) {
+		env := setupHintEnv(t)
+		productID := createProduct(t, env, "Paper Towels", 0, "")
+		storeAID := createStore(t, env, "Store A")
+		storeBID := createStore(t, env, "Store B")
+		addPurchase(t, env, productID, nil, &storeAID, 500, "2026-12-01")
+		addPurchase(t, env, productID, nil, &storeBID, 400, "2026-11-01")
+
+		state := getShopping(t, env, fmt.Sprintf("/api/shopping?store_layout_id=%d", storeAID))
+		hint := listHint(t, state, productID)
+		if hint == nil || hint.CheaperStore == nil || hint.CheaperStore.StoreName != "Store B" || hint.CheaperStore.ComparedBy != "package_price" {
+			t.Fatalf("expected package-price nudge, got %+v", hint)
+		}
+		if math.Abs(hint.CheaperStore.SavingsPercent-20) > 1e-6 {
+			t.Fatalf("expected 20%% savings, got %+v", hint.CheaperStore)
+		}
+	})
+
+	t.Run("priced item without a store and unpriced item stay quiet", func(t *testing.T) {
+		env := setupHintEnv(t)
+		storelessProductID := createProduct(t, env, "Storeless Snack", 0, "")
+		unpricedProductID := createProduct(t, env, "Unpriced Snack", 0, "")
+		storeAID := createStore(t, env, "Store A")
+		addPurchase(t, env, storelessProductID, nil, nil, 250, "2026-12-01")
+
+		state := getShopping(t, env, fmt.Sprintf("/api/shopping?store_layout_id=%d", storeAID))
+		hint := listHint(t, state, storelessProductID)
+		if hint == nil || hint.FromSelectedStore || hint.LastStoreID != nil || hint.LastStoreName != "" || hint.CheaperStore != nil {
+			t.Fatalf("unexpected storeless hint: %+v", hint)
+		}
+		if hint := listHint(t, state, unpricedProductID); hint != nil {
+			t.Fatalf("expected nil price hint for unpriced product, got %+v", hint)
+		}
+	})
+}
