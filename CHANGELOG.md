@@ -7,6 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.11.0] - 2026-12-12
+
+1.11.0 makes first-run setup and AI configuration much faster for new households. The empty-catalog welcome card now walks administrators through starter locations, one-click timezone and currency confirmation, and an optional AI setup link, while **Settings → AI & Classification** gains Google Gemini, Groq, and Ollama quick-setup presets with connection testing. Product detail also adds bulk **Delete Item** for removing several in-stock items at once, and LLM calls now retry briefly on transient HTTP 429 and 503 responses. This release has no database migrations or new required configuration.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+
+### Added
+
+- **Guided onboarding and turnkey AI setup.** Added 1-click timezone and currency confirmation plus an optional AI setup link to the empty-catalog onboarding card, added Google Gemini, Groq, and Ollama quick-setup presets with connection testing in Settings → AI & Classification, and added bounded transient retries on HTTP 429 and 503 LLM responses.
+- **Bulk delete items on product detail.** Select one or more in-stock items on a product detail page and choose **Delete Item** from the bulk **More** overflow menu on desktop or mobile to permanently remove them after confirmation.
+
 ## [1.10.0] - 2026-12-11
 
 1.10.0 adds **named individual items**, so households can tell leftover containers and homemade batches apart instead of tracking them as anonymous units. Turn on **Name individual items** for any product, then attach an optional name when adding or editing stock, print it on item labels, search active item names from Inventory, and see named items in daily expiration digests and scanner/QR views. The additive SQLite migration applies automatically and existing products and items need no manual changes.
@@ -434,7 +447,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.11.0...HEAD
+[1.11.0]: https://github.com/itemizedapp/itemized/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/itemizedapp/itemized/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/itemizedapp/itemized/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/itemizedapp/itemized/compare/v1.7.1...v1.8.0
