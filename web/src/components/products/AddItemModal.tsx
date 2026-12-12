@@ -63,6 +63,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [storeId, setStoreId] = useState<number | null>(null);
   const [unitPriceInput, setUnitPriceInput] = useState("");
   const [priceMode, setPriceMode] = useState<PriceEntryMode>("each");
+  const [itemName, setItemName] = useState("");
   const [notes, setNotes] = useState("");
 
   const [variantId, setVariantId] = useState<number | null>(null);
@@ -150,6 +151,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
         purchased_on_date: purchasedOn || undefined,
         due_on_date: dueOn || undefined,
         quantity,
+        name: itemName.trim() || undefined,
         notes: notes.trim() || undefined,
         label_print_mode: labelPrintMode,
       };
@@ -260,6 +262,9 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             currencyCode={currencyCode}
             notes={notes}
             onNotesChange={setNotes}
+            showItemName={Boolean(product.use_item_names)}
+            itemName={itemName}
+            onItemNameChange={setItemName}
             variants={variants}
             variantId={variantId}
             onVariantIdChange={(id) => {

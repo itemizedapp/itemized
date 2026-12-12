@@ -553,3 +553,86 @@ func TestSchedulerSkipsEmptyDigest(t *testing.T) {
 		t.Fatalf("expected only shopping_list digest when expiration is empty, got %+v", msgs)
 	}
 }
+
+func TestLoadDigestSnapshotNamedItems(t *testing.T) {
+	conn, _, _ := openTestDB(t)
+	now := db.NowUTC()
+	ctx := context.Background()
+
+	resCat, _ := conn.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Prepared', ?, ?)`, now, now)
+	catID, _ := resCat.LastInsertId()
+	resLoc, _ := conn.Exec(`INSERT INTO locations (name, created_at, updated_at) VALUES ('Freezer', ?, ?)`, now, now)
+	locID, _ := resLoc.LastInsertId()
+
+	resLeft, err := conn.Exec(`
+		INSERT INTO products (name, category_id, default_location_id, use_item_names, manually_added_to_shopping_list, created_at, updated_at)
+		VALUES ('Leftovers', ?, ?, 1, 1, ?, ?)
+	`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert Leftovers: %v", err)
+	}
+	leftID, _ := resLeft.LastInsertId()
+
+	resMilk, err := conn.Exec(`
+		INSERT INTO products (name, category_id, default_location_id, created_at, updated_at)
+		VALUES ('Milk, Whole', ?, ?, ?, ?)
+	`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert Milk: %v", err)
+	}
+	milkID, _ := resMilk.LastInsertId()
+
+	// Seed two identically named due-soon items (should deduplicate), one distinct overdue named item,
+	// one unnamed due-soon item under Leftovers, and one unnamed overdue Milk item.
+	inserts := []struct {
+		pid  int64
+		due  string
+		name *string
+	}{
+		{leftID, "2026-11-30", strPtr("Chicken Soup")},
+		{leftID, "2026-12-01", strPtr("Chicken Soup")},
+		{leftID, "2026-11-26", strPtr("Beef Chili")},
+		{leftID, "2026-12-02", nil},
+		{milkID, "2026-11-25", nil},
+	}
+	for _, it := range inserts {
+		if _, err := conn.Exec(`INSERT INTO items (product_id, location_id, due_on_date, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			it.pid, locID, it.due, it.name, now, now); err != nil {
+			t.Fatalf("insert item: %v", err)
+		}
+	}
+
+	today := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	snap, err := notify.LoadDigestSnapshot(ctx, conn, today)
+	if err != nil {
+		t.Fatalf("LoadDigestSnapshot: %v", err)
+	}
+
+	if len(snap.Overdue) != 2 {
+		t.Fatalf("expected 2 overdue entries, got %+v", snap.Overdue)
+	}
+	if snap.Overdue[0].Name != "Milk, Whole" || snap.Overdue[1].Name != "Leftovers (Beef Chili)" {
+		t.Fatalf("unexpected overdue entries: %+v", snap.Overdue)
+	}
+
+	if len(snap.DueSoon) != 2 {
+		t.Fatalf("expected 2 deduplicated due_soon entries, got %+v", snap.DueSoon)
+	}
+	if snap.DueSoon[0].Name != "Leftovers (Chicken Soup)" || *snap.DueSoon[0].NextDueOnDate != "2026-11-30" || snap.DueSoon[1].Name != "Leftovers" {
+		t.Fatalf("unexpected due_soon entries: %+v", snap.DueSoon)
+	}
+
+	if len(snap.ShoppingList) != 1 || snap.ShoppingList[0].Name != "Leftovers" {
+		t.Fatalf("expected shopping list to keep product name only, got %+v", snap.ShoppingList)
+	}
+
+	msg, ok := notify.FormatExpirationMessage(snap)
+	if !ok {
+		t.Fatalf("expected expiration message")
+	}
+	if !strings.Contains(msg.Body, "Leftovers (Beef Chili)") || !strings.Contains(msg.Body, "Leftovers (Chicken Soup)") || !strings.Contains(msg.Body, "Milk, Whole") {
+		t.Fatalf("unexpected formatted message body: %q", msg.Body)
+	}
+}
+
+func strPtr(s string) *string { return &s }

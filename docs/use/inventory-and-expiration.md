@@ -41,16 +41,23 @@ Itemized calculates due dates automatically when you add, open, freeze, or thaw 
 
 ## Managing individual and bulk items
 
-On inventory lists, in-stock products show a **Consume** quick-action button on mobile cards and desktop rows so you can log a consumed unit with one tap. Quick consume marks the soonest-due item as **used** (undated units last, ties by oldest item) and shows an **Undo** toast for accidental taps. To mark exact units by scanning printed QR labels instead, disable **Quick Actions** under **Settings → Account & Preferences** (hides one-tap **Consume** and **Add to Cart** while keeping bulk selection).
+On inventory lists, products show a **Consume** quick-action button on mobile cards and desktop rows to log one unit with **Undo**. Disable **Quick Actions** under **Settings → Account & Preferences** to scan printed QR labels instead of tapping list rows.
 
-Select products in any list view to open the bulk action bar (**Consume**, **Add to List**—or **Add to Cart** for out-of-stock selections—and **More** with **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, and **Delete Product**). **Mark Spoiled** consumes each selected product's next-due unit as **spoiled**; row **Consume** and its **Undo** toast stay unchanged. On mobile and tablet, the bulk bar replaces the bottom dock until you clear the selection, and drilling into a product keeps checked selections intact.
+Select products in any list view to open the bulk action bar (**Consume**, **Add to List**—or **Add to Cart** for out-of-stock selections—and **More** for **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, and **Delete Product**). Checked selections persist when drilling into products.
 
-Open any product to inspect metadata, **Measurement** (volume, weight, or length), variants, barcodes, items, **Price History**, and a collapsible **Consumed History**. Select item(s), then use bulk **More** to **Mark Spoiled**. Select multiple items to **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, or **Reprint Labels**. Expand **Consumed History** to review up to 20 recent units with **Spoiled** / **Missing** badges and **Restore** a mistaken unit to stock.
+Open any product to inspect metadata, **Measurement**, variants, barcodes, **Items in Stock**, **Price History**, and collapsible **Consumed History** (up to 20 recent units with **Spoiled** / **Missing** badges and **Restore**). Select items to **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, **Reprint Labels**, or bulk **Mark Spoiled**.
+
+## Naming individual items
+
+For varied leftovers or homemade batches stored under one product (such as `Leftovers`), enable **Name individual items** on **New Product** or **Edit Product**:
+
+- **Optional Item Name**: **Add Item**, **Edit Item**, and **Scan → Purchase (Put Away Immediately)** prompt for an optional **Item Name** (e.g., `Chicken Tortilla Soup`) without cluttering Inventory list rows.
+- **Search, labels, & digests**: Inventory search matches active item names; item QR labels print `Item Name` between `Product Name` and `Due Date` (skipped when blank); push digests format named items as `Product Name (Item Name)`.
 
 ## Price History and unit pricing
 
 When you record a store or price on purchases (**Shopping**, **Scan / Action**, or inline in **Items in Stock**), the product page tracks:
 
-- **Last Price** and **Lowest Price** across all recorded purchases, including consumed items, so using stock never erases price history.
-- **Normalized unit prices** (such as cost per `oz`, `100 g`, `fl oz`, or `100 ml`) when a **Measurement** is set on the variant or product, letting you compare package sizes.
-- **Inline editing**: Update or clear an item's store and price in **Items in Stock** (price fields evaluate math like `9.99 / 3`); deleting a store preserves historical prices.
+- **Last Price** and **Lowest Price** across all recorded purchases, including consumed stock.
+- **Normalized unit prices** (e.g., per `oz`, `100 g`, `fl oz`, or `100 ml`) when a **Measurement** is set on the variant or product.
+- **Inline editing**: Update or clear an item's store and price in **Items in Stock** (price fields evaluate math like `9.99 / 3`).

@@ -124,6 +124,8 @@ Every `Location` object (`GET /api/locations`, `GET /api/locations/{id}`, and cr
 
 ### Products, variants, and barcodes
 
+Products support an optional boolean `use_item_names` flag (default `false`) indicating that individual units of that product (such as `Leftovers`) prompt for an optional per-item `name` when added. `GET /api/products?q=...` matches non-barcode text queries against active unconsumed items' `name` values in addition to product names while keeping each product's `name` unchanged.
+
 ```http run
 POST /api/products
 Content-Type: application/json
@@ -204,7 +206,8 @@ GET /api/resolve?q=milk
 | --- | --- | --- |
 | `id` | integer | Item ID. |
 | `product_id` | integer | Product ID. |
-| `product_name` | string | Product name. |
+| `product_name` | string | Product name (always the catalog product's name). |
+| `name` | string or null | Optional item-specific name (for example `"Chicken Tortilla Soup"`), or `null` when unset. |
 | `location_id` | integer or null | Current location ID, or `null` when the unit has no location. |
 | `location_name` | string or null | Hierarchy-aware location path (for example `Kitchen > Fridge`), or `null` when the unit has no location. |
 | `status` | string | `in_stock` (consumption state only, including opened units) or `consumed`. |
@@ -265,6 +268,8 @@ GET /api/items?status=bogus
 # expect-status: 400
 # expect-keys: error
 ```
+
+`POST /api/items`, `PATCH /api/items/{id}`, `POST /api/items/bulk` (`action: "update"`), and `POST /api/workflows/purchase` also accept an optional `name` string (trimmed on write; empty strings or `null` clear it to `null`), without requiring it even when `use_item_names` is `true`.
 
 `POST /api/items/{id}/consume`, `POST /api/products/{id}/consume-next`, and `POST /api/items/bulk` with `action: "consume"` accept an optional `reason` body of `used` or `spoiled` (an empty body or omitted `reason` defaults to `used`). Any other value, including the reserved `missing` disposition, returns HTTP `422` without changing item state. `PATCH /api/items/{id}` accepts `consumed_reason` of `used`, `spoiled`, or `missing` while `consumed_on_date` is set, and clears `consumed_reason` automatically whenever `consumed_on_date` is cleared to `null`. Inventory Audit reconciliation records `missing` for units it consumes.
 

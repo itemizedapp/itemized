@@ -25,6 +25,7 @@ import { ModalBackdrop } from "../ModalBackdrop";
 import { StoreSelect } from "../shopping/StoreSelect";
 
 type EditFieldKey =
+  | "name"
   | "variant_id"
   | "location_id"
   | "purchased_on_date"
@@ -51,6 +52,7 @@ function getConsensus<T>(items: Item[], pick: (it: Item) => T): FieldConsensus<T
 
 interface ItemEditModalProps {
   items: Item[];
+  useItemNames?: boolean;
   variants: Variant[];
   locations: Location[];
   stores: StoreLayout[];
@@ -63,6 +65,7 @@ interface ItemEditModalProps {
 
 export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   items,
+  useItemNames = false,
   variants,
   locations,
   stores,
@@ -76,6 +79,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   const isBulk = items.length > 1;
 
   const initial = useMemo(() => {
+    const nameC = getConsensus(items, (it) => it.name ?? "");
     const varC = getConsensus(items, (it) => it.variant_id ?? null);
     const locC = getConsensus(items, (it) => it.location_id ?? null);
     const purchC = getConsensus(items, (it) => it.purchased_on_date ?? "");
@@ -84,9 +88,13 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
     const storeC = getConsensus(items, (it) => it.store_id ?? null);
     const priceC = getConsensus(items, (it) => it.price_cents ?? null);
     const notesC = getConsensus(items, (it) => it.notes ?? "");
-    return { varC, locC, purchC, openC, dueC, storeC, priceC, notesC };
+    return { nameC, varC, locC, purchC, openC, dueC, storeC, priceC, notesC };
   }, [items]);
 
+  const showItemName = Boolean(useItemNames) || items.some((it) => Boolean(it.name?.trim()));
+  const [itemName, setItemName] = useState<string>(() =>
+    initial.nameC.mixed ? "" : initial.nameC.value
+  );
   const [variantId, setVariantId] = useState<number | null>(() =>
     initial.varC.mixed ? null : initial.varC.value
   );
@@ -160,6 +168,10 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
 
     const fields: Record<string, unknown> = {};
 
+    if (dirtyFields.has("name")) {
+      const trimmed = itemName.trim();
+      fields.name = trimmed || null;
+    }
     if (dirtyFields.has("variant_id")) {
       fields.variant_id = variantId;
     }
@@ -238,6 +250,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   };
 
   const title = isBulk ? `Edit ${items.length} Items` : "Edit Item";
+  const mixedNameUntouched = initial.nameC.mixed && !dirtyFields.has("name");
   const mixedVariantUntouched = initial.varC.mixed && !dirtyFields.has("variant_id");
   const mixedLocationUntouched = initial.locC.mixed && !dirtyFields.has("location_id");
   const mixedStoreUntouched = initial.storeC.mixed && !dirtyFields.has("store_id");
@@ -286,6 +299,47 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
               className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200"
             >
               {errorMsg}
+            </div>
+          )}
+
+          {showItemName && (
+            <div className="block text-xs text-slate-600 dark:text-slate-400">
+              <div className="mb-1 flex items-center justify-between gap-1">
+                <span>Item Name (Optional)</span>
+                {(itemName !== "" || mixedNameUntouched) && (
+                  <button
+                    type="button"
+                    aria-label="Clear Item Name"
+                    onClick={() => {
+                      markDirty("name");
+                      setItemName("");
+                    }}
+                    className="text-[11px] font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                aria-label="Edit item name"
+                value={itemName}
+                onChange={(e) => {
+                  markDirty("name");
+                  setItemName(e.target.value);
+                }}
+                placeholder={
+                  mixedNameUntouched
+                    ? "Multiple values (unchanged)"
+                    : "e.g. Chicken Tortilla Soup (optional)"
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500"
+              />
+              {dirtyFields.has("name") && itemName.trim() === "" && initial.nameC.mixed && (
+                <span className="mt-0.5 block text-[11px] text-amber-700 dark:text-amber-300">
+                  Will be cleared
+                </span>
+              )}
             </div>
           )}
 

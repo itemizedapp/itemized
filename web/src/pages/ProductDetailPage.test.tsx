@@ -1615,4 +1615,133 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       )
     );
   });
+
+  it("supports optional Item Name in AddItemModal, ItemEditModal, Items in Stock, and Consumed History", async () => {
+    let itemsList = [
+      {
+        ...MOCK_PRODUCT_RESPONSE.items[0],
+        id: 21,
+        product_name: "Leftovers",
+        name: "Chicken Tortilla Soup",
+      },
+    ];
+    let useItemNames = true;
+    const purchasePayloads: Array<Record<string, unknown>> = [];
+    const patchPayloads: Array<Record<string, unknown>> = [];
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/status") {
+        return new Response(JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "admin" } }), { status: 200 });
+      }
+      if (url === "/api/products/1" && !init?.method) {
+        return new Response(
+          JSON.stringify({
+            ...MOCK_PRODUCT_RESPONSE,
+            product: { ...MOCK_PRODUCT_RESPONSE.product, name: "Leftovers", use_item_names: useItemNames },
+            items: itemsList,
+            recent_consumed: [
+              {
+                ...MOCK_PRODUCT_RESPONSE.items[0],
+                id: 30,
+                product_name: "Leftovers",
+                name: "Beef Chili",
+                consumed_on_date: "2026-11-20",
+                consumed_reason: "used",
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/locations") {
+        return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+      }
+      if (url === "/api/store-layouts") {
+        return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+      }
+      if (url === "/api/workflows/purchase" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        purchasePayloads.push(body);
+        const created = {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 22 + purchasePayloads.length,
+          product_name: "Leftovers",
+          name: body.name ?? null,
+        };
+        itemsList = [...itemsList, created];
+        return new Response(JSON.stringify({ product: { ...MOCK_PRODUCT_RESPONSE.product, name: "Leftovers", use_item_names: useItemNames }, items: [created] }), { status: 201 });
+      }
+      if (url === "/api/items/21" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patchPayloads.push(body);
+        itemsList = itemsList.map((it) => (it.id === 21 ? { ...it, name: body.name } : it));
+        return new Response(JSON.stringify({ item: { ...itemsList[0] } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText("Leftovers")).toBeInTheDocument());
+    expect(within(screen.getByTestId("items-mobile-list")).getByText("Chicken Tortilla Soup")).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("Chicken Tortilla Soup")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Consumed History \(1\)/i }));
+    expect(screen.getByTestId("consumed-history-item-30")).toHaveTextContent("Beef Chili");
+
+    // 1. Add Item with name
+    fireEvent.click(screen.getByRole("button", { name: /Add Item/i }));
+    let addModal = await screen.findByTestId("add-item-modal");
+    const nameInput = within(addModal).getByLabelText("Item Name") as HTMLInputElement;
+    expect(nameInput.required).toBe(false);
+    fireEvent.change(nameInput, { target: { value: "  Lentil Soup  " } });
+    fireEvent.click(within(addModal).getByRole("button", { name: "Add Item" }));
+    await waitFor(() => expect(purchasePayloads).toHaveLength(1));
+    expect(purchasePayloads[0].name).toBe("Lentil Soup");
+
+    // 2. Add Item leaving optional name blank
+    fireEvent.click(screen.getByRole("button", { name: /Add Item/i }));
+    addModal = await screen.findByTestId("add-item-modal");
+    fireEvent.click(within(addModal).getByRole("button", { name: "Add Item" }));
+    await waitFor(() => expect(purchasePayloads).toHaveLength(2));
+    expect(purchasePayloads[1].name).toBeUndefined();
+
+    // 3. Edit Item name via ItemEditModal and then clear it
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Desktop edit item #21" }));
+    let editModal = await screen.findByTestId("item-edit-modal");
+    const editNameInput = within(editModal).getByLabelText("Edit item name");
+    expect(editNameInput).toHaveValue("Chicken Tortilla Soup");
+    fireEvent.change(editNameInput, { target: { value: "Spicy Tortilla Soup" } });
+    fireEvent.click(within(editModal).getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(patchPayloads).toHaveLength(1));
+    expect(patchPayloads[0]).toEqual({ name: "Spicy Tortilla Soup" });
+
+    // 4. Even if use_item_names is later disabled, ItemEditModal still shows Item Name when item has a name, while AddItemModal hides it
+    useItemNames = false;
+    await qc.invalidateQueries({ queryKey: ["product", "1"] });
+    await waitFor(() => expect(within(screen.getByRole("table")).getByText("Spicy Tortilla Soup")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Add Item/i }));
+    addModal = await screen.findByTestId("add-item-modal");
+    expect(within(addModal).queryByLabelText("Item Name")).not.toBeInTheDocument();
+    fireEvent.click(within(addModal).getByRole("button", { name: "Close add item modal" }));
+
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Desktop edit item #21" }));
+    editModal = await screen.findByTestId("item-edit-modal");
+    expect(within(editModal).getByLabelText("Edit item name")).toHaveValue("Spicy Tortilla Soup");
+    fireEvent.click(within(editModal).getByRole("button", { name: "Clear Item Name" }));
+    fireEvent.click(within(editModal).getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(patchPayloads).toHaveLength(2));
+    expect(patchPayloads[1]).toEqual({ name: null });
+  });
 });

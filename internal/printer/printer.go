@@ -23,6 +23,7 @@ type LabelPayload struct {
 	ProductID          int64     `json:"product_id,omitempty"`
 	LocationID         int64     `json:"location_id,omitempty"`
 	ProductName        string    `json:"product_name,omitempty"`
+	ItemName           string    `json:"item_name,omitempty"`
 	LocationName       string    `json:"location_name,omitempty"`
 	ParentLocationName string    `json:"parent_location_name,omitempty"`
 	CategoryName       string    `json:"category_name,omitempty"`

@@ -24,6 +24,7 @@ type Item struct {
 	LegacyUUID      *string `json:"legacy_uuid,omitempty"`
 	ProductID       int64   `json:"product_id"`
 	ProductName     string  `json:"product_name,omitempty"`
+	Name            *string `json:"name"`
 	VariantID       *int64  `json:"variant_id"`
 	VariantName     string  `json:"variant_name,omitempty"`
 	LocationID      *int64  `json:"location_id"`
@@ -43,7 +44,7 @@ type Item struct {
 
 func (s *Server) listItemsByProduct(ctx context.Context, productID int64, includeConsumed bool) ([]Item, error) {
 	query := `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.created_at, i.updated_at
@@ -64,7 +65,7 @@ func (s *Server) listItemsByProduct(ctx context.Context, productID int64, includ
 // product, most recent first, bounded to 20 rows for product-detail history.
 func (s *Server) listRecentConsumedByProduct(ctx context.Context, productID int64) ([]Item, error) {
 	return s.queryItems(ctx, `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.created_at, i.updated_at
@@ -80,7 +81,7 @@ func (s *Server) listRecentConsumedByProduct(ctx context.Context, productID int6
 
 func (s *Server) listItemsByLocation(ctx context.Context, locationID int64) ([]Item, error) {
 	query := `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.created_at, i.updated_at
@@ -96,7 +97,7 @@ func (s *Server) listItemsByLocation(ctx context.Context, locationID int64) ([]I
 
 func (s *Server) getItemByID(ctx context.Context, id int64) (*Item, error) {
 	items, err := s.queryItems(ctx, `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.created_at, i.updated_at
@@ -129,10 +130,10 @@ func (s *Server) queryItems(ctx context.Context, query string, args ...any) ([]I
 	var list []Item
 	for rows.Next() {
 		var it Item
-		var lu, purch, opened, due, consumed, reason, notes sql.NullString
+		var lu, itemName, purch, opened, due, consumed, reason, notes sql.NullString
 		var vid, lid, sid, priceCents sql.NullInt64
 		if err := rows.Scan(
-			&it.ID, &lu, &it.ProductID, &it.ProductName, &vid, &it.VariantName,
+			&it.ID, &lu, &it.ProductID, &it.ProductName, &itemName, &vid, &it.VariantName,
 			&lid, &sid, &it.StoreName, &priceCents,
 			&purch, &opened, &due, &consumed, &reason, &notes,
 			&it.CreatedAt, &it.UpdatedAt,
@@ -140,6 +141,7 @@ func (s *Server) queryItems(ctx context.Context, query string, args ...any) ([]I
 			return nil, err
 		}
 		it.LegacyUUID = nullStrPtr(lu)
+		it.Name = trimOptionalString(nullStrPtr(itemName))
 		it.VariantID = nullInt64Ptr(vid)
 		it.LocationID = nullInt64Ptr(lid)
 		it.StoreID = nullInt64Ptr(sid)
@@ -217,6 +219,7 @@ type integrationItem struct {
 	ID             int64   `json:"id"`
 	ProductID      int64   `json:"product_id"`
 	ProductName    string  `json:"product_name"`
+	Name           *string `json:"name"`
 	LocationID     *int64  `json:"location_id"`
 	LocationName   *string `json:"location_name"`
 	Status         string  `json:"status"`
@@ -225,6 +228,18 @@ type integrationItem struct {
 	ConsumedOnDate *string `json:"consumed_on_date"`
 	ConsumedReason *string `json:"consumed_reason"`
 	CreatedAt      string  `json:"created_at"`
+}
+
+// trimOptionalString trims surrounding whitespace and returns nil when empty.
+func trimOptionalString(v *string) *string {
+	if v == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*v)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
 }
 
 // normalizeDatePtr maps NULL and blank date-only values to JSON null.
@@ -319,7 +334,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.created_at, i.updated_at
@@ -354,6 +369,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 			ID:             it.ID,
 			ProductID:      it.ProductID,
 			ProductName:    it.ProductName,
+			Name:           it.Name,
 			LocationID:     it.LocationID,
 			LocationName:   locationName,
 			Status:         itemStatus,
@@ -371,6 +387,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ProductID       int64   `json:"product_id"`
+		Name            *string `json:"name"`
 		VariantID       *int64  `json:"variant_id"`
 		LocationID      *int64  `json:"location_id"`
 		StoreID         *int64  `json:"store_id"`
@@ -442,7 +459,8 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 
 	now := db.NowUTC()
-	createdIDs, err := s.insertItemsTx(r.Context(), tx, p.ID, req.VariantID, locID, req.StoreID, req.PriceCents, purchStr, dueStr, req.Notes, req.Quantity, now)
+	itemName := trimOptionalString(req.Name)
+	createdIDs, err := s.insertItemsTx(r.Context(), tx, p.ID, itemName, req.VariantID, locID, req.StoreID, req.PriceCents, purchStr, dueStr, trimOptionalString(req.Notes), req.Quantity, now)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to create item")
 		return
@@ -483,13 +501,13 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) insertItemsTx(ctx context.Context, tx *sql.Tx, productID int64, variantID *int64, locationID *int64, storeID *int64, priceCents *int64, purchasedOn string, dueOn *string, notes *string, quantity int, now string) ([]int64, error) {
+func (s *Server) insertItemsTx(ctx context.Context, tx *sql.Tx, productID int64, name *string, variantID *int64, locationID *int64, storeID *int64, priceCents *int64, purchasedOn string, dueOn *string, notes *string, quantity int, now string) ([]int64, error) {
 	ids := make([]int64, 0, quantity)
 	for i := 0; i < quantity; i++ {
 		res, err := tx.ExecContext(ctx, `
-			INSERT INTO items (product_id, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, productID, variantID, locationID, storeID, priceCents, purchasedOn, dueOn, notes, now, now)
+			INSERT INTO items (product_id, name, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, productID, name, variantID, locationID, storeID, priceCents, purchasedOn, dueOn, notes, now, now)
 		if err != nil {
 			return nil, err
 		}
@@ -574,13 +592,14 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 	if consumed == nil {
 		reason = nil
 	}
+	name := patchTrimmedNullableString(req, "name", existing.Name)
 	notes := patchTrimmedNullableString(req, "notes", existing.Notes)
 
 	now := db.NowUTC()
 	_, err = s.DB.ExecContext(r.Context(), `
-		UPDATE items SET variant_id = ?, location_id = ?, store_id = ?, price_cents = ?, purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, consumed_on_date = ?, consumed_reason = ?, notes = ?, updated_at = ?
+		UPDATE items SET name = ?, variant_id = ?, location_id = ?, store_id = ?, price_cents = ?, purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, consumed_on_date = ?, consumed_reason = ?, notes = ?, updated_at = ?
 		WHERE id = ?
-	`, varID, locID, storeID, priceCents, purch, opened, due, consumed, reason, notes, now, id)
+	`, name, varID, locID, storeID, priceCents, purch, opened, due, consumed, reason, notes, now, id)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to update item")
 		return
@@ -966,11 +985,16 @@ func (s *Server) itemLabelPayload(ctx context.Context, r *http.Request, it Item)
 	if it.PurchasedOnDate != nil {
 		purchStr = *it.PurchasedOnDate
 	}
+	itemName := ""
+	if it.Name != nil {
+		itemName = *it.Name
+	}
 	return printer.LabelPayload{
 		EntityType:      printer.EntityItem,
 		ItemID:          it.ID,
 		ProductID:       it.ProductID,
 		ProductName:     it.ProductName,
+		ItemName:        itemName,
 		LocationName:    it.LocationName,
 		Barcode:         fmt.Sprintf("%s/go/i/%d", s.baseURL(ctx, r), it.ID),
 		Quantity:        1,
@@ -1105,6 +1129,7 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 }
 
 var allowedBulkUpdateKeys = map[string]bool{
+	"name":              true,
 	"variant_id":        true,
 	"location_id":       true,
 	"store_id":          true,
@@ -1175,6 +1200,12 @@ func (s *Server) handleBulkUpdateItems(w http.ResponseWriter, r *http.Request, r
 	for _, dateKey := range []string{"purchased_on_date", "opened_on_date", "due_on_date"} {
 		if err := validateBulkDateField(fields, dateKey); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if v, ok := fields["name"]; ok && v != nil {
+		if _, ok := v.(string); !ok {
+			writeError(w, http.StatusUnprocessableEntity, "invalid name")
 			return
 		}
 	}
@@ -1306,6 +1337,7 @@ func (s *Server) handleBulkUpdateItems(w http.ResponseWriter, r *http.Request, r
 		purch := patchNullableString(fields, "purchased_on_date", prev.PurchasedOnDate)
 		opened := patchNullableString(fields, "opened_on_date", prev.OpenedOnDate)
 		due := patchNullableString(fields, "due_on_date", prev.DueOnDate)
+		name := patchTrimmedNullableString(fields, "name", prev.Name)
 		notes := patchTrimmedNullableString(fields, "notes", prev.Notes)
 
 		if targetLocation != nil && !hasDueOnField && prod != nil {
@@ -1331,10 +1363,10 @@ func (s *Server) handleBulkUpdateItems(w http.ResponseWriter, r *http.Request, r
 
 		if _, err := tx.ExecContext(r.Context(), `
 			UPDATE items
-			SET variant_id = ?, location_id = ?, store_id = ?, price_cents = ?,
+			SET name = ?, variant_id = ?, location_id = ?, store_id = ?, price_cents = ?,
 			    purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, notes = ?, updated_at = ?
 			WHERE id = ?
-		`, varID, locID, storeID, priceCents, purch, opened, due, notes, now, prev.ID); err != nil {
+		`, name, varID, locID, storeID, priceCents, purch, opened, due, notes, now, prev.ID); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "unable to update item")
 			return
 		}

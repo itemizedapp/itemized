@@ -114,3 +114,14 @@ When viewing a location on `/go/l/:id`, the screen SHALL display the location's 
 #### Scenario: Navigating into a sub-location from a parent location QR screen
 - **WHEN** a user opens `/go/l/3` (`Freezer`) which has child locations `Top Drawer` and `Bottom Drawer`
 - **THEN** clickable sub-location chips for `Top Drawer` (`/go/l/<topId>`) and `Bottom Drawer` (`/go/l/<bottomId>`) are displayed
+
+### Requirement: Display item name on QR quick-action screens
+When an item has a non-empty `name`, `/go/i/:id`, `/go/p/:id`, and `/go/l/:id` SHALL display `item.name` alongside `product_name` so household members can distinguish individual containers at a glance.
+
+#### Scenario: Item QR quick action shows item name alongside product name
+- **WHEN** a user opens `/go/i/42` for an item of `"Leftovers"` with `name = "Chicken Tortilla Soup"`
+- **THEN** the quick-action view displays `"Chicken Tortilla Soup"` prominently alongside `"Leftovers"`
+
+#### Scenario: Product and Location QR lists show item names on rows
+- **WHEN** a user opens `/go/p/:productId` or `/go/l/:locationId` containing `"Leftovers"` items named `"Beef Chili"` and `"Chicken Tortilla Soup"`
+- **THEN** each item row displays its `name` alongside the product/location metadata

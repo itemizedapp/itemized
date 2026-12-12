@@ -74,9 +74,12 @@ export interface PurchaseItemFormProps {
   priceError?: string | null;
   priceHint?: ShoppingPriceHint | null;
 
-  // Notes
+  // Notes & optional per-item name
   notes: string;
   onNotesChange: (notes: string) => void;
+  showItemName?: boolean;
+  itemName?: string;
+  onItemNameChange?: (name: string) => void;
 
   // Variant & Barcode Details
   variants?: Variant[];
@@ -158,6 +161,9 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   priceHint,
   notes,
   onNotesChange,
+  showItemName = false,
+  itemName = "",
+  onItemNameChange,
   variants = [],
   variantId,
   onVariantIdChange,
@@ -280,6 +286,21 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
             />
           </div>
         </div>
+      )}
+
+      {/* Optional Individual Item Name (when product has Name individual items enabled & putting away immediately) */}
+      {showItemName && destination === "immediate" && !creatingNew && (
+        <label className="block text-xs text-slate-600 dark:text-slate-400">
+          Item Name (Optional)
+          <input
+            type="text"
+            value={itemName}
+            onChange={(e) => onItemNameChange?.(e.target.value)}
+            placeholder="e.g. Chicken Tortilla Soup (optional)"
+            aria-label="Item Name"
+            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500"
+          />
+        </label>
       )}
 
       {/* Core Unified Grid: Quantity, Purchased Date, Due Date, conditional Label Mode */}

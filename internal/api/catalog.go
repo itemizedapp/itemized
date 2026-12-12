@@ -77,6 +77,7 @@ type Product struct {
 	DefaultDueDaysOnFreeze      *int     `json:"default_due_days_on_freeze"`
 	DefaultDueDaysOnThaw        *int     `json:"default_due_days_on_thaw"`
 	UseAverageForDueDate        bool     `json:"use_average_for_due_date"`
+	UseItemNames                bool     `json:"use_item_names"`
 	LabelPrintMode              string   `json:"label_print_mode"`
 	MinimumValue                *int     `json:"minimum_value"`
 	ManuallyAddedToShoppingList bool     `json:"manually_added_to_shopping_list"`
@@ -594,6 +595,7 @@ type productInput struct {
 	DefaultDueDaysOnFreeze      *int     `json:"default_due_days_on_freeze"`
 	DefaultDueDaysOnThaw        *int     `json:"default_due_days_on_thaw"`
 	UseAverageForDueDate        bool     `json:"use_average_for_due_date"`
+	UseItemNames                bool     `json:"use_item_names"`
 	LabelPrintMode              string   `json:"label_print_mode"`
 	MinimumValue                *int     `json:"minimum_value"`
 	ManuallyAddedToShoppingList bool     `json:"manually_added_to_shopping_list"`
@@ -642,7 +644,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	const selectProductCols = `
 			SELECT p.id, p.legacy_uuid, p.name, p.category_id, p.default_location_id,
 			       p.default_due_days, p.default_due_days_on_open, p.default_due_days_on_freeze, p.default_due_days_on_thaw,
-			       p.use_average_for_due_date, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
+			       p.use_average_for_due_date, p.use_item_names, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
 			       p.shopping_list_quantity,
 			       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit, p.length_value, p.length_unit,
 			       p.created_at, p.updated_at
@@ -654,6 +656,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	var keywords []string
 	fuzzyFilter := false
 
+	var activeItemNames map[int64][]string
 	if q == "" {
 		rows, err = s.DB.QueryContext(ctx, selectProductCols+` ORDER BY p.name COLLATE NOCASE ASC`)
 	} else if domain.IsBarcodeQuery(q) {
@@ -703,6 +706,29 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		}
 		keywords = domain.SearchKeywords(cleanQ)
 		fuzzyFilter = true
+		activeItemNames = make(map[int64][]string)
+		inRows, inErr := s.DB.QueryContext(ctx, `
+			SELECT product_id, name
+			FROM items
+			WHERE consumed_on_date IS NULL AND name IS NOT NULL AND TRIM(name) != ''
+		`)
+		if inErr != nil {
+			return nil, inErr
+		}
+		for inRows.Next() {
+			var pid int64
+			var iname string
+			if scanErr := inRows.Scan(&pid, &iname); scanErr != nil {
+				inRows.Close()
+				return nil, scanErr
+			}
+			activeItemNames[pid] = append(activeItemNames[pid], iname)
+		}
+		if err := inRows.Err(); err != nil {
+			inRows.Close()
+			return nil, err
+		}
+		inRows.Close()
 		rows, err = s.DB.QueryContext(ctx, selectProductCols+` ORDER BY p.name COLLATE NOCASE ASC`)
 	}
 	if err != nil {
@@ -723,6 +749,12 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		}
 		if fuzzyFilter {
 			m := domain.MatchProductSearch(p.Name, cleanQ, keywords)
+			for _, itemName := range activeItemNames[p.ID] {
+				im := domain.MatchProductSearch(itemName, cleanQ, keywords)
+				if im.Matched && (!m.Matched || im.Tier > m.Tier || (im.Tier == m.Tier && im.Similarity > m.Similarity)) {
+					m = im
+				}
+			}
 			if !m.Matched {
 				continue
 			}
@@ -847,11 +879,11 @@ func scanProduct(r rowScanner) (Product, error) {
 	var lu, volU, wtU, lenU sql.NullString
 	var defDue, openDue, frzDue, thawDue, minVal, shopQty sql.NullInt64
 	var volV, wtV, lenV sql.NullFloat64
-	var useAvg, manShop int
+	var useAvg, useItemNames, manShop int
 	err := r.Scan(
 		&p.ID, &lu, &p.Name, &p.CategoryID, &p.DefaultLocationID,
 		&defDue, &openDue, &frzDue, &thawDue,
-		&useAvg, &p.LabelPrintMode, &minVal, &manShop,
+		&useAvg, &useItemNames, &p.LabelPrintMode, &minVal, &manShop,
 		&shopQty,
 		&volV, &volU, &wtV, &wtU, &lenV, &lenU,
 		&p.CreatedAt, &p.UpdatedAt,
@@ -869,6 +901,7 @@ func scanProduct(r rowScanner) (Product, error) {
 	p.MinimumValue = nullIntPtr(minVal)
 	p.ShoppingListQuantity = nullIntPtr(shopQty)
 	p.UseAverageForDueDate = useAvg != 0
+	p.UseItemNames = useItemNames != 0
 	p.ManuallyAddedToShoppingList = manShop != 0
 	p.VolumeValue, p.VolumeUnit = nullFloatPtr(volV), nullStrPtr(volU)
 	p.WeightValue, p.WeightUnit = nullFloatPtr(wtV), nullStrPtr(wtU)
@@ -1242,13 +1275,13 @@ func (s *Server) insertProduct(ctx context.Context, exec sqlExecer, req productI
 		INSERT INTO products (
 			id, name, category_id, default_location_id,
 			default_due_days, default_due_days_on_open, default_due_days_on_freeze, default_due_days_on_thaw,
-			use_average_for_due_date, label_print_mode, minimum_value, manually_added_to_shopping_list,
+			use_average_for_due_date, use_item_names, label_print_mode, minimum_value, manually_added_to_shopping_list,
 			volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, nextID, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
-		boolToInt(req.UseAverageForDueDate), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
+		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
 		now, now)
 	if err != nil {
@@ -2066,13 +2099,13 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		UPDATE products SET
 			name = ?, category_id = ?, default_location_id = ?,
 			default_due_days = ?, default_due_days_on_open = ?, default_due_days_on_freeze = ?, default_due_days_on_thaw = ?,
-			use_average_for_due_date = ?, label_print_mode = ?, minimum_value = ?, manually_added_to_shopping_list = ?,
+			use_average_for_due_date = ?, use_item_names = ?, label_print_mode = ?, minimum_value = ?, manually_added_to_shopping_list = ?,
 			volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?,
 			updated_at = ?
 		WHERE id = ?
 	`, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
-		boolToInt(req.UseAverageForDueDate), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
+		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
 		now, id)
 	if err != nil {

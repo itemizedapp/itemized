@@ -97,6 +97,7 @@ export interface Product {
   default_due_days_on_freeze: number | null;
   default_due_days_on_thaw: number | null;
   use_average_for_due_date: boolean;
+  use_item_names?: boolean;
   label_print_mode: "none" | "single" | "per_item";
   minimum_value: number | null;
   manually_added_to_shopping_list: boolean;
@@ -121,6 +122,7 @@ export interface Item {
   legacy_uuid?: string;
   product_id: number;
   product_name: string;
+  name?: string | null;
   variant_id: number | null;
   variant_name: string;
   location_id: number | null;
@@ -264,6 +266,7 @@ export interface LabelTemplateQR {
 export interface LabelTemplateField {
   field:
     | "product_name"
+    | "item_name"
     | "due_date"
     | "purchased_date"
     | "location_name"
@@ -503,6 +506,7 @@ export interface ShoppingPutAwayItem {
   item_id: number;
   product_id: number;
   product_name: string;
+  name?: string | null;
   variant_id: number | null;
   variant_name?: string;
   location_id: number | null;

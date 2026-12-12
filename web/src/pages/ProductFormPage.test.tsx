@@ -442,4 +442,112 @@ describe("ProductFormPage rolling-average due days default", () => {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["location"] });
     });
   });
+
+  it("renders and persists Name individual items on new and edit product forms", async () => {
+    const savedBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [{ id: 1, name: "Prepared", parent_id: null, hierarchy_name: "Prepared" }] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer" }] }), { status: 200 });
+        }
+        if (url === "/api/products" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          savedBodies.push(body);
+          return new Response(JSON.stringify({ product: { id: 77, ...body } }), { status: 201 });
+        }
+        if (url === "/api/products/77" && (!init?.method || init.method === "GET")) {
+          return new Response(
+            JSON.stringify({
+              product: {
+                id: 77,
+                name: "Leftovers",
+                category_id: 1,
+                category_name: "Prepared",
+                default_location_id: 1,
+                default_location_name: "Freezer",
+                default_due_days: 7,
+                default_due_days_on_open: null,
+                default_due_days_on_freeze: null,
+                default_due_days_on_thaw: null,
+                use_average_for_due_date: false,
+                use_item_names: true,
+                label_print_mode: "per_item",
+                minimum_value: null,
+                manually_added_to_shopping_list: false,
+                volume_value: null,
+                volume_unit: null,
+                weight_value: null,
+                weight_unit: null,
+                length_value: null,
+                length_unit: null,
+                in_stock_count: 0,
+                next_due_on_date: null,
+                on_shopping_list: false,
+                low_stock: false,
+                low_stock_amount: null,
+                due_soon: false,
+                overdue: false,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/77" && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body));
+          savedBodies.push(body);
+          return new Response(JSON.stringify({ product: { id: 77, ...body } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/new"]}>
+          <Routes>
+            <Route path="/products/new" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Product Saved</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const toggle = screen.getByRole("checkbox", { name: /Name individual items/i }) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    expect(toggle.checked).toBe(true);
+    fireEvent.change(screen.getByLabelText("Product Name"), { target: { value: "Leftovers" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Product Saved")).toBeInTheDocument();
+    expect(savedBodies[0]).toMatchObject({ name: "Leftovers", use_item_names: true });
+
+    unmount();
+
+    const qcEdit = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qcEdit}>
+        <MemoryRouter initialEntries={["/products/77/edit"]}>
+          <Routes>
+            <Route path="/products/:id/edit" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Product Updated</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const editToggle = await screen.findByRole("checkbox", { name: /Name individual items/i }) as HTMLInputElement;
+    await waitFor(() => expect(editToggle.checked).toBe(true));
+    fireEvent.click(editToggle);
+    expect(editToggle.checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Product Updated")).toBeInTheDocument();
+    expect(savedBodies[1]).toMatchObject({ name: "Leftovers", use_item_names: false });
+  });
 });

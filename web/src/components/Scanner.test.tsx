@@ -4072,5 +4072,165 @@ describe("BarcodeScanner and ScannerDrawer", () => {
 
     expect(screen.getByRole("button", { name: "Audit location" })).toHaveTextContent("-- Choose location --");
   });
+
+  it("prompts optional Item Name in Put Away Immediately for use_item_names products, hides it in Cart and Create Product, and shows item names in Consume/Transfer", async () => {
+    const purchaseBodies: Array<Record<string, unknown>> = [];
+    const leftoverProduct = {
+      id: 91,
+      name: "Leftovers",
+      category_id: 1,
+      category_name: "Prepared",
+      default_location_id: 1,
+      default_location_name: "Freezer",
+      default_due_days: 7,
+      default_due_days_on_open: null,
+      default_due_days_on_freeze: null,
+      default_due_days_on_thaw: null,
+      use_average_for_due_date: false,
+      use_item_names: true,
+      label_print_mode: "per_item",
+      minimum_value: null,
+      manually_added_to_shopping_list: false,
+      volume_value: null,
+      volume_unit: null,
+      weight_value: null,
+      weight_unit: null,
+      length_value: null,
+      length_unit: null,
+      in_stock_count: 2,
+      next_due_on_date: "2026-12-01",
+      on_shopping_list: false,
+      low_stock: false,
+      low_stock_amount: null,
+      due_soon: false,
+      overdue: false,
+    };
+    const soupItem = {
+      id: 501,
+      product_id: 91,
+      product_name: "Leftovers",
+      name: "Chicken Tortilla Soup",
+      variant_id: null,
+      variant_name: "",
+      location_id: 1,
+      location_name: "Freezer",
+      purchased_on_date: "2026-11-24",
+      opened_on_date: null,
+      due_on_date: "2026-12-01",
+      consumed_on_date: null,
+      notes: null,
+    };
+
+    const chiliItem = {
+      ...soupItem,
+      id: 502,
+      name: "Beef Chili",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "admin" } }), { status: 200 });
+        }
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [{ id: 1, name: "Prepared", parent_id: null, hierarchy_name: "Prepared" }] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer" }] }), { status: 200 });
+        }
+        if (url === "/api/store-layouts" || url === "/api/stores") {
+          return new Response(JSON.stringify({ store_layouts: [], stores: [] }), { status: 200 });
+        }
+        if (url === "/api/shopping") {
+          return new Response(JSON.stringify({ shopping: { cart_items: [], shopping_list: [] } }), { status: 200 });
+        }
+        if (url.startsWith("/api/products?status=all&q=Leftovers")) {
+          return new Response(JSON.stringify({ products: [leftoverProduct] }), { status: 200 });
+        }
+        if (url.startsWith("/api/products?status=all&q=BrandNewBatch")) {
+          return new Response(JSON.stringify({ products: [] }), { status: 200 });
+        }
+        if (url === "/api/products/91") {
+          return new Response(JSON.stringify({ product: leftoverProduct, variants: [], items: [soupItem, chiliItem] }), { status: 200 });
+        }
+        if (url === "/api/scan/resolve" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          if (body.input === "http://itemized.local/go/i/501") {
+            return new Response(JSON.stringify({ kind: "item", item: soupItem, product: leftoverProduct }), { status: 200 });
+          }
+          if (body.input === "http://itemized.local/go/i/502") {
+            return new Response(JSON.stringify({ kind: "item", item: chiliItem, product: leftoverProduct }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ kind: "unknown" }), { status: 200 });
+        }
+        if (url === "/api/items/502/consume" && init?.method === "POST") {
+          return new Response(JSON.stringify({ item: { ...chiliItem, consumed_on_date: "2026-11-28" }, previous: chiliItem }), { status: 200 });
+        }
+        if (url === "/api/workflows/purchase" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          purchaseBodies.push(body);
+          return new Response(JSON.stringify({ product: leftoverProduct, items: [{ ...soupItem, name: body.name ?? null }] }), { status: 201 });
+        }
+        return new Response(JSON.stringify({ products: [], items: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Prepared", parent_id: null, hierarchy_name: "Prepared" }]}
+          locations={[{ id: 1, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer" }]}
+        />
+      </QueryClientProvider>
+    );
+
+    const input = screen.getByPlaceholderText("Scan barcode or type to search...");
+    fireEvent.change(input, { target: { value: "Leftovers" } });
+    fireEvent.submit(input.closest("form")!);
+
+    const hitBtn = await screen.findByRole("button", { name: /Leftovers/i });
+    fireEvent.click(hitBtn);
+
+    // Put Away Immediately shows optional Item Name; Add to Cart hides it
+    const itemNameInput = await screen.findByLabelText("Item Name") as HTMLInputElement;
+    expect(itemNameInput.required).toBe(false);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Add to Cart" }));
+    expect(screen.queryByLabelText("Item Name")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Put Away Immediately" }));
+    fireEvent.change(screen.getByLabelText("Item Name"), { target: { value: "Chicken Tortilla Soup" } });
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Add \(1\)/i }));
+
+    await waitFor(() => expect(purchaseBodies).toHaveLength(1));
+    expect(purchaseBodies[0].name).toBe("Chicken Tortilla Soup");
+    expect(await screen.findByText(/Added 1 × Leftovers — Chicken Tortilla Soup/i)).toBeInTheDocument();
+
+    // Inline Create New Product never shows Name individual items toggle
+    fireEvent.change(input, { target: { value: "BrandNewBatch" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByText(/Create Product & Add Items/i)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Name individual items/i })).not.toBeInTheDocument();
+
+    // Switch to Transfer -> scan named item -> displays product + item name in staged list and status
+    fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
+    const transferInput = screen.getByPlaceholderText("Scan barcode or type to search...");
+    fireEvent.change(transferInput, { target: { value: "http://itemized.local/go/i/501" } });
+    fireEvent.submit(transferInput.closest("form")!);
+    expect(await screen.findByText(/Added Leftovers — Chicken Tortilla Soup to transfer list\./i)).toBeInTheDocument();
+    expect(screen.getByTestId("transfer-staged-list")).toHaveTextContent("— Chicken Tortilla Soup");
+
+    // Switch to Consume -> scan named item -> toast includes product + item name
+    fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+    const consumeInput = screen.getByPlaceholderText("Scan barcode or type to search...");
+    fireEvent.change(consumeInput, { target: { value: "http://itemized.local/go/i/502" } });
+    fireEvent.submit(consumeInput.closest("form")!);
+    expect(await screen.findByText(/Consumed Leftovers — Beef Chili/i)).toBeInTheDocument();
+  });
 });
 

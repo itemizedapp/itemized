@@ -704,7 +704,12 @@ export const LocationDetailPage: React.FC = () => {
             onClick={() => saveMainScrollPosition(currentLocationUrl)}
             className="flex items-center justify-between px-4 py-3 text-sm hover:bg-slate-50 dark:hover:bg-slate-800/50"
           >
-            <span>{it.product_name}</span>
+            <span className="min-w-0 truncate">
+              <span>{it.product_name}</span>
+              {it.name && (
+                <span className="ml-1.5 font-normal text-indigo-700 dark:text-indigo-300">— {it.name}</span>
+              )}
+            </span>
             <span className="text-xs text-slate-600 dark:text-slate-400">{it.due_on_date ? `Due ${it.due_on_date}` : "No due date"}</span>
           </Link>
         ))}

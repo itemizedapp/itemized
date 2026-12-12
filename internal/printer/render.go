@@ -542,6 +542,8 @@ func resolveFieldValue(f TemplateField, p LabelPayload) string {
 	switch f.Field {
 	case FieldProductName:
 		val = strings.TrimSpace(p.ProductName)
+	case FieldItemName:
+		val = strings.TrimSpace(p.ItemName)
 	case FieldDueDate:
 		if !p.DueDate.IsZero() {
 			val = p.DueDate.Format(dateFmt)

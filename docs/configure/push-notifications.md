@@ -32,7 +32,7 @@ Each household member manages their own enrolled devices and can remove old devi
 
 Under **Daily Digest Schedule**, configure what you want to receive and when:
 
-- **Expiring & Overdue Items**: Sends a daily summary when items are due soon or overdue, opening directly to **Due Soon** or **Overdue** when tapped. Skipped automatically when nothing is expiring.
+- **Expiring & Overdue Items**: Sends a daily summary when items are due soon or overdue, opening directly to **Due Soon** or **Overdue** when tapped. Items with an individual name are formatted as `Product Name (Item Name)` in the alert preview, while unnamed items show `Product Name`. Skipped automatically when nothing is expiring.
 - **Shopping List / Low Stock**: Sends a separate daily alert when products are on your shopping list, opening directly to **Shopping List** when tapped. Skipped when empty.
 - **Daily send time**: Choose a 24-hour send time (default `08:30`), evaluated in the household timezone. Set an IANA **Timezone** (for example `America/New_York`) under **Settings → General** to use a zone other than the server's local timezone; leaving it blank falls back to the container `TZ`.
 

@@ -81,6 +81,7 @@ const ANCHOR_POSITIONS: { value: AnchorPosition; label: string }[] = [
 
 const FIELD_LABELS: Record<LabelTemplateField["field"], string> = {
   product_name: "Product Name",
+  item_name: "Item Name",
   due_date: "Due Date",
   purchased_date: "Purchased Date",
   location_name: "Location Name",
@@ -93,6 +94,7 @@ const FIELD_LABELS: Record<LabelTemplateField["field"], string> = {
 
 const ALL_FIELDS: LabelTemplateField["field"][] = [
   "product_name",
+  "item_name",
   "due_date",
   "purchased_date",
   "location_name",
@@ -109,6 +111,7 @@ const DEFAULT_FALLBACK_SPEC: LabelTemplateSpec = {
   qr: { enabled: true, position: "middle_left", size: "sm" },
   fields: [
     { field: "product_name", enabled: true, position: "middle_right", align: "left", size: "md", bold: true, max_lines: 3, icon: "none" },
+    { field: "item_name", enabled: true, position: "middle_right", align: "left", size: "sm", bold: false, max_lines: 2, icon: "none" },
     { field: "due_date", enabled: true, position: "middle_right", align: "left", size: "sm", bold: false, max_lines: 1, icon: "hourglass", date_format: "2006-01-02" },
   ],
 };

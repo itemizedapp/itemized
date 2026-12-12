@@ -79,6 +79,11 @@ function isValidScanMode(value: string | null): value is ScanMode {
   return value !== null && MODES.some((m) => m.id === value);
 }
 
+function formatItemLabel(productName: string, itemName?: string | null): string {
+  const trimmed = itemName?.trim();
+  return trimmed ? `${productName} — ${trimmed}` : productName;
+}
+
 function readSavedScanMode(): ScanMode | null {
   try {
     if (typeof window === "undefined" || !window.localStorage) return null;
@@ -251,6 +256,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [unitPriceInput, setUnitPriceInput] = useState("");
   const [priceMode, setPriceMode] = useState<PriceEntryMode>("each");
   const [createdStores, setCreatedStores] = useState<StoreLayout[]>([]);
+  const [purchaseItemName, setPurchaseItemName] = useState("");
   const [notes, setNotes] = useState("");
   const [purchasePrintMode, setPurchasePrintMode] = useState<"none" | "single" | "per_item">("per_item");
   const [submittingPurchase, setSubmittingPurchase] = useState(false);
@@ -497,6 +503,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setPurchaseStoreId(defaultStoreId);
     setUnitPriceInput("");
     setPriceMode("each");
+    setPurchaseItemName("");
     setNotes("");
     setPurchaseBarcodeQty(1);
     setSecondBarcodeQty(1);
@@ -646,6 +653,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
 
     setPurchaseProduct(p);
     setCreatingNew(false);
+    setPurchaseItemName("");
     setLlmMatchedProduct(null);
     setLiveSimilarProducts([]);
     setPurchaseLocId(p.default_location_id);
@@ -727,6 +735,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setPurchaseDueDate("");
       setDueManuallyEdited(false);
       setGoingToFreezer(false);
+      setPurchaseItemName("");
       setNotes("");
       setVariantName("");
       setNewProdMeasurement(EMPTY_MEASUREMENT);
@@ -853,6 +862,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setPurchaseStoreId(defaultStoreId);
     setUnitPriceInput("");
     setPriceMode("each");
+    setPurchaseItemName("");
     setNotes("");
     setPurchasePrintMode("per_item");
     setShowVariantSection(false);
@@ -955,10 +965,12 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setStatusMsg(`Added ${addedQty} × ${labelName} to cart.`);
         invalidateInventory();
       } else {
+        const enteredItemName = purchaseItemName.trim();
         const res = await apiFetch<{ product: Product; items: Item[]; print_warnings?: string[]; pdf_urls?: string[] }>("/api/workflows/purchase", {
           method: "POST",
           body: JSON.stringify({
             ...commonPayload,
+            ...(enteredItemName ? { name: enteredItemName } : {}),
             ...(parsedPrice != null ? { price_cents: parsedPrice } : {}),
             location_id: purchaseLocId || undefined,
           }),
@@ -969,7 +981,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         const warn = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
         resetSubState();
         restoreCameraAfterPurchase();
-        setStatusMsg(`Added ${res.items.length} × ${res.product.name}${warn}`);
+        setStatusMsg(`Added ${res.items.length} × ${formatItemLabel(res.product.name, enteredItemName)}${warn}`);
         invalidateInventory();
       }
     } catch (err) {
@@ -1041,15 +1053,15 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setActionSearchHits([]);
     if (res.kind === "item") {
       if (res.item.consumed_on_date) {
-        const itemName = res.item.product_name || res.product?.name || `Item #${res.item.id}`;
+        const itemLabel = formatItemLabel(res.item.product_name || res.product?.name || `Item #${res.item.id}`, res.item.name);
         setToast(null);
-        setErrorMsg(`${itemName} was already consumed (${res.item.consumed_on_date}).`);
+        setErrorMsg(`${itemLabel} was already consumed (${res.item.consumed_on_date}).`);
         return;
       }
       if (action === "open" && res.item.opened_on_date) {
-        const itemName = res.item.product_name || res.product?.name || `Item #${res.item.id}`;
+        const itemLabel = formatItemLabel(res.item.product_name || res.product?.name || `Item #${res.item.id}`, res.item.name);
         setToast(null);
-        setErrorMsg(`${itemName} was already opened (${res.item.opened_on_date}).`);
+        setErrorMsg(`${itemLabel} was already opened (${res.item.opened_on_date}).`);
         return;
       }
       const resp = await apiFetch<{ item: Item; previous: Item; already_opened?: boolean; already_consumed?: boolean; pdf_urls?: string[] }>(`/api/items/${res.item.id}/${action}`, {
@@ -1060,25 +1072,26 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             : undefined,
       });
       if (action === "consume" && resp.already_consumed) {
-        const itemName = resp.item.product_name || res.product?.name || `Item #${resp.item.id}`;
+        const itemLabel = formatItemLabel(resp.item.product_name || res.product?.name || `Item #${resp.item.id}`, resp.item.name);
         setToast(null);
-        setErrorMsg(`${itemName} was already consumed (${resp.item.consumed_on_date}).`);
+        setErrorMsg(`${itemLabel} was already consumed (${resp.item.consumed_on_date}).`);
         return;
       }
       if (action === "open" && resp.already_opened) {
-        const itemName = resp.item.product_name || res.product?.name || `Item #${resp.item.id}`;
+        const itemLabel = formatItemLabel(resp.item.product_name || res.product?.name || `Item #${resp.item.id}`, resp.item.name);
         setToast(null);
-        setErrorMsg(`${itemName} was already opened (${resp.item.opened_on_date}).`);
+        setErrorMsg(`${itemLabel} was already opened (${resp.item.opened_on_date}).`);
         return;
       }
       for (const pdfUrl of resp.pdf_urls || []) {
         await openPDFForPrint(pdfUrl);
       }
+      const actionLabel = formatItemLabel(resp.item.product_name, resp.item.name);
       setToast({
         message:
           action === "consume"
-            ? `${consumeReason === "spoiled" ? "Marked spoiled" : "Consumed"} ${resp.item.product_name}`
-            : `Opened ${resp.item.product_name}`,
+            ? `${consumeReason === "spoiled" ? "Marked spoiled" : "Consumed"} ${actionLabel}`
+            : `Opened ${actionLabel}`,
         itemId: resp.item.id,
         patch: action === "consume"
           ? { consumed_on_date: resp.previous.consumed_on_date }
@@ -1260,16 +1273,17 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     }
     if (res.kind === "item") {
       if (res.item.consumed_on_date) {
-        const itemName = res.item.product_name || res.product?.name || `Item #${res.item.id}`;
-        setErrorMsg(`${itemName} was already consumed (${res.item.consumed_on_date}).`);
+        const itemLabel = formatItemLabel(res.item.product_name || res.product?.name || `Item #${res.item.id}`, res.item.name);
+        setErrorMsg(`${itemLabel} was already consumed (${res.item.consumed_on_date}).`);
         return;
       }
+      const transferLabel = formatItemLabel(res.item.product_name, res.item.name);
       if (transferItems.some((it) => it.id === res.item.id)) {
-        setStatusMsg(`${res.item.product_name} (#${res.item.id}) is already in the transfer list.`);
+        setStatusMsg(`${transferLabel} (#${res.item.id}) is already in the transfer list.`);
         return;
       }
       setTransferItems((prev) => (prev.some((it) => it.id === res.item.id) ? prev : [...prev, res.item]));
-      setStatusMsg(`Added ${res.item.product_name} to transfer list.`);
+      setStatusMsg(`Added ${transferLabel} to transfer list.`);
       return;
     }
     if (res.kind === "product") {
@@ -1321,7 +1335,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     }
     if (res.kind === "item") {
       setInvScannedItemIds((prev) => (prev.includes(res.item.id) ? prev : [...prev, res.item.id]));
-      setStatusMsg(`Scanned item #${res.item.id} (${res.product.name})`);
+      setStatusMsg(`Scanned item #${res.item.id} (${formatItemLabel(res.product.name, res.item.name)})`);
       return;
     }
     if (res.kind === "product" || res.kind === "barcode") {
@@ -1742,6 +1756,13 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   currencyCode={currencyCode}
                   notes={notes}
                   onNotesChange={setNotes}
+                  showItemName={
+                    purchaseDestination === "immediate" &&
+                    !creatingNew &&
+                    Boolean(purchaseProduct?.use_item_names)
+                  }
+                  itemName={purchaseItemName}
+                  onItemNameChange={setPurchaseItemName}
                   variants={purchaseProductVariants}
                   variantId={variantId}
                   onVariantIdChange={setVariantId}
@@ -1830,6 +1851,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                         <div className="min-w-0">
                           <div className="truncate font-medium text-slate-900 dark:text-slate-100">
                             {it.product_name}
+                            {it.name ? (
+                              <span className="ml-1.5 font-normal text-indigo-700 dark:text-indigo-300">— {it.name}</span>
+                            ) : null}
                             {it.variant_name ? (
                               <span className="ml-1.5 text-xs font-normal text-slate-600 dark:text-slate-400">({it.variant_name})</span>
                             ) : null}
@@ -1943,6 +1967,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                       <div>
                         <div className="font-medium text-slate-900 dark:text-slate-100">
                           {it.product_name}
+                          {it.name ? (
+                            <span className="ml-1.5 font-normal text-indigo-700 dark:text-indigo-300">— {it.name}</span>
+                          ) : null}
                           {it.variant_name ? (
                             <span className="ml-1.5 text-xs font-normal text-slate-600 dark:text-slate-400">({it.variant_name})</span>
                           ) : null}
@@ -2047,7 +2074,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                             setInvConsumeIds((prev) => (prev.includes(it.id) ? prev.filter((x) => x !== it.id) : [...prev, it.id]))
                           }
                         />
-                        <span>{it.product_name} (#{it.id})</span>
+                        <span>{formatItemLabel(it.product_name, it.name)} (#{it.id})</span>
                       </label>
                     ))}
                   </div>
@@ -2062,7 +2089,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                             setInvTransferIds((prev) => (prev.includes(it.id) ? prev.filter((x) => x !== it.id) : [...prev, it.id]))
                           }
                         />
-                        <span>{it.product_name} (from {it.location_name || "unknown"})</span>
+                        <span>{formatItemLabel(it.product_name, it.name)} (from {it.location_name || "unknown"})</span>
                       </label>
                     ))}
                   </div>

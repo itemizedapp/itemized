@@ -223,6 +223,7 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		ProductID          *int64        `json:"product_id"`
 		NewProduct         *productInput `json:"new_product"`
+		Name               *string       `json:"name"`
 		VariantID          *int64        `json:"variant_id"`
 		VariantName        string        `json:"variant_name"`
 		VariantVolumeValue *float64      `json:"variant_volume_value"`
@@ -352,12 +353,13 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 	}
 	purchStr := purchDate.Format(domain.DateLayout)
 
+	itemName := trimOptionalString(req.Name)
 	var createdIDs []int64
 	for i := 0; i < req.Quantity; i++ {
 		res, err := tx.ExecContext(r.Context(), `
-			INSERT INTO items (product_id, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, productID, variantID, locID, req.StoreID, req.PriceCents, purchStr, req.DueOnDate, req.Notes, now, now)
+			INSERT INTO items (product_id, name, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, productID, itemName, variantID, locID, req.StoreID, req.PriceCents, purchStr, req.DueOnDate, trimOptionalString(req.Notes), now, now)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "unable to create item")
 			return
@@ -1595,6 +1597,9 @@ func (s *Server) handlePreviewLabelTemplate(w http.ResponseWriter, r *http.Reque
 		Barcode:            base + "/go/i/42",
 	}
 	switch req.EntityType {
+	case printer.EntityItem:
+		sample.ProductName = "Leftovers"
+		sample.ItemName = "Pizza"
 	case printer.EntityProduct:
 		sample.Barcode = base + "/go/p/12"
 	case printer.EntityLocation:
@@ -1632,11 +1637,16 @@ func (s *Server) buildLabelPayload(ctx context.Context, r *http.Request, et stri
 		if it.PurchasedOnDate != nil {
 			purchStr = *it.PurchasedOnDate
 		}
+		itemName := ""
+		if it.Name != nil {
+			itemName = *it.Name
+		}
 		return printer.LabelPayload{
 			EntityType:      printer.EntityItem,
 			ItemID:          it.ID,
 			ProductID:       it.ProductID,
 			ProductName:     it.ProductName,
+			ItemName:        itemName,
 			LocationName:    it.LocationName,
 			Barcode:         fmt.Sprintf("%s/go/i/%d", s.baseURL(ctx, r), it.ID),
 			PurchasedOnDate: purchStr,

@@ -790,3 +790,50 @@ func TestMigration011StoreAndPriceTracking(t *testing.T) {
 		t.Fatalf("expected cart store_id=NULL and unit_price_cents=599, got store=%+v price=%d", gotCartStore, gotCartPrice)
 	}
 }
+
+func TestMigration017NamedItems(t *testing.T) {
+	conn, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer conn.Close()
+
+	now := NowUTC()
+	res, err := conn.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Meals', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+	res, err = conn.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Fridge', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+	res, err = conn.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Leftovers', ?, ?, ?, ?)`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert product: %v", err)
+	}
+	prodID, _ := res.LastInsertId()
+
+	var useItemNames int
+	if err := conn.QueryRow(`SELECT use_item_names FROM products WHERE id = ?`, prodID).Scan(&useItemNames); err != nil {
+		t.Fatalf("query use_item_names: %v", err)
+	}
+	if useItemNames != 0 {
+		t.Fatalf("expected default use_item_names = 0, got %d", useItemNames)
+	}
+
+	res, err = conn.Exec(`INSERT INTO items (product_id, location_id, name, created_at, updated_at) VALUES (?, ?, 'Chicken Tortilla Soup', ?, ?)`, prodID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert named item: %v", err)
+	}
+	itemID, _ := res.LastInsertId()
+
+	var itemName sql.NullString
+	if err := conn.QueryRow(`SELECT name FROM items WHERE id = ?`, itemID).Scan(&itemName); err != nil {
+		t.Fatalf("query item name: %v", err)
+	}
+	if !itemName.Valid || itemName.String != "Chicken Tortilla Soup" {
+		t.Fatalf("expected Chicken Tortilla Soup, got %+v", itemName)
+	}
+}

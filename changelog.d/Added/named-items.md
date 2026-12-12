@@ -1,0 +1,2 @@
+- **Named items for leftovers and homemade batches.** Enable **Name individual items** on any product to attach an optional per-item name when adding or editing stock, print it between the product name and due date on item labels, search active item names from Inventory, and see named items in daily expiration push digests and scanner/QR views.
+  Upgrade note: Applies additive SQLite migration `017_named_items.sql` (`products.use_item_names`, `items.name`) automatically on startup; existing products and items require no manual changes.

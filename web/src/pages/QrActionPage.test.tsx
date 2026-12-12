@@ -463,4 +463,148 @@ describe("QrActionPage", () => {
       createObjectURLSpy.mockRestore();
     }
   });
+
+  it("displays item.name on /go/i/:id, /go/p/:id, and /go/l/:id (including filtering by item.name)", async () => {
+    const soupItem = {
+      id: 301,
+      product_id: 91,
+      product_name: "Leftovers",
+      name: "Chicken Tortilla Soup",
+      variant_id: null,
+      variant_name: "",
+      location_id: 2,
+      location_name: "Freezer",
+      purchased_on_date: "2026-11-20",
+      opened_on_date: null,
+      due_on_date: "2026-12-02",
+      consumed_on_date: null,
+      notes: null,
+    };
+    const leftoverProduct = {
+      id: 91,
+      name: "Leftovers",
+      category_id: 1,
+      category_name: "Prepared",
+      default_location_id: 2,
+      default_location_name: "Freezer",
+      default_due_days: 7,
+      default_due_days_on_open: null,
+      default_due_days_on_freeze: null,
+      default_due_days_on_thaw: null,
+      use_average_for_due_date: false,
+      use_item_names: true,
+      label_print_mode: "per_item",
+      minimum_value: null,
+      manually_added_to_shopping_list: false,
+      volume_value: null,
+      volume_unit: null,
+      weight_value: null,
+      weight_unit: null,
+      length_value: null,
+      length_unit: null,
+      in_stock_count: 1,
+      next_due_on_date: "2026-12-02",
+      on_shopping_list: false,
+      low_stock: false,
+      low_stock_amount: null,
+      due_soon: false,
+      overdue: false,
+    };
+
+    const manyItems = [
+      soupItem,
+      ...Array.from({ length: 5 }, (_, idx) => ({
+        ...soupItem,
+        id: 302 + idx,
+        product_name: "Pantry Item",
+        name: null,
+      })),
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 2, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer" }] }), { status: 200 });
+        }
+        if (url === "/api/scan/resolve") {
+          return new Response(JSON.stringify({ kind: "item", item: soupItem, product: leftoverProduct }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qcItem = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qcItem}>
+        <MemoryRouter initialEntries={["/go/i/301"]}>
+          <Routes>
+            <Route path="/go/:kind/:id" element={<QrActionPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText("Chicken Tortilla Soup")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Leftovers" })).toBeInTheDocument();
+    unmount();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 2, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer" }] }), { status: 200 });
+        }
+        if (url === "/api/scan/resolve") {
+          return new Response(JSON.stringify({ kind: "product", product: leftoverProduct, items: [soupItem] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+    const qcProd = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount: unmountProd } = render(
+      <QueryClientProvider client={qcProd}>
+        <MemoryRouter initialEntries={["/go/p/91"]}>
+          <Routes>
+            <Route path="/go/:kind/:id" element={<QrActionPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText(/Chicken Tortilla Soup · Freezer/i)).toBeInTheDocument();
+    unmountProd();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 2, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer" }] }), { status: 200 });
+        }
+        if (url === "/api/scan/resolve") {
+          return new Response(
+            JSON.stringify({
+              kind: "location",
+              location: { id: 2, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer" },
+              items: manyItems,
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+    const qcLoc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qcLoc}>
+        <MemoryRouter initialEntries={["/go/l/2"]}>
+          <Routes>
+            <Route path="/go/:kind/:id" element={<QrActionPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText("— Chicken Tortilla Soup")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Filter items in location"), { target: { value: "tortilla" } });
+    expect(screen.getByText("— Chicken Tortilla Soup")).toBeInTheDocument();
+    expect(screen.queryByText("Pantry Item")).not.toBeInTheDocument();
+  });
 });

@@ -486,4 +486,58 @@ describe("Location audit freshness", () => {
     fireEvent.click(screen.getByRole("button", { name: "Audit" }));
     expect(openScanner).toHaveBeenCalledWith("inventory", { defaultLocationId: 2 });
   });
+
+  it("displays item.name alongside product_name on /locations/:id", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "admin" } }), { status: 200 });
+        }
+        if (url === "/api/locations/2") {
+          return new Response(
+            JSON.stringify({
+              location: { id: 2, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer", item_count: 1 },
+              items: [
+                {
+                  id: 301,
+                  product_id: 91,
+                  product_name: "Leftovers",
+                  name: "Chicken Tortilla Soup",
+                  variant_id: null,
+                  variant_name: "",
+                  location_id: 2,
+                  location_name: "Freezer",
+                  purchased_on_date: "2026-11-20",
+                  opened_on_date: null,
+                  due_on_date: "2026-12-02",
+                  consumed_on_date: null,
+                  notes: null,
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/locations/2"]}>
+          <Routes>
+            <Route path="/locations/:id" element={<LocationDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("Leftovers")).toBeInTheDocument();
+    expect(screen.getByText("— Chicken Tortilla Soup")).toBeInTheDocument();
+  });
 });

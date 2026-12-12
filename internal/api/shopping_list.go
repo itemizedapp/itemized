@@ -726,7 +726,7 @@ func (s *Server) handlePutAwayShoppingListProduct(w http.ResponseWriter, r *http
 		if take > remainingToPutAway {
 			take = remainingToPutAway
 		}
-		ids, err := s.insertItemsTx(ctx, tx, productID, sl.variantID, &locationID, sl.storeID, sl.unitPriceCents, purchStr, dueStr, req.Notes, take, now)
+		ids, err := s.insertItemsTx(ctx, tx, productID, nil, sl.variantID, &locationID, sl.storeID, sl.unitPriceCents, purchStr, dueStr, req.Notes, take, now)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "unable to create item")
 			return

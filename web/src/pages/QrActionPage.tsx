@@ -40,6 +40,11 @@ function todayISO(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function formatItemLabel(productName: string, itemName?: string | null): string {
+  const trimmed = itemName?.trim();
+  return trimmed ? `${productName} — ${trimmed}` : productName;
+}
+
 function dueBadge(dueDate: string | null): { label: string; className: string } {
   if (!dueDate) {
     return { label: "No due date", className: "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400" };
@@ -108,11 +113,12 @@ export const QrActionPage: React.FC = () => {
       const res = await apiFetch<{ item: Item; already_consumed?: boolean }>(`/api/items/${item.id}/consume`, {
         method: "POST",
       });
+      const label = formatItemLabel(item.product_name, item.name);
       if (res.already_consumed) {
-        setNotice(`${item.product_name} was already consumed.`);
+        setNotice(`${label} was already consumed.`);
       } else {
         setUndo({
-          message: `Consumed ${item.product_name}`,
+          message: `Consumed ${label}`,
           itemId: item.id,
           patch: { consumed_on_date: null },
         });
@@ -138,11 +144,12 @@ export const QrActionPage: React.FC = () => {
         method: "POST",
         body: JSON.stringify({ reason: "spoiled" }),
       });
+      const label = formatItemLabel(item.product_name, item.name);
       if (res.already_consumed) {
-        setNotice(`${item.product_name} was already consumed.`);
+        setNotice(`${label} was already consumed.`);
       } else {
         setUndo({
-          message: `Marked spoiled: ${item.product_name}`,
+          message: `Marked spoiled: ${label}`,
           itemId: item.id,
           patch: { consumed_on_date: null },
         });
@@ -172,7 +179,7 @@ export const QrActionPage: React.FC = () => {
         await openPDFForPrint(pdfUrl);
       }
       setUndo({
-        message: `Opened ${item.product_name}`,
+        message: `Opened ${formatItemLabel(item.product_name, item.name)}`,
         itemId: item.id,
         patch: {
           opened_on_date: res.previous?.opened_on_date ?? null,
@@ -200,7 +207,7 @@ export const QrActionPage: React.FC = () => {
         body: JSON.stringify({ consumed_on_date: null }),
       });
       setUndo(null);
-      setNotice(`Restored ${item.product_name} to in-stock.`);
+      setNotice(`Restored ${formatItemLabel(item.product_name, item.name)} to in-stock.`);
       await invalidateAll();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to restore item");
@@ -276,7 +283,7 @@ export const QrActionPage: React.FC = () => {
       }
       const destName = res.item?.location_name || "new location";
       const warnSuffix = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
-      setNotice(`Moved ${item.product_name} to ${destName}.${warnSuffix}`);
+      setNotice(`Moved ${formatItemLabel(item.product_name, item.name)} to ${destName}.${warnSuffix}`);
       setTransferItemId(null);
       setTransferDestId(null);
       await invalidateAll();
@@ -346,6 +353,7 @@ export const QrActionPage: React.FC = () => {
     return resolved.items.filter(
       (it) =>
         it.product_name.toLowerCase().includes(q) ||
+        (it.name && it.name.toLowerCase().includes(q)) ||
         (it.variant_name && it.variant_name.toLowerCase().includes(q))
     );
   }, [resolved, locationFilter]);
@@ -488,6 +496,9 @@ export const QrActionPage: React.FC = () => {
                 <Package className="h-3.5 w-3.5" /> Item Quick Action
               </div>
               <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">{item.product_name}</h2>
+              {item.name && (
+                <p className="mt-0.5 text-base font-medium text-indigo-700 dark:text-indigo-300">{item.name}</p>
+              )}
               {item.variant_name && <p className="text-sm text-slate-600 dark:text-slate-400">{item.variant_name}</p>}
             </div>
             <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${badge.className}`}>
@@ -704,6 +715,7 @@ export const QrActionPage: React.FC = () => {
                   {busyKey === `consume-${nextItem.id}` ? "Consuming..." : "Consume Next"}
                 </span>
                 <span className="text-xs text-amber-50 dark:text-amber-100">
+                  {nextItem.name ? `${nextItem.name} · ` : ""}
                   {nextItem.location_name || "No location"}
                   {nextItem.due_on_date ? ` · Due ${nextItem.due_on_date}` : ""}
                 </span>
@@ -753,6 +765,9 @@ export const QrActionPage: React.FC = () => {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900 dark:text-white">
+                            {it.name && (
+                              <span className="font-semibold text-indigo-700 dark:text-indigo-300">{it.name} ·</span>
+                            )}
                             <span>{it.location_name || "No location"}</span>
                             {it.variant_name && (
                               <span className="text-xs text-slate-600 dark:text-slate-400">· {it.variant_name}</span>
@@ -899,6 +914,9 @@ export const QrActionPage: React.FC = () => {
                         className="block truncate text-sm font-semibold text-slate-900 dark:text-white hover:text-indigo-800 dark:hover:text-indigo-300"
                       >
                         {it.product_name}
+                        {it.name && (
+                          <span className="ml-1.5 font-normal text-indigo-700 dark:text-indigo-300">— {it.name}</span>
+                        )}
                       </Link>
                       {it.variant_name && (
                         <div className="truncate text-xs text-slate-600 dark:text-slate-400">{it.variant_name}</div>

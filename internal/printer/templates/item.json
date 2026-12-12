@@ -18,6 +18,16 @@
       "icon": "none"
     },
     {
+      "field": "item_name",
+      "enabled": true,
+      "position": "middle_right",
+      "align": "left",
+      "size": "sm",
+      "bold": false,
+      "max_lines": 2,
+      "icon": "none"
+    },
+    {
       "field": "due_date",
       "enabled": true,
       "position": "middle_right",

@@ -539,9 +539,14 @@ export const ProductDetailPage: React.FC = () => {
                         />
                       </span>
                       <div className="min-w-0 flex-1 space-y-0.5">
+                        {it.name && (
+                          <div className="break-words text-sm font-semibold text-slate-900 dark:text-white" data-testid={`item-name-${it.id}`}>
+                            {it.name}
+                          </div>
+                        )}
                         {it.variant_name ? (
                           <>
-                            <div className="break-words text-sm font-medium text-slate-900 dark:text-slate-100" data-testid={`item-variant-${it.id}`}>
+                            <div className={`break-words ${it.name ? "text-xs text-slate-700 dark:text-slate-300" : "text-sm font-medium text-slate-900 dark:text-slate-100"}`} data-testid={`item-variant-${it.id}`}>
                               {it.variant_name}
                             </div>
                             <div className="break-words text-xs text-slate-600 dark:text-slate-400">
@@ -549,7 +554,7 @@ export const ProductDetailPage: React.FC = () => {
                             </div>
                           </>
                         ) : (
-                          <div className="break-words text-sm font-medium text-slate-900 dark:text-slate-100">
+                          <div className={`break-words ${it.name ? "text-xs text-slate-600 dark:text-slate-400" : "text-sm font-medium text-slate-900 dark:text-slate-100"}`}>
                             {it.location_name || "No location"}
                           </div>
                         )}
@@ -663,6 +668,9 @@ export const ProductDetailPage: React.FC = () => {
                         className="cursor-pointer rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950"
                       />
                     </th>
+                    {(Boolean(product.use_item_names) || items.some((x) => Boolean(x.name))) && (
+                      <th className="py-2 pr-3 font-semibold">Item</th>
+                    )}
                     <th className="py-2 pr-3 font-semibold">Variant</th>
                     <th className="py-2 pr-3 font-semibold">Location</th>
                     <th className="py-2 pr-3 font-semibold">Purchased</th>
@@ -691,6 +699,11 @@ export const ProductDetailPage: React.FC = () => {
                             className="cursor-pointer rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950"
                           />
                         </td>
+                        {(Boolean(product.use_item_names) || items.some((x) => Boolean(x.name))) && (
+                          <td className="py-2.5 pr-3 text-sm font-medium text-slate-900 dark:text-white">
+                            {it.name || <span className="text-slate-500">—</span>}
+                          </td>
+                        )}
                         <td className="py-2.5 pr-3 text-sm font-medium text-slate-900 dark:text-slate-100">
                           {it.variant_name || <span className="text-slate-500">—</span>}
                         </td>
@@ -875,6 +888,9 @@ export const ProductDetailPage: React.FC = () => {
                   <tr>
                     <th className="py-2 pr-3 font-semibold">Date</th>
                     <th className="py-2 pr-3 font-semibold">Store</th>
+                    {(Boolean(product.use_item_names) || items.some((x) => Boolean(x.name))) && (
+                      <th className="py-2 pr-3 font-semibold">Item</th>
+                    )}
                     <th className="py-2 pr-3 font-semibold">Variant</th>
                     <th className="py-2 pr-3 font-semibold">Qty</th>
                     <th className="py-2 pr-3 font-semibold">Price</th>
@@ -1042,7 +1058,8 @@ export const ProductDetailPage: React.FC = () => {
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900 dark:text-white">
-                      <span>{it.consumed_on_date || "Unknown date"}</span>
+                      {it.name && <span className="font-semibold">{it.name}</span>}
+                      <span>{it.name ? `· ${it.consumed_on_date || "Unknown date"}` : it.consumed_on_date || "Unknown date"}</span>
                       {it.variant_name && (
                         <span className="text-xs text-slate-600 dark:text-slate-400">· {it.variant_name}</span>
                       )}
@@ -1123,6 +1140,7 @@ export const ProductDetailPage: React.FC = () => {
       {editingItems && editingItems.length > 0 && (
         <ItemEditModal
           items={editingItems}
+          useItemNames={Boolean(product.use_item_names)}
           variants={variants}
           locations={locations}
           stores={stores}

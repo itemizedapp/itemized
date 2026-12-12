@@ -1113,6 +1113,7 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     fireEvent.click(within(mobileElements).getByRole("button", { name: "Delete QR Code" }));
     fireEvent.click(screen.getByRole("button", { name: "Select Top Center cell" }));
     const addSelect = screen.getByLabelText("Element to add to Top Center");
+    expect(within(addSelect).getByRole("option", { name: "Item Name" })).toBeInTheDocument();
     expect(addSelect.className).toContain("min-w-0");
     expect(addSelect.className).toContain("max-w-full");
     fireEvent.change(addSelect, { target: { value: "qr" } });

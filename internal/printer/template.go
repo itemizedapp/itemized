@@ -46,6 +46,7 @@ const (
 	IconPin       = "pin"
 
 	FieldProductName        = "product_name"
+	FieldItemName           = "item_name"
 	FieldDueDate            = "due_date"
 	FieldPurchasedDate      = "purchased_date"
 	FieldLocationName       = "location_name"
@@ -181,6 +182,7 @@ var validIcons = map[string]bool{
 
 var validFields = map[string]bool{
 	FieldProductName:        true,
+	FieldItemName:           true,
 	FieldDueDate:            true,
 	FieldPurchasedDate:      true,
 	FieldLocationName:       true,

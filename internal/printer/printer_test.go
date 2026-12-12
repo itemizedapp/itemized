@@ -67,11 +67,14 @@ func TestDefaultTemplatesAndValidation(t *testing.T) {
 	if !itemTmpl.QR.Enabled || itemTmpl.QR.Position != PosMiddleLeft || itemTmpl.QR.Size != QRSizeSmall {
 		t.Fatalf("expected item QR sm at middle_left, got %+v", itemTmpl.QR)
 	}
-	if itemTmpl.Fields[0].Position != PosMiddleRight || itemTmpl.Fields[0].Align != AlignLeft || itemTmpl.Fields[0].Size != FontSizeMD || !itemTmpl.Fields[0].Bold {
+	if itemTmpl.Fields[0].Field != FieldProductName || itemTmpl.Fields[0].Position != PosMiddleRight || itemTmpl.Fields[0].Align != AlignLeft || itemTmpl.Fields[0].Size != FontSizeMD || !itemTmpl.Fields[0].Bold {
 		t.Fatalf("expected product_name at middle_right md bold left-aligned, got %+v", itemTmpl.Fields[0])
 	}
-	if itemTmpl.Fields[1].Position != PosMiddleRight || itemTmpl.Fields[1].Align != AlignLeft || itemTmpl.Fields[1].Size != FontSizeSM || itemTmpl.Fields[1].Icon != IconHourglass {
-		t.Fatalf("expected due_date at middle_right sm hourglass left-aligned, got %+v", itemTmpl.Fields[1])
+	if itemTmpl.Fields[1].Field != FieldItemName || itemTmpl.Fields[1].Position != PosMiddleRight || itemTmpl.Fields[1].Align != AlignLeft || itemTmpl.Fields[1].Size != FontSizeSM || itemTmpl.Fields[1].Bold || itemTmpl.Fields[1].Icon != IconNone || itemTmpl.Fields[1].MaxLines != 2 {
+		t.Fatalf("expected item_name at middle_right sm non-bold none max_lines=2 left-aligned, got %+v", itemTmpl.Fields[1])
+	}
+	if itemTmpl.Fields[2].Field != FieldDueDate || itemTmpl.Fields[2].Position != PosMiddleRight || itemTmpl.Fields[2].Align != AlignLeft || itemTmpl.Fields[2].Size != FontSizeSM || itemTmpl.Fields[2].Icon != IconHourglass {
+		t.Fatalf("expected due_date at middle_right sm hourglass left-aligned, got %+v", itemTmpl.Fields[2])
 	}
 
 	locTmpl, err := DefaultTemplateStruct(EntityLocation)
@@ -187,6 +190,69 @@ func TestRenderBitmapResponsiveLayoutAndPNG(t *testing.T) {
 		t.Fatalf("Render noQR failed: %v", err)
 	}
 	assertDisjointRects(t, "no-qr top_left + middle_right", noQR.ElementRects)
+}
+
+func TestRenderItemNameLayoutAndEmptySkip(t *testing.T) {
+	svc := NewService()
+	media := MediaSpec{WidthMM: 62, HeightMM: 29, DPI: 300, MediaType: MediaTypeDieCut}
+
+	unnamed, err := svc.Render(EntityItem, "", LabelPayload{
+		EntityType:  EntityItem,
+		ItemID:      1,
+		ProductName: "Leftovers",
+		Barcode:     "https://itemized.local/go/i/1",
+		DueOnDate:   "2026-07-01",
+	}, media)
+	if err != nil {
+		t.Fatalf("Render unnamed failed: %v", err)
+	}
+
+	// Compare against a template that only has product_name and due_date (no item_name field) to ensure zero vertical gap.
+	twoFieldJSON := `{"version":1,"padding_mm":2,"qr":{"enabled":true,"position":"middle_left","size":"sm"},"fields":[` +
+		`{"field":"product_name","enabled":true,"position":"middle_right","align":"left","size":"md","bold":true,"max_lines":3,"icon":"none"},` +
+		`{"field":"due_date","enabled":true,"position":"middle_right","align":"left","size":"sm","bold":false,"max_lines":1,"icon":"hourglass","date_format":"2006-01-02"}]}`
+	twoField, err := svc.Render(EntityItem, twoFieldJSON, LabelPayload{
+		EntityType:  EntityItem,
+		ItemID:      1,
+		ProductName: "Leftovers",
+		Barcode:     "https://itemized.local/go/i/1",
+		DueOnDate:   "2026-07-01",
+	}, media)
+	if err != nil {
+		t.Fatalf("Render twoField failed: %v", err)
+	}
+	if unnamed.ElementRects[PosMiddleRight] != twoField.ElementRects[PosMiddleRight] {
+		t.Fatalf("expected identical middle_right rect when item_name is empty (%v vs %v)", unnamed.ElementRects[PosMiddleRight], twoField.ElementRects[PosMiddleRight])
+	}
+	if !bytes.Equal(unnamed.Bitmap.Pix, twoField.Bitmap.Pix) {
+		t.Fatalf("expected byte-for-byte identical bitmap when item_name is empty")
+	}
+
+	named, err := svc.Render(EntityItem, "", LabelPayload{
+		EntityType:  EntityItem,
+		ItemID:      2,
+		ProductName: "Leftovers",
+		ItemName:    "Chicken Tortilla Soup",
+		Barcode:     "https://itemized.local/go/i/2",
+		DueOnDate:   "2026-07-01",
+	}, media)
+	if err != nil {
+		t.Fatalf("Render named failed: %v", err)
+	}
+	assertDisjointRects(t, "named default item", named.ElementRects)
+	if named.ElementRects[PosMiddleRight].Dy() <= unnamed.ElementRects[PosMiddleRight].Dy() {
+		t.Fatalf("expected named item block height (%d) > unnamed (%d)", named.ElementRects[PosMiddleRight].Dy(), unnamed.ElementRects[PosMiddleRight].Dy())
+	}
+	if bytes.Equal(named.Bitmap.Pix, unnamed.Bitmap.Pix) {
+		t.Fatalf("expected named bitmap to differ from unnamed bitmap")
+	}
+
+	if got := resolveFieldValue(TemplateField{Field: FieldItemName}, LabelPayload{ItemName: "Chicken Tortilla Soup"}); got != "Chicken Tortilla Soup" {
+		t.Fatalf("resolveFieldValue(item_name) = %q, want Chicken Tortilla Soup", got)
+	}
+	if got := resolveFieldValue(TemplateField{Field: FieldItemName}, LabelPayload{}); got != "" {
+		t.Fatalf("resolveFieldValue(empty item_name) = %q, want empty string", got)
+	}
 }
 
 func assertDisjointRects(t *testing.T, label string, rects map[string]image.Rectangle) {

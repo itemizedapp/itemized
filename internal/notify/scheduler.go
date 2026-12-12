@@ -81,9 +81,36 @@ func LoadDigestSnapshot(ctx context.Context, conn *sql.DB, today time.Time) (Dig
 	if err := rows.Err(); err != nil {
 		return DigestSnapshot{}, err
 	}
+	_ = rows.Close()
+
+	type expKey struct {
+		productID int64
+		name      string
+	}
+	type expEntry struct {
+		productName string
+		itemName    string
+		nextDue     string
+	}
+	overdueByKey := map[expKey]*expEntry{}
+	dueSoonByKey := map[expKey]*expEntry{}
+	recordExp := func(target map[expKey]*expEntry, p *prodRow, itemName, dueStr string) {
+		k := expKey{productID: p.id, name: itemName}
+		if cur, exists := target[k]; exists {
+			if dueStr < cur.nextDue {
+				cur.nextDue = dueStr
+			}
+			return
+		}
+		target[k] = &expEntry{
+			productName: p.name,
+			itemName:    itemName,
+			nextDue:     dueStr,
+		}
+	}
 
 	itemRows, err := conn.QueryContext(ctx, `
-		SELECT product_id, due_on_date
+		SELECT product_id, due_on_date, name
 		FROM items
 		WHERE consumed_on_date IS NULL
 	`)
@@ -94,8 +121,8 @@ func LoadDigestSnapshot(ctx context.Context, conn *sql.DB, today time.Time) (Dig
 
 	for itemRows.Next() {
 		var pid int64
-		var due sql.NullString
-		if err := itemRows.Scan(&pid, &due); err != nil {
+		var due, itemName sql.NullString
+		if err := itemRows.Scan(&pid, &due, &itemName); err != nil {
 			return DigestSnapshot{}, fmt.Errorf("scan digest item: %w", err)
 		}
 		p, ok := byID[pid]
@@ -108,10 +135,28 @@ func LoadDigestSnapshot(ctx context.Context, conn *sql.DB, today time.Time) (Dig
 				d := due.String
 				p.nextDue = &d
 			}
+			if t, err := time.Parse(domain.DateLayout, due.String); err == nil {
+				trimmed := ""
+				if itemName.Valid {
+					trimmed = strings.TrimSpace(itemName.String)
+				}
+				if domain.IsOverdue(&t, today) {
+					recordExp(overdueByKey, p, trimmed, due.String)
+				} else if domain.IsDueSoon(&t, today, defaultDueSoonDays) {
+					recordExp(dueSoonByKey, p, trimmed, due.String)
+				}
+			}
 		}
 	}
 	if err := itemRows.Err(); err != nil {
 		return DigestSnapshot{}, err
+	}
+
+	formatDigestName := func(productName, itemName string) string {
+		if itemName == "" {
+			return productName
+		}
+		return fmt.Sprintf("%s (%s)", productName, itemName)
 	}
 
 	var snap DigestSnapshot
@@ -122,21 +167,20 @@ func LoadDigestSnapshot(ctx context.Context, conn *sql.DB, today time.Time) (Dig
 				NextDueOnDate: p.nextDue,
 			})
 		}
-		if p.nextDue != nil {
-			if t, err := time.Parse(domain.DateLayout, *p.nextDue); err == nil {
-				if domain.IsOverdue(&t, today) {
-					snap.Overdue = append(snap.Overdue, DigestProduct{
-						Name:          p.name,
-						NextDueOnDate: p.nextDue,
-					})
-				} else if domain.IsDueSoon(&t, today, defaultDueSoonDays) {
-					snap.DueSoon = append(snap.DueSoon, DigestProduct{
-						Name:          p.name,
-						NextDueOnDate: p.nextDue,
-					})
-				}
-			}
-		}
+	}
+	for _, entry := range overdueByKey {
+		d := entry.nextDue
+		snap.Overdue = append(snap.Overdue, DigestProduct{
+			Name:          formatDigestName(entry.productName, entry.itemName),
+			NextDueOnDate: &d,
+		})
+	}
+	for _, entry := range dueSoonByKey {
+		d := entry.nextDue
+		snap.DueSoon = append(snap.DueSoon, DigestProduct{
+			Name:          formatDigestName(entry.productName, entry.itemName),
+			NextDueOnDate: &d,
+		})
 	}
 
 	sortByDueDate(snap.Overdue)

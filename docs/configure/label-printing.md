@@ -47,5 +47,6 @@ Under **Settings → Label Printing → Label Designer**, switch between **item*
 
 - Place the optional **QR Code** and each field onto any position of the **3×3 anchor grid** (`Top Left` through `Bottom Right`).
 - Set independent **text alignment** (`Left`, `Center`, or `Right`), **font size**, **bold**, and **icons** per field, and toggle or reorder fields as needed.
+- On **item** labels, the default layout places **Item Name** (`item_name`, small non-bold text) between **Product Name** and **Due Date**. When an item has no individual name, `Item Name` is omitted with no blank gap so unnamed product labels stay unchanged.
 - Use the **Live Preview** size switcher to see the exact rendered output for any configured printer or label size preset.
 - Select **Save Template** to apply changes across all printers, or **Reset to Default** anytime to restore the built-in layout.
