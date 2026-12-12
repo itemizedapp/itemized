@@ -1,1 +1,0 @@
-- **Guided onboarding and turnkey AI setup.** Added 1-click timezone and currency confirmation plus an optional AI setup link to the empty-catalog onboarding card, added Google Gemini, Groq, and Ollama quick-setup presets with connection testing in Settings → AI & Classification, and added bounded transient retries on HTTP 429 and 503 LLM responses.
