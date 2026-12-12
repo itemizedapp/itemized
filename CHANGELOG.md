@@ -7,6 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.10.0] - 2026-12-11
+
+1.10.0 adds **named individual items**, so households can tell leftover containers and homemade batches apart instead of tracking them as anonymous units. Turn on **Name individual items** for any product, then attach an optional name when adding or editing stock, print it on item labels, search active item names from Inventory, and see named items in daily expiration digests and scanner/QR views. The additive SQLite migration applies automatically and existing products and items need no manual changes.
+
+### Upgrade notes
+
+- Applies additive SQLite migration `017_named_items.sql` (`products.use_item_names`, `items.name`) automatically on startup; existing products and items require no manual changes.
+- **No new required environment variables.** Pull the new image or replace the binary and restart.
+
+### Added
+
+- **Named items for leftovers and homemade batches.** Enable **Name individual items** on any product to attach an optional per-item name when adding or editing stock, print it between the product name and due date on item labels, search active item names from Inventory, and see named items in daily expiration push digests and scanner/QR views.
+
 ## [1.9.0] - 2026-12-10
 
 1.9.0 makes it easier to keep a household's inventory honest and affordable. Items can now be marked **Used**, **Spoiled**, or **Missing** with a restorable **Consumed History**, locations show when they were last audited with overdue prompts and a one-click **Audit** action, and Shopping List cards surface the last paid price plus a "Cheaper at" nudge. The Scan screen's fifth tab is now **Audit**, and both new stored fields apply automatically through additive SQLite migrations.
@@ -421,7 +434,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/itemizedapp/itemized/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/itemizedapp/itemized/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/itemizedapp/itemized/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/itemizedapp/itemized/compare/v1.7.0...v1.7.1
