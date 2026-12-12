@@ -173,6 +173,7 @@ func (s *Server) Handler() http.Handler {
 	// Settings (Admin-only)
 	authed.Handle("GET /api/settings", adminOnly(s.handleGetSettings))
 	authed.Handle("PATCH /api/settings", adminOnly(s.handleUpdateSettings))
+	authed.Handle("POST /api/settings/llm/test", adminOnly(s.handleTestLLMSettings))
 
 	// Onboarding
 	authed.HandleFunc("POST /api/onboarding/starter-taxonomy", s.handleStarterTaxonomy)
@@ -1377,6 +1378,98 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		s.notifyPrefsChanged(r.Context())
 	}
 	s.handleGetSettings(w, r)
+}
+
+type llmFeatureProbeResult struct {
+	Tested bool   `json:"tested"`
+	OK     bool   `json:"ok"`
+	Error  string `json:"error,omitempty"`
+}
+
+func (s *Server) handleTestLLMSettings(w http.ResponseWriter, r *http.Request) {
+	if s.DemoMode {
+		writeError(w, http.StatusForbidden, "disabled in demo mode")
+		return
+	}
+	if s.LLMOverride != nil {
+		writeError(w, http.StatusForbidden, "LLM configuration is managed by the operator")
+		return
+	}
+
+	var req struct {
+		Provider     string `json:"llm_provider"`
+		Model        string `json:"llm_model"`
+		ReceiptModel string `json:"llm_receipt_model"`
+		BaseURL      string `json:"llm_base_url"`
+		APIKey       string `json:"llm_api_key"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+
+	provider := strings.ToLower(strings.TrimSpace(req.Provider))
+	model := strings.TrimSpace(req.Model)
+	receiptModel := strings.TrimSpace(req.ReceiptModel)
+	baseURL := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+
+	switch provider {
+	case "anthropic", "openai", "gemini", "openai-compatible":
+	default:
+		writeError(w, http.StatusUnprocessableEntity, "unsupported llm_provider")
+		return
+	}
+	if model == "" && receiptModel == "" {
+		writeError(w, http.StatusUnprocessableEntity, "provide at least one model to test")
+		return
+	}
+
+	apiKey := strings.TrimSpace(req.APIKey)
+	if apiKey == "" {
+		saved := s.llmConfig(r.Context())
+		if strings.EqualFold(provider, strings.TrimSpace(saved.Provider)) &&
+			baseURL == strings.TrimRight(strings.TrimSpace(saved.BaseURL), "/") {
+			apiKey = saved.APIKey
+		}
+	}
+
+	cfg := llm.Config{
+		Provider:     provider,
+		Model:        model,
+		ReceiptModel: receiptModel,
+		BaseURL:      baseURL,
+		APIKey:       apiKey,
+	}
+
+	overallOK := true
+	var classificationRes llmFeatureProbeResult
+	if cfg.Enabled() {
+		classificationRes.Tested = true
+		if err := s.LLM.TestClassification(r.Context(), cfg); err != nil {
+			log.Printf("llm test classification failed (provider=%s model=%s): %v", cfg.Provider, cfg.Model, err)
+			classificationRes.Error = llm.SanitizeProbeError(err)
+			overallOK = false
+		} else {
+			classificationRes.OK = true
+		}
+	}
+
+	var receiptRes llmFeatureProbeResult
+	if cfg.ReceiptEnabled() {
+		receiptRes.Tested = true
+		if err := s.LLM.TestReceiptVision(r.Context(), cfg); err != nil {
+			log.Printf("llm test receipt vision failed (provider=%s model=%s): %v", cfg.Provider, cfg.ReceiptModel, err)
+			receiptRes.Error = llm.SanitizeProbeError(err)
+			overallOK = false
+		} else {
+			receiptRes.OK = true
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             overallOK,
+		"classification": classificationRes,
+		"receipt":        receiptRes,
+	})
 }
 
 func todayUTC() time.Time {

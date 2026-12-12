@@ -993,6 +993,132 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     }
   });
 
+  it("shows admin 1-click timezone confirmation and optional AI step, hides AI in demo mode, and omits admin steps for members", async () => {
+    const resolvedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const patchPayloads: Array<Record<string, unknown>> = [];
+    let timezoneConfigured = "";
+    let currentTz = "UTC";
+    let llmEnabled = false;
+    let receiptEnabled = false;
+    let demoMode = false;
+    let role: "admin" | "member" = "admin";
+    let settingsCalls = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: llmEnabled,
+              receipt_scan_enabled: receiptEnabled,
+              currency_code: "USD",
+              demo_mode: demoMode,
+              user: { id: 1, email: "a@b.c", role },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(
+            JSON.stringify({ products: [], status_counts: { in_stock: 0, shopping_list: 0, due_soon: 0, overdue: 0, all: 0 } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories") return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/settings" && (!init?.method || init.method === "GET")) {
+          settingsCalls++;
+          return new Response(
+            JSON.stringify({
+              timezone: currentTz,
+              timezone_configured: timezoneConfigured,
+              currency_code: "USD",
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/settings" && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body));
+          patchPayloads.push(body);
+          timezoneConfigured = body.timezone;
+          currentTz = body.timezone;
+          return new Response(
+            JSON.stringify({
+              timezone: currentTz,
+              timezone_configured: timezoneConfigured,
+              currency_code: "USD",
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const renderCard = () => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      return render(
+        <QueryClientProvider client={qc}>
+          <ScannerControlContext.Provider value={{ openScanner: vi.fn() }}>
+            <MemoryRouter initialEntries={["/"]}>
+              <ProductsPage />
+            </MemoryRouter>
+          </ScannerControlContext.Provider>
+        </QueryClientProvider>
+      );
+    };
+
+    // 1. Admin outside demo mode sees timezone step and unconfigured AI step
+    const { unmount } = renderCard();
+    const localeStep = await screen.findByTestId("onboarding-step-locale");
+    expect(localeStep).toHaveTextContent("UTC · USD");
+    expect(within(localeStep).getByRole("link", { name: "General Settings" })).toHaveAttribute(
+      "href",
+      "/settings?tab=general"
+    );
+
+    const confirmBtn = await within(localeStep).findByRole("button", {
+      name: resolvedTz !== "UTC" ? `Use ${resolvedTz}` : "Confirm UTC",
+    });
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(patchPayloads).toEqual([{ timezone: resolvedTz }]));
+    await waitFor(() => expect(within(localeStep).getByLabelText("Completed")).toBeInTheDocument());
+
+    const aiStep = screen.getByTestId("onboarding-step-ai");
+    expect(within(aiStep).getByRole("link", { name: /Set up AI/i })).toHaveAttribute("href", "/settings?tab=ai");
+    unmount();
+
+    // 2. When AI is already configured, AI step shows completed state linking to /settings?tab=ai
+    llmEnabled = true;
+    receiptEnabled = true;
+    const r2 = renderCard();
+    const aiStepDone = await screen.findByTestId("onboarding-step-ai");
+    await waitFor(() => expect(within(aiStepDone).getByLabelText("Completed")).toBeInTheDocument());
+    expect(within(aiStepDone).getByRole("link", { name: "AI Settings" })).toHaveAttribute("href", "/settings?tab=ai");
+    r2.unmount();
+
+    // 3. Demo mode hides the AI setup step
+    demoMode = true;
+    const r3 = renderCard();
+    await screen.findByTestId("onboarding-step-locale");
+    expect(screen.queryByTestId("onboarding-step-ai")).not.toBeInTheDocument();
+    r3.unmount();
+
+    // 4. Member user omits both admin-only steps and never calls /api/settings
+    demoMode = false;
+    role = "member";
+    settingsCalls = 0;
+    renderCard();
+    await screen.findByTestId("onboarding-card");
+    expect(screen.queryByTestId("onboarding-step-locale")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("onboarding-step-ai")).not.toBeInTheDocument();
+    expect(settingsCalls).toBe(0);
+  });
+
   it("invalidates product, list, search, and location caches on bulk delete", async () => {
     vi.stubGlobal(
       "fetch",

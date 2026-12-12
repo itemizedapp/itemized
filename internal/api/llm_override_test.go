@@ -89,4 +89,11 @@ func TestLLMOverrideRejectsSettingMutations(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("managed override persisted %d llm_* settings, want 0", count)
 	}
+
+	testBody, _ := json.Marshal(map[string]any{"llm_provider": "openai", "llm_model": "gpt-4o-mini"})
+	rec = httptest.NewRecorder()
+	srv.handleTestLLMSettings(rec, httptest.NewRequest(http.MethodPost, "/api/settings/llm/test", bytes.NewReader(testBody)))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("POST /api/settings/llm/test under LLMOverride = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
 }

@@ -57,6 +57,10 @@ User guide pages SHALL be under 600 words each and lead with a screenshot. The k
 - **WHEN** a new user opens Getting started
 - **THEN** it walks them from first-run setup to adding a product, scanning/recording stock, and checking Due Soon and Shopping List, with a screenshot, in a few minutes of reading
 
+#### Scenario: Getting started and AI guides reflect onboarding and free-tier presets
+- **WHEN** a user reads `docs/get-started/getting-started.md` or `docs/configure/upc-and-ai.md` (in static docs or offline in-app Help)
+- **THEN** Getting started covers starter categories/locations, confirming timezone & currency, and optional AI setup on the Get Started card, and UPC lookup & AI classification covers quick-setup presets (Google Gemini, Groq, Ollama), free-tier key setup, and **Test Connection** while both pages stay under 600 words and follow lowercase `itemized` brand casing
+
 #### Scenario: Keyboard reference matches the app
 - **WHEN** a shortcut is added to or changed in the app's canonical shortcut table
 - **THEN** the `?` keyboard shortcuts overlay and the keyboard shortcuts guide both reflect the change after the next docs build with no separate manual edit

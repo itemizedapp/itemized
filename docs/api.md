@@ -410,6 +410,8 @@ GET /api/settings
 
 In Demo Mode, `llm_provider`, `llm_model`, and `llm_receipt_model` reflect the operator's `LLM_*` environment variables. `llm_base_url` is always returned as `""`, and `llm_api_key` is never included (`llm_has_api_key` reports whether a key is configured). `PATCH /api/settings` ignores every `llm_*` field in Demo Mode, and `GET /api/auth/status` reports `llm_enabled` / `receipt_scan_enabled` from the environment configuration. When an AI feature is unconfigured in Demo Mode, `POST /api/upc/classify` returns `enabled: false`, reclassification returns HTTP `400`, and receipt endpoints return HTTP `403`.
 
+Administrators can also verify draft or saved AI settings without persisting them via `POST /api/settings/llm/test` (`llm_provider`, `llm_model`, `llm_receipt_model`, `llm_base_url`, and optional `llm_api_key`, reusing a stored key only when both provider and base URL match the saved configuration). The endpoint rejects Demo Mode and operator-managed configurations with HTTP `403`, invalid providers or empty models with HTTP `422`, and otherwise returns HTTP `200` with `ok`, `classification` (`tested`, `ok`, optional sanitized `error`), and `receipt` (`tested`, `ok`, optional sanitized `error`).
+
 ### Onboarding
 
 ```http run

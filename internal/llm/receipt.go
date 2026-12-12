@@ -214,14 +214,52 @@ Stores: %s
 In Cart items: %s`, input.CurrencyCode, string(storesJSON), string(cartJSON))
 }
 
+// probePNGBytes is a minimal valid 1x1 transparent PNG used for fail-fast
+// multimodal vision connection tests.
+var probePNGBytes = []byte{
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+	0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+	0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+	0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
+	0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+	0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+	0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+	0x42, 0x60, 0x82,
+}
+
+// TestReceiptVision sends a fail-fast multimodal probe with a 1x1 PNG image to
+// verify the configured receipt model supports vision input.
+func (c *Classifier) TestReceiptVision(ctx context.Context, cfg Config) error {
+	if !cfg.ReceiptEnabled() {
+		return fmt.Errorf("receipt matching is not configured")
+	}
+	probeCtx, cancel := withProbeTimeout(ctx)
+	defer cancel()
+
+	images := []ReceiptImage{{MIMEType: "image/png", Data: probePNGBytes}}
+	out, err := c.invokeProviderWithImagesWithRetry(probeCtx, cfg, `Return {"ok":true}`, images, 32, false)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(out) == "" {
+		return fmt.Errorf("empty %s response", cfg.Provider)
+	}
+	return nil
+}
+
 func (c *Classifier) invokeProviderWithImages(ctx context.Context, cfg Config, prompt string, images []ReceiptImage, maxTokens int) (string, error) {
+	return c.invokeProviderWithImagesWithRetry(ctx, cfg, prompt, images, maxTokens, true)
+}
+
+func (c *Classifier) invokeProviderWithImagesWithRetry(ctx context.Context, cfg Config, prompt string, images []ReceiptImage, maxTokens int, retry bool) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(cfg.Provider)) {
 	case "anthropic":
-		return c.callAnthropicWithImages(ctx, cfg, prompt, images, maxTokens)
+		return c.callAnthropicWithImages(ctx, cfg, prompt, images, maxTokens, retry)
 	case "gemini":
-		return c.callGeminiWithImages(ctx, cfg, prompt, images)
+		return c.callGeminiWithImages(ctx, cfg, prompt, images, retry)
 	case "openai", "openai-compatible":
-		return c.callOpenAIWithImages(ctx, cfg, prompt, images)
+		return c.callOpenAIWithImages(ctx, cfg, prompt, images, retry)
 	default:
 		return "", fmt.Errorf("unsupported llm provider: %s", cfg.Provider)
 	}
@@ -231,7 +269,7 @@ func dataURL(img ReceiptImage) string {
 	return "data:" + img.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(img.Data)
 }
 
-func (c *Classifier) callOpenAIWithImages(ctx context.Context, cfg Config, prompt string, images []ReceiptImage) (string, error) {
+func (c *Classifier) callOpenAIWithImages(ctx context.Context, cfg Config, prompt string, images []ReceiptImage, retry bool) (string, error) {
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	if base == "" {
 		base = "https://api.openai.com/v1"
@@ -253,22 +291,24 @@ func (c *Classifier) callOpenAIWithImages(ctx context.Context, cfg Config, promp
 		"response_format": map[string]string{"type": "json_object"},
 	}
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-	}
-	resp, err := c.client().Do(req)
+	resp, err := c.doRequest(ctx, retry, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/chat/completions", bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if cfg.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+		}
+		return req, nil
+	})
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("openai api error %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return "", &ProviderError{StatusCode: resp.StatusCode, Provider: "openai", Body: strings.TrimSpace(string(b))}
 	}
 	var parsed struct {
 		Choices []struct {
@@ -286,7 +326,7 @@ func (c *Classifier) callOpenAIWithImages(ctx context.Context, cfg Config, promp
 	return parsed.Choices[0].Message.Content, nil
 }
 
-func (c *Classifier) callAnthropicWithImages(ctx context.Context, cfg Config, prompt string, images []ReceiptImage, maxTokens int) (string, error) {
+func (c *Classifier) callAnthropicWithImages(ctx context.Context, cfg Config, prompt string, images []ReceiptImage, maxTokens int, retry bool) (string, error) {
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	if base == "" {
 		base = "https://api.anthropic.com"
@@ -314,22 +354,23 @@ func (c *Classifier) callAnthropicWithImages(ctx context.Context, cfg Config, pr
 		},
 	}
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/messages", bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", cfg.APIKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
-
-	resp, err := c.client().Do(req)
+	resp, err := c.doRequest(ctx, retry, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/messages", bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-api-key", cfg.APIKey)
+		req.Header.Set("anthropic-version", "2023-06-01")
+		return req, nil
+	})
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("anthropic api error %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return "", &ProviderError{StatusCode: resp.StatusCode, Provider: "anthropic", Body: strings.TrimSpace(string(b))}
 	}
 	var parsed struct {
 		Content []struct {
@@ -345,7 +386,7 @@ func (c *Classifier) callAnthropicWithImages(ctx context.Context, cfg Config, pr
 	return parsed.Content[0].Text, nil
 }
 
-func (c *Classifier) callGeminiWithImages(ctx context.Context, cfg Config, prompt string, images []ReceiptImage) (string, error) {
+func (c *Classifier) callGeminiWithImages(ctx context.Context, cfg Config, prompt string, images []ReceiptImage, retry bool) (string, error) {
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	if base == "" {
 		base = "https://generativelanguage.googleapis.com"
@@ -370,23 +411,24 @@ func (c *Classifier) callGeminiWithImages(ctx context.Context, cfg Config, promp
 		},
 	}
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if cfg.APIKey != "" {
-		req.Header.Set("x-goog-api-key", cfg.APIKey)
-	}
-
-	resp, err := c.client().Do(req)
+	resp, err := c.doRequest(ctx, retry, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if cfg.APIKey != "" {
+			req.Header.Set("x-goog-api-key", cfg.APIKey)
+		}
+		return req, nil
+	})
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("gemini api error %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return "", &ProviderError{StatusCode: resp.StatusCode, Provider: "gemini", Body: strings.TrimSpace(string(b))}
 	}
 	var parsed struct {
 		Candidates []struct {

@@ -75,10 +75,26 @@ type ReclassifySuggestion struct {
 
 type Classifier struct {
 	HTTPClient *http.Client
+	sleepFn    func(ctx context.Context, d time.Duration) error
+}
+
+// ProviderError represents a non-2xx HTTP response from an upstream LLM provider.
+type ProviderError struct {
+	StatusCode int
+	Provider   string
+	Body       string
+}
+
+func (e *ProviderError) Error() string {
+	return fmt.Sprintf("%s api error %d: %s", e.Provider, e.StatusCode, e.Body)
 }
 
 const (
 	defaultHTTPTimeout = 120 * time.Second
+	probeTimeout       = 25 * time.Second
+	maxRetryAttempts   = 3
+	minRetryAfterDelay = 250 * time.Millisecond
+	maxRetryAfterDelay = 5 * time.Second
 	// MaxReclassifyBatchSize is the number of products sent to the provider in
 	// a single request. Callers use it to bound upstream work.
 	MaxReclassifyBatchSize = 5
@@ -286,16 +302,145 @@ func (c *Classifier) reclassifyBatch(ctx context.Context, cfg Config, items []Re
 }
 
 func (c *Classifier) invokeProvider(ctx context.Context, cfg Config, prompt string, maxTokens int) (string, error) {
+	return c.invokeProviderWithRetry(ctx, cfg, prompt, maxTokens, true)
+}
+
+func (c *Classifier) invokeProviderWithRetry(ctx context.Context, cfg Config, prompt string, maxTokens int, retry bool) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(cfg.Provider)) {
 	case "anthropic":
-		return c.callAnthropic(ctx, cfg, prompt, maxTokens)
+		return c.callAnthropic(ctx, cfg, prompt, maxTokens, retry)
 	case "gemini":
-		return c.callGemini(ctx, cfg, prompt)
+		return c.callGemini(ctx, cfg, prompt, retry)
 	case "openai", "openai-compatible":
-		return c.callOpenAI(ctx, cfg, prompt)
+		return c.callOpenAI(ctx, cfg, prompt, retry)
 	default:
 		return "", fmt.Errorf("unsupported llm provider: %s", cfg.Provider)
 	}
+}
+
+// TestClassification sends a minimal fail-fast JSON prompt to verify the
+// configured classification provider, model, base URL, and credentials.
+func (c *Classifier) TestClassification(ctx context.Context, cfg Config) error {
+	if !cfg.Enabled() {
+		return fmt.Errorf("llm classification is not configured")
+	}
+	probeCtx, cancel := withProbeTimeout(ctx)
+	defer cancel()
+
+	out, err := c.invokeProviderWithRetry(probeCtx, cfg, `Return {"ok":true}`, 32, false)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(out) == "" {
+		return fmt.Errorf("empty %s response", cfg.Provider)
+	}
+	return nil
+}
+
+// SanitizeProbeError maps an internal LLM error to a safe, user-facing string
+// without exposing API keys, query parameters, transport URLs, or upstream bodies.
+func SanitizeProbeError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var provErr *ProviderError
+	if errors.As(err, &provErr) {
+		switch provErr.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return "Authentication failed (check API key)"
+		case http.StatusNotFound:
+			return "Model not found (check model name)"
+		case http.StatusTooManyRequests:
+			return "Rate limited by provider (try again shortly)"
+		case http.StatusServiceUnavailable:
+			return "Provider model is temporarily busy (try again shortly)"
+		case http.StatusBadRequest, http.StatusUnprocessableEntity:
+			return "Request rejected by provider (check model name or vision support)"
+		default:
+			if provErr.StatusCode >= 500 {
+				return "Provider service error (try again shortly)"
+			}
+			return "Provider request failed"
+		}
+	}
+	if errors.Is(err, context.Canceled) {
+		return "Connection test canceled"
+	}
+	if isTimeoutError(err) {
+		return "Request timed out"
+	}
+	if strings.Contains(err.Error(), "refusing cross-host redirect") {
+		return "Cross-host redirect rejected"
+	}
+	if strings.Contains(err.Error(), "unsupported llm provider") {
+		return "Unsupported LLM provider"
+	}
+	return "Connection failed (check provider, base URL, and model)"
+}
+
+func withProbeTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= probeTimeout {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, probeTimeout)
+}
+
+func (c *Classifier) sleep(ctx context.Context, d time.Duration) error {
+	if c.sleepFn != nil {
+		return c.sleepFn(ctx, d)
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func retryDelay(attempt int, retryAfter string) time.Duration {
+	if raw := strings.TrimSpace(retryAfter); raw != "" {
+		if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
+			d := time.Duration(secs) * time.Second
+			if d < minRetryAfterDelay {
+				return minRetryAfterDelay
+			}
+			if d > maxRetryAfterDelay {
+				return maxRetryAfterDelay
+			}
+			return d
+		}
+	}
+	return time.Second << attempt
+}
+
+func (c *Classifier) doRequest(ctx context.Context, retry bool, buildReq func() (*http.Request, error)) (*http.Response, error) {
+	attempts := 1
+	if retry {
+		attempts = maxRetryAttempts
+	}
+	for attempt := 0; attempt < attempts; attempt++ {
+		req, err := buildReq()
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.client().Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if attempt < attempts-1 && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
+			delay := retryDelay(attempt, resp.Header.Get("Retry-After"))
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			if err := c.sleep(ctx, delay); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		return resp, nil
+	}
+	return nil, fmt.Errorf("request retry attempts exhausted")
 }
 
 func isValidMeasurementTuple(val *float64, unitType, unit *string) bool {
@@ -321,7 +466,7 @@ func (c *Classifier) client() *http.Client {
 	return newHTTPClient()
 }
 
-func (c *Classifier) callOpenAI(ctx context.Context, cfg Config, prompt string) (string, error) {
+func (c *Classifier) callOpenAI(ctx context.Context, cfg Config, prompt string, retry bool) (string, error) {
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	if base == "" {
 		base = "https://api.openai.com/v1"
@@ -335,22 +480,24 @@ func (c *Classifier) callOpenAI(ctx context.Context, cfg Config, prompt string) 
 		"response_format": map[string]string{"type": "json_object"},
 	}
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-	}
-	resp, err := c.client().Do(req)
+	resp, err := c.doRequest(ctx, retry, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/chat/completions", bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if cfg.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+		}
+		return req, nil
+	})
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("openai api error %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return "", &ProviderError{StatusCode: resp.StatusCode, Provider: "openai", Body: strings.TrimSpace(string(b))}
 	}
 	var parsed struct {
 		Choices []struct {
@@ -368,7 +515,7 @@ func (c *Classifier) callOpenAI(ctx context.Context, cfg Config, prompt string) 
 	return parsed.Choices[0].Message.Content, nil
 }
 
-func (c *Classifier) callAnthropic(ctx context.Context, cfg Config, prompt string, maxTokens int) (string, error) {
+func (c *Classifier) callAnthropic(ctx context.Context, cfg Config, prompt string, maxTokens int, retry bool) (string, error) {
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	if base == "" {
 		base = "https://api.anthropic.com"
@@ -384,22 +531,23 @@ func (c *Classifier) callAnthropic(ctx context.Context, cfg Config, prompt strin
 		},
 	}
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/messages", bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", cfg.APIKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
-
-	resp, err := c.client().Do(req)
+	resp, err := c.doRequest(ctx, retry, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/messages", bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-api-key", cfg.APIKey)
+		req.Header.Set("anthropic-version", "2023-06-01")
+		return req, nil
+	})
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("anthropic api error %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return "", &ProviderError{StatusCode: resp.StatusCode, Provider: "anthropic", Body: strings.TrimSpace(string(b))}
 	}
 	var parsed struct {
 		Content []struct {
@@ -415,7 +563,7 @@ func (c *Classifier) callAnthropic(ctx context.Context, cfg Config, prompt strin
 	return parsed.Content[0].Text, nil
 }
 
-func (c *Classifier) callGemini(ctx context.Context, cfg Config, prompt string) (string, error) {
+func (c *Classifier) callGemini(ctx context.Context, cfg Config, prompt string, retry bool) (string, error) {
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	if base == "" {
 		base = "https://generativelanguage.googleapis.com"
@@ -430,23 +578,24 @@ func (c *Classifier) callGemini(ctx context.Context, cfg Config, prompt string) 
 		},
 	}
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if cfg.APIKey != "" {
-		req.Header.Set("x-goog-api-key", cfg.APIKey)
-	}
-
-	resp, err := c.client().Do(req)
+	resp, err := c.doRequest(ctx, retry, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if cfg.APIKey != "" {
+			req.Header.Set("x-goog-api-key", cfg.APIKey)
+		}
+		return req, nil
+	})
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("gemini api error %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return "", &ProviderError{StatusCode: resp.StatusCode, Provider: "gemini", Body: strings.TrimSpace(string(b))}
 	}
 	var parsed struct {
 		Candidates []struct {

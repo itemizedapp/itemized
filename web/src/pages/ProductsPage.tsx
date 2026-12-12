@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingCart, Sparkles, X } from "lucide-react";
-import { apiFetch, AuthStatus, Category, invalidateInventoryQueries, Item, Location, Product, ShoppingListDeleteResponse, ShoppingListMutationResponse } from "../api";
+import { apiFetch, AppSettings, AuthStatus, Category, invalidateInventoryQueries, Item, Location, Product, ShoppingListDeleteResponse, ShoppingListMutationResponse } from "../api";
 import { useHelp } from "../components/HelpContext";
 import { useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
@@ -47,6 +47,7 @@ export const ProductsPage: React.FC = () => {
   const { openScanner } = useScannerControl();
   const [searchParams, setSearchParams] = useSearchParams();
   const [seedingStarter, setSeedingStarter] = useState(false);
+  const [savingLocale, setSavingLocale] = useState(false);
   const [starterError, setStarterError] = useState<string | null>(null);
   const [consumingIds, setConsumingIds] = useState<number[]>([]);
   const [quickConsumeError, setQuickConsumeError] = useState<string | null>(null);
@@ -184,6 +185,9 @@ export const ProductsPage: React.FC = () => {
     queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
   });
   const llmEnabled = Boolean(authStatus?.llm_enabled);
+  const receiptScanEnabled = Boolean(authStatus?.receipt_scan_enabled);
+  const isAdmin = authStatus?.user?.role === "admin";
+  const demoMode = Boolean(authStatus?.demo_mode);
   const quickActionsEnabled = authStatus?.user?.quick_actions_enabled !== false;
 
   useEffect(() => {
@@ -313,6 +317,31 @@ export const ProductsPage: React.FC = () => {
   const activeSortLabel = SORT_OPTIONS.find((opt) => opt.value === sort)?.label || "Name";
   const hasActiveFilters = Boolean(categoryId || locationId || q);
   const isEmptyCatalog = data?.status_counts?.all === 0 && !hasActiveFilters;
+  const { data: adminSettings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => apiFetch<AppSettings>("/api/settings"),
+    enabled: isEmptyCatalog && isAdmin,
+  });
+  const browserTimezone = useMemo(() => {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone?.trim() || "";
+      if (!tz || tz === "Local") return "";
+      const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
+      if (typeof intl.supportedValuesOf === "function") {
+        const supported = intl.supportedValuesOf("timeZone");
+        if (supported.length > 0 && !supported.includes(tz) && tz !== "UTC") return "";
+      }
+      return tz;
+    } catch {
+      return "";
+    }
+  }, []);
+  const effectiveTimezone = adminSettings?.timezone?.trim() || "UTC";
+  const effectiveCurrency = adminSettings?.currency_code?.trim() || authStatus?.currency_code || "USD";
+  const hasTimezoneConfigured = Boolean(adminSettings?.timezone_configured?.trim());
+  const targetTimezone = browserTimezone || effectiveTimezone;
+  const aiConfigured = llmEnabled || receiptScanEnabled;
+  const addItemStepNumber = 2 + (isAdmin ? 1 : 0) + (isAdmin && !demoMode ? 1 : 0);
   const hasTaxonomySetup = categories.length > 0 && locations.length > 0;
   const isInsecureNonLocal =
     typeof window !== "undefined" &&
@@ -338,6 +367,23 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
+  const handleConfirmLocale = async () => {
+    setSavingLocale(true);
+    setStarterError(null);
+    try {
+      await apiFetch("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ timezone: targetTimezone }),
+      });
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+      void qc.invalidateQueries({ queryKey: ["auth-status"] });
+    } catch (err) {
+      setStarterError(err instanceof Error ? err.message : "Failed to save timezone");
+    } finally {
+      setSavingLocale(false);
+    }
+  };
+
   const visibleItems: Product[] = products;
   const visibleIdSet = new Set(visibleItems.map((p) => p.id));
   const activeSelectedIds = selectedIds.filter((id) => visibleIdSet.has(id));
@@ -356,8 +402,8 @@ export const ProductsPage: React.FC = () => {
   const effectiveBusyAction: BulkBusyAction = merging
     ? "merge"
     : reclassifyApplying
-    ? "reclassify"
-    : bulkAction;
+      ? "reclassify"
+      : bulkAction;
 
   useEffect(() => {
     if (selectAllRef.current) {
@@ -1081,11 +1127,10 @@ export const ProductsPage: React.FC = () => {
                 aria-selected={active}
                 title={hasCount ? `${tab.label}: ${tab.count}` : undefined}
                 onClick={() => setStatusFilter(tab.value)}
-                className={`flex h-9 flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition @[420px]:px-2.5 sm:text-sm ${
-                  active
+                className={`flex h-9 flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition @[420px]:px-2.5 sm:text-sm ${active
                     ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
                     : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                }`}
+                  }`}
               >
                 <span>{tab.label}</span>
                 {hasCount && (
@@ -1166,11 +1211,10 @@ export const ProductsPage: React.FC = () => {
                           setSort(opt.value);
                           setSortMenuOpen(false);
                         }}
-                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm transition ${
-                          active
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm transition ${active
                             ? "bg-indigo-50 dark:bg-indigo-600/20 font-medium text-indigo-800 dark:text-indigo-200"
                             : "text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                        }`}
+                          }`}
                       >
                         <span>{opt.label}</span>
                         {active && <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />}
@@ -1263,7 +1307,7 @@ export const ProductsPage: React.FC = () => {
             <div>
               <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Welcome to itemized</h2>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                Get your household inventory up and running in two quick steps.
+                Get your household inventory up and running in a few quick steps.
               </p>
             </div>
 
@@ -1313,10 +1357,99 @@ export const ProductsPage: React.FC = () => {
                 )}
               </div>
 
+              {isAdmin && (
+                <div
+                  data-testid="onboarding-step-locale"
+                  className="flex flex-col gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex items-start gap-3">
+                    {hasTimezoneConfigured ? (
+                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="Completed" />
+                    ) : (
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-600/20 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                        2
+                      </span>
+                    )}
+                    <div>
+                      <div className="text-sm font-medium text-slate-900 dark:text-white">Confirm timezone &amp; currency</div>
+                      <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                        {hasTimezoneConfigured
+                          ? `Using ${effectiveTimezone} and ${effectiveCurrency}. Customize anytime in `
+                          : `Currently ${effectiveTimezone} · ${effectiveCurrency}. Confirm your timezone for accurate due dates, or update currency in `}
+                        <Link to="/settings?tab=general" className="text-indigo-700 dark:text-indigo-300 hover:underline">
+                          General Settings
+                        </Link>
+                        .
+                      </p>
+                    </div>
+                  </div>
+                  {!hasTimezoneConfigured && (
+                    <button
+                      type="button"
+                      disabled={savingLocale}
+                      onClick={() => void handleConfirmLocale()}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
+                    >
+                      {savingLocale && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {browserTimezone && browserTimezone !== effectiveTimezone
+                        ? `Use ${browserTimezone}`
+                        : `Confirm ${effectiveTimezone}`}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {isAdmin && !demoMode && (
+                <div
+                  data-testid="onboarding-step-ai"
+                  className="flex flex-col gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex items-start gap-3">
+                    {aiConfigured ? (
+                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="Completed" />
+                    ) : (
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-600/20 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                        3
+                      </span>
+                    )}
+                    <div>
+                      <div className="text-sm font-medium text-slate-900 dark:text-white">
+                        Enable AI naming &amp; receipt matching (Optional)
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                        {aiConfigured ? (
+                          <>
+                            {llmEnabled && receiptScanEnabled
+                              ? "Product classification and receipt matching enabled. Adjust anytime in "
+                              : llmEnabled
+                                ? "Product classification enabled. Add a vision model for receipt matching in "
+                                : "Receipt matching enabled. Add a classification model for barcode naming in "}
+                            <Link to="/settings?tab=ai" className="text-indigo-700 dark:text-indigo-300 hover:underline">
+                              AI Settings
+                            </Link>
+                            .
+                          </>
+                        ) : (
+                          "Clean up scanned barcode names and match receipt photos to cart prices. Preset providers have free tiers available with no credit card."
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  {!aiConfigured && (
+                    <Link
+                      to="/settings?tab=ai"
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" /> Set up AI
+                    </Link>
+                  )}
+                </div>
+              )}
+
               <div className="flex flex-col gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-start gap-3">
                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-600/20 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-                    2
+                    {addItemStepNumber}
                   </span>
                   <div>
                     <div className="text-sm font-medium text-slate-900 dark:text-white">Add your first item</div>
@@ -1374,11 +1507,10 @@ export const ProductsPage: React.FC = () => {
                 <div
                   key={p.id}
                   onClick={(e) => handleCardClick(e, p.id)}
-                  className={`group flex cursor-pointer flex-col justify-between rounded-2xl border p-4 transition ${
-                    checked
+                  className={`group flex cursor-pointer flex-col justify-between rounded-2xl border p-4 transition ${checked
                       ? "border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-500/10"
                       : "border-slate-200 bg-white hover:border-indigo-500/60 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:bg-slate-900"
-                  }`}
+                    }`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
@@ -1480,9 +1612,8 @@ export const ProductsPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setSort("name")}
-                      className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                        sort === "name" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                      }`}
+                      className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "name" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
+                        }`}
                     >
                       <span>Product</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
@@ -1495,9 +1626,8 @@ export const ProductsPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setSort("category")}
-                      className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                        sort === "category" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                      }`}
+                      className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "category" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
+                        }`}
                     >
                       <span>Category</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
@@ -1510,9 +1640,8 @@ export const ProductsPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setSort("location")}
-                      className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                        sort === "location" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                      }`}
+                      className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "location" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
+                        }`}
                     >
                       <span>Location</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
@@ -1525,9 +1654,8 @@ export const ProductsPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setSort("stock")}
-                      className={`inline-flex items-center justify-end gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                        sort === "stock" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                      }`}
+                      className={`inline-flex items-center justify-end gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "stock" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
+                        }`}
                     >
                       <span>Stock</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
@@ -1540,9 +1668,8 @@ export const ProductsPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setSort("due_date")}
-                      className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                        sort === "due_date" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                      }`}
+                      className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "due_date" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
+                        }`}
                     >
                       <span>Next Due</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
@@ -1555,9 +1682,8 @@ export const ProductsPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setSort("shopping_list")}
-                      className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${
-                        sort === "shopping_list" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
-                      }`}
+                      className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "shopping_list" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
+                        }`}
                     >
                       <span>Shopping List</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
@@ -1577,9 +1703,8 @@ export const ProductsPage: React.FC = () => {
                     <tr
                       key={p.id}
                       onClick={(e) => handleRowClick(e, p.id)}
-                      className={`group cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
-                        checked ? "bg-indigo-50/70 dark:bg-indigo-500/10" : ""
-                      }`}
+                      className={`group cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/50 ${checked ? "bg-indigo-50/70 dark:bg-indigo-500/10" : ""
+                        }`}
                     >
                       <td
                         className="w-10 whitespace-nowrap py-2.5 pl-4 pr-2"
@@ -1693,321 +1818,320 @@ export const ProductsPage: React.FC = () => {
       />
 
       {mergeModalOpen && activeSelectedProducts.length >= 2 && (
-            <ModalBackdrop
-              onClose={closeMergeModal}
-              ariaLabel="Merge Products"
-              className="flex items-center justify-center p-4"
-            >
-              <div className="w-full max-w-lg rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
-                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
-                  <div className="flex items-center gap-2">
-                    <GitMerge className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                    <h2 className="text-base font-semibold text-slate-900 dark:text-white">Merge Products</h2>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openHelpForScreen("dialog/merge-products")}
-                      aria-label="Help for Merge Products"
-                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-200"
-                    >
-                      <HelpCircle className="h-4 w-4" /> Help
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Close merge dialog"
-                      disabled={merging}
-                      onClick={closeMergeModal}
-                      className="rounded-lg p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-50"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-4 px-5 py-4">
-                  <p className="text-sm text-slate-700 dark:text-slate-300">
-                    Choose the destination product to keep. All variants, retail barcodes, and items from the other{" "}
-                    {activeSelectedProducts.length - 1} selected product{activeSelectedProducts.length - 1 === 1 ? "" : "s"}{" "}
-                    will be moved into it, and old product QR codes will redirect to it.
-                  </p>
-
-                  {mergeError && (
-                    <div
-                      role="alert"
-                      className="rounded-xl border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-3.5 py-2.5 text-sm text-rose-800 dark:text-rose-200"
-                    >
-                      {mergeError}
-                    </div>
-                  )}
-
-                  <div className="max-h-64 space-y-2 overflow-y-auto" role="radiogroup" aria-label="Destination product">
-                    {activeSelectedProducts.map((p) => {
-                      const selected = mergeTargetId === p.id;
-                      return (
-                        <label
-                          key={p.id}
-                          className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition ${
-                            selected
-                              ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/15"
-                              : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 hover:border-slate-300 dark:hover:border-slate-700"
-                          }`}
-                        >
-                          <div className="flex min-w-0 items-center gap-3">
-                            <input
-                              type="radio"
-                              name="merge-destination"
-                              value={p.id}
-                              checked={selected}
-                              disabled={merging}
-                              onChange={() => setMergeTargetId(p.id)}
-                              className="cursor-pointer accent-indigo-500"
-                            />
-                            <div className="min-w-0">
-                              <div className="truncate text-sm font-medium text-slate-900 dark:text-white">{p.name}</div>
-                              <div className="truncate text-xs text-slate-600 dark:text-slate-400">{p.category_name}</div>
-                            </div>
-                          </div>
-                          <span className="shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-200">
-                            {p.in_stock_count} in stock
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800 px-5 py-3.5">
-                  <button
-                    type="button"
-                    disabled={merging}
-                    onClick={closeMergeModal}
-                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={merging || !mergeTargetId}
-                    onClick={() => void handleConfirmMerge()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
-                  >
-                    <GitMerge className="h-4 w-4" />
-                    {merging ? "Merging..." : "Confirm Merge"}
-                  </button>
-                </div>
+        <ModalBackdrop
+          onClose={closeMergeModal}
+          ariaLabel="Merge Products"
+          className="flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <GitMerge className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">Merge Products</h2>
               </div>
-            </ModalBackdrop>
-          )}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openHelpForScreen("dialog/merge-products")}
+                  aria-label="Help for Merge Products"
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-200"
+                >
+                  <HelpCircle className="h-4 w-4" /> Help
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close merge dialog"
+                  disabled={merging}
+                  onClick={closeMergeModal}
+                  className="rounded-lg p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
 
-          {reclassifyModalOpen && (
-            <ModalBackdrop
-              onClose={closeReclassifyModal}
-              ariaLabel="Reclassify Products"
-              className="flex items-center justify-center p-4"
-            >
-              <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
-                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-amber-700 dark:text-amber-400" />
-                    <h2 className="text-base font-semibold text-slate-900 dark:text-white">Reclassify Products</h2>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openHelpForScreen("dialog/reclassify-products")}
-                      aria-label="Help for Reclassify Products"
-                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-200"
-                    >
-                      <HelpCircle className="h-4 w-4" /> Help
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Close reclassify dialog"
-                      disabled={reclassifyApplying}
-                      onClick={closeReclassifyModal}
-                      className="rounded-lg p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-50"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
+            <div className="space-y-4 px-5 py-4">
+              <p className="text-sm text-slate-700 dark:text-slate-300">
+                Choose the destination product to keep. All variants, retail barcodes, and items from the other{" "}
+                {activeSelectedProducts.length - 1} selected product{activeSelectedProducts.length - 1 === 1 ? "" : "s"}{" "}
+                will be moved into it, and old product QR codes will redirect to it.
+              </p>
+
+              {mergeError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-3.5 py-2.5 text-sm text-rose-800 dark:text-rose-200"
+                >
+                  {mergeError}
                 </div>
+              )}
 
-                <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-                  <p className="text-sm text-slate-700 dark:text-slate-300">
-                    Review standardized names below. Tweak any name or uncheck rows to exclude them. Products resolving to the same name (or matching an existing product) will be merged automatically.
-                  </p>
-
-                  {reclassifyLoading && (
-                    <div
-                      role="status"
-                      className="flex items-center gap-2 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-200"
+              <div className="max-h-64 space-y-2 overflow-y-auto" role="radiogroup" aria-label="Destination product">
+                {activeSelectedProducts.map((p) => {
+                  const selected = mergeTargetId === p.id;
+                  return (
+                    <label
+                      key={p.id}
+                      className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition ${selected
+                          ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/15"
+                          : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 hover:border-slate-300 dark:hover:border-slate-700"
+                        }`}
                     >
-                      <Loader2 className="h-4 w-4 animate-spin text-amber-700 dark:text-amber-400" />
-                      <span>
-                        Classifying {reclassifyProgress.done} / {reclassifyProgress.total} products...
+                      <div className="flex min-w-0 items-center gap-3">
+                        <input
+                          type="radio"
+                          name="merge-destination"
+                          value={p.id}
+                          checked={selected}
+                          disabled={merging}
+                          onChange={() => setMergeTargetId(p.id)}
+                          className="cursor-pointer accent-indigo-500"
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium text-slate-900 dark:text-white">{p.name}</div>
+                          <div className="truncate text-xs text-slate-600 dark:text-slate-400">{p.category_name}</div>
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                        {p.in_stock_count} in stock
                       </span>
-                    </div>
-                  )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
 
-                  {reclassifyError && (
-                    <div
-                      role="alert"
-                      className="rounded-xl border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-3.5 py-2.5 text-sm text-rose-800 dark:text-rose-200"
-                    >
-                      {reclassifyError}
-                    </div>
-                  )}
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={merging}
+                onClick={closeMergeModal}
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={merging || !mergeTargetId}
+                onClick={() => void handleConfirmMerge()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
+              >
+                <GitMerge className="h-4 w-4" />
+                {merging ? "Merging..." : "Confirm Merge"}
+              </button>
+            </div>
+          </div>
+        </ModalBackdrop>
+      )}
 
-                  {reclassifyRows.length > 0 && (
-                    <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-                      <table className="w-full text-left text-sm">
-                        <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-semibold uppercase text-slate-600 dark:text-slate-400">
-                          <tr>
-                            <th className="w-10 py-2.5 pl-3 pr-2">Use</th>
-                            <th className="py-2.5 pr-3">Current Name</th>
-                            <th className="py-2.5 pr-3">New Name</th>
-                            <th className="py-2.5 pr-3">Action</th>
+      {reclassifyModalOpen && (
+        <ModalBackdrop
+          onClose={closeReclassifyModal}
+          ariaLabel="Reclassify Products"
+          className="flex items-center justify-center p-4"
+        >
+          <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-amber-700 dark:text-amber-400" />
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">Reclassify Products</h2>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openHelpForScreen("dialog/reclassify-products")}
+                  aria-label="Help for Reclassify Products"
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-200"
+                >
+                  <HelpCircle className="h-4 w-4" /> Help
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close reclassify dialog"
+                  disabled={reclassifyApplying}
+                  onClick={closeReclassifyModal}
+                  className="rounded-lg p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              <p className="text-sm text-slate-700 dark:text-slate-300">
+                Review standardized names below. Tweak any name or uncheck rows to exclude them. Products resolving to the same name (or matching an existing product) will be merged automatically.
+              </p>
+
+              {reclassifyLoading && (
+                <div
+                  role="status"
+                  className="flex items-center gap-2 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-200"
+                >
+                  <Loader2 className="h-4 w-4 animate-spin text-amber-700 dark:text-amber-400" />
+                  <span>
+                    Classifying {reclassifyProgress.done} / {reclassifyProgress.total} products...
+                  </span>
+                </div>
+              )}
+
+              {reclassifyError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-3.5 py-2.5 text-sm text-rose-800 dark:text-rose-200"
+                >
+                  {reclassifyError}
+                </div>
+              )}
+
+              {reclassifyRows.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-semibold uppercase text-slate-600 dark:text-slate-400">
+                      <tr>
+                        <th className="w-10 py-2.5 pl-3 pr-2">Use</th>
+                        <th className="py-2.5 pr-3">Current Name</th>
+                        <th className="py-2.5 pr-3">New Name</th>
+                        <th className="py-2.5 pr-3">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
+                      {reclassifyRows.map((row) => {
+                        const action = reclassifyPreview.actions.get(row.productId) || { kind: "excluded" };
+                        return (
+                          <tr key={row.productId} className={row.included ? "" : "opacity-60"}>
+                            <td className="py-2.5 pl-3 pr-2">
+                              <input
+                                type="checkbox"
+                                checked={row.included}
+                                disabled={reclassifyApplying}
+                                aria-label={`Include ${row.currentName}`}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setReclassifyRows((prev) =>
+                                    prev.map((r) =>
+                                      r.productId === row.productId ? { ...r, included: checked } : r
+                                    )
+                                  );
+                                }}
+                                className="cursor-pointer rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950"
+                              />
+                            </td>
+                            <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-300">
+                              <div>{row.currentName}</div>
+                              {row.error && (
+                                <div className="text-xs text-amber-800 dark:text-amber-300">{row.error}</div>
+                              )}
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <input
+                                type="text"
+                                value={row.newName}
+                                disabled={reclassifyApplying}
+                                aria-label={`New name for ${row.currentName}`}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setReclassifyRows((prev) =>
+                                    prev.map((r) =>
+                                      r.productId === row.productId
+                                        ? { ...r, newName: val, included: true }
+                                        : r
+                                    )
+                                  );
+                                }}
+                                className="w-full min-w-[180px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-sm text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                              />
+                            </td>
+                            <td className="whitespace-nowrap py-2.5 pr-3 text-xs">
+                              {action.kind === "rename" && (
+                                <span className="inline-flex rounded-md bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 font-medium text-indigo-700 dark:text-indigo-300">
+                                  Rename
+                                </span>
+                              )}
+                              {action.kind === "merge_existing" && (
+                                <span className="inline-flex rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 font-medium text-amber-900 dark:text-amber-200">
+                                  Merge into existing: {action.targetName}
+                                </span>
+                              )}
+                              {action.kind === "merge_survivor" && (
+                                <span className="inline-flex rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 font-medium text-amber-900 dark:text-amber-200">
+                                  {action.renamed ? "Rename" : "Keep"} &amp; merge (+{action.mergeCount})
+                                </span>
+                              )}
+                              {action.kind === "merge_batch" && (
+                                <span className="inline-flex rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 font-medium text-amber-900 dark:text-amber-200">
+                                  Merge into {action.targetName}
+                                </span>
+                              )}
+                              {action.kind === "no_change" && (
+                                <span className="text-slate-600 dark:text-slate-400">No change</span>
+                              )}
+                              {action.kind === "excluded" && (
+                                <span className="text-slate-500">Excluded</span>
+                              )}
+                              {action.kind === "invalid" && (
+                                <span className="text-rose-700 dark:text-rose-300">Name required</span>
+                              )}
+                            </td>
                           </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
-                          {reclassifyRows.map((row) => {
-                            const action = reclassifyPreview.actions.get(row.productId) || { kind: "excluded" };
-                            return (
-                              <tr key={row.productId} className={row.included ? "" : "opacity-60"}>
-                                <td className="py-2.5 pl-3 pr-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={row.included}
-                                    disabled={reclassifyApplying}
-                                    aria-label={`Include ${row.currentName}`}
-                                    onChange={(e) => {
-                                      const checked = e.target.checked;
-                                      setReclassifyRows((prev) =>
-                                        prev.map((r) =>
-                                          r.productId === row.productId ? { ...r, included: checked } : r
-                                        )
-                                      );
-                                    }}
-                                    className="cursor-pointer rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950"
-                                  />
-                                </td>
-                                <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-300">
-                                  <div>{row.currentName}</div>
-                                  {row.error && (
-                                    <div className="text-xs text-amber-800 dark:text-amber-300">{row.error}</div>
-                                  )}
-                                </td>
-                                <td className="py-2.5 pr-3">
-                                  <input
-                                    type="text"
-                                    value={row.newName}
-                                    disabled={reclassifyApplying}
-                                    aria-label={`New name for ${row.currentName}`}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      setReclassifyRows((prev) =>
-                                        prev.map((r) =>
-                                          r.productId === row.productId
-                                            ? { ...r, newName: val, included: true }
-                                            : r
-                                        )
-                                      );
-                                    }}
-                                    className="w-full min-w-[180px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-sm text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
-                                  />
-                                </td>
-                                <td className="whitespace-nowrap py-2.5 pr-3 text-xs">
-                                  {action.kind === "rename" && (
-                                    <span className="inline-flex rounded-md bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 font-medium text-indigo-700 dark:text-indigo-300">
-                                      Rename
-                                    </span>
-                                  )}
-                                  {action.kind === "merge_existing" && (
-                                    <span className="inline-flex rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 font-medium text-amber-900 dark:text-amber-200">
-                                      Merge into existing: {action.targetName}
-                                    </span>
-                                  )}
-                                  {action.kind === "merge_survivor" && (
-                                    <span className="inline-flex rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 font-medium text-amber-900 dark:text-amber-200">
-                                      {action.renamed ? "Rename" : "Keep"} &amp; merge (+{action.mergeCount})
-                                    </span>
-                                  )}
-                                  {action.kind === "merge_batch" && (
-                                    <span className="inline-flex rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 font-medium text-amber-900 dark:text-amber-200">
-                                      Merge into {action.targetName}
-                                    </span>
-                                  )}
-                                  {action.kind === "no_change" && (
-                                    <span className="text-slate-600 dark:text-slate-400">No change</span>
-                                  )}
-                                  {action.kind === "excluded" && (
-                                    <span className="text-slate-500">Excluded</span>
-                                  )}
-                                  {action.kind === "invalid" && (
-                                    <span className="text-rose-700 dark:text-rose-300">Name required</span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
+              )}
+            </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800 px-5 py-3.5">
-                  <div className="text-xs text-slate-600 dark:text-slate-400">
-                    {reclassifyPreview.renameCount} rename{reclassifyPreview.renameCount === 1 ? "" : "s"},{" "}
-                    {reclassifyPreview.mergeCount} merge{reclassifyPreview.mergeCount === 1 ? "" : "s"}
-                    {reclassifyRows.some((r) => Boolean(r.error)) && (
-                      <span className="text-amber-800 dark:text-amber-300">
-                        {", "}
-                        {reclassifyRows.filter((r) => Boolean(r.error)).length} failed
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {!reclassifyLoading && reclassifyRows.some((r) => Boolean(r.error)) && (
-                      <button
-                        type="button"
-                        disabled={reclassifyApplying}
-                        onClick={() => void handleRetryFailedReclassify()}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 px-3.5 py-2 text-sm font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25 disabled:opacity-50"
-                      >
-                        <RotateCcw className="h-4 w-4" />
-                        Retry Failed
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={reclassifyApplying}
-                      onClick={closeReclassifyModal}
-                      className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={
-                        reclassifyLoading ||
-                        reclassifyApplying ||
-                        reclassifyPreview.includedCount === 0 ||
-                        reclassifyPreview.invalidCount > 0 ||
-                        (reclassifyPreview.renameCount === 0 && reclassifyPreview.mergeCount === 0)
-                      }
-                      onClick={() => void handleConfirmReclassify()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      {reclassifyApplying ? "Applying..." : "Apply Changes"}
-                    </button>
-                  </div>
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800 px-5 py-3.5">
+              <div className="text-xs text-slate-600 dark:text-slate-400">
+                {reclassifyPreview.renameCount} rename{reclassifyPreview.renameCount === 1 ? "" : "s"},{" "}
+                {reclassifyPreview.mergeCount} merge{reclassifyPreview.mergeCount === 1 ? "" : "s"}
+                {reclassifyRows.some((r) => Boolean(r.error)) && (
+                  <span className="text-amber-800 dark:text-amber-300">
+                    {", "}
+                    {reclassifyRows.filter((r) => Boolean(r.error)).length} failed
+                  </span>
+                )}
               </div>
-            </ModalBackdrop>
-          )}
+              <div className="flex items-center gap-2">
+                {!reclassifyLoading && reclassifyRows.some((r) => Boolean(r.error)) && (
+                  <button
+                    type="button"
+                    disabled={reclassifyApplying}
+                    onClick={() => void handleRetryFailedReclassify()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 px-3.5 py-2 text-sm font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    Retry Failed
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={reclassifyApplying}
+                  onClick={closeReclassifyModal}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    reclassifyLoading ||
+                    reclassifyApplying ||
+                    reclassifyPreview.includedCount === 0 ||
+                    reclassifyPreview.invalidCount > 0 ||
+                    (reclassifyPreview.renameCount === 0 && reclassifyPreview.mergeCount === 0)
+                  }
+                  onClick={() => void handleConfirmReclassify()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  {reclassifyApplying ? "Applying..." : "Apply Changes"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </ModalBackdrop>
+      )}
 
       {quickConsumeError && (
         <div

@@ -3985,3 +3985,174 @@ func TestCreateVariantWithBarcodesAtomic(t *testing.T) {
 		t.Fatalf("expected first barcode rolled back, count=%d", count)
 	}
 }
+
+func TestSettingsLLMConnectionTestEndpoint(t *testing.T) {
+	e := newShoppingListTestEnv(t)
+
+	// Unauthenticated -> 401
+	rec := doReq(t, e.h, http.MethodPost, "/api/settings/llm/test", map[string]any{
+		"llm_provider": "gemini",
+		"llm_model":    "gemini-flash-lite-latest",
+	}, "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauthenticated, got %d", rec.Code)
+	}
+
+	// Non-admin member -> 403
+	rec = doReq(t, e.h, http.MethodPost, "/api/users", map[string]any{
+		"email":    "member@home.local",
+		"password": "password123",
+		"role":     "member",
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create member expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, e.h, http.MethodPost, "/api/auth/login", map[string]any{
+		"email":    "member@home.local",
+		"password": "password123",
+		"mode":     "bearer",
+	}, "")
+	var memberLogin struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &memberLogin)
+
+	rec = doReq(t, e.h, http.MethodPost, "/api/settings/llm/test", map[string]any{
+		"llm_provider": "gemini",
+		"llm_model":    "gemini-flash-lite-latest",
+	}, memberLogin.Token)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for member, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Validation: unsupported provider or both models empty -> 422
+	for _, bad := range []map[string]any{
+		{"llm_provider": "", "llm_model": "m"},
+		{"llm_provider": "bogus", "llm_model": "m"},
+		{"llm_provider": "gemini", "llm_model": "", "llm_receipt_model": ""},
+	} {
+		rec = doReq(t, e.h, http.MethodPost, "/api/settings/llm/test", bad, e.tok)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422 for %+v, got %d: %s", bad, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Mixed pass/fail: classification succeeds while vision model rejects image input; error is sanitized.
+	var capturedAuthA []string
+	serverA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedAuthA = append(capturedAuthA, r.Header.Get("Authorization"))
+		bodyBytes, _ := io.ReadAll(r.Body)
+		bodyStr := string(bodyBytes)
+		if strings.Contains(bodyStr, `"model":"vision-bad"`) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"image_url unsupported secret-draft-key https://private-host.internal"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"ok\":true}"}}]}`))
+	}))
+	defer serverA.Close()
+
+	rec = doReq(t, e.h, http.MethodPost, "/api/settings/llm/test", map[string]any{
+		"llm_provider":      "openai-compatible",
+		"llm_model":         "text-good",
+		"llm_receipt_model": "vision-bad",
+		"llm_base_url":      serverA.URL,
+		"llm_api_key":       "secret-draft-key",
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on mixed probe, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "secret-draft-key") || strings.Contains(rec.Body.String(), "private-host.internal") {
+		t.Fatalf("response leaked sensitive details: %s", rec.Body.String())
+	}
+	var mixedResp struct {
+		OK             bool `json:"ok"`
+		Classification struct {
+			Tested bool   `json:"tested"`
+			OK     bool   `json:"ok"`
+			Error  string `json:"error"`
+		} `json:"classification"`
+		Receipt struct {
+			Tested bool   `json:"tested"`
+			OK     bool   `json:"ok"`
+			Error  string `json:"error"`
+		} `json:"receipt"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &mixedResp); err != nil {
+		t.Fatalf("decode mixed response: %v", err)
+	}
+	if mixedResp.OK || !mixedResp.Classification.Tested || !mixedResp.Classification.OK || !mixedResp.Receipt.Tested || mixedResp.Receipt.OK || mixedResp.Receipt.Error == "" {
+		t.Fatalf("unexpected mixed probe response: %+v", mixedResp)
+	}
+
+	// Save settings with stored API key, then test stored-key reuse on matching target
+	// and non-forwarding when base_url or provider differs.
+	rec = doReq(t, e.h, http.MethodPatch, "/api/settings", map[string]any{
+		"llm_provider": "openai-compatible",
+		"llm_model":    "text-good",
+		"llm_base_url": serverA.URL,
+		"llm_api_key":  "saved-secret-key",
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save settings expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	capturedAuthA = nil
+	rec = doReq(t, e.h, http.MethodPost, "/api/settings/llm/test", map[string]any{
+		"llm_provider": "openai-compatible",
+		"llm_model":    "text-good",
+		"llm_base_url": serverA.URL + "/",
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("matching target test expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(capturedAuthA) != 1 || capturedAuthA[0] != "Bearer saved-secret-key" {
+		t.Fatalf("expected stored API key reused on matching provider+base_url, got %v", capturedAuthA)
+	}
+
+	var capturedAuthB []string
+	serverB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedAuthB = append(capturedAuthB, r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"ok\":true}"}}]}`))
+	}))
+	defer serverB.Close()
+
+	rec = doReq(t, e.h, http.MethodPost, "/api/settings/llm/test", map[string]any{
+		"llm_provider": "openai-compatible",
+		"llm_model":    "text-good",
+		"llm_base_url": serverB.URL,
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("changed base_url test expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(capturedAuthB) != 1 || capturedAuthB[0] != "" {
+		t.Fatalf("stored API key MUST NOT be sent to changed base_url, got %v", capturedAuthB)
+	}
+
+	// Changed provider to "openai" with matching empty/other base_url also must not reuse stored key.
+	capturedAuthB = nil
+	rec = doReq(t, e.h, http.MethodPost, "/api/settings/llm/test", map[string]any{
+		"llm_provider": "openai",
+		"llm_model":    "text-good",
+		"llm_base_url": serverB.URL,
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("changed provider test expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(capturedAuthB) != 1 || capturedAuthB[0] != "" {
+		t.Fatalf("stored API key MUST NOT be sent when provider changes, got %v", capturedAuthB)
+	}
+
+	// Demo mode rejects /api/settings/llm/test with 403.
+	_, demoHandler := newDemoEnvLLMServer(t)
+	rec = doReq(t, demoHandler, http.MethodPost, "/api/settings/llm/test", map[string]any{
+		"llm_provider": "gemini",
+		"llm_model":    "gemini-flash-lite-latest",
+		"llm_api_key":  "k",
+	}, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 in DemoMode, got %d: %s", rec.Code, rec.Body.String())
+	}
+}

@@ -18,9 +18,13 @@ Get from a fresh itemized instance to tracking your pantry, fridge, and freezer 
 
 When you open itemized for the first time, the setup screen prompts you to create the initial **Admin** account with an email address and password (at least 8 characters). You can add other household members or configure OIDC later in [Accounts and SSO](../configure/accounts-and-sso.md).
 
-## Set up locations and categories
+## Finish first-run household setup
 
-On a fresh instance, the home page displays a **Get Started** card with a 1-click **Load Starter Setup** button that adds a ready-to-use grocery-store category list and common household locations (with freezers pre-flagged). You can also customize or build your own tree anytime in **Locations** and **Categories**, or type a new name directly inside the Category or Location dropdowns while adding or scanning a product to create it on the spot.
+On a fresh instance, the home page displays a **Welcome to itemized** card to walk administrators through setup before adding items:
+
+1. **Set up locations & categories:** Select **Load Starter Setup** to add a ready-to-use grocery-store category list and common household locations (with freezers pre-flagged), or customize your tree in **Locations** and **Categories**. You can also type a new name directly inside the Category or Location dropdowns while adding or scanning a product to create it on the spot.
+2. **Confirm timezone & currency:** Confirm your browser-detected timezone in one click so expiration dates and reminder digests align with your household, or open **General Settings** to pick a different timezone or currency.
+3. **Enable AI naming & receipt matching (Optional):** Follow **Set up AI** to turn on free-tier AI product naming and receipt photo matching in **Settings → AI & Classification** before scanning your first barcode. See [UPC lookup and AI classification](../configure/upc-and-ai.md).
 
 ## Add your first product
 

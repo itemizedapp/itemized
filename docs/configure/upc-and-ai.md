@@ -18,12 +18,15 @@ When you scan an unknown retail barcode in **Purchase** mode, itemized looks up 
 
 ## Configuring optional AI classification
 
-Out of the box, the Open Facts databases provide raw product titles and brands. To automatically normalize names into your `Item, Variety, Detail` style and suggest the best matching **Category** and **Location**:
+Out of the box, the Open Facts databases provide raw product titles and brands. To automatically normalize names into your `Item, Variety, Detail` style, suggest the best matching **Category** and **Location**, and match receipt photos in Shopping Mode:
 
 1. Open **Settings → AI & Classification**.
-2. Choose a provider: **Anthropic**, **OpenAI**, **Gemini**, or **OpenAI-Compatible (Ollama)**.
-3. Enter the **Product Classification Model** (`llm_model`), or leave it blank to disable UPC classification. Add an optional **Receipt Matching Model** (`llm_receipt_model`) with a vision-capable model to enable receipt matching. Both features share the provider, optional **Base URL** (for Ollama or self-hosted endpoints, such as `http://ollama:11434/v1`), and **API Key**.
-4. Select **Save AI Settings**.
+2. Pick a quick-setup preset (or choose **Anthropic**, **OpenAI**, **Gemini**, or **OpenAI-Compatible** manually):
+   - **Google Gemini (Recommended · Free tier):** Pre-fills `gemini-flash-lite-latest` for both product classification and receipt vision with a link to create a free API key in Google AI Studio (no credit card required; paid-tier users can swap **Receipt Matching Model** to a heavier vision model for complex receipts). Free-tier requests may be used by Google to improve its models.
+   - **Groq (Free tier · Fast naming):** Pre-fills `https://api.groq.com/openai/v1` with an editable fast text model and a link to Groq Console (no credit card required; leave **Receipt Matching Model** blank unless using a vision-capable model).
+   - **Ollama (Local · Private):** Pre-fills `http://ollama:11434/v1` for self-hosted local inference with no API key required.
+3. Paste your **API Key** (if required) and adjust **Product Classification Model**, **Receipt Matching Model** (leave blank to disable receipt matching), or **Base URL (optional)** as needed.
+4. Click **Test Connection** to verify classification and vision support before saving, then select **Save AI Settings**.
 
 You can also configure these via environment variables (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_RECEIPT_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`). Clearing `LLM_MODEL` disables classification only, clearing `LLM_RECEIPT_MODEL` disables receipt matching only, and clearing `LLM_PROVIDER` disables both. See the [Configuration reference](../self-hosting/configuration.md).
 

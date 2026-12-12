@@ -684,7 +684,9 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(apiKey).toBeDisabled();
     expect(apiKey).toHaveValue("");
     expect(screen.queryByText("demo-secret-key")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Test Connection" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Save AI Settings" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Google Gemini/i })).toBeDisabled();
     expect(fetchMock).not.toHaveBeenCalledWith("/api/settings", expect.objectContaining({ method: "PATCH" }));
   });
 
@@ -728,7 +730,9 @@ describe("SettingsPage role-based visibility and navigation", () => {
     const managedInputs = screen.getAllByPlaceholderText("Managed by operator");
     expect(managedInputs.length).toBeGreaterThan(0);
     managedInputs.forEach((input) => expect(input).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Test Connection" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Save AI Settings" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Google Gemini/i })).toBeDisabled();
     expect(fetchMock).not.toHaveBeenCalledWith("/api/settings", expect.objectContaining({ method: "PATCH" }));
   });
 
@@ -1321,5 +1325,132 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     expect(screen.queryByTestId("ha-integration-helper")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
     expect(screen.queryByTestId("ha-notifications-notice")).not.toBeInTheDocument();
+  });
+
+  it("populates AI quick-setup presets without auto-saving and tests draft connections", async () => {
+    const testPayloads: Array<Record<string, unknown>> = [];
+    const patchPayloads: Array<Record<string, unknown>> = [];
+    let testCall = 0;
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/settings" && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            base_url: "https://itemized.example.com",
+            due_date_average_count: 3,
+            oidc_issuer: "",
+            oidc_client_id: "",
+            oidc_has_secret: false,
+            oidc_auto_provision: false,
+            oidc_force: false,
+            llm_provider: "",
+            llm_model: "",
+            llm_receipt_model: "",
+            llm_base_url: "",
+            llm_has_api_key: false,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/settings" && init?.method === "PATCH") {
+        patchPayloads.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      if (url === "/api/settings/llm/test" && init?.method === "POST") {
+        testCall++;
+        testPayloads.push(JSON.parse(String(init.body)));
+        if (testCall === 1) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              classification: { tested: true, ok: true },
+              receipt: { tested: true, ok: true },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            classification: { tested: true, ok: true },
+            receipt: { tested: true, ok: false, error: "Request rejected by provider (check model name or vision support)" },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=ai" });
+
+    // Test Connection disabled until provider + model are entered
+    const testBtn = await screen.findByRole("button", { name: "Test Connection" });
+    expect(testBtn).toBeDisabled();
+
+    // Google Gemini preset populates models, AI Studio link, and privacy note without saving
+    fireEvent.click(screen.getByRole("button", { name: /Google Gemini/i }));
+    expect(screen.getByLabelText("LLM Provider")).toHaveValue("gemini");
+    expect(screen.getByLabelText("Product Classification Model")).toHaveValue("gemini-flash-lite-latest");
+    expect(screen.getByLabelText("Receipt Matching Model")).toHaveValue("gemini-flash-lite-latest");
+    expect(screen.getByLabelText(/Base URL/i)).toHaveValue("");
+    const guidance = screen.getByTestId("ai-preset-guidance");
+    expect(within(guidance).getByRole("link", { name: /Google AI Studio/i })).toHaveAttribute(
+      "href",
+      "https://aistudio.google.com/apikey"
+    );
+    expect(guidance).toHaveTextContent(/improve its models/i);
+    expect(patchPayloads).toHaveLength(0);
+    expect(testBtn).toBeEnabled();
+
+    // Test Connection posts draft values (omitting blank api key) and displays pass state
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "gem-key" } });
+    fireEvent.click(testBtn);
+    await waitFor(() => expect(testPayloads).toHaveLength(1));
+    expect(testPayloads[0]).toEqual({
+      llm_provider: "gemini",
+      llm_model: "gemini-flash-lite-latest",
+      llm_receipt_model: "gemini-flash-lite-latest",
+      llm_base_url: "",
+      llm_api_key: "gem-key",
+    });
+    const res1 = await screen.findByTestId("llm-test-result");
+    expect(res1).toHaveTextContent("Product classification: Connected");
+    expect(res1).toHaveTextContent("Receipt vision: Connected");
+    expect(patchPayloads).toHaveLength(0);
+
+    // Groq preset populates OpenAI-compatible URL, editable text model, blank receipt model, and Groq link
+    fireEvent.click(screen.getByRole("button", { name: /^Groq/i }));
+    expect(screen.queryByTestId("llm-test-result")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("LLM Provider")).toHaveValue("openai-compatible");
+    expect(screen.getByLabelText(/Base URL/i)).toHaveValue("https://api.groq.com/openai/v1");
+    expect(screen.getByLabelText("Product Classification Model")).toHaveValue("openai/gpt-oss-20b");
+    expect(screen.getByLabelText("Receipt Matching Model")).toHaveValue("");
+    expect(within(screen.getByTestId("ai-preset-guidance")).getByRole("link", { name: /Groq Console/i })).toHaveAttribute(
+      "href",
+      "https://console.groq.com/keys"
+    );
+
+    // Ollama preset populates local URL and clears key requirement
+    fireEvent.click(screen.getByRole("button", { name: /^Ollama/i }));
+    expect(screen.getByLabelText("LLM Provider")).toHaveValue("openai-compatible");
+    expect(screen.getByLabelText(/Base URL/i)).toHaveValue("http://ollama:11434/v1");
+    expect(screen.getByTestId("ai-preset-guidance")).toHaveTextContent(/no API key required/i);
+
+    // Mixed test failure displays per-feature error
+    fireEvent.change(screen.getByLabelText("Product Classification Model"), { target: { value: "llama3.2" } });
+    fireEvent.change(screen.getByLabelText("Receipt Matching Model"), { target: { value: "text-only" } });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Test Connection" }));
+    await waitFor(() => expect(testPayloads).toHaveLength(2));
+    expect(testPayloads[1]).toEqual({
+      llm_provider: "openai-compatible",
+      llm_model: "llama3.2",
+      llm_receipt_model: "text-only",
+      llm_base_url: "http://ollama:11434/v1",
+    });
+    const res2 = await screen.findByTestId("llm-test-result");
+    expect(res2).toHaveTextContent("Product classification: Connected");
+    expect(res2).toHaveTextContent("Receipt vision: Request rejected by provider");
   });
 });

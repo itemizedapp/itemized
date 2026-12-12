@@ -733,3 +733,239 @@ func TestReclassifyNamesSubBatchingAndTimeoutRecovery(t *testing.T) {
 		t.Fatalf("expected 1 call on non-timeout failure, got %d", errCalls)
 	}
 }
+
+func TestClassifierTransientRetriesOn429And503(t *testing.T) {
+	t.Run("503 followed by 200 recovers transparently for classification and receipt", func(t *testing.T) {
+		var delays []time.Duration
+		attempts := 0
+		c := NewClassifier()
+		c.sleepFn = func(ctx context.Context, d time.Duration) error {
+			delays = append(delays, d)
+			return nil
+		}
+		c.HTTPClient = &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				attempts++
+				b, _ := io.ReadAll(r.Body)
+				if len(b) == 0 {
+					t.Fatalf("expected non-empty request body on attempt %d", attempts)
+				}
+				if attempts == 1 {
+					return &http.Response{
+						StatusCode: http.StatusServiceUnavailable,
+						Header:     http.Header{},
+						Body:       io.NopCloser(strings.NewReader(`{"error":"model busy"}`)),
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"{\"product_name\":\"Milk, Whole\"}"}]}}]}`)),
+				}, nil
+			}),
+		}
+
+		cfg := Config{Provider: "gemini", Model: "gemini-flash-lite-latest", APIKey: "k", BaseURL: "https://gemini.test"}
+		got, err := c.Classify(context.Background(), cfg, "Whole Milk", "1 gal", nil)
+		if err != nil {
+			t.Fatalf("expected recovery after 503, got err: %v", err)
+		}
+		if got == nil || got.ProductName != "Milk, Whole" {
+			t.Fatalf("unexpected classification: %+v", got)
+		}
+		if attempts != 2 || len(delays) != 1 || delays[0] != time.Second {
+			t.Fatalf("expected 2 attempts and [1s] delay, got attempts=%d delays=%v", attempts, delays)
+		}
+
+		// Receipt parsing also retries on 503 with fresh body
+		attempts = 0
+		delays = nil
+		c.HTTPClient = &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				attempts++
+				b, _ := io.ReadAll(r.Body)
+				if !strings.Contains(string(b), "cmVjZWlwdA==") {
+					t.Fatalf("expected receipt payload intact on attempt %d", attempts)
+				}
+				if attempts == 1 {
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests,
+						Header:     http.Header{"Retry-After": []string{"2"}},
+						Body:       io.NopCloser(strings.NewReader(`rate limit`)),
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"{\"matched_store_id\":null,\"store_name\":\"Market\",\"receipt_date\":null,\"lines\":[]}"}]}}]}`)),
+				}, nil
+			}),
+		}
+		cfg.ReceiptModel = "gemini-flash-latest"
+		rOut, err := c.ParseReceipt(context.Background(), cfg, []ReceiptImage{{MIMEType: "image/jpeg", Data: []byte("receipt")}}, ReceiptParseInput{CurrencyCode: "USD"})
+		if err != nil {
+			t.Fatalf("expected receipt recovery after 429, got %v", err)
+		}
+		if rOut.StoreName != "Market" || attempts != 2 || len(delays) != 1 || delays[0] != 2*time.Second {
+			t.Fatalf("unexpected receipt retry result: out=%+v attempts=%d delays=%v", rOut, attempts, delays)
+		}
+	})
+
+	t.Run("persistent 503 stops after 3 attempts and respects Retry-After clamp", func(t *testing.T) {
+		var delays []time.Duration
+		attempts := 0
+		c := NewClassifier()
+		c.sleepFn = func(ctx context.Context, d time.Duration) error {
+			delays = append(delays, d)
+			return nil
+		}
+		c.HTTPClient = &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				attempts++
+				return &http.Response{
+					StatusCode: http.StatusServiceUnavailable,
+					Header:     http.Header{"Retry-After": []string{"30"}},
+					Body:       io.NopCloser(strings.NewReader(`busy`)),
+				}, nil
+			}),
+		}
+		cfg := Config{Provider: "openai", Model: "gpt-4o-mini", APIKey: "k", BaseURL: "https://openai.test/v1"}
+		_, err := c.Classify(context.Background(), cfg, "Milk", "1 gal", nil)
+		if err == nil {
+			t.Fatalf("expected error after persistent 503")
+		}
+		var provErr *ProviderError
+		if !errors.As(err, &provErr) || provErr.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("expected ProviderError 503, got %v", err)
+		}
+		if attempts != 3 || len(delays) != 2 || delays[0] != 5*time.Second || delays[1] != 5*time.Second {
+			t.Fatalf("expected 3 attempts with clamped [5s 5s] delays, got attempts=%d delays=%v", attempts, delays)
+		}
+	})
+
+	t.Run("401 does not retry and canceled context aborts backoff", func(t *testing.T) {
+		attempts := 0
+		c := NewClassifier()
+		c.sleepFn = func(ctx context.Context, d time.Duration) error {
+			t.Fatalf("sleep should not be called on 401")
+			return nil
+		}
+		c.HTTPClient = &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				attempts++
+				return &http.Response{
+					StatusCode: http.StatusUnauthorized,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader(`bad key`)),
+				}, nil
+			}),
+		}
+		cfg := Config{Provider: "anthropic", Model: "claude-3-5-haiku-latest", APIKey: "bad", BaseURL: "https://anth.test"}
+		if _, err := c.Classify(context.Background(), cfg, "Milk", "1 gal", nil); err == nil {
+			t.Fatalf("expected 401 error")
+		}
+		if attempts != 1 {
+			t.Fatalf("expected 1 attempt on 401, got %d", attempts)
+		}
+
+		// Canceled context during sleep stops immediately.
+		ctx, cancel := context.WithCancel(context.Background())
+		c2 := NewClassifier()
+		c2.sleepFn = func(sctx context.Context, d time.Duration) error {
+			cancel()
+			return sctx.Err()
+		}
+		c2Calls := 0
+		c2.HTTPClient = &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				c2Calls++
+				return &http.Response{
+					StatusCode: http.StatusServiceUnavailable,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader(`busy`)),
+				}, nil
+			}),
+		}
+		_, err := c2.Classify(ctx, cfg, "Milk", "1 gal", nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if c2Calls != 1 {
+			t.Fatalf("expected 1 attempt before cancel aborted backoff, got %d", c2Calls)
+		}
+	})
+}
+
+func TestConnectionProbesAcrossProvidersAndSanitization(t *testing.T) {
+	providers := []string{"anthropic", "openai", "gemini", "openai-compatible"}
+	for _, provider := range providers {
+		provider := provider
+		t.Run(provider, func(t *testing.T) {
+			var capturedHeader string
+			var capturedBody string
+			c := NewClassifier()
+			c.HTTPClient = &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					b, _ := io.ReadAll(r.Body)
+					capturedBody = string(b)
+					if provider == "gemini" {
+						capturedHeader = r.Header.Get("x-goog-api-key")
+					}
+					var respBody string
+					switch provider {
+					case "anthropic":
+						respBody = `{"content":[{"text":"{\"ok\":true}"}]}`
+					case "gemini":
+						respBody = `{"candidates":[{"content":{"parts":[{"text":"{\"ok\":true}"}]}}]}`
+					default:
+						respBody = `{"choices":[{"message":{"content":"{\"ok\":true}"}}]}`
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(respBody)),
+					}, nil
+				}),
+			}
+			cfg := Config{Provider: provider, Model: "text-model", ReceiptModel: "vision-model", APIKey: "secret-key", BaseURL: "http://llm.test"}
+			if err := c.TestClassification(context.Background(), cfg); err != nil {
+				t.Fatalf("TestClassification(%s) failed: %v", provider, err)
+			}
+			if provider == "gemini" && capturedHeader != "secret-key" {
+				t.Fatalf("expected x-goog-api-key header, got %q", capturedHeader)
+			}
+
+			if err := c.TestReceiptVision(context.Background(), cfg); err != nil {
+				t.Fatalf("TestReceiptVision(%s) failed: %v", provider, err)
+			}
+			if !strings.Contains(capturedBody, "iVBORw0KGgo") {
+				t.Fatalf("expected embedded 1x1 PNG base64 in vision probe payload")
+			}
+		})
+	}
+
+	// Probes are fail-fast (no retries on 503) and SanitizeProbeError strips secrets/URLs.
+	attempts := 0
+	c := NewClassifier()
+	c.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			return &http.Response{
+				StatusCode: http.StatusServiceUnavailable,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader(`secret-key https://internal.example.com/v1`)),
+			}, nil
+		}),
+	}
+	err := c.TestClassification(context.Background(), Config{Provider: "gemini", Model: "m", APIKey: "secret-key", BaseURL: "https://internal.example.com"})
+	if attempts != 1 {
+		t.Fatalf("expected fail-fast probe with 1 attempt, got %d", attempts)
+	}
+	sanitized := SanitizeProbeError(err)
+	if strings.Contains(sanitized, "secret-key") || strings.Contains(sanitized, "internal.example.com") {
+		t.Fatalf("sanitized error leaked sensitive info: %q", sanitized)
+	}
+	if sanitized != "Provider model is temporarily busy (try again shortly)" {
+		t.Fatalf("unexpected sanitized error: %q", sanitized)
+	}
+}
