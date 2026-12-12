@@ -8,11 +8,12 @@ import {
   PackageOpen,
   Pencil,
   Printer,
+  Trash2,
   X,
 } from "lucide-react";
 import { useMobileDock } from "./Layout";
 
-export type ItemBulkBusyAction = "consume" | "open" | "print_label" | "edit" | null;
+export type ItemBulkBusyAction = "consume" | "open" | "print_label" | "edit" | "delete" | null;
 
 export interface ItemsBulkBarProps {
   selectedCount: number;
@@ -28,6 +29,7 @@ export interface ItemsBulkBarProps {
   onEdit: () => void;
   onOpen: () => void;
   onReprintLabels: () => void;
+  onDelete: () => void;
 }
 
 export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
@@ -44,6 +46,7 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
   onEdit,
   onOpen,
   onReprintLabels,
+  onDelete,
 }) => {
   const { setMobileDock } = useMobileDock();
   const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
@@ -294,6 +297,22 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
                     <span>{busyAction === "print_label" ? "Printing..." : "Reprint Labels"}</span>
                   </button>
                 )}
+
+                <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => {
+                    setDesktopMoreOpen(false);
+                    onDelete();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-500/15"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{busyAction === "delete" ? "Deleting..." : "Delete Item"}</span>
+                </button>
               </div>
             )}
           </div>
@@ -385,6 +404,21 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
                   <span>{busyAction === "print_label" ? "Printing..." : "Reprint Labels"}</span>
                 </button>
               )}
+
+              <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setMobileSheetOpen(false);
+                  onDelete();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-500/15"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>{busyAction === "delete" ? "Deleting..." : "Delete Item"}</span>
+              </button>
             </div>
           </div>
         </div>

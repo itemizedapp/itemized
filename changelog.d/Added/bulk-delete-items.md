@@ -1,0 +1,1 @@
+- **Bulk delete items on product detail.** Select one or more in-stock items on a product detail page and choose **Delete Item** from the bulk **More** overflow menu on desktop or mobile to permanently remove them after confirmation.

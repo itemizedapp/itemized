@@ -1744,4 +1744,171 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     await waitFor(() => expect(patchPayloads).toHaveLength(2));
     expect(patchPayloads[1]).toEqual({ name: null });
   });
+
+  it("bulk deletes selected items from desktop More menu and mobile dock sheet with confirmation and partial-failure handling", async () => {
+    let currentItems = [
+      { ...MOCK_PRODUCT_RESPONSE.items[0], id: 5 },
+      { ...MOCK_PRODUCT_RESPONSE.items[0], id: 6 },
+    ];
+    let failDeleteIds = new Set<number>();
+    const deleteCalls: string[] = [];
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/status") {
+        return new Response(
+          JSON.stringify({
+            initialized: true,
+            oidc_enabled: false,
+            oidc_force: false,
+            printers_enabled: false,
+            user: { id: 1, email: "a@b.c", role: "admin" },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/products/1" && !init?.method) {
+        return new Response(
+          JSON.stringify({
+            ...MOCK_PRODUCT_RESPONSE,
+            product: { ...MOCK_PRODUCT_RESPONSE.product, in_stock_count: currentItems.length },
+            items: currentItems,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/locations") {
+        return new Response(
+          JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/store-layouts") {
+        return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+      }
+      if (url.startsWith("/api/items/") && init?.method === "DELETE") {
+        deleteCalls.push(url);
+        const itemId = Number(url.split("/").pop());
+        if (failDeleteIds.has(itemId)) {
+          return new Response(JSON.stringify({ error: "delete failed" }), { status: 500 });
+        }
+        currentItems = currentItems.filter((it) => it.id !== itemId);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const confirmSpy = vi.spyOn(window, "confirm");
+
+    const Host: React.FC = () => {
+      const [dock, setDock] = useState<React.ReactNode | null>(null);
+      return (
+        <MobileDockContext.Provider value={{ setMobileDock: setDock }}>
+          <ProductDetailPage />
+          <div data-testid="test-mobile-dock-host">{dock}</div>
+        </MobileDockContext.Provider>
+      );
+    };
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<Host />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    try {
+      await waitFor(() => expect(screen.getByLabelText("Select item #5")).toBeInTheDocument());
+
+      // 1. Desktop More menu: canceling confirmation sends no DELETE requests and preserves selection
+      fireEvent.click(screen.getByLabelText("Select item #5"));
+      const bulkBar = screen.getByTestId("items-bulk-bar");
+      expect(bulkBar).toHaveTextContent("1 selected:");
+
+      confirmSpy.mockReturnValueOnce(false);
+      fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+      const desktopMenu = screen.getByTestId("items-bulk-more-menu");
+      const desktopDelete = within(desktopMenu).getByRole("menuitem", { name: "Delete Item" });
+      expect(desktopDelete).toHaveClass("text-rose-700");
+      expect(desktopDelete.previousElementSibling).toHaveClass("border-t");
+      fireEvent.click(desktopDelete);
+
+      expect(confirmSpy).toHaveBeenLastCalledWith("Delete 1 selected item?");
+      expect(deleteCalls).toHaveLength(0);
+      expect(screen.getByTestId("items-bulk-bar")).toHaveTextContent("1 selected:");
+
+      // 2. Desktop More menu: confirming plural deletion removes both items and shows status toast
+      fireEvent.click(screen.getByLabelText("Select item #6"));
+      expect(screen.getByTestId("items-bulk-bar")).toHaveTextContent("2 selected:");
+
+      confirmSpy.mockReturnValueOnce(true);
+      fireEvent.click(screen.getByTestId("items-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
+      fireEvent.click(within(screen.getByTestId("items-bulk-more-menu")).getByRole("menuitem", { name: "Delete Item" }));
+
+      expect(confirmSpy).toHaveBeenLastCalledWith("Delete 2 selected items?");
+      await waitFor(() => expect(deleteCalls).toEqual(["/api/items/5", "/api/items/6"]));
+      await waitFor(() => expect(screen.queryByTestId("items-bulk-bar")).not.toBeInTheDocument());
+      expect(await screen.findByTestId("product-detail-status-toast")).toHaveTextContent("Deleted 2 items.");
+      expect(screen.getByText("Items in Stock (0)")).toBeInTheDocument();
+
+      // 3. Mobile dock More sheet: single-item deletion succeeds and shows status toast
+      currentItems = [
+        { ...MOCK_PRODUCT_RESPONSE.items[0], id: 5 },
+        { ...MOCK_PRODUCT_RESPONSE.items[0], id: 6 },
+      ];
+      deleteCalls.length = 0;
+      await qc.invalidateQueries({ queryKey: ["product", "1"] });
+      await waitFor(() => expect(screen.getByLabelText("Select item #5")).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText("Select item #5"));
+      const dock = screen.getByTestId("items-mobile-bulk-dock");
+      fireEvent.click(within(dock).getByRole("button", { name: "More bulk actions" }));
+      const mobileSheet = screen.getByTestId("items-bulk-mobile-sheet");
+      const mobileDelete = within(mobileSheet).getByRole("button", { name: "Delete Item" });
+      expect(mobileDelete).toHaveClass("text-rose-700");
+      expect(mobileDelete.previousElementSibling).toHaveClass("border-t");
+
+      confirmSpy.mockReturnValueOnce(true);
+      fireEvent.click(mobileDelete);
+
+      expect(confirmSpy).toHaveBeenLastCalledWith("Delete 1 selected item?");
+      await waitFor(() => expect(deleteCalls).toEqual(["/api/items/5"]));
+      await waitFor(() => expect(screen.queryByTestId("items-mobile-bulk-dock")).not.toBeInTheDocument());
+      expect(await screen.findByTestId("product-detail-status-toast")).toHaveTextContent("Deleted 1 item.");
+      expect(screen.queryByTestId("item-mobile-card-5")).not.toBeInTheDocument();
+      expect(screen.getByTestId("item-mobile-card-6")).toBeInTheDocument();
+
+      // 4. Partial failure keeps failed IDs selected, refreshes deleted items, and shows error toast
+      currentItems = [
+        { ...MOCK_PRODUCT_RESPONSE.items[0], id: 5 },
+        { ...MOCK_PRODUCT_RESPONSE.items[0], id: 6 },
+      ];
+      deleteCalls.length = 0;
+      failDeleteIds = new Set([6]);
+      await qc.invalidateQueries({ queryKey: ["product", "1"] });
+      await waitFor(() => expect(screen.getByLabelText("Select item #5")).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText("Select item #5"));
+      fireEvent.click(screen.getByLabelText("Select item #6"));
+
+      confirmSpy.mockReturnValueOnce(true);
+      fireEvent.click(screen.getByTestId("items-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
+      fireEvent.click(within(screen.getByTestId("items-bulk-more-menu")).getByRole("menuitem", { name: "Delete Item" }));
+
+      await waitFor(() => expect(deleteCalls).toEqual(["/api/items/5", "/api/items/6"]));
+      expect(await screen.findByTestId("product-detail-error-toast")).toHaveTextContent(
+        "Failed to delete 1 of 2 item(s)."
+      );
+      await waitFor(() => expect(screen.queryByTestId("item-mobile-card-5")).not.toBeInTheDocument());
+      expect(screen.getByTestId("items-bulk-bar")).toHaveTextContent("1 selected:");
+      expect(screen.getByLabelText("Select item #6")).toBeChecked();
+    } finally {
+      confirmSpy.mockRestore();
+      unmount();
+    }
+  });
 });

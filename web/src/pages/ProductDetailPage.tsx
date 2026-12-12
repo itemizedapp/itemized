@@ -329,6 +329,37 @@ export const ProductDetailPage: React.FC = () => {
     }
   };
 
+  const handleBulkDelete = async () => {
+    const idsToDelete = [...activeSelectedIds];
+    const count = idsToDelete.length;
+    if (count === 0 || bulkBusyAction !== null) return;
+    if (!window.confirm(`Delete ${count} selected item${count === 1 ? "" : "s"}?`)) {
+      return;
+    }
+    setErrorMsg(null);
+    setBulkBusyAction("delete");
+    try {
+      const results = await Promise.allSettled(
+        idsToDelete.map((itemId) => apiFetch(`/api/items/${itemId}`, { method: "DELETE" }))
+      );
+      const failedIds: number[] = [];
+      results.forEach((res, idx) => {
+        if (res.status === "rejected") {
+          failedIds.push(idsToDelete[idx]);
+        }
+      });
+      setSelectedIds(failedIds);
+      refresh();
+      if (failedIds.length > 0) {
+        setErrorMsg(`Failed to delete ${failedIds.length} of ${idsToDelete.length} item(s).`);
+      } else {
+        showStatusToast(count === 1 ? "Deleted 1 item." : `Deleted ${count} items.`);
+      }
+    } finally {
+      setBulkBusyAction(null);
+    }
+  };
+
   const handleDeleteVariant = async (variantId: number) => {
     setErrorMsg(null);
     try {
@@ -1113,6 +1144,7 @@ export const ProductDetailPage: React.FC = () => {
         }}
         onOpen={() => void runBulk("open")}
         onReprintLabels={() => void runBulk("print_label")}
+        onDelete={() => void handleBulkDelete()}
       />
 
       {/* Modals */}

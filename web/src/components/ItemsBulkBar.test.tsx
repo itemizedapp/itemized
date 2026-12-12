@@ -19,6 +19,7 @@ function renderBulkBar(overrides: Partial<ItemsBulkBarProps> = {}) {
     onEdit: vi.fn(),
     onOpen: vi.fn(),
     onReprintLabels: vi.fn(),
+    onDelete: vi.fn(),
     ...overrides,
   };
 
@@ -99,5 +100,69 @@ describe("ItemsBulkBar", () => {
     fireEvent.click(dock.querySelector('button[aria-label="More bulk actions"]')!);
     fireEvent.click(screen.getByRole("button", { name: "Reprint Labels" }));
     expect(props.onReprintLabels).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders divider-separated Delete Item in desktop More menu and mobile sheet", () => {
+    const { props } = renderBulkBar();
+    const bar = screen.getByTestId("items-bulk-bar");
+    fireEvent.click(bar.querySelector('button[aria-haspopup="menu"]')!);
+    const menu = screen.getByTestId("items-bulk-more-menu");
+    const desktopDeleteBtn = screen.getByRole("menuitem", { name: "Delete Item" });
+    expect(desktopDeleteBtn).toHaveClass("text-rose-700");
+    expect(desktopDeleteBtn.previousElementSibling).toHaveClass("border-t");
+    fireEvent.click(desktopDeleteBtn);
+    expect(props.onDelete).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("items-bulk-more-menu")).not.toBeInTheDocument();
+
+    const dock = screen.getByTestId("items-mobile-bulk-dock");
+    fireEvent.click(dock.querySelector('button[aria-label="More bulk actions"]')!);
+    const sheet = screen.getByTestId("items-bulk-mobile-sheet");
+    expect(sheet).toBeInTheDocument();
+    const mobileDeleteBtn = screen.getByRole("button", { name: "Delete Item" });
+    expect(mobileDeleteBtn).toHaveClass("text-rose-700");
+    expect(mobileDeleteBtn.previousElementSibling).toHaveClass("border-t");
+    fireEvent.click(mobileDeleteBtn);
+    expect(props.onDelete).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("items-bulk-mobile-sheet")).not.toBeInTheDocument();
+  });
+
+  it("shows Deleting... and disables Delete Item when busyAction is delete", () => {
+    const onDelete = vi.fn();
+    const Host: React.FC<{ busyAction: ItemsBulkBarProps["busyAction"] }> = ({ busyAction }) => {
+      const [dock, setDock] = useState<React.ReactNode | null>(null);
+      return (
+        <MobileDockContext.Provider value={{ setMobileDock: setDock }}>
+          <ItemsBulkBar
+            selectedCount={2}
+            totalCount={4}
+            allSelected={false}
+            hasUnopenedSelected={true}
+            printersEnabled={true}
+            busyAction={busyAction}
+            onClearSelection={vi.fn()}
+            onToggleSelectAll={vi.fn()}
+            onConsume={vi.fn()}
+            onMarkSpoiled={vi.fn()}
+            onEdit={vi.fn()}
+            onOpen={vi.fn()}
+            onReprintLabels={vi.fn()}
+            onDelete={onDelete}
+          />
+          <div data-testid="dock-slot">{dock}</div>
+        </MobileDockContext.Provider>
+      );
+    };
+
+    const { rerender } = render(<Host busyAction={null} />);
+    const bar = screen.getByTestId("items-bulk-bar");
+    fireEvent.click(bar.querySelector('button[aria-haspopup="menu"]')!);
+    const dock = screen.getByTestId("items-mobile-bulk-dock");
+    fireEvent.click(dock.querySelector('button[aria-label="More bulk actions"]')!);
+
+    rerender(<Host busyAction="delete" />);
+    const menuDelete = screen.getByRole("menuitem", { name: "Deleting..." });
+    expect(menuDelete).toBeDisabled();
+    const sheetDelete = screen.getByRole("button", { name: "Deleting..." });
+    expect(sheetDelete).toBeDisabled();
   });
 });
