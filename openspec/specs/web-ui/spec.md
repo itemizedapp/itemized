@@ -271,7 +271,7 @@ When creating a new product (in the Product form or the Purchase scanner workflo
 The web application SHALL provide views to create, edit, nest, and delete `Category` and `Location` trees, including renaming categories and locations, changing or clearing their parent via the hierarchical drill-down selector (excluding the edited node and its descendants from valid parent choices), toggling `is_freezer` on locations, and—when at least one printer is configured—triggering a location QR label print from the Locations list or Location detail view. On `/locations` and `/locations/:id`, the UI SHALL also surface location audit freshness without nagging about undated items:
 - Locations with `last_audited_at` set SHALL display when they were last audited (`Audited today` or `Audited Xd ago`); locations with `last_audited_at = null` SHALL display `Never audited` only when `item_count > 0` (omitting `Never audited` on empty container locations).
 - When `audit_interval_days > 0`, locations with `item_count > 0` whose `last_audited_at` is `null` or older than `audit_interval_days` SHALL display a subtle overdue-audit badge, and `/locations` SHALL show a compact top callout summarizing how many populated locations are due for an audit. When `audit_interval_days === 0` or zero populated locations are overdue, overdue badges and the top callout SHALL be hidden.
-- Populated locations (`item_count > 0`, or on `/locations/:id`) SHALL provide a direct **Audit** action that opens the Scanner in `Inventory` mode pre-selected to that location.
+- Populated locations (`item_count > 0`, or on `/locations/:id`) SHALL provide a direct **Audit** action that opens the Scanner in `Audit` mode pre-selected to that location.
 - Inventory status tabs (`In Stock`, `Due Soon`, `Overdue`, `All`) SHALL remain unchanged without adding undated/"ghost item" filters or alerts.
 
 #### Scenario: Printing a location label from the UI
@@ -292,7 +292,7 @@ The web application SHALL provide views to create, edit, nest, and delete `Categ
 
 #### Scenario: Launching Audit mode directly from a location
 - **WHEN** a user clicks **Audit** on `Pantry` from `/locations` or `/locations/:id`
-- **THEN** the Scanner opens in `Inventory` mode with `Pantry` pre-selected as the audit location
+- **THEN** the Scanner opens in `Audit` mode with `Pantry` pre-selected as the audit location
 
 #### Scenario: Editing a category inline on the Categories page
 - **WHEN** a user clicks Edit on a category row on `/categories`, updates its name and/or changes its parent (including selecting `Top-level` to clear the parent), and saves
