@@ -1,1 +1,0 @@
-- **Consume All bulk action.** Select one or more in-stock products on any product list view and choose **Consume All** from the **More** overflow menu to mark every unconsumed item for those products as consumed (with confirmation summarizing product and unit counts and full batch **Undo** support).
