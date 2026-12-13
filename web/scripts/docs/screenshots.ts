@@ -3,8 +3,29 @@ import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 import { execFileSync, spawn } from "node:child_process";
-import { type BrowserContext, chromium } from "playwright";
+import { type BrowserContext, type Page, chromium } from "playwright";
 import { repoRoot } from "./lib";
+
+function toDarkFileName(fileName: string): string {
+  const parsed = path.parse(fileName);
+  return `${parsed.name}-dark${parsed.ext}`;
+}
+
+async function captureLightAndDark(page: Page, assetsDir: string, fileName: string): Promise<void> {
+  await page.waitForFunction(() => !document.documentElement.classList.contains("dark"));
+  await page.screenshot({ path: path.join(assetsDir, fileName), fullPage: false });
+  console.log(`Captured docs/assets/${fileName}`);
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.classList.contains("dark"));
+  await page.waitForTimeout(250);
+  const darkName = toDarkFileName(fileName);
+  await page.screenshot({ path: path.join(assetsDir, darkName), fullPage: false });
+  console.log(`Captured docs/assets/${darkName}`);
+
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForFunction(() => !document.documentElement.classList.contains("dark"));
+}
 
 async function findFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -123,19 +144,21 @@ async function main() {
       const context = await browser.newContext({
         viewport: { width: 1280, height: 800 },
         deviceScaleFactor: 2,
+        colorScheme: "light",
       });
       await attachNormalHouseholdRoutes(context);
       const page = await context.newPage();
 
       const snap = async (url: string, fileName: string, setup?: () => Promise<void>) => {
+        await page.emulateMedia({ colorScheme: "light" });
         await page.goto(`${baseUrl}${url}`, { waitUntil: "networkidle" });
+        await page.waitForFunction(() => !document.documentElement.classList.contains("dark"));
         await page.waitForTimeout(350);
         if (setup) {
           await setup();
           await page.waitForTimeout(250);
         }
-        await page.screenshot({ path: path.join(assetsDir, fileName), fullPage: false });
-        console.log(`Captured docs/assets/${fileName}`);
+        await captureLightAndDark(page, assetsDir, fileName);
       };
 
       await snap("/", "inventory.png");
@@ -213,7 +236,7 @@ async function main() {
 
       // Scanner drawer
       await snap("/", "scanner.png", async () => {
-        await page.getByRole("button", { name: /Scan \/ Action/i }).first().click();
+        await page.getByRole("button", { name: "Scan", exact: true }).first().click();
       });
 
       // Quick search
@@ -267,13 +290,15 @@ async function main() {
       const mobileContext = await browser.newContext({
         viewport: { width: 390, height: 844 },
         deviceScaleFactor: 2,
+        colorScheme: "light",
       });
       await attachNormalHouseholdRoutes(mobileContext);
       const mobilePage = await mobileContext.newPage();
+      await mobilePage.emulateMedia({ colorScheme: "light" });
       await mobilePage.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
+      await mobilePage.waitForFunction(() => !document.documentElement.classList.contains("dark"));
       await mobilePage.waitForTimeout(350);
-      await mobilePage.screenshot({ path: path.join(assetsDir, "mobile-pwa.png"), fullPage: false });
-      console.log("Captured docs/assets/mobile-pwa.png");
+      await captureLightAndDark(mobilePage, assetsDir, "mobile-pwa.png");
       await mobileContext.close();
     } finally {
       await browser.close();
