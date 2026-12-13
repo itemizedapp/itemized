@@ -377,3 +377,185 @@ func TestAccountQuickActionsPreferenceAPI(t *testing.T) {
 		t.Fatalf("expected /api/auth/status quick_actions_enabled=false")
 	}
 }
+
+func TestConsumeAllProductItems(t *testing.T) {
+	h, token := setupTestAuthedHandler(t)
+
+	// Unauthenticated request -> 401.
+	rec := doReq(t, h, http.MethodPost, "/api/products/1/consume-all", nil, "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated expected 401, got %d", rec.Code)
+	}
+
+	// Invalid product ID -> 400.
+	rec = doReq(t, h, http.MethodPost, "/api/products/abc/consume-all", nil, token)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid product id expected 400, got %d", rec.Code)
+	}
+
+	// Missing product -> 404.
+	rec = doReq(t, h, http.MethodPost, "/api/products/99999/consume-all", nil, token)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing product expected 404, got %d", rec.Code)
+	}
+
+	// Create category, location, and product.
+	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create category: %d %s", rec.Code, rec.Body.String())
+	}
+	var catResp struct {
+		Category Category `json:"category"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Shelf"}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create location: %d %s", rec.Code, rec.Body.String())
+	}
+	var locResp struct {
+		Location Location `json:"location"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &locResp)
+
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name":                     "Pasta",
+		"category_id":              catResp.Category.ID,
+		"default_location_id":      locResp.Location.ID,
+		"use_average_for_due_date": false,
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create product: %d %s", rec.Code, rec.Body.String())
+	}
+	var prodResp struct {
+		Product Product `json:"product"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodResp)
+	pid := prodResp.Product.ID
+
+	// Empty stock -> 409.
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/consume-all", pid), nil, token)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("empty stock expected 409, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	createItem := func(due *string) int64 {
+		t.Helper()
+		body := map[string]any{"product_id": pid, "location_id": locResp.Location.ID, "quantity": 1}
+		if due != nil {
+			body["due_on_date"] = *due
+		}
+		r := doReq(t, h, http.MethodPost, "/api/items", body, token)
+		if r.Code != http.StatusCreated {
+			t.Fatalf("create item: %d %s", r.Code, r.Body.String())
+		}
+		var resp struct {
+			Items []Item `json:"items"`
+		}
+		_ = json.Unmarshal(r.Body.Bytes(), &resp)
+		return resp.Items[0].ID
+	}
+
+	// Create 1 previously consumed item (spoiled, historical date) and 3 unconsumed items.
+	dSoon := "2026-12-05"
+	dLate := "2026-12-20"
+	idOldConsumed := createItem(nil)
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/items/%d", idOldConsumed), map[string]any{
+		"consumed_on_date": "2026-12-01",
+		"consumed_reason":  "spoiled",
+	}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("mark historical consumed: %d %s", rec.Code, rec.Body.String())
+	}
+	idUnset := createItem(nil)
+	idLate := createItem(&dLate)
+	idSoon := createItem(&dSoon)
+
+	// Unsupported reasons -> 422 without modifying state.
+	for _, bad := range []string{"missing", "donated"} {
+		rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/consume-all", pid), map[string]any{"reason": bad}, token)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("consume-all reason %q expected 422, got %d %s", bad, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Consume all unconsumed items with default reason ("used").
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/consume-all", pid), nil, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("consume-all expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var allResp struct {
+		Items         []Item `json:"items"`
+		ConsumedCount int    `json:"consumed_count"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &allResp); err != nil {
+		t.Fatalf("decode consume-all: %v", err)
+	}
+	if allResp.ConsumedCount != 3 || len(allResp.Items) != 3 {
+		t.Fatalf("expected 3 consumed items, got count=%d len=%d", allResp.ConsumedCount, len(allResp.Items))
+	}
+	if allResp.Items[0].ID != idSoon || allResp.Items[1].ID != idLate || allResp.Items[2].ID != idUnset {
+		t.Fatalf("expected FEFO order [%d, %d, %d], got [%d, %d, %d]",
+			idSoon, idLate, idUnset,
+			allResp.Items[0].ID, allResp.Items[1].ID, allResp.Items[2].ID)
+	}
+	for _, it := range allResp.Items {
+		if it.ConsumedOnDate == nil {
+			t.Fatalf("expected item %d to have consumed_on_date set", it.ID)
+		}
+		if it.ConsumedReason == nil || *it.ConsumedReason != "used" {
+			t.Fatalf("expected item %d consumed_reason=used, got %v", it.ID, it.ConsumedReason)
+		}
+	}
+
+	// Previously consumed item must retain its original date and "spoiled" reason.
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d?include_consumed=true", pid), nil, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get product detail: %d %s", rec.Code, rec.Body.String())
+	}
+	var detail struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	foundOld := false
+	for _, it := range detail.Items {
+		if it.ID == idOldConsumed {
+			foundOld = true
+			if it.ConsumedOnDate == nil || *it.ConsumedOnDate != "2026-12-01" {
+				t.Fatalf("historical consumed date altered: %v", it.ConsumedOnDate)
+			}
+			if it.ConsumedReason == nil || *it.ConsumedReason != "spoiled" {
+				t.Fatalf("historical consumed reason altered: %v", it.ConsumedReason)
+			}
+		}
+	}
+	if !foundOld {
+		t.Fatalf("historical consumed item %d not found", idOldConsumed)
+	}
+
+	// Calling consume-all again when none left -> 409.
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/consume-all", pid), nil, token)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("second consume-all expected 409, got %d", rec.Code)
+	}
+
+	// Add 2 more items and test optional reason: "spoiled".
+	idS1 := createItem(nil)
+	idS2 := createItem(nil)
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/consume-all", pid), map[string]any{"reason": "spoiled"}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("consume-all spoiled expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &allResp)
+	if allResp.ConsumedCount != 2 || len(allResp.Items) != 2 {
+		t.Fatalf("expected 2 spoiled items, got count=%d len=%d", allResp.ConsumedCount, len(allResp.Items))
+	}
+	if allResp.Items[0].ID != idS1 || allResp.Items[1].ID != idS2 {
+		t.Fatalf("unexpected spoiled item IDs: %+v", allResp.Items)
+	}
+	for _, it := range allResp.Items {
+		if it.ConsumedReason == nil || *it.ConsumedReason != "spoiled" {
+			t.Fatalf("expected item %d consumed_reason=spoiled, got %v", it.ID, it.ConsumedReason)
+		}
+	}
+}

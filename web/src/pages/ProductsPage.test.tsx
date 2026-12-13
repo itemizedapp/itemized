@@ -1958,3 +1958,236 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     expect(within(statusTabs).queryByTestId("status-pill-count-overdue")).not.toBeInTheDocument();
   });
 });
+
+describe("ProductsPage bulk Consume All", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function mockConsumeAllFetch(opts?: { failProductIds?: number[] }) {
+    const failSet = new Set(opts?.failProductIds ?? []);
+    const consumeAllCalls: string[] = [];
+    const undoCalls: Array<{ url: string; body: unknown }> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 });
+        }
+        if (url.endsWith("/consume-all") && init?.method === "POST") {
+          consumeAllCalls.push(url);
+          const productId = Number(url.split("/")[3]);
+          if (failSet.has(productId)) {
+            return new Response(JSON.stringify({ error: "server error" }), { status: 500 });
+          }
+          const product = RICH_MOCK_PRODUCTS.find((p) => p.id === productId);
+          const count = product?.in_stock_count ?? 1;
+          const items = Array.from({ length: count }, (_, idx) => ({
+            id: productId * 100 + idx + 1,
+            product_id: productId,
+            product_name: product?.name ?? `Product ${productId}`,
+            location_name: product?.next_location_name ?? "",
+          }));
+          return new Response(JSON.stringify({ items, consumed_count: items.length }), { status: 200 });
+        }
+        if (url.startsWith("/api/items/") && init?.method === "PATCH") {
+          undoCalls.push({ url, body: JSON.parse(String(init.body)) });
+          return new Response(JSON.stringify({ item: {} }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [] }), { status: 200 });
+      })
+    );
+
+    return { consumeAllCalls, undoCalls };
+  }
+
+  it("prompts confirmation, supports cancel without requests, consumes all on confirm, and supports batch Undo on desktop", async () => {
+    const { consumeAllCalls, undoCalls } = mockConsumeAllFetch();
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+
+    renderProductsPage("/?status=in_stock");
+    const table = await screen.findByTestId("products-table");
+
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Milk" }));
+    const bulkBar = screen.getByTestId("products-bulk-bar");
+
+    // 1. Cancel confirmation -> zero requests, selection preserved.
+    fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Consume All" }));
+    expect(confirmSpy).toHaveBeenNthCalledWith(1, "Consume all 2 items for 1 selected product (Milk)?");
+    expect(consumeAllCalls).toEqual([]);
+    expect(screen.getByTestId("products-bulk-bar")).toHaveTextContent("1 selected:");
+
+    // 2. Confirm -> calls consume-all, clears selection, shows batch Undo toast.
+    fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Consume All" }));
+    expect(confirmSpy).toHaveBeenNthCalledWith(2, "Consume all 2 items for 1 selected product (Milk)?");
+
+    const toast = await screen.findByTestId("quick-consume-toast");
+    expect(toast).toHaveTextContent("Consumed all 2 Milk");
+    expect(consumeAllCalls).toEqual(["/api/products/1/consume-all"]);
+    await waitFor(() => expect(screen.queryByTestId("products-bulk-bar")).not.toBeInTheDocument());
+
+    fireEvent.click(within(toast).getByRole("button", { name: /Undo/i }));
+    await waitFor(() => {
+      expect(undoCalls).toEqual([
+        { url: "/api/items/101", body: { consumed_on_date: null } },
+        { url: "/api/items/102", body: { consumed_on_date: null } },
+      ]);
+    });
+  });
+
+  function renderProductsPageWithLayout(initialEntry = "/?status=all") {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <Layout
+            user={{ id: 1, email: "a@b.c", role: "member", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Inventory"
+          >
+            <Routes>
+              <Route path="/" element={<ProductsPage />} />
+            </Routes>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+  }
+
+  it("handles mixed in-stock/out-of-stock selection on mobile More sheet with plural confirmation", async () => {
+    const { consumeAllCalls, undoCalls } = mockConsumeAllFetch();
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    renderProductsPageWithLayout("/?status=all");
+    const table = await screen.findByTestId("products-table");
+
+    // Select Milk (2), Yogurt (4), and out-of-stock Rice (0).
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Milk" }));
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Yogurt" }));
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Rice" }));
+
+    const dock = screen.getByTestId("products-mobile-bulk-dock");
+    fireEvent.click(dock.querySelector('button[aria-label="More bulk actions"]')!);
+    fireEvent.click(within(screen.getByTestId("bulk-mobile-sheet")).getByRole("button", { name: "Consume All" }));
+
+    expect(confirmSpy).toHaveBeenCalledWith("Consume all 6 items across 2 selected products?");
+    const toast = await screen.findByTestId("quick-consume-toast");
+    expect(toast).toHaveTextContent("Consumed 6 items");
+    expect(consumeAllCalls).toEqual([
+      "/api/products/1/consume-all",
+      "/api/products/2/consume-all",
+    ]);
+
+    fireEvent.click(within(toast).getByRole("button", { name: /Undo/i }));
+    await waitFor(() => expect(undoCalls).toHaveLength(6));
+  });
+
+  it("retains failed product IDs and shows error + Undo toast on partial failure", async () => {
+    const { consumeAllCalls } = mockConsumeAllFetch({ failProductIds: [2] });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    renderProductsPage("/?status=in_stock");
+    const table = await screen.findByTestId("products-table");
+
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Milk" }));
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Yogurt" }));
+
+    const bulkBar = screen.getByTestId("products-bulk-bar");
+    fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Consume All" }));
+
+    expect(await screen.findByText("Failed to consume all items for 1 of 2 product(s).")).toBeInTheDocument();
+    expect(consumeAllCalls).toEqual([
+      "/api/products/1/consume-all",
+      "/api/products/2/consume-all",
+    ]);
+    expect(screen.getByTestId("products-bulk-bar")).toHaveTextContent("1 selected:");
+    expect(within(table).getByRole("checkbox", { name: "Select Yogurt" })).toBeChecked();
+    expect(within(table).getByRole("checkbox", { name: "Select Milk" })).not.toBeChecked();
+
+    const toast = await screen.findByTestId("quick-consume-toast");
+    expect(toast).toHaveTextContent("Consumed 2 items");
+
+    const errorToast = await screen.findByTestId("products-error-toast");
+    expect(errorToast).toHaveAttribute("role", "alert");
+    expect(errorToast).toHaveClass("fixed");
+    fireEvent.click(within(errorToast).getByRole("button", { name: "Dismiss error" }));
+    expect(screen.queryByTestId("products-error-toast")).not.toBeInTheDocument();
+  });
+
+  it("hides Consume All when all selected products have at most 1 unit in stock", async () => {
+    const singleUnitProducts = [
+      { ...RICH_MOCK_PRODUCTS[0], id: 10, name: "Eggs", in_stock_count: 1 },
+      { ...RICH_MOCK_PRODUCTS[1], id: 11, name: "Butter", in_stock_count: 1 },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(JSON.stringify({ products: singleUnitProducts }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [] }), { status: 200 });
+      })
+    );
+
+    renderProductsPageWithLayout("/?status=in_stock");
+    const table = await screen.findByTestId("products-table");
+
+    // 1 product with stock 1 -> Consume All hidden.
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Eggs" }));
+    const bulkBar = screen.getByTestId("products-bulk-bar");
+    fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+    expect(screen.queryByRole("menuitem", { name: "Consume All" })).not.toBeInTheDocument();
+    fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+
+    // 2 products each with stock 1 -> Consume All still hidden.
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Butter" }));
+    fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+    expect(screen.queryByRole("menuitem", { name: "Consume All" })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Mark Spoiled" })).toBeInTheDocument();
+  });
+
+  it("hides Consume All when only out-of-stock products are selected", async () => {
+    mockConsumeAllFetch();
+
+    renderProductsPageWithLayout("/?status=all");
+    const table = await screen.findByTestId("products-table");
+
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Rice" }));
+    const bulkBar = screen.getByTestId("products-bulk-bar");
+    fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
+    expect(screen.queryByRole("menuitem", { name: "Consume All" })).not.toBeInTheDocument();
+
+    const dock = screen.getByTestId("products-mobile-bulk-dock");
+    fireEvent.click(dock.querySelector('button[aria-label="More bulk actions"]')!);
+    expect(within(screen.getByTestId("bulk-mobile-sheet")).queryByRole("button", { name: "Consume All" })).not.toBeInTheDocument();
+  });
+});

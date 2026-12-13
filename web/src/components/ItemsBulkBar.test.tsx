@@ -43,7 +43,7 @@ describe("ItemsBulkBar", () => {
     expect(screen.queryByTestId("items-mobile-bulk-dock")).not.toBeInTheDocument();
   });
 
-  it("renders desktop floating bar with Consume, Edit, and More menu actions", () => {
+  it("renders desktop floating bar with Consume, Edit, and grouped More menu actions (Open above Mark Spoiled)", () => {
     const { props } = renderBulkBar();
     const bar = screen.getByTestId("items-bulk-bar");
     expect(bar).toBeInTheDocument();
@@ -61,7 +61,17 @@ describe("ItemsBulkBar", () => {
     fireEvent.click(bar.querySelector('button[aria-haspopup="menu"]')!);
     const menu = screen.getByTestId("items-bulk-more-menu");
     expect(menu).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Mark Spoiled" }));
+    expect(menu).toHaveClass("w-48");
+    // 3 non-empty groups (Stock | Labels | Destructive) -> 2 dividers
+    expect(menu.querySelectorAll(".border-t")).toHaveLength(2);
+
+    const openBtn = screen.getByRole("menuitem", { name: "Open" });
+    const spoilBtn = screen.getByRole("menuitem", { name: "Mark Spoiled" });
+    expect(openBtn.nextElementSibling).toBe(spoilBtn);
+    expect(openBtn.querySelector("svg")).toHaveClass("text-slate-500");
+    expect(spoilBtn.querySelector("svg")).toHaveClass("text-slate-500");
+
+    fireEvent.click(spoilBtn);
     expect(props.onMarkSpoiled).toHaveBeenCalledTimes(1);
 
     fireEvent.click(bar.querySelector('button[aria-haspopup="menu"]')!);
@@ -69,7 +79,7 @@ describe("ItemsBulkBar", () => {
     expect(props.onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("hides Open when all selected items are opened while retaining Mark Spoiled without printers", () => {
+  it("hides Open when all selected items are opened while retaining Mark Spoiled without printers or extra dividers", () => {
     renderBulkBar({ hasUnopenedSelected: false, printersEnabled: false });
     const bar = screen.getByTestId("items-bulk-bar");
     const more = bar.querySelector('button[aria-haspopup="menu"]');
@@ -78,6 +88,8 @@ describe("ItemsBulkBar", () => {
     const menu = screen.getByTestId("items-bulk-more-menu");
     expect(screen.getByRole("menuitem", { name: "Mark Spoiled" })).toBeInTheDocument();
     expect(menu).not.toHaveTextContent("Open");
+    // Only 1 divider between Mark Spoiled and Delete Item
+    expect(menu.querySelectorAll(".border-t")).toHaveLength(1);
   });
 
   it("renders mobile dock takeover and upward More sheet with Select all", () => {

@@ -43,7 +43,7 @@ Itemized calculates due dates automatically when you add, open, freeze, or thaw 
 
 On inventory lists, products show a **Consume** quick-action button on mobile cards and desktop rows to log one unit with **Undo**. Disable **Quick Actions** under **Settings → Account & Preferences** to scan printed QR labels instead of tapping list rows.
 
-Select products in any list view to open the bulk action bar (**Consume**, **Add to List**—or **Add to Cart** for out-of-stock selections—and **More** for **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, and **Delete Product**). Checked selections persist when drilling into products.
+Select products in any list view to open the bulk action bar (**Consume**, **Add to List**—or **Add to Cart** for out-of-stock selections—and **More** for **Consume All**, **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, and **Delete Product**). Checked selections persist when drilling into products.
 
 Open any product to inspect metadata, **Measurement**, variants, barcodes, **Items in Stock**, **Price History**, and collapsible **Consumed History** (up to 20 recent units with **Spoiled** / **Missing** badges and **Restore**). Select items to **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, **Reprint Labels**, or bulk **Mark Spoiled**.
 

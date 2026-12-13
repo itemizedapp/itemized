@@ -1,0 +1,23 @@
+# Tasks
+
+## 1. Backend `consume-all` Endpoint
+
+- [x] 1.1 Register `POST /api/products/{id}/consume-all` in `internal/api/server.go` adjacent to `POST /api/products/{id}/consume-next` and implement `handleConsumeAllProductItems` in `internal/api/items.go` (validating product ID with HTTP 400, `parseConsumeReason` with HTTP 422, product existence with HTTP 404, an atomic SQLite transaction selecting unconsumed item IDs in FEFO order and returning HTTP 409 when empty, updating only `consumed_on_date IS NULL` rows, committing before reloading updated items by ID in FEFO order, publishing a single inventory change event, and returning HTTP 200 `{ "items", "consumed_count" }`). Verify with `go test ./internal/api -run TestConsumeAll`.
+- [x] 1.2 Add unit tests in `internal/api/quick_consume_test.go` covering: consuming all unconsumed items in FEFO order while leaving previously consumed items untouched, optional `reason: "spoiled"` and HTTP 422 rejection of unsupported reasons (`"missing"`, `"donated"`), HTTP 409 when a product has zero unconsumed items, HTTP 404 for a missing product, HTTP 400 for an invalid product ID, and HTTP 401 when unauthenticated. Verify with `go test ./internal/api -run TestConsume`.
+
+## 2. Frontend Bulk Bar Overflow & ProductsPage Wiring
+
+- [x] 2.1 Add `ConsumeAllItemsResponse` and `consumeAllProductItems` to `web/src/api.ts`, and verify TypeScript compilation cleanly with `npm run build` (or `npx tsc --noEmit`) in `web/`.
+- [x] 2.2 Update `web/src/components/ProductsBulkBar.tsx`: add `"consume_all"` to `BulkBusyAction`, add `onConsumeAll: () => void` to `ProductsBulkBarProps`, import `CheckCheck` from `lucide-react`, and render `Consume All` (`Consuming all...` while `busyAction === "consume_all"`) gated on `canConsume` right above `Mark Spoiled` in both `bulk-more-menu` (desktop `role="menuitem"`) and `bulk-mobile-sheet` (mobile sheet), closing the menu/sheet on click. Keep `web/src/components/ItemsBulkBar.tsx` untouched.
+- [x] 2.3 Update `web/src/pages/ProductsPage.tsx`: implement `handleBulkConsumeAll` targeting `activeSelectedProducts.filter((p) => p.in_stock_count > 0)`, computing `totalUnits`, prompting `window.confirm` with the selected in-stock product count and total unit count (returning early with zero API calls and selection intact on cancel), and on confirm calling `POST /api/products/${p.id}/consume-all` via `Promise.allSettled`, setting `bulkAction("consume_all")`, retaining only `failedIds` with `bulkError` on partial failure, displaying the 8-second `Undo` toast with all consumed item IDs, invalidating inventory and product queries, and passing `onConsumeAll={() => void handleBulkConsumeAll()}` to `<ProductsBulkBar>`.
+- [x] 2.4 Create/update component unit tests in `web/src/components/ProductsBulkBar.test.tsx` verifying `Consume All` renders in both desktop `More` menu and mobile `More` sheet when `inStockSelectedCount > 0`, is hidden when `inStockSelectedCount === 0`, closes the menu/sheet and invokes `onConsumeAll` on click, and displays disabled `"Consuming all..."` when `busyAction === "consume_all"`. Verify with `npm test -- src/components/ProductsBulkBar.test.tsx` in `web/`.
+- [x] 2.5 Add integration tests in `web/src/pages/ProductsPage.test.tsx` covering desktop and mobile `Consume All` flows (confirming the `window.confirm` prompt text for singular and plural selections, verifying cancel issues zero API requests and preserves selection, single product with multiple items + batch `Undo` restoring all item IDs, multi-product mixed stock selection calling `consume-all` only for in-stock products, partial failure preserving failed product IDs while offering `Undo` for succeeded items, and hiding `Consume All` when only out-of-stock products are selected). Verify with `npm test -- src/pages/ProductsPage.test.tsx` in `web/`.
+
+## 3. Documentation
+
+- [x] 3.1 Update `docs/use/inventory-and-expiration.md` to include **Consume All** in the product list bulk action bar `More` menu description, and document `POST /api/products/{id}/consume-all` in `docs/api.md` (including an executable `http run` example). Verify with `go test ./internal/docsverify/...` and `npm run docs:check` in `web/`.
+
+## 4. Verification & Changelog
+
+- [x] 4.1 Run full frontend and backend verification: `npm test` in `web/`, `go test ./...`, `go vet ./...`, `gopls check` on Go files (resolving `gopls` from `PATH` or `$(go env GOPATH)/bin/gopls`), and `make build` (rebuilding `web/dist` and the `itemized` binary), confirming zero diagnostics or test failures.
+- [x] 4.2 Add a user-facing changelog fragment at `changelog.d/Added/bulk-consume-all-items.md` following `.agents/rules/changelog.md` and validate formatting with `make release-check`.

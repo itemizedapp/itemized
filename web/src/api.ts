@@ -174,6 +174,22 @@ export function consumeNextProductItem(
   });
 }
 
+export interface ConsumeAllItemsResponse {
+  items: Item[];
+  consumed_count: number;
+}
+
+/** Consume all unconsumed in-stock items of a product. */
+export function consumeAllProductItems(
+  productId: number,
+  reason: "used" | "spoiled" = "used"
+): Promise<ConsumeAllItemsResponse> {
+  return apiFetch<ConsumeAllItemsResponse>(`/api/products/${productId}/consume-all`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
 /** Bulk-consume items, optionally recording a non-"used" disposition. */
 export function bulkConsumeItems(
   itemIds: number[],

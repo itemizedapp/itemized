@@ -797,6 +797,107 @@ func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, map[string]any{"item": updated, "previous": prev})
 }
 
+func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Request) {
+	productID, err := parseIDParam(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid product id")
+		return
+	}
+	reason, ok := parseConsumeReason(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.getProductByID(r.Context(), productID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	} else if err != nil {
+		writeInternalError(w, "consume all load product", err)
+		return
+	}
+
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "consume all begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.QueryContext(r.Context(), `
+		SELECT id FROM items
+		WHERE product_id = ? AND consumed_on_date IS NULL
+		ORDER BY CASE WHEN due_on_date IS NULL THEN 1 ELSE 0 END, due_on_date ASC, id ASC
+	`, productID)
+	if err != nil {
+		writeInternalError(w, "consume all select items", err)
+		return
+	}
+	var itemIDs []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			writeInternalError(w, "consume all scan item", err)
+			return
+		}
+		itemIDs = append(itemIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		writeInternalError(w, "consume all iterate items", err)
+		return
+	}
+	rows.Close()
+
+	if len(itemIDs) == 0 {
+		writeError(w, http.StatusConflict, "no in-stock items to consume")
+		return
+	}
+
+	today := todayUTC().Format(domain.DateLayout)
+	now := db.NowUTC()
+	if _, err := tx.ExecContext(r.Context(), `
+		UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ?
+		WHERE product_id = ? AND consumed_on_date IS NULL
+	`, today, reason, now, productID); err != nil {
+		writeInternalError(w, "consume all update items", err)
+		return
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "consume all commit", err)
+		return
+	}
+
+	placeholders := make([]string, len(itemIDs))
+	args := make([]any, len(itemIDs))
+	for i, id := range itemIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	updated, err := s.queryItems(r.Context(), fmt.Sprintf(`
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
+		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
+		       i.created_at, i.updated_at
+		FROM items i
+		JOIN products p ON p.id = i.product_id
+		LEFT JOIN variants v ON v.id = i.variant_id
+		LEFT JOIN store_layouts sl ON sl.id = i.store_id
+		WHERE i.id IN (%s)
+		ORDER BY CASE WHEN i.due_on_date IS NULL THEN 1 ELSE 0 END, i.due_on_date ASC, i.id ASC
+	`, strings.Join(placeholders, ", ")), args...)
+	if err != nil {
+		writeInternalError(w, "consume all reload items", err)
+		return
+	}
+
+	s.publishInventoryChanged()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":          updated,
+		"consumed_count": len(updated),
+	})
+}
+
 func (s *Server) handleOpenItem(w http.ResponseWriter, r *http.Request) {
 	id, err := parseIDParam(r, "id")
 	if err != nil {

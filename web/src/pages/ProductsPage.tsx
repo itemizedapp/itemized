@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingCart, Sparkles, X } from "lucide-react";
-import { apiFetch, AppSettings, AuthStatus, Category, invalidateInventoryQueries, Item, Location, Product, ShoppingListDeleteResponse, ShoppingListMutationResponse } from "../api";
+import { apiFetch, AppSettings, AuthStatus, Category, ConsumeAllItemsResponse, invalidateInventoryQueries, Item, Location, Product, ShoppingListDeleteResponse, ShoppingListMutationResponse } from "../api";
 import { useHelp } from "../components/HelpContext";
 import { useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
@@ -395,6 +395,7 @@ export const ProductsPage: React.FC = () => {
     Boolean(p.manually_added_to_shopping_list && !p.low_stock);
 
   const inStockSelectedCount = activeSelectedProducts.filter((p) => p.in_stock_count > 0).length;
+  const hasMultiStockSelected = activeSelectedProducts.some((p) => p.in_stock_count > 1);
   const removableManualCount = activeSelectedProducts.filter(isRemovableManual).length;
   const addableToListCount = activeSelectedProducts.filter(
     (p) => !p.manually_added_to_shopping_list
@@ -497,6 +498,67 @@ export const ProductsPage: React.FC = () => {
             `Consumed ${consumedItems.length} items`
           );
         }
+      }
+      invalidateInventoryQueries(qc);
+      void qc.invalidateQueries({ queryKey: ["product"] });
+    } finally {
+      setBulkAction(null);
+    }
+  };
+
+  const handleBulkConsumeAll = async () => {
+    const targets = activeSelectedProducts.filter((p) => p.in_stock_count > 0);
+    if (targets.length === 0) return;
+    const totalUnits = targets.reduce((sum, p) => sum + p.in_stock_count, 0);
+    const confirmMsg =
+      targets.length === 1
+        ? `Consume all ${totalUnits} item${totalUnits === 1 ? "" : "s"} for 1 selected product (${targets[0].name})?`
+        : `Consume all ${totalUnits} item${totalUnits === 1 ? "" : "s"} across ${targets.length} selected products?`;
+    if (!window.confirm(confirmMsg)) {
+      return;
+    }
+    setBulkAction("consume_all");
+    setBulkError(null);
+    try {
+      const results = await Promise.allSettled(
+        targets.map((p) =>
+          apiFetch<ConsumeAllItemsResponse>(`/api/products/${p.id}/consume-all`, {
+            method: "POST",
+          })
+        )
+      );
+      const consumedItems: Item[] = [];
+      const failedIds: number[] = [];
+      results.forEach((res, idx) => {
+        if (res.status === "fulfilled" && Array.isArray(res.value?.items)) {
+          consumedItems.push(...res.value.items);
+        } else {
+          failedIds.push(targets[idx].id);
+        }
+      });
+      setSelectedIds(failedIds);
+      if (failedIds.length > 0) {
+        setBulkError(
+          `Failed to consume all items for ${failedIds.length} of ${targets.length} product(s).`
+        );
+      }
+      if (consumedItems.length > 0) {
+        let message: string;
+        if (consumedItems.length === 1) {
+          const item = consumedItems[0];
+          const label = item.product_name || targets[0].name;
+          const locSuffix = item.location_name ? ` from ${item.location_name}` : "";
+          message = `Consumed 1 ${label}${locSuffix}`;
+        } else if (targets.length === 1) {
+          const label = consumedItems[0].product_name || targets[0].name;
+          message = `Consumed all ${consumedItems.length} ${label}`;
+        } else {
+          message = `Consumed ${consumedItems.length} items`;
+        }
+        showUndoToast(
+          consumedItems.map((item) => item.id),
+          message
+        );
       }
       invalidateInventoryQueries(qc);
       void qc.invalidateQueries({ queryKey: ["product"] });
@@ -1287,15 +1349,6 @@ export const ProductsPage: React.FC = () => {
         )}
       </div>
 
-      {bulkError && (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-4 py-2.5 text-sm text-rose-800 dark:text-rose-200"
-        >
-          {bulkError}
-        </div>
-      )}
-
       {isLoading ? (
         <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">Loading inventory...</div>
       ) : products.length === 0 ? (
@@ -1798,6 +1851,7 @@ export const ProductsPage: React.FC = () => {
         totalVisibleCount={visibleItems.length}
         allSelected={allSelected}
         inStockSelectedCount={inStockSelectedCount}
+        hasMultiStockSelected={hasMultiStockSelected}
         removableManualCount={removableManualCount}
         addableToListCount={addableToListCount}
         llmEnabled={llmEnabled}
@@ -1808,6 +1862,7 @@ export const ProductsPage: React.FC = () => {
         }}
         onToggleSelectAll={toggleSelectAll}
         onConsume={() => void handleBulkConsume()}
+        onConsumeAll={() => void handleBulkConsumeAll()}
         onMarkSpoiled={() => void handleBulkMarkSpoiled()}
         onMarkBought={() => void handleBulkMarkBought()}
         onAddToList={() => void handleBulkAddToShoppingList()}
@@ -2133,16 +2188,20 @@ export const ProductsPage: React.FC = () => {
         </ModalBackdrop>
       )}
 
-      {quickConsumeError && (
+      {(bulkError || quickConsumeError) && (
         <div
           role="alert"
+          data-testid="products-error-toast"
           className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 shadow-2xl dark:border-rose-500/40 dark:bg-rose-950/95 dark:text-rose-200 lg:bottom-6"
         >
-          <span>{quickConsumeError}</span>
+          <span>{bulkError || quickConsumeError}</span>
           <button
             type="button"
             aria-label="Dismiss error"
-            onClick={() => setQuickConsumeError(null)}
+            onClick={() => {
+              setBulkError(null);
+              setQuickConsumeError(null);
+            }}
             className="rounded p-0.5 hover:bg-rose-200/60 dark:hover:bg-rose-900"
           >
             <X className="h-3.5 w-3.5" />

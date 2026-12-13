@@ -235,7 +235,7 @@ Date bounds are exact calendar dates compared directly with the date-only `due_o
 POST /api/items
 Content-Type: application/json
 
-{"product_id": {{product_id}}, "variant_id": {{variant_id}}, "location_id": {{location_id}}, "quantity": 1}
+{"product_id": {{product_id}}, "variant_id": {{variant_id}}, "location_id": {{location_id}}, "quantity": 3}
 
 # expect-status: 201
 # expect-keys: items
@@ -271,7 +271,7 @@ GET /api/items?status=bogus
 
 `POST /api/items`, `PATCH /api/items/{id}`, `POST /api/items/bulk` (`action: "update"`), and `POST /api/workflows/purchase` also accept an optional `name` string (trimmed on write; empty strings or `null` clear it to `null`), without requiring it even when `use_item_names` is `true`.
 
-`POST /api/items/{id}/consume`, `POST /api/products/{id}/consume-next`, and `POST /api/items/bulk` with `action: "consume"` accept an optional `reason` body of `used` or `spoiled` (an empty body or omitted `reason` defaults to `used`). Any other value, including the reserved `missing` disposition, returns HTTP `422` without changing item state. `PATCH /api/items/{id}` accepts `consumed_reason` of `used`, `spoiled`, or `missing` while `consumed_on_date` is set, and clears `consumed_reason` automatically whenever `consumed_on_date` is cleared to `null`. Inventory Audit reconciliation records `missing` for units it consumes.
+`POST /api/items/{id}/consume`, `POST /api/products/{id}/consume-next`, `POST /api/products/{id}/consume-all`, and `POST /api/items/bulk` with `action: "consume"` accept an optional `reason` body of `used` or `spoiled` (an empty body or omitted `reason` defaults to `used`). Any other value, including the reserved `missing` disposition, returns HTTP `422` without changing item state. `PATCH /api/items/{id}` accepts `consumed_reason` of `used`, `spoiled`, or `missing` while `consumed_on_date` is set, and clears `consumed_reason` automatically whenever `consumed_on_date` is cleared to `null`. Inventory Audit reconciliation records `missing` for units it consumes.
 
 ```http run
 POST /api/products/{{product_id}}/consume-next
@@ -281,6 +281,18 @@ Content-Type: application/json
 
 # expect-status: 200
 # expect-keys: item, previous
+```
+
+`POST /api/products/{id}/consume-all` atomically marks every unconsumed item (`consumed_on_date IS NULL`) for the specified product as consumed while leaving already-consumed items untouched. It returns HTTP `200` with `items` (in FEFO order) and `consumed_count`, HTTP `404` when the product does not exist, HTTP `409` when no unconsumed items remain, and HTTP `422` for an unsupported `reason`.
+
+```http run
+POST /api/products/{{product_id}}/consume-all
+Content-Type: application/json
+
+{"reason": "used"}
+
+# expect-status: 200
+# expect-keys: items, consumed_count
 ```
 
 ### Shopping list
