@@ -567,6 +567,14 @@ export interface ShoppingTransferResponse {
   pdf_urls?: string[];
 }
 
+export interface ShoppingPutAwayDoneResponse {
+  shopping: ShoppingState;
+  placed?: number;
+  remaining?: number;
+  print_warnings?: string[];
+  pdf_urls?: string[];
+}
+
 export interface ReceiptMatchLine {
   cart_item_id: number | null;
   confidence: number;

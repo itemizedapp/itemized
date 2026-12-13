@@ -37,6 +37,7 @@ import {
   ShoppingCartItem,
   ShoppingCommitResponse,
   ShoppingListItemView,
+  ShoppingPutAwayDoneResponse,
   ShoppingPutAwayItem,
   ShoppingState,
   ShoppingTransferResponse,
@@ -679,9 +680,12 @@ export const ShoppingPage: React.FC = () => {
   };
 
   const handleReprintLabels = async () => {
+    const selectedSet = new Set(selectedPutAwayIds);
     const targetIds =
       selectedPutAwayIds.length > 0
-        ? selectedPutAwayIds
+        ? putAwayItems
+            .filter((i) => selectedSet.has(i.item_id))
+            .map((i) => i.item_id)
         : putAwayItems.map((i) => i.item_id);
     if (targetIds.length === 0 || reprinting) return;
     setReprinting(true);
@@ -707,18 +711,47 @@ export const ShoppingPage: React.FC = () => {
     if (completingPutAway) return;
     setCompletingPutAway(true);
     setPageError(null);
+    const selectedSet = new Set(selectedPutAwayIds);
+    const selectedIds =
+      selectedPutAwayIds.length > 0
+        ? putAwayItems
+            .filter((i) => selectedSet.has(i.item_id))
+            .map((i) => i.item_id)
+        : [];
+    const placingSelected = selectedIds.length > 0;
     try {
-      const res = await apiFetch<{ shopping: ShoppingState }>("/api/shopping/put-away/done", {
-        method: "POST",
-      });
+      const res = await apiFetch<ShoppingPutAwayDoneResponse>(
+        "/api/shopping/put-away/done",
+        placingSelected
+          ? { method: "POST", body: JSON.stringify({ item_ids: selectedIds }) }
+          : { method: "POST" }
+      );
       applyShoppingUpdate(res.shopping);
-      setActiveTab("list");
+      invalidateInventoryQueries(qc);
+      setPrintWarnings(res.print_warnings || []);
+      for (const url of res.pdf_urls || []) {
+        await openPDFForPrint(url);
+      }
+      if (placingSelected) {
+        const placedCount = res.placed ?? selectedIds.length;
+        showStatusNotice(`Placed ${placedCount} item(s) in default location.`);
+      } else {
+        setActiveTab("list");
+      }
     } catch (err) {
       setPageError(err instanceof Error ? err.message : "Failed to finish put-away");
     } finally {
       setCompletingPutAway(false);
     }
-  }, [applyShoppingUpdate, completingPutAway, setActiveTab]);
+  }, [
+    applyShoppingUpdate,
+    completingPutAway,
+    putAwayItems,
+    qc,
+    selectedPutAwayIds,
+    setActiveTab,
+    showStatusNotice,
+  ]);
 
   const openScannerRef = useRef(openScanner);
   openScannerRef.current = openScanner;
@@ -842,7 +875,9 @@ export const ShoppingPage: React.FC = () => {
             className="flex flex-col items-center justify-center gap-0.5 bg-emerald-600 px-2 text-xs font-semibold text-white transition active:bg-emerald-700 disabled:opacity-50"
           >
             <CheckCircle2 className="h-5 w-5" />
-            <span>Done</span>
+            <span className="truncate">
+              {selectedPutAwayIds.length > 0 ? "Default Location" : "Done"}
+            </span>
           </button>
         </div>
       );
@@ -1715,7 +1750,7 @@ export const ShoppingPage: React.FC = () => {
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   <CheckCircle2 className="h-4 w-4" />
-                  Done
+                  {selectedPutAwayIds.length > 0 ? "Default Location" : "Done"}
                 </button>
               </div>
             )}

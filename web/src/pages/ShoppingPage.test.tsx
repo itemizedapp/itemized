@@ -649,7 +649,11 @@ describe("ShoppingPage unified workspace", () => {
       }
       if (url === "/api/shopping/put-away/transfer" && init?.method === "POST") {
         qrTransferLoc = JSON.parse(String(init.body)).location_id;
-        return jsonResponse({ shopping: state, transferred: 1, remaining: 1 });
+        state = makeShoppingState({
+          put_away_items: [],
+          counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 0 },
+        });
+        return jsonResponse({ shopping: state, transferred: 1, remaining: 0 });
       }
       if (url === "/api/shopping/put-away/done" && init?.method === "POST") {
         doneCalled = true;
@@ -1940,5 +1944,188 @@ describe("ShoppingPage unified workspace", () => {
     const modalHint = await within(dialog).findByTestId("price-history-hint");
     expect(modalHint).toHaveTextContent("Last: $5.99 (Whole Foods)");
     expect(modalHint).toHaveTextContent("Lowest: $4.29 (Aldi)");
+  });
+
+  it("switches Done to Default Location when items are checked, clears selected/all items cleanly, preserves Reprint Labels order, and surfaces warnings/PDFs", async () => {
+    const itemA = {
+      item_id: 501,
+      product_id: 5,
+      product_name: "Zucchini",
+      variant_id: null,
+      variant_name: "Default",
+      location_id: 10,
+      location_name: "Pantry",
+      default_location_id: 10,
+      default_location_name: "Pantry",
+      default_location_is_freezer: false,
+      due_on_date: "2026-12-20",
+      going_to_freezer: false,
+      notes: null,
+    };
+    const itemB = {
+      item_id: 502,
+      product_id: 6,
+      product_name: "Apples",
+      variant_id: null,
+      variant_name: "Default",
+      location_id: 10,
+      location_name: "Fridge",
+      default_location_id: 10,
+      default_location_name: "Fridge",
+      default_location_is_freezer: false,
+      due_on_date: "2026-12-18",
+      going_to_freezer: false,
+      notes: null,
+    };
+    const itemC = {
+      item_id: 503,
+      product_id: 7,
+      product_name: "Mango",
+      variant_id: null,
+      variant_name: "Default",
+      location_id: 11,
+      location_name: "Chest Freezer",
+      default_location_id: 11,
+      default_location_name: "Chest Freezer",
+      default_location_is_freezer: true,
+      due_on_date: "2027-06-01",
+      going_to_freezer: true,
+      notes: null,
+    };
+
+    let state = makeShoppingState({
+      put_away_items: [itemA, itemB, itemC],
+      counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 3 },
+    });
+
+    const donePayloads: Array<Record<string, unknown> | null> = [];
+    const reprintPayloads: Array<Record<string, unknown>> = [];
+    const openedPDFs: string[] = [];
+    if (typeof URL.createObjectURL !== "function") {
+      vi.stubGlobal("URL", {
+        ...URL,
+        createObjectURL: vi.fn(() => "blob:mock-pdf"),
+        revokeObjectURL: vi.fn(),
+      });
+    } else {
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-pdf");
+    }
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+      if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+      if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+      if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+      if (url.startsWith("/api/shopping") && (!init?.method || init.method === "GET")) {
+        return jsonResponse({ shopping: state });
+      }
+      if (url === "/api/items/bulk" && init?.method === "POST") {
+        reprintPayloads.push(JSON.parse(String(init.body)));
+        return jsonResponse({ ok: true, pdf_urls: [] });
+      }
+      if (url.startsWith("/api/labels/")) {
+        openedPDFs.push(url);
+        return new Response(new Blob(["%PDF-1.4"]), { status: 200 });
+      }
+      if (url === "/api/shopping/put-away/done" && init?.method === "POST") {
+        const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+        donePayloads.push(body);
+        if (body && Array.isArray(body.item_ids)) {
+          const removeSet = new Set(body.item_ids as number[]);
+          const nextItems = state.put_away_items.filter((i) => !removeSet.has(i.item_id));
+          state = makeShoppingState({
+            put_away_items: nextItems,
+            counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: nextItems.length },
+          });
+          return jsonResponse({
+            shopping: state,
+            placed: (body.item_ids as number[]).length,
+            remaining: nextItems.length,
+            print_warnings: removeSet.has(501) ? ["Zebra offline"] : [],
+            pdf_urls: removeSet.has(501) ? ["/api/labels/item/501/pdf?printer_id=2"] : [],
+          });
+        }
+        state = makeShoppingState({
+          put_away_items: [],
+          counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 0 },
+        });
+        return jsonResponse({
+          shopping: state,
+          placed: 1,
+          remaining: 0,
+          print_warnings: ["Done warning"],
+          pdf_urls: ["/api/labels/item/503/pdf?printer_id=2"],
+        });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1. Partial and full Default Location selection
+    const first = renderShopping("/shopping?tab=put-away");
+    expect(await screen.findByText("Zucchini")).toBeInTheDocument();
+
+    const dock = screen.getByTestId("mobile-dock-host");
+    // Unchecked -> both desktop and mobile dock show Done
+    expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Default Location" })).not.toBeInTheDocument();
+
+    // Check Mango (503) then Zucchini (501) in reverse order -> Reprint Labels preserves display order [501, 503]
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Mango" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Zucchini" }));
+    expect(screen.getAllByRole("button", { name: "Default Location" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reprint Labels" }));
+    await waitFor(() =>
+      expect(reprintPayloads).toEqual([{ action: "print_label", item_ids: [501, 503] }])
+    );
+
+    // Uncheck Mango so only Zucchini (501) is checked, then click desktop Default Location
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Mango" }));
+    const defaultButtons = screen.getAllByRole("button", { name: "Default Location" });
+    fireEvent.click(defaultButtons[0]);
+
+    await waitFor(() => expect(donePayloads[0]).toEqual({ item_ids: [501] }));
+    await waitFor(() => expect(openedPDFs).toContain("/api/labels/item/501/pdf?printer_id=2"));
+    expect(await screen.findByText("Zebra offline")).toBeInTheDocument();
+    expect(await screen.findByTestId("shopping-status-toast")).toHaveTextContent(
+      "Placed 1 item(s) in default location."
+    );
+    // Still on Put Away tab with remaining items, button reverts to Done
+    expect(screen.getByRole("tab", { name: /Put Away/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByText("Zucchini")).not.toBeInTheDocument();
+    expect(screen.getByText("Apples")).toBeInTheDocument();
+    expect(screen.getByText("Mango")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(2);
+
+    // Check all remaining items (Apples & Mango) and click mobile dock Default Location -> stays on Put Away empty state
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Apples" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Mango" }));
+    fireEvent.click(within(dock).getByRole("button", { name: "Default Location" }));
+
+    await waitFor(() => expect(donePayloads[1]).toEqual({ item_ids: [502, 503] }));
+    expect(await screen.findByTestId("put-away-empty-state")).toHaveTextContent(
+      "All purchased items have been put away."
+    );
+    expect(screen.getByRole("tab", { name: /Put Away/i })).toHaveAttribute("aria-selected", "true");
+    first.unmount();
+
+    // 2. Zero-selection Done sends empty body, surfaces warnings/PDFs, and returns to List
+    state = makeShoppingState({
+      put_away_items: [itemC],
+      counts: { to_buy: 1, in_cart: 0, needs_details: 0, put_away: 1 },
+    });
+    renderShopping("/shopping?tab=put-away");
+    expect(await screen.findByText("Mango")).toBeInTheDocument();
+    const dock2 = screen.getByTestId("mobile-dock-host");
+    fireEvent.click(within(dock2).getByRole("button", { name: "Done" }));
+
+    await waitFor(() => expect(donePayloads[2]).toBeNull());
+    await waitFor(() => expect(openedPDFs).toContain("/api/labels/item/503/pdf?printer_id=2"));
+    expect(await screen.findByText("Done warning")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /List/i })).toHaveAttribute("aria-selected", "true")
+    );
   });
 });

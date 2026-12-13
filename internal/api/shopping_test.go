@@ -1115,3 +1115,214 @@ func TestShoppingPatchListNeededQuantity(t *testing.T) {
 		t.Fatalf("expected override preserved at 4 after rejected decrement, got %d", got)
 	}
 }
+
+func TestShoppingPutAwayOrderSelectiveDoneAndFreezerReconciliation(t *testing.T) {
+	srv, h, adminToken, _ := setupShoppingTestEnv(t)
+
+	drv := &fakeDriver{}
+	srv.Printer.RegisterDriver(printer.DriverIPPZPL, drv)
+
+	rec := doReq(t, h, http.MethodPost, "/api/printers", map[string]any{
+		"name": "Zebra", "driver": "ipp_zpl", "endpoint": "http://127.0.0.1:631/ipp/print", "enabled": true,
+	}, adminToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create ipp printer: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/printers", map[string]any{
+		"name": "Browser PDF", "driver": "browser_pdf", "enabled": true,
+	}, adminToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create browser_pdf printer: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Produce"}, adminToken)
+	var catOut struct{ Category struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
+	catID := catOut.Category.ID
+
+	createLoc := func(name string, freezer bool) int64 {
+		rec := doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": name, "is_freezer": freezer}, adminToken)
+		var out struct{ Location struct{ ID int64 } }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Location.ID
+	}
+	pantryID := createLoc("Pantry", false)
+	fridgeID := createLoc("Fridge", false)
+	freezerID := createLoc("Chest Freezer", true)
+
+	createProd := func(payload map[string]any) int64 {
+		rec := doReq(t, h, http.MethodPost, "/api/products", payload, adminToken)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create product failed: %d %s", rec.Code, rec.Body.String())
+		}
+		var out struct{ Product Product }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Product.ID
+	}
+
+	// 1. Zucchini: default Pantry (non-freezer), NO default_due_days, freeze=180, per_item
+	zucchiniID := createProd(map[string]any{
+		"name":                       "Zucchini",
+		"category_id":                catID,
+		"default_location_id":        pantryID,
+		"default_due_days_on_freeze": 180,
+		"label_print_mode":           "per_item",
+	})
+	// 2. Apples: default Fridge (non-freezer), due=7, freeze=90, per_item
+	applesID := createProd(map[string]any{
+		"name":                       "Apples",
+		"category_id":                catID,
+		"default_location_id":        fridgeID,
+		"default_due_days":           7,
+		"default_due_days_on_freeze": 90,
+		"label_print_mode":           "per_item",
+	})
+	// 3. Mango: default Chest Freezer (freezer), due=14, freeze=120, per_item
+	mangoID := createProd(map[string]any{
+		"name":                       "Mango",
+		"category_id":                catID,
+		"default_location_id":        freezerID,
+		"default_due_days":           14,
+		"default_due_days_on_freeze": 120,
+		"label_print_mode":           "per_item",
+	})
+	// 4. Berries: default Chest Freezer (freezer), due=5, freeze=60, per_item (matched baseline)
+	berriesID := createProd(map[string]any{
+		"name":                       "Berries",
+		"category_id":                catID,
+		"default_location_id":        freezerID,
+		"default_due_days":           5,
+		"default_due_days_on_freeze": 60,
+		"label_print_mode":           "per_item",
+	})
+
+	stageCart := func(productID int64, qty int, goingToFreezer bool) {
+		rec := doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
+			"product_id":       productID,
+			"quantity":         qty,
+			"going_to_freezer": goingToFreezer,
+		}, adminToken)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("stage product %d failed: %d %s", productID, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Stage in reverse-alphabetical order: Zucchini (qty 2), Apples (qty 1), Mango (qty 1), Berries (qty 1).
+	stageCart(zucchiniID, 2, true) // non_freezer_due_on_date = NULL, due = +180d
+	stageCart(applesID, 1, true)   // non_freezer_due_on_date = +7d, due = +90d
+	stageCart(mangoID, 1, false)   // going_to_freezer=false -> due = +14d
+	stageCart(berriesID, 1, true)  // going_to_freezer=true matches freezer default -> due = +60d
+
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart/commit", nil, adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("commit cart failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var commitResp struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &commitResp)
+
+	// Verify Put Away ordering matches first-printed-first commit order (pa.item_id ASC), not alphabetical.
+	pa := commitResp.Shopping.PutAwayItems
+	if len(pa) != 5 {
+		t.Fatalf("expected 5 put_away_items, got %d", len(pa))
+	}
+	expectedNames := []string{"Zucchini", "Zucchini", "Apples", "Mango", "Berries"}
+	for i, exp := range expectedNames {
+		if pa[i].ProductName != exp {
+			t.Fatalf("put_away_items[%d]: expected %q, got %q (all=%+v)", i, exp, pa[i].ProductName, pa)
+		}
+		if i > 0 && pa[i].ItemID <= pa[i-1].ItemID {
+			t.Fatalf("expected strictly ascending item_id order, got %d after %d", pa[i].ItemID, pa[i-1].ItemID)
+		}
+	}
+	zucchini1ID := pa[0].ItemID
+	zucchini2ID := pa[1].ItemID
+	applesItemID := pa[2].ItemID
+	mangoItemID := pa[3].ItemID
+	berriesItemID := pa[4].ItemID
+
+	today := todayUTC()
+	expected7 := today.AddDate(0, 0, 7).Format(domain.DateLayout)
+	expected120 := today.AddDate(0, 0, 120).Format(domain.DateLayout)
+	expected60 := today.AddDate(0, 0, 60).Format(domain.DateLayout)
+
+	// Case A1: Set Location transfer on Zucchini #1 (wasFreezer=true, non_freezer_due_on_date=NULL -> Pantry non-freezer)
+	// must clear due_on_date to NULL and reprint 1 label.
+	jobsBefore := len(drv.jobs)
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/put-away/transfer", map[string]any{
+		"item_ids":    []int64{zucchini1ID},
+		"location_id": pantryID,
+	}, adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("transfer zucchini1 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var transferResp struct {
+		Shopping ShoppingState `json:"shopping"`
+		PDFURLs  []string      `json:"pdf_urls"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &transferResp)
+	z1After, _ := srv.getItemByID(context.Background(), zucchini1ID)
+	if z1After.DueOnDate != nil {
+		t.Fatalf("expected zucchini1 due_on_date cleared to nil after non-freezer transfer, got %v", *z1After.DueOnDate)
+	}
+	if len(drv.jobs) != jobsBefore+1 || len(transferResp.PDFURLs) != 1 {
+		t.Fatalf("expected 1 reprint job and 1 pdf_url for zucchini1, got jobs=%d pdfs=%v", len(drv.jobs)-jobsBefore, transferResp.PDFURLs)
+	}
+
+	// Case A2 + B: Selective Default Location (POST /api/shopping/put-away/done with item_ids)
+	// on Zucchini #2 (clears freezer-only due date to NULL) and Apples (restores +7d),
+	// leaving Mango and Berries in Put Away and batch-reprinting 2 labels.
+	jobsBefore = len(drv.jobs)
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/put-away/done", map[string]any{
+		"item_ids": []int64{zucchini2ID, applesItemID},
+	}, adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("selective put-away done failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var doneResp struct {
+		Shopping      ShoppingState `json:"shopping"`
+		Placed        int           `json:"placed"`
+		Remaining     int           `json:"remaining"`
+		PrintWarnings []string      `json:"print_warnings"`
+		PDFURLs       []string      `json:"pdf_urls"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &doneResp)
+	if doneResp.Placed != 2 || doneResp.Remaining != 2 || len(doneResp.Shopping.PutAwayItems) != 2 {
+		t.Fatalf("expected placed=2 remaining=2, got placed=%d remaining=%d items=%d", doneResp.Placed, doneResp.Remaining, len(doneResp.Shopping.PutAwayItems))
+	}
+	z2After, _ := srv.getItemByID(context.Background(), zucchini2ID)
+	if z2After.DueOnDate != nil {
+		t.Fatalf("expected zucchini2 due_on_date cleared to nil on Default Location, got %v", *z2After.DueOnDate)
+	}
+	applesAfter, _ := srv.getItemByID(context.Background(), applesItemID)
+	if applesAfter.DueOnDate == nil || *applesAfter.DueOnDate != expected7 {
+		t.Fatalf("expected apples due_on_date restored to %s on Default Location, got %v", expected7, applesAfter.DueOnDate)
+	}
+	if len(drv.jobs) != jobsBefore+2 || len(doneResp.PDFURLs) != 1 {
+		t.Fatalf("expected 2 reprint jobs and 1 batch pdf_url, got jobs=%d pdfs=%v", len(drv.jobs)-jobsBefore, doneResp.PDFURLs)
+	}
+
+	// Case C: Empty-body Done clears remaining Mango (wasFreezer=false -> freezer default, applies +120d and reprints 1)
+	// and Berries (wasFreezer=true matches freezer default -> keeps +60d, NO reprint).
+	jobsBefore = len(drv.jobs)
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/put-away/done", nil, adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("full put-away done failed: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &doneResp)
+	if doneResp.Placed != 2 || doneResp.Remaining != 0 || doneResp.Shopping.Counts.PutAway != 0 {
+		t.Fatalf("expected placed=2 remaining=0 after full Done, got %+v", doneResp)
+	}
+	mangoAfter, _ := srv.getItemByID(context.Background(), mangoItemID)
+	if mangoAfter.DueOnDate == nil || *mangoAfter.DueOnDate != expected120 {
+		t.Fatalf("expected mango due_on_date updated to %s on Done, got %v", expected120, mangoAfter.DueOnDate)
+	}
+	berriesAfter, _ := srv.getItemByID(context.Background(), berriesItemID)
+	if berriesAfter.DueOnDate == nil || *berriesAfter.DueOnDate != expected60 {
+		t.Fatalf("expected berries due_on_date unchanged at %s on Done, got %v", expected60, berriesAfter.DueOnDate)
+	}
+	if len(drv.jobs) != jobsBefore+1 || len(doneResp.PDFURLs) != 1 {
+		t.Fatalf("expected exactly 1 reprint (mango only, not berries), got jobs=%d pdfs=%v", len(drv.jobs)-jobsBefore, doneResp.PDFURLs)
+	}
+}
