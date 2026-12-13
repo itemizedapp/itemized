@@ -75,6 +75,10 @@ type Server struct {
 	// OnNotificationPrefsChanged is an optional embedder hook invoked after
 	// notification preferences or the household timezone change.
 	OnNotificationPrefsChanged func(context.Context, notify.NotificationScheduleSnapshot)
+
+	// afterConsumeAllCommitHook is an optional test hook invoked immediately after
+	// handleConsumeAllProductItems commits its transaction.
+	afterConsumeAllCommitHook func()
 }
 
 func NewServer(conn *sql.DB, staticFS fs.FS) *Server {

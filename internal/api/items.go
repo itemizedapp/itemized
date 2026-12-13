@@ -116,12 +116,51 @@ func (s *Server) getItemByID(ctx context.Context, id int64) (*Item, error) {
 	return &items[0], nil
 }
 
-func (s *Server) queryItems(ctx context.Context, query string, args ...any) ([]Item, error) {
-	_, locMap, err := s.listAllLocations(ctx)
+type sqlQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func locationHierarchyMap(ctx context.Context, q sqlQuerier) (map[int64]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, name, parent_id FROM locations`)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.QueryContext(ctx, query, args...)
+	defer rows.Close()
+
+	byID := make(map[int64]Location)
+	for rows.Next() {
+		var l Location
+		var pid sql.NullInt64
+		if err := rows.Scan(&l.ID, &l.Name, &pid); err != nil {
+			return nil, err
+		}
+		if pid.Valid {
+			v := pid.Int64
+			l.ParentID = &v
+		}
+		byID[l.ID] = l
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	hier := make(map[int64]string, len(byID))
+	for id := range byID {
+		hier[id] = buildLocationPath(id, byID)
+	}
+	return hier, nil
+}
+
+func (s *Server) queryItems(ctx context.Context, query string, args ...any) ([]Item, error) {
+	return s.queryItemsWith(ctx, s.DB, query, args...)
+}
+
+func (s *Server) queryItemsWith(ctx context.Context, q sqlQuerier, query string, args ...any) ([]Item, error) {
+	locNames, err := locationHierarchyMap(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -147,8 +186,8 @@ func (s *Server) queryItems(ctx context.Context, query string, args ...any) ([]I
 		it.StoreID = nullInt64Ptr(sid)
 		it.PriceCents = nullInt64Ptr(priceCents)
 		if it.LocationID != nil {
-			if l, ok := locMap[*it.LocationID]; ok {
-				it.LocationName = l.HierarchyName
+			if name, ok := locNames[*it.LocationID]; ok {
+				it.LocationName = name
 			}
 		}
 		it.PurchasedOnDate = nullStrPtr(purch)
@@ -807,13 +846,6 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	if _, err := s.getProductByID(r.Context(), productID); errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "product not found")
-		return
-	} else if err != nil {
-		writeInternalError(w, "consume all load product", err)
-		return
-	}
 
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -822,59 +854,16 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 	}
 	defer tx.Rollback()
 
-	rows, err := tx.QueryContext(r.Context(), `
-		SELECT id FROM items
-		WHERE product_id = ? AND consumed_on_date IS NULL
-		ORDER BY CASE WHEN due_on_date IS NULL THEN 1 ELSE 0 END, due_on_date ASC, id ASC
-	`, productID)
-	if err != nil {
-		writeInternalError(w, "consume all select items", err)
+	var exists int
+	if err := tx.QueryRowContext(r.Context(), `SELECT 1 FROM products WHERE id = ?`, productID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
 		return
-	}
-	var itemIDs []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			writeInternalError(w, "consume all scan item", err)
-			return
-		}
-		itemIDs = append(itemIDs, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		writeInternalError(w, "consume all iterate items", err)
-		return
-	}
-	rows.Close()
-
-	if len(itemIDs) == 0 {
-		writeError(w, http.StatusConflict, "no in-stock items to consume")
+	} else if err != nil {
+		writeInternalError(w, "consume all load product", err)
 		return
 	}
 
-	today := todayUTC().Format(domain.DateLayout)
-	now := db.NowUTC()
-	if _, err := tx.ExecContext(r.Context(), `
-		UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ?
-		WHERE product_id = ? AND consumed_on_date IS NULL
-	`, today, reason, now, productID); err != nil {
-		writeInternalError(w, "consume all update items", err)
-		return
-	}
-
-	if err := tx.Commit(); err != nil {
-		writeInternalError(w, "consume all commit", err)
-		return
-	}
-
-	placeholders := make([]string, len(itemIDs))
-	args := make([]any, len(itemIDs))
-	for i, id := range itemIDs {
-		placeholders[i] = "?"
-		args[i] = id
-	}
-	updated, err := s.queryItems(r.Context(), fmt.Sprintf(`
+	updated, err := s.queryItemsWith(r.Context(), tx, `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
@@ -883,18 +872,63 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 		JOIN products p ON p.id = i.product_id
 		LEFT JOIN variants v ON v.id = i.variant_id
 		LEFT JOIN store_layouts sl ON sl.id = i.store_id
-		WHERE i.id IN (%s)
+		WHERE i.product_id = ? AND i.consumed_on_date IS NULL
 		ORDER BY CASE WHEN i.due_on_date IS NULL THEN 1 ELSE 0 END, i.due_on_date ASC, i.id ASC
-	`, strings.Join(placeholders, ", ")), args...)
+	`, productID)
 	if err != nil {
-		writeInternalError(w, "consume all reload items", err)
+		writeInternalError(w, "consume all select items", err)
 		return
+	}
+
+	if len(updated) == 0 {
+		writeError(w, http.StatusConflict, "no in-stock items to consume")
+		return
+	}
+
+	today := todayUTC().Format(domain.DateLayout)
+	now := db.NowUTC()
+	res, err := tx.ExecContext(r.Context(), `
+		UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ?
+		WHERE product_id = ? AND consumed_on_date IS NULL
+	`, today, reason, now, productID)
+	if err != nil {
+		writeInternalError(w, "consume all update items", err)
+		return
+	}
+	consumedCount, err := res.RowsAffected()
+	if err != nil {
+		writeInternalError(w, "consume all rows affected", err)
+		return
+	}
+	if consumedCount == 0 {
+		writeError(w, http.StatusConflict, "no in-stock items to consume")
+		return
+	}
+
+	// items has no UPDATE triggers or generated columns mutating other fields, so
+	// projecting the written consumption columns onto the in-tx snapshot matches
+	// the committed rows without a post-commit DB query.
+	for i := range updated {
+		d := today
+		rsn := reason
+		updated[i].ConsumedOnDate = &d
+		updated[i].ConsumedReason = &rsn
+		updated[i].UpdatedAt = now
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "consume all commit", err)
+		return
+	}
+
+	if s.afterConsumeAllCommitHook != nil {
+		s.afterConsumeAllCommitHook()
 	}
 
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items":          updated,
-		"consumed_count": len(updated),
+		"consumed_count": consumedCount,
 	})
 }
 

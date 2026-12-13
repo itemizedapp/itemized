@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"testing"
+
+	"itemized/internal/db"
 )
 
 func TestConsumeNextProductItemFEFOAndEdgeCases(t *testing.T) {
@@ -557,5 +560,264 @@ func TestConsumeAllProductItems(t *testing.T) {
 		if it.ConsumedReason == nil || *it.ConsumedReason != "spoiled" {
 			t.Fatalf("expected item %d consumed_reason=spoiled, got %v", it.ID, it.ConsumedReason)
 		}
+	}
+}
+
+func setupConsumeAllFixture(t *testing.T, dbPath string) (*Server, http.Handler, string, int64, int64, int64, int64) {
+	t.Helper()
+	conn, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	srv := NewServer(conn, nil)
+	h := srv.Handler()
+
+	rec := doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{
+		"email": "admin@home.local", "password": "password123",
+	}, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "admin@home.local", "password": "password123", "mode": "bearer",
+	}, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var loginResp struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &loginResp); err != nil {
+		t.Fatalf("decode login: %v", err)
+	}
+	token := loginResp.Token
+
+	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create category: %d %s", rec.Code, rec.Body.String())
+	}
+	var catResp struct {
+		Category Category `json:"category"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Kitchen"}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create parent location: %d %s", rec.Code, rec.Body.String())
+	}
+	var parentLocResp struct {
+		Location Location `json:"location"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &parentLocResp)
+
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{
+		"name":      "Shelf",
+		"parent_id": parentLocResp.Location.ID,
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create child location: %d %s", rec.Code, rec.Body.String())
+	}
+	var childLocResp struct {
+		Location Location `json:"location"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &childLocResp)
+
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name":                     "Pasta",
+		"category_id":              catResp.Category.ID,
+		"default_location_id":      childLocResp.Location.ID,
+		"use_average_for_due_date": false,
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create product: %d %s", rec.Code, rec.Body.String())
+	}
+	var prodResp struct {
+		Product Product `json:"product"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodResp)
+	pid := prodResp.Product.ID
+
+	createItem := func(due *string) int64 {
+		t.Helper()
+		body := map[string]any{
+			"product_id":  pid,
+			"location_id": childLocResp.Location.ID,
+			"quantity":    1,
+		}
+		if due != nil {
+			body["due_on_date"] = *due
+		}
+		r := doReq(t, h, http.MethodPost, "/api/items", body, token)
+		if r.Code != http.StatusCreated {
+			t.Fatalf("create item: %d %s", r.Code, r.Body.String())
+		}
+		var resp struct {
+			Items []Item `json:"items"`
+		}
+		_ = json.Unmarshal(r.Body.Bytes(), &resp)
+		return resp.Items[0].ID
+	}
+
+	dSoon := "2026-12-05"
+	dLate := "2026-12-20"
+	idUnset := createItem(nil)
+	idLate := createItem(&dLate)
+	idSoon := createItem(&dSoon)
+
+	return srv, h, token, pid, idSoon, idLate, idUnset
+}
+
+func TestConsumeAllAfterCommitDBFailureReturnsUndoSet(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "consume_all.db")
+	srv, h, token, pid, idSoon, idLate, idUnset := setupConsumeAllFixture(t, dbPath)
+
+	srv.afterConsumeAllCommitHook = func() {
+		_ = srv.DB.Close()
+	}
+
+	rec := doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/consume-all", pid), nil, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("consume-all expected 200 even after post-commit db close, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Items         []Item `json:"items"`
+		ConsumedCount int    `json:"consumed_count"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode consume-all: %v", err)
+	}
+	if resp.ConsumedCount != 3 || len(resp.Items) != 3 {
+		t.Fatalf("expected 3 consumed items, got count=%d len=%d", resp.ConsumedCount, len(resp.Items))
+	}
+	if resp.Items[0].ID != idSoon || resp.Items[1].ID != idLate || resp.Items[2].ID != idUnset {
+		t.Fatalf("expected FEFO order [%d, %d, %d], got [%d, %d, %d]",
+			idSoon, idLate, idUnset, resp.Items[0].ID, resp.Items[1].ID, resp.Items[2].ID)
+	}
+	for _, it := range resp.Items {
+		if it.ProductName != "Pasta" {
+			t.Fatalf("expected product_name Pasta, got %q", it.ProductName)
+		}
+		if it.LocationName != "Kitchen > Shelf" {
+			t.Fatalf("expected location_name Kitchen > Shelf, got %q", it.LocationName)
+		}
+		if it.ConsumedOnDate == nil || *it.ConsumedOnDate == "" {
+			t.Fatalf("expected item %d consumed_on_date to be set", it.ID)
+		}
+		if it.ConsumedReason == nil || *it.ConsumedReason != "used" {
+			t.Fatalf("expected item %d consumed_reason=used, got %v", it.ID, it.ConsumedReason)
+		}
+		if it.UpdatedAt == "" {
+			t.Fatalf("expected item %d updated_at to be set", it.ID)
+		}
+	}
+
+	reopened, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("reopen db: %v", err)
+	}
+	defer reopened.Close()
+
+	var persisted int
+	if err := reopened.QueryRow(`SELECT COUNT(*) FROM items WHERE product_id = ? AND consumed_on_date IS NOT NULL AND consumed_reason = 'used'`, pid).Scan(&persisted); err != nil {
+		t.Fatalf("query persisted items: %v", err)
+	}
+	if persisted != 3 {
+		t.Fatalf("expected 3 persisted consumed items, got %d", persisted)
+	}
+}
+
+func TestConsumeAllConcurrentInterleavePreservesSnapshotAndCount(t *testing.T) {
+	srv, h, token, pid, idSoon, idLate, idUnset := setupConsumeAllFixture(t, ":memory:")
+
+	var hookErr error
+	srv.afterConsumeAllCommitHook = func() {
+		if _, err := srv.DB.Exec(`DELETE FROM items WHERE id = ?`, idLate); err != nil {
+			hookErr = fmt.Errorf("delete interleaved item: %w", err)
+			return
+		}
+		if _, err := srv.DB.Exec(`UPDATE items SET consumed_reason = 'spoiled' WHERE id = ?`, idSoon); err != nil {
+			hookErr = fmt.Errorf("update interleaved item: %w", err)
+		}
+	}
+
+	rec := doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/consume-all", pid), nil, token)
+	if hookErr != nil {
+		t.Fatalf("post-commit hook failed: %v", hookErr)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("consume-all expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Items         []Item `json:"items"`
+		ConsumedCount int    `json:"consumed_count"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode consume-all: %v", err)
+	}
+	if resp.ConsumedCount != 3 || len(resp.Items) != 3 {
+		t.Fatalf("expected consumed_count=3 and len=3 from tx snapshot, got count=%d len=%d", resp.ConsumedCount, len(resp.Items))
+	}
+	if resp.Items[0].ID != idSoon || resp.Items[1].ID != idLate || resp.Items[2].ID != idUnset {
+		t.Fatalf("expected FEFO order [%d, %d, %d], got [%d, %d, %d]",
+			idSoon, idLate, idUnset, resp.Items[0].ID, resp.Items[1].ID, resp.Items[2].ID)
+	}
+	for _, it := range resp.Items {
+		if it.ConsumedReason == nil || *it.ConsumedReason != "used" {
+			t.Fatalf("expected item %d snapshot consumed_reason=used, got %v", it.ID, it.ConsumedReason)
+		}
+	}
+}
+
+func TestConsumeAllPreCommitFailureRollsBack(t *testing.T) {
+	srv, h, token, pid, idSoon, idLate, idUnset := setupConsumeAllFixture(t, ":memory:")
+
+	if _, err := srv.DB.Exec(`
+		CREATE TRIGGER test_abort_item_update BEFORE UPDATE ON items
+		BEGIN
+			SELECT RAISE(ABORT, 'injected update failure');
+		END;
+	`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+
+	rec := doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/consume-all", pid), nil, token)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on injected update failure, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var inStock int
+	if err := srv.DB.QueryRow(`SELECT COUNT(*) FROM items WHERE product_id = ? AND consumed_on_date IS NULL`, pid).Scan(&inStock); err != nil {
+		t.Fatalf("count unconsumed items: %v", err)
+	}
+	if inStock != 3 {
+		t.Fatalf("expected 3 unconsumed items after rollback, got %d", inStock)
+	}
+
+	if _, err := srv.DB.Exec(`DROP TRIGGER test_abort_item_update`); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
+
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/consume-all", pid), nil, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("retry consume-all expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Items         []Item `json:"items"`
+		ConsumedCount int    `json:"consumed_count"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode retry response: %v", err)
+	}
+	if resp.ConsumedCount != 3 || len(resp.Items) != 3 {
+		t.Fatalf("expected 3 consumed items on retry, got count=%d len=%d", resp.ConsumedCount, len(resp.Items))
+	}
+	if resp.Items[0].ID != idSoon || resp.Items[1].ID != idLate || resp.Items[2].ID != idUnset {
+		t.Fatalf("expected FEFO order [%d, %d, %d], got [%d, %d, %d]",
+			idSoon, idLate, idUnset, resp.Items[0].ID, resp.Items[1].ID, resp.Items[2].ID)
 	}
 }
