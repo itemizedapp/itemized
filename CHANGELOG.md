@@ -7,6 +7,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.12.0] - 2026-12-13
+
+1.12.0 streamlines shopping-mode Put Away and hardens Consume All. Put Away now lists committed items in first-printed barcode order, adds a **Default Location** action so you can clear default-location items individually, and keeps freezer expiration dates consistent when you set or change locations. Consume All now performs its updates, counts, and undo snapshot inside a single transaction so results stay correct under concurrent edits. This release has no database migrations or new required configuration.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+
+### Changed
+
+- **Put Away print-order sorting and Default Location action.** Put Away now lists committed items in first-printed-first barcode order, switches **Done** to **Default Location** whenever items are checked so you can clear default-location items individually, and reconciles freezer expiration dates (reprinting per-item labels when needed) across **Set Location**, **Default Location**, and **Done**.
+
+### Fixed
+
+- **Consume All transaction consistency.** Complete Consume All updates, counts, and undo snapshots inside a single transaction so committed consumptions cannot return an error or drift under concurrent edits.
+
 ## [1.11.1] - 2026-12-12
 
 1.11.1 adds a **Consume All** bulk action so you can clear out every unconsumed unit of the selected products in one step, complete with a confirmation summary and full batch **Undo**. The bulk action bars on product list and product detail views are now unified with consistent menus, icons, mobile sheets, and floating error toasts. This release has no database migrations or new required configuration.
@@ -463,7 +480,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.11.1...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.12.0...HEAD
+[1.12.0]: https://github.com/itemizedapp/itemized/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/itemizedapp/itemized/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/itemizedapp/itemized/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/itemizedapp/itemized/compare/v1.9.0...v1.10.0

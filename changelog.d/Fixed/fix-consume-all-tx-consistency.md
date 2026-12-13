@@ -1,1 +1,0 @@
-- **Consume All transaction consistency.** Complete Consume All updates, counts, and undo snapshots inside a single transaction so committed consumptions cannot return an error or drift under concurrent edits.
