@@ -39,7 +39,7 @@ If the change introduces any of the following, append a second indented line pre
 
 - A SQLite schema migration or data format change
 - A new, renamed, or deprecated environment variable or Instance Configuration key
-- Any manual step required for Docker Compose, Unraid, or reverse-proxy setups
+- Any manual step required for Docker Compose, Home Assistant App, Unraid, or reverse-proxy setups
 
 Example:
 
