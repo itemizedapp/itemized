@@ -1,6 +1,6 @@
 ---
 name: release-prepare
-description: Prepares a new itemized release PR by assembling changelog.d fragments, bumping version references, rebuilding docs, running verification checks (including conditional Home Assistant App smoke tests), and executing a pre-release security review. After the PR is merged, tags the release, monitors publishing across itemized and itemized-ha-app, and cleans up the release branch. Use when cutting a release or release candidate (e.g., /release-prepare 1.12.0).
+description: Prepares a new itemized release PR by assembling changelog.d fragments, bumping version references, regenerating screenshots and rebuilding docs, running verification checks (including conditional Home Assistant App smoke tests), and executing a pre-release security review. After the PR is merged, tags the release, monitors publishing across itemized and itemized-ha-app, and cleans up the release branch. Use when cutting a release or release candidate (e.g., /release-prepare 1.12.0).
 ---
 
 # Prepare an itemized Release
@@ -28,14 +28,18 @@ Prepare a release pull request for the requested semantic version (`VERSION`, e.
      - List open PRs via `gh pr list -R itemizedapp/itemized-ha-app --state open`.
    - Flag any open HA App PRs (so they can be merged before tagging if intended for this release) and note any unreleased wrapper changes for the Step 6 walkthrough and Step 7 HA changelog review.
 
-### 2. Run Deterministic Prep & Docs Rebuild
+### 2. Run Deterministic Prep, Screenshots & Docs Rebuild
 1. For a minor release (`x.y.0`), verify the upgrade fixture under `internal/store/testdata/upgrade/x.y/` exists (or run the fixture generator if configured).
 2. Run:
    ```bash
    make release-prepare VERSION=<VERSION>
+   make build
+   make docs-screenshots
    make docs-build
+   make build
    ```
-3. Inspect `git diff --stat` to confirm only expected files changed (`CHANGELOG.md`, removed `changelog.d/` fragments on final releases, `web/package.json`, `web/package-lock.json` root entries, deployment templates, and regenerated docs/help).
+   (`make build` before `make docs-screenshots` ensures `web/dist` embedded into the temporary demo binary reflects all UI changes in the release; `make docs-build` copies the refreshed light/dark screenshots from `docs/assets/` into `dist/docs/assets/` and `web/public/help-assets/` and regenerates in-app help and `README.md`; the trailing `make build` re-embeds the updated help bundle and assets into `web/dist` for `make docs-a11y`.)
+3. Inspect `git diff --stat` to confirm only expected files changed (`CHANGELOG.md`, removed `changelog.d/` fragments on final releases, `web/package.json`, `web/package-lock.json` root entries, deployment templates, regenerated `docs/assets/` and `web/public/help-assets/` screenshots, and regenerated docs/help).
 
 ### 3. Author Release Summary & Upgrade Notes
 Edit the newly generated `## [<VERSION>]` section in `CHANGELOG.md` (note that the summary paragraph and `### Upgrade notes` are pulled automatically into `itemized-ha-app`'s `itemized/CHANGELOG.md`, which Home Assistant displays in its Update dialog):
