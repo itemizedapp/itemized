@@ -4236,5 +4236,282 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     fireEvent.submit(consumeInput.closest("form")!);
     expect(await screen.findByText(/Consumed Leftovers — Beef Chili/i)).toBeInTheDocument();
   });
+
+  it("displays Quick Add chips for barcode-less products in idle Purchase mode and hides them in other modes or when empty", async () => {
+    const bananas = {
+      id: 201,
+      name: "Bananas",
+      category_id: 1,
+      category_name: "Produce",
+      default_location_id: 1,
+      default_location_name: "Pantry",
+      default_due_days: 5,
+      calculated_due_days: null,
+      default_due_days_on_open: null,
+      default_due_days_on_freeze: null,
+      default_due_days_on_thaw: null,
+      use_average_for_due_date: false,
+      use_item_names: false,
+      label_print_mode: "none" as const,
+      minimum_value: null,
+      manually_added_to_shopping_list: false,
+      volume_value: null,
+      volume_unit: null,
+      weight_value: null,
+      weight_unit: null,
+      length_value: null,
+      length_unit: null,
+      count_value: null,
+      count_unit: null,
+      in_stock_count: 0,
+      next_due_on_date: null,
+      on_shopping_list: false,
+      low_stock: false,
+      low_stock_amount: null,
+      due_soon: false,
+      overdue: false,
+    };
+    const leftovers = {
+      ...bananas,
+      id: 202,
+      name: "Leftovers",
+      use_item_names: true,
+    };
+
+    let emptyMode = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/workflows/purchase/shortcuts?limit=8") {
+          return new Response(
+            JSON.stringify({ products: emptyMode ? [] : [bananas, leftovers] }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Produce", parent_id: null, hierarchy_name: "Produce" }]}
+          locations={[{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }]}
+        />
+      </QueryClientProvider>
+    );
+
+    const strip = await screen.findByTestId("purchase-quick-add");
+    expect(strip).toHaveTextContent("Quick Add");
+    const chipButtons = Array.from(strip.querySelectorAll("button"));
+    expect(chipButtons.map((b) => b.textContent?.trim())).toEqual(["Bananas", "Leftovers"]);
+
+    // Switching to other modes hides the Quick Add strip.
+    fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+    expect(screen.queryByTestId("purchase-quick-add")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(screen.queryByTestId("purchase-quick-add")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
+    expect(screen.queryByTestId("purchase-quick-add")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Audit" }));
+    expect(screen.queryByTestId("purchase-quick-add")).not.toBeInTheDocument();
+
+    // Switching back to Purchase shows it again.
+    fireEvent.click(screen.getByRole("button", { name: "Purchase" }));
+    expect(await screen.findByTestId("purchase-quick-add")).toBeInTheDocument();
+
+    // Tapping a chip hides the Quick Add strip while PurchaseItemForm is active.
+    fireEvent.click(screen.getByRole("button", { name: "Bananas" }));
+    expect(await screen.findByText("Confirm & Add: Bananas")).toBeInTheDocument();
+    expect(screen.queryByTestId("purchase-quick-add")).not.toBeInTheDocument();
+
+    // When API returns zero barcode-less products, no strip or empty wrapper renders.
+    emptyMode = true;
+    unmount();
+    const qcEmpty = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qcEmpty}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Produce", parent_id: null, hierarchy_name: "Produce" }]}
+          locations={[{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }]}
+        />
+      </QueryClientProvider>
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("purchase-quick-add")).not.toBeInTheDocument()
+    );
+    expect(screen.getByTestId("scanner-body").children.length).toBe(1);
+  });
+
+  it("opens PurchaseItemForm from a standard shortcut chip (pausing/resuming active camera) and auto-switches use_item_names shortcuts to Put Away Immediately with Item Name focused", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width: 767px"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+
+    const bananas = {
+      id: 301,
+      name: "Bananas",
+      category_id: 1,
+      category_name: "Produce",
+      default_location_id: 1,
+      default_location_name: "Pantry",
+      default_due_days: 5,
+      calculated_due_days: null,
+      default_due_days_on_open: null,
+      default_due_days_on_freeze: null,
+      default_due_days_on_thaw: null,
+      use_average_for_due_date: false,
+      use_item_names: false,
+      label_print_mode: "none" as const,
+      minimum_value: null,
+      manually_added_to_shopping_list: false,
+      volume_value: null,
+      volume_unit: null,
+      weight_value: null,
+      weight_unit: null,
+      length_value: null,
+      length_unit: null,
+      count_value: null,
+      count_unit: null,
+      in_stock_count: 0,
+      next_due_on_date: null,
+      on_shopping_list: false,
+      low_stock: false,
+      low_stock_amount: null,
+      due_soon: false,
+      overdue: false,
+    };
+    const leftovers = {
+      ...bananas,
+      id: 302,
+      name: "Leftovers",
+      default_location_id: 2,
+      default_location_name: "Freezer",
+      default_due_days: 4,
+      use_item_names: true,
+    };
+
+    const purchaseBodies: Array<Record<string, unknown>> = [];
+    let shortcutsCalls = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              printers_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "admin" },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/workflows/purchase/shortcuts?limit=8") {
+          shortcutsCalls += 1;
+          return new Response(
+            JSON.stringify({ products: [bananas, leftovers] }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        if (url === "/api/shopping") {
+          return new Response(
+            JSON.stringify({ shopping: { cart_items: [], shopping_list: [] } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/301") {
+          return new Response(JSON.stringify({ product: bananas, variants: [], items: [] }), { status: 200 });
+        }
+        if (url === "/api/products/302") {
+          return new Response(JSON.stringify({ product: leftovers, variants: [], items: [] }), { status: 200 });
+        }
+        if (url === "/api/workflows/purchase" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          purchaseBodies.push(body);
+          const prod = body.product_id === 301 ? bananas : leftovers;
+          return new Response(
+            JSON.stringify({
+              product: prod,
+              items: [{ id: 800 + purchaseBodies.length, product_id: prod.id, product_name: prod.name, name: body.name ?? null }],
+              print_warnings: [],
+            }),
+            { status: 201 }
+          );
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          defaultPurchaseDestination="cart"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Produce", parent_id: null, hierarchy_name: "Produce" }]}
+          locations={[
+            { id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" },
+            { id: 2, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer" },
+          ]}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+    const callsBeforeSubmit = await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Bananas" })).toBeInTheDocument();
+      return shortcutsCalls;
+    });
+
+    // 1. Standard barcode-less chip stays in Add to Cart? Wait: test Put Away Immediately after switching or test Cart vs Immediate:
+    // Tapping Leftovers (use_item_names: true) while Add to Cart is active switches to Put Away Immediately and focuses Item Name.
+    fireEvent.click(screen.getByRole("button", { name: "Leftovers" }));
+    await screen.findByText("Confirm & Add: Leftovers");
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Put Away Immediately" })).toHaveAttribute("aria-checked", "true");
+    const itemNameInput = await screen.findByLabelText("Item Name");
+    expect(itemNameInput).toHaveFocus();
+
+    fireEvent.change(itemNameInput, { target: { value: "Beef Chili" } });
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Add \(1\)/i }));
+
+    await waitFor(() => expect(purchaseBodies).toHaveLength(1));
+    expect(purchaseBodies[0].product_id).toBe(302);
+    expect(purchaseBodies[0].name).toBe("Beef Chili");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument());
+    await waitFor(() => expect(shortcutsCalls).toBeGreaterThan(callsBeforeSubmit));
+
+    // 2. Standard barcode-less chip (Bananas) opens Confirm & Add pre-selected and submits in active destination.
+    fireEvent.click(await screen.findByRole("button", { name: "Bananas" }));
+    await screen.findByText("Confirm & Add: Bananas");
+    expect(screen.queryByLabelText("Item Name")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Add \(1\)/i }));
+    await waitFor(() => expect(purchaseBodies).toHaveLength(2));
+    expect(purchaseBodies[1].product_id).toBe(301);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument());
+  });
 });
 

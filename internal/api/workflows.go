@@ -422,6 +422,98 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+const (
+	defaultPurchaseShortcutsLimit = 8
+	maxPurchaseShortcutsLimit     = 20
+)
+
+func (s *Server) handlePurchaseShortcuts(w http.ResponseWriter, r *http.Request) {
+	limit := defaultPurchaseShortcutsLimit
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		n, err := strconv.Atoi(rawLimit)
+		if err != nil || n < 1 || n > maxPurchaseShortcutsLimit {
+			writeError(w, http.StatusBadRequest, "invalid limit")
+			return
+		}
+		limit = n
+	}
+
+	ctx := r.Context()
+	ids, err := s.listPurchaseShortcutProductIDs(ctx, limit)
+	if err != nil {
+		writeInternalError(w, "purchase shortcuts query", err)
+		return
+	}
+	if len(ids) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"products": []Product{},
+		})
+		return
+	}
+
+	allProducts, err := s.loadProducts(ctx, "")
+	if err != nil {
+		writeInternalError(w, "purchase shortcuts hydrate products", err)
+		return
+	}
+	byID := make(map[int64]Product, len(allProducts))
+	for _, p := range allProducts {
+		byID[p.ID] = p
+	}
+
+	out := make([]Product, 0, len(ids))
+	for _, id := range ids {
+		if p, ok := byID[id]; ok {
+			out = append(out, p)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"products": out,
+	})
+}
+
+// listPurchaseShortcutProductIDs returns IDs of products with zero barcodes
+// across all variants, ordered by recent/frequent purchase activity and then
+// falling back to use_item_names and recently created products.
+func (s *Server) listPurchaseShortcutProductIDs(ctx context.Context, limit int) ([]int64, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT p.id
+		FROM products p
+		LEFT JOIN items i ON i.product_id = p.id
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM variants v
+			JOIN barcodes b ON b.variant_id = v.id
+			WHERE v.product_id = p.id
+		)
+		GROUP BY p.id
+		ORDER BY
+			CASE WHEN COUNT(i.id) > 0 THEN 1 ELSE 0 END DESC,
+			COALESCE(MAX(COALESCE(NULLIF(i.purchased_on_date, ''), substr(i.created_at, 1, 10))), '') DESC,
+			COUNT(i.id) DESC,
+			COALESCE(MAX(i.created_at), '') DESC,
+			COALESCE(MAX(i.id), 0) DESC,
+			p.use_item_names DESC,
+			p.created_at DESC,
+			p.id DESC
+		LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // --- Inventory Audit Workflow ---
 
 func (s *Server) handleInventorySummary(w http.ResponseWriter, r *http.Request) {

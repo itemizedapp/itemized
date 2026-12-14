@@ -680,6 +680,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 export function invalidateInventoryQueries(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: ["products"] });
   void qc.invalidateQueries({ queryKey: ["product"] });
+  void qc.invalidateQueries({ queryKey: ["purchase-shortcuts"] });
   void qc.invalidateQueries({ queryKey: ["quick-search"] });
   void qc.invalidateQueries({ queryKey: ["location"] });
   void qc.invalidateQueries({ queryKey: ["shopping-list"] });

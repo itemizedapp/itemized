@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, HelpCircle, Loader2, RotateCcw, ScanBarcode, Sparkles, X } from "lucide-react";
+import { Check, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Sparkles, X } from "lucide-react";
 import {
   apiFetch,
   Category,
@@ -275,6 +275,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const userEditedCatRef = useRef(false);
   const userEditedProdMeasRef = useRef(false);
   const userEditedVarMeasRef = useRef(false);
+  const itemNameInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingFocusItemName, setPendingFocusItemName] = useState(false);
 
   const PURCHASE_CAMERA_HOLD_MS = 220;
 
@@ -377,6 +379,16 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     enabled: mode === "purchase" && Boolean(purchaseProduct && !creatingNew),
   });
   const purchaseProductVariants = purchaseProductDetail?.variants || [];
+
+  const { data: purchaseShortcutsData } = useQuery({
+    queryKey: ["purchase-shortcuts"],
+    queryFn: () =>
+      apiFetch<{ products?: Product[] }>("/api/workflows/purchase/shortcuts?limit=8"),
+    enabled: mode === "purchase",
+  });
+  const purchaseShortcuts = Array.isArray(purchaseShortcutsData?.products)
+    ? purchaseShortcutsData.products
+    : [];
 
   const unreviewedCartQtyForProduct = useMemo(() => {
     if (!purchaseProduct || creatingNew) return 0;
@@ -504,6 +516,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setUnitPriceInput("");
     setPriceMode("each");
     setPurchaseItemName("");
+    setPendingFocusItemName(false);
     setNotes("");
     setPurchaseBarcodeQty(1);
     setSecondBarcodeQty(1);
@@ -633,6 +646,17 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       .reduce((sum, ci) => sum + ci.quantity, 0);
   };
 
+  const showPurchaseItemName =
+    purchaseDestination === "immediate" &&
+    !creatingNew &&
+    Boolean(purchaseProduct?.use_item_names);
+
+  useEffect(() => {
+    if (!pendingFocusItemName || !showPurchaseItemName) return;
+    itemNameInputRef.current?.focus();
+    setPendingFocusItemName(false);
+  }, [pendingFocusItemName, showPurchaseItemName]);
+
   const applyPurchaseProduct = (
     p: Product,
     opts?: {
@@ -642,13 +666,15 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       suggestedQty?: number;
       preserveScannedBarcode?: boolean;
       expandVariantSection?: boolean;
+      destinationOverride?: PurchaseDestination;
     }
   ) => {
     pauseCameraForPurchase();
     const today = localTodayISO();
     const loc = effectiveLocations.find((l) => l.id === p.default_location_id);
     const defaultFreezer = Boolean(loc?.is_freezer);
-    const unreviewedQty = purchaseDestination === "cart" ? unreviewedQtyForProductId(p.id) : 0;
+    const effectiveDest = opts?.destinationOverride ?? purchaseDestination;
+    const unreviewedQty = effectiveDest === "cart" ? unreviewedQtyForProductId(p.id) : 0;
     const baseQty = opts?.suggestedQty && opts.suggestedQty > 0 ? opts.suggestedQty : 1;
 
     setPurchaseProduct(p);
@@ -680,6 +706,27 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setSecondBarcodeQty(1);
     }
     setShowVariantSection(Boolean(opts?.expandVariantSection));
+  };
+
+  const handleSelectPurchaseShortcut = (p: Product) => {
+    lookupSeqRef.current += 1;
+    setLookupPhase("idle");
+    setUpcHint(null);
+    setClassifyWarning(null);
+    setPurchaseSearchHits([]);
+    setPurchaseExistingQuery("");
+    setErrorMsg(null);
+    setStatusMsg(null);
+    const forceImmediate = Boolean(p.use_item_names);
+    if (forceImmediate) {
+      onPurchaseDestinationChange("immediate");
+      setPendingFocusItemName(true);
+    } else {
+      setPendingFocusItemName(false);
+    }
+    applyPurchaseProduct(p, {
+      destinationOverride: forceImmediate ? "immediate" : undefined,
+    });
   };
 
   const handlePurchaseScan = async (raw: string, res: ScanResolution) => {
@@ -863,6 +910,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setUnitPriceInput("");
     setPriceMode("each");
     setPurchaseItemName("");
+    setPendingFocusItemName(false);
     setNotes("");
     setPurchasePrintMode("per_item");
     setShowVariantSection(false);
@@ -1564,6 +1612,27 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           {statusMsg && <div className="rounded-lg border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/10 px-3 py-2 text-sm text-indigo-800 dark:text-indigo-200">{statusMsg}</div>}
           {errorMsg && <div className="rounded-lg border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-3 py-2 text-sm text-rose-800 dark:text-rose-200">{errorMsg}</div>}
 
+          {mode === "purchase" && !hasPurchaseContent && purchaseShortcuts.length > 0 && (
+            <div data-testid="purchase-quick-add" className="space-y-1.5">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Quick Add
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {purchaseShortcuts.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleSelectPurchaseShortcut(p)}
+                    className="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-500/50 dark:hover:bg-emerald-500/10 dark:hover:text-emerald-200"
+                  >
+                    <Plus className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+                    <span className="truncate">{p.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* PURCHASE WORKFLOW */}
           {mode === "purchase" && hasPurchaseContent && (
             <div className="space-y-3">
@@ -1756,13 +1825,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   currencyCode={currencyCode}
                   notes={notes}
                   onNotesChange={setNotes}
-                  showItemName={
-                    purchaseDestination === "immediate" &&
-                    !creatingNew &&
-                    Boolean(purchaseProduct?.use_item_names)
-                  }
+                  showItemName={showPurchaseItemName}
                   itemName={purchaseItemName}
                   onItemNameChange={setPurchaseItemName}
+                  itemNameInputRef={itemNameInputRef}
                   variants={purchaseProductVariants}
                   variantId={variantId}
                   onVariantIdChange={setVariantId}

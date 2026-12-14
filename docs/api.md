@@ -400,6 +400,15 @@ Content-Type: application/json
 # expect-keys: kind, product
 ```
 
+`GET /api/workflows/purchase/shortcuts` returns `{ "products": [...] }` containing hydrated `Product` records that have zero barcodes across all of their variants, ordered by recent and frequent purchase activity (falling back to `use_item_names` and recently created barcode-less products). Pass an optional `limit` query parameter (`1`–`20`, default `8`; invalid values return HTTP `400`).
+
+```http run
+GET /api/workflows/purchase/shortcuts?limit=8
+
+# expect-status: 200
+# expect-keys: products
+```
+
 ### Label printers and templates
 
 ```http run

@@ -229,6 +229,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Unified scan & workflows
 	authed.HandleFunc("POST /api/scan/resolve", s.handleScanResolve)
+	authed.HandleFunc("GET /api/workflows/purchase/shortcuts", s.handlePurchaseShortcuts)
 	authed.HandleFunc("POST /api/workflows/purchase", s.handlePurchaseWorkflow)
 	authed.HandleFunc("POST /api/workflows/inventory/summary", s.handleInventorySummary)
 	authed.HandleFunc("POST /api/workflows/inventory/apply", s.handleInventoryApply)

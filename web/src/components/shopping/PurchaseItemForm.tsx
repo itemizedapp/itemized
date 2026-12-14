@@ -80,6 +80,7 @@ export interface PurchaseItemFormProps {
   showItemName?: boolean;
   itemName?: string;
   onItemNameChange?: (name: string) => void;
+  itemNameInputRef?: React.RefObject<HTMLInputElement | null>;
 
   // Variant & Barcode Details
   variants?: Variant[];
@@ -164,6 +165,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   showItemName = false,
   itemName = "",
   onItemNameChange,
+  itemNameInputRef,
   variants = [],
   variantId,
   onVariantIdChange,
@@ -293,6 +295,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         <label className="block text-xs text-slate-600 dark:text-slate-400">
           Item Name (Optional)
           <input
+            ref={itemNameInputRef}
             type="text"
             value={itemName}
             onChange={(e) => onItemNameChange?.(e.target.value)}
