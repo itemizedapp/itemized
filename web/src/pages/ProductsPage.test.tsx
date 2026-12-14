@@ -35,6 +35,8 @@ const MOCK_PRODUCTS = [
     weight_unit: null,
     length_value: null,
     length_unit: null,
+    count_value: null,
+    count_unit: null,
     in_stock_count: 1,
     next_due_on_date: null,
     next_location_name: "Blah > Blah 2",

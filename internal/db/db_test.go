@@ -837,3 +837,112 @@ func TestMigration017NamedItems(t *testing.T) {
 		t.Fatalf("expected Chicken Tortilla Soup, got %+v", itemName)
 	}
 }
+
+func TestMigration018CountMeasurement(t *testing.T) {
+	// Fresh database: migration adds nullable count columns to products and variants.
+	fresh, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer fresh.Close()
+
+	now := NowUTC()
+	res, err := fresh.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Pantry', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+	res, err = fresh.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Pantry', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+
+	res, err = fresh.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Eggs', ?, ?, ?, ?)`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert product: %v", err)
+	}
+	prodID, _ := res.LastInsertId()
+
+	var countValue sql.NullFloat64
+	var countUnit sql.NullString
+	if err := fresh.QueryRow(`SELECT count_value, count_unit FROM products WHERE id = ?`, prodID).Scan(&countValue, &countUnit); err != nil {
+		t.Fatalf("query default product count measurement: %v", err)
+	}
+	if countValue.Valid || countUnit.Valid {
+		t.Fatalf("expected default product count measurement to be NULL, got value=%+v unit=%+v", countValue, countUnit)
+	}
+
+	if _, err := fresh.Exec(`UPDATE products SET count_value = 12, count_unit = 'ct' WHERE id = ?`, prodID); err != nil {
+		t.Fatalf("set product count measurement: %v", err)
+	}
+	res, err = fresh.Exec(`INSERT INTO variants (product_id, name, count_value, count_unit, created_at, updated_at) VALUES (?, 'Large', 18, 'ct', ?, ?)`, prodID, now, now)
+	if err != nil {
+		t.Fatalf("insert variant with count measurement: %v", err)
+	}
+	variantID, _ := res.LastInsertId()
+	var gotValue float64
+	var gotUnit string
+	if err := fresh.QueryRow(`SELECT count_value, count_unit FROM variants WHERE id = ?`, variantID).Scan(&gotValue, &gotUnit); err != nil {
+		t.Fatalf("query variant count measurement: %v", err)
+	}
+	if gotValue != 18 || gotUnit != "ct" {
+		t.Fatalf("expected variant count 18 ct, got %v %q", gotValue, gotUnit)
+	}
+
+	// Upgraded database: applying 018 non-destructively preserves existing rows.
+	dbPath := filepath.Join(t.TempDir(), "count-measurement.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	preMigration := []string{
+		"001_initial.sql", "002_product_merges.sql", "003_user_theme.sql",
+		"004_user_quick_actions.sql", "005_api_tokens.sql", "006_notifications.sql",
+		"007_universal_label_printing.sql", "008_shopping_mode.sql", "009_shopping_list_pending.sql",
+		"010_unify_shopping.sql", "011_store_and_price_tracking.sql", "012_clean_ingress_base_url.sql",
+		"013_home_assistant_identities.sql", "014_shopping_list_quantity.sql", "015_consumed_reason.sql",
+		"016_location_last_audited.sql", "017_named_items.sql",
+	}
+	for _, m := range preMigration {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+	res, err = rawDB.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Pantry', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert legacy category: %v", err)
+	}
+	legacyCatID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Pantry', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert legacy location: %v", err)
+	}
+	legacyLocID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Legacy Eggs', ?, ?, ?, ?)`, legacyCatID, legacyLocID, now, now)
+	if err != nil {
+		t.Fatalf("insert legacy product: %v", err)
+	}
+	legacyProdID, _ := res.LastInsertId()
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 018 failed: %v", err)
+	}
+	if err := rawDB.QueryRow(`SELECT count_value, count_unit FROM products WHERE id = ?`, legacyProdID).Scan(&countValue, &countUnit); err != nil {
+		t.Fatalf("query migrated product count measurement: %v", err)
+	}
+	if countValue.Valid || countUnit.Valid {
+		t.Fatalf("expected migrated product count measurement to be NULL, got value=%+v unit=%+v", countValue, countUnit)
+	}
+}

@@ -222,8 +222,12 @@ The Product detail view SHALL display product metadata (default measurement when
 - **THEN** the UI presents a confirmation prompt matching `Delete Product` (`Delete N selected item(s)?`), sending `DELETE /api/items/:id` for each selected item when confirmed, clearing the selection, and refreshing the product detail view immediately (or leaving selection and items unchanged if canceled)
 
 #### Scenario: Displaying product default measurement
-- **WHEN** a product has a volume, weight, or length measurement configured
-- **THEN** the Product detail view metadata summary displays the formatted measurement (e.g., `67.63 fl oz`)
+- **WHEN** a product has a volume, weight, length, or count measurement configured
+- **THEN** the Product detail view metadata summary displays the formatted measurement (e.g., `67.63 fl oz` or `12 ct`)
+
+#### Scenario: Displaying per-count unit prices in Price History and variant measurements
+- **WHEN** a product or variant has a `count` measurement (e.g., `12 ct`) and recorded item prices on `/products/:id`
+- **THEN** variant badges display the formatted count measurement (`12 ct`) and Price History summary/entries format normalized unit prices per count (e.g., `$0.25 / ct`) cleanly on both desktop and mobile viewports
 
 #### Scenario: Displaying and adjusting an item's variant on the Product detail page
 - **WHEN** a user views an in-stock item on a Product detail page
@@ -250,11 +254,15 @@ The Product detail view SHALL display product metadata (default measurement when
 - **THEN** the active modal closes and the user remains on `/products/:id`
 
 ### Requirement: Collapsible optional measurement editor on product form
-The Product create and edit form SHALL provide a tucked-away, expandable `Measurement (Optional)` section allowing users to set, adjust, or clear a product's unit type (`volume`, `weight`, `length`), numeric value, and unit without cluttering the default form layout.
+The Product create and edit form SHALL provide a tucked-away, expandable `Measurement (Optional)` section allowing users to set, adjust, or clear a product's unit type (`volume`, `weight`, `length`, or `count`), numeric value, and unit (including `ct` for `count`) without cluttering the default form layout.
 
 #### Scenario: Editing a product's measurement
 - **WHEN** a user opens the Product create or edit form, expands `Measurement (Optional)`, enters a measurement value and unit, and saves
 - **THEN** the measurement is persisted on the product via the products API and displayed when the product is viewed or re-edited
+
+#### Scenario: Selecting Count measurement auto-selects ct and persists across forms
+- **WHEN** a user expands `Measurement (Optional)` on a product, variant, or purchase form and selects `Count`
+- **THEN** the unit selector defaults to `ct`, entering a numeric value (such as `12`) renders the `12 ct` summary badge and submits `count_value: 12` and `count_unit: "ct"` (or `variant_count_value` / `variant_count_unit` in purchase/cart payloads)
 
 #### Scenario: Clearing a product's measurement
 - **WHEN** a user edits a product that has an existing measurement, sets the measurement type to `None` (or clears the value), and saves

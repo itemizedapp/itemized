@@ -28,6 +28,8 @@ const MOCK_PRODUCT_RESPONSE = {
     weight_unit: null,
     length_value: null,
     length_unit: null,
+    count_value: null,
+    count_unit: null,
     in_stock_count: 1,
     next_due_on_date: "2026-12-04",
     next_location_name: "Fridge",
@@ -48,6 +50,8 @@ const MOCK_PRODUCT_RESPONSE = {
       weight_unit: null,
       length_value: null,
       length_unit: null,
+      count_value: null,
+      count_unit: null,
       barcodes: [{ id: 100, variant_id: 10, barcode: "049000028904", default_quantity: 1 }],
     },
     {
@@ -60,6 +64,8 @@ const MOCK_PRODUCT_RESPONSE = {
       weight_unit: null,
       length_value: null,
       length_unit: null,
+      count_value: null,
+      count_unit: null,
       barcodes: [],
     },
   ],
@@ -477,6 +483,8 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
           weight_unit: null,
           length_value: null,
           length_unit: null,
+          count_value: null,
+          count_unit: null,
           // barcodes intentionally omitted (simulating legacy/partial payload)
         },
       ],
@@ -1910,5 +1918,64 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       confirmSpy.mockRestore();
       unmount();
     }
+  });
+});
+
+describe("ProductDetailPage count measurements", () => {
+  it("displays product and variant count measurements", async () => {
+    vi.restoreAllMocks();
+    const countProductResponse = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        count_value: 12,
+        count_unit: "ct",
+      },
+      variants: [
+        {
+          ...MOCK_PRODUCT_RESPONSE.variants[0],
+          name: "18 Count",
+          count_value: 18,
+          count_unit: "ct",
+          barcodes: [],
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "admin" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1" && !init?.method) {
+          return new Response(JSON.stringify(countProductResponse), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText("Coca-Cola Original Taste Soda")).toBeInTheDocument());
+    expect(screen.getByText("Measurement")).toBeInTheDocument();
+    expect(screen.getByText("12 ct")).toBeInTheDocument();
+    expect(screen.getByText("18 Count")).toBeInTheDocument();
+    expect(screen.getByText("18 ct")).toBeInTheDocument();
   });
 });

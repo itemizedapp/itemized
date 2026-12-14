@@ -232,6 +232,8 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		VariantWeightUnit  *string       `json:"variant_weight_unit"`
 		VariantLengthValue *float64      `json:"variant_length_value"`
 		VariantLengthUnit  *string       `json:"variant_length_unit"`
+		VariantCountValue  *float64      `json:"variant_count_value"`
+		VariantCountUnit   *string       `json:"variant_count_unit"`
 		Barcode            string        `json:"barcode"`
 		BarcodeQuantity    int           `json:"barcode_quantity"`
 		SecondBarcode      string        `json:"second_barcode"`
@@ -265,6 +267,8 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		WeightUnit:  req.VariantWeightUnit,
 		LengthValue: req.VariantLengthValue,
 		LengthUnit:  req.VariantLengthUnit,
+		CountValue:  req.VariantCountValue,
+		CountUnit:   req.VariantCountUnit,
 	}
 	if err := domain.ValidateMeasurement(variantMeasurement); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -323,6 +327,8 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		VariantWeightUnit:  req.VariantWeightUnit,
 		VariantLengthValue: req.VariantLengthValue,
 		VariantLengthUnit:  req.VariantLengthUnit,
+		VariantCountValue:  req.VariantCountValue,
+		VariantCountUnit:   req.VariantCountUnit,
 		Barcode:            req.Barcode,
 		BarcodeQuantity:    req.BarcodeQuantity,
 		SecondBarcode:      req.SecondBarcode,

@@ -80,6 +80,8 @@ export interface Variant {
   weight_unit: string | null;
   length_value: number | null;
   length_unit: string | null;
+  count_value: number | null;
+  count_unit: string | null;
   barcodes: Barcode[];
 }
 
@@ -107,6 +109,8 @@ export interface Product {
   weight_unit: string | null;
   length_value: number | null;
   length_unit: string | null;
+  count_value: number | null;
+  count_unit: string | null;
   in_stock_count: number;
   next_due_on_date: string | null;
   next_location_name?: string;

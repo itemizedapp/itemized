@@ -1008,6 +1008,8 @@ type variantBarcodeInput struct {
 	VariantWeightUnit  *string
 	VariantLengthValue *float64
 	VariantLengthUnit  *string
+	VariantCountValue  *float64
+	VariantCountUnit   *string
 	Barcode            string
 	BarcodeQuantity    int
 	SecondBarcode      string
@@ -1031,16 +1033,16 @@ func resolveOrCreateVariantAndBarcodesTx(ctx context.Context, tx *sql.Tx, produc
 	}
 	primaryBarcode := strings.TrimSpace(in.Barcode)
 	secondBarcode := strings.TrimSpace(in.SecondBarcode)
-	hasVariantMeasurement := in.VariantVolumeValue != nil || in.VariantWeightValue != nil || in.VariantLengthValue != nil
+	hasVariantMeasurement := in.VariantVolumeValue != nil || in.VariantWeightValue != nil || in.VariantLengthValue != nil || in.VariantCountValue != nil
 	if variantID == nil && (primaryBarcode != "" || secondBarcode != "" || strings.TrimSpace(in.VariantName) != "" || hasVariantMeasurement) {
 		vName := strings.TrimSpace(in.VariantName)
 		if vName == "" {
 			vName = "Default"
 		}
 		res, err := tx.ExecContext(ctx, `
-			INSERT INTO variants (product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, productID, vName, in.VariantVolumeValue, in.VariantVolumeUnit, in.VariantWeightValue, in.VariantWeightUnit, in.VariantLengthValue, in.VariantLengthUnit, now, now)
+			INSERT INTO variants (product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, productID, vName, in.VariantVolumeValue, in.VariantVolumeUnit, in.VariantWeightValue, in.VariantWeightUnit, in.VariantLengthValue, in.VariantLengthUnit, in.VariantCountValue, in.VariantCountUnit, now, now)
 		if err != nil {
 			return nil, errors.New("unable to create variant")
 		}
@@ -1142,6 +1144,8 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		VariantWeightUnit  *string       `json:"variant_weight_unit"`
 		VariantLengthValue *float64      `json:"variant_length_value"`
 		VariantLengthUnit  *string       `json:"variant_length_unit"`
+		VariantCountValue  *float64      `json:"variant_count_value"`
+		VariantCountUnit   *string       `json:"variant_count_unit"`
 		Barcode            string        `json:"barcode"`
 		BarcodeQuantity    int           `json:"barcode_quantity"`
 		SecondBarcode      string        `json:"second_barcode"`
@@ -1176,6 +1180,8 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		WeightUnit:  req.VariantWeightUnit,
 		LengthValue: req.VariantLengthValue,
 		LengthUnit:  req.VariantLengthUnit,
+		CountValue:  req.VariantCountValue,
+		CountUnit:   req.VariantCountUnit,
 	}
 	if err := domain.ValidateMeasurement(variantMeasurement); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -1243,6 +1249,8 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		VariantWeightUnit:  req.VariantWeightUnit,
 		VariantLengthValue: req.VariantLengthValue,
 		VariantLengthUnit:  req.VariantLengthUnit,
+		VariantCountValue:  req.VariantCountValue,
+		VariantCountUnit:   req.VariantCountUnit,
 		Barcode:            req.Barcode,
 		BarcodeQuantity:    req.BarcodeQuantity,
 		SecondBarcode:      req.SecondBarcode,
@@ -1460,6 +1468,8 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 	vbIn.VariantWeightUnit = strPtrFromAny(req["variant_weight_unit"])
 	vbIn.VariantLengthValue = floatPtrFromAny(req["variant_length_value"])
 	vbIn.VariantLengthUnit = strPtrFromAny(req["variant_length_unit"])
+	vbIn.VariantCountValue = floatPtrFromAny(req["variant_count_value"])
+	vbIn.VariantCountUnit = strPtrFromAny(req["variant_count_unit"])
 	if err := domain.ValidateMeasurement(domain.Measurement{
 		VolumeValue: vbIn.VariantVolumeValue,
 		VolumeUnit:  vbIn.VariantVolumeUnit,
@@ -1467,6 +1477,8 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 		WeightUnit:  vbIn.VariantWeightUnit,
 		LengthValue: vbIn.VariantLengthValue,
 		LengthUnit:  vbIn.VariantLengthUnit,
+		CountValue:  vbIn.VariantCountValue,
+		CountUnit:   vbIn.VariantCountUnit,
 	}); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return

@@ -20,6 +20,7 @@ describe("currency utilities", () => {
     expect(formatUnitPrice(25, "oz", "USD")).toBe("$0.25 / oz");
     expect(formatUnitPrice(10, "fl_oz", "USD")).toBe("$0.10 / fl oz");
     expect(formatUnitPrice(60, "100g", "USD")).toBe("$0.60 / 100 g");
+    expect(formatUnitPrice(25, "ct", "USD")).toBe("$0.25 / ct");
     expect(formatUnitPrice(0.4, "oz", "USD")).toBe("$0.004 / oz");
   });
 

@@ -32,6 +32,8 @@ const MOCK_PRODUCT_DETAIL = {
     weight_unit: null,
     length_value: null,
     length_unit: null,
+    count_value: null,
+    count_unit: null,
     in_stock_count: 3,
     next_due_on_date: null,
     next_location_name: "Fridge",

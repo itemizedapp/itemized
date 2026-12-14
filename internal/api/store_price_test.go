@@ -589,3 +589,177 @@ func TestShoppingPriceHints(t *testing.T) {
 		}
 	})
 }
+
+func TestCountMeasurementUnitPriceAndCrossStoreComparison(t *testing.T) {
+	_, h, adminTok, _ := setupShoppingTestEnv(t)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, adminTok)
+	var catOut struct{ Category struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Shelf"}, adminTok)
+	var locOut struct{ Location struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locOut)
+
+	createProduct := func(t *testing.T, name string, countValue float64) int64 {
+		t.Helper()
+		rec := doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+			"name":                name,
+			"category_id":         catOut.Category.ID,
+			"default_location_id": locOut.Location.ID,
+			"minimum_value":       100,
+			"count_value":         countValue,
+			"count_unit":          "ct",
+			"label_print_mode":    "none",
+		}, adminTok)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create product %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct{ Product Product }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Product.ID
+	}
+
+	createVariant := func(t *testing.T, productID int64, name, valueKey, unitKey string, value float64, unit string) int64 {
+		t.Helper()
+		rec := doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", productID), map[string]any{
+			"name": name, valueKey: value, unitKey: unit,
+		}, adminTok)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create variant %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct{ Variant Variant }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Variant.ID
+	}
+
+	createStore := func(t *testing.T, name string) int64 {
+		t.Helper()
+		rec := doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": name, "categories": []any{}}, adminTok)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create store %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			StoreLayout StoreLayout `json:"store_layout"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.StoreLayout.ID
+	}
+
+	addPurchase := func(t *testing.T, productID int64, variantID *int64, storeID *int64, price int64, date string) {
+		t.Helper()
+		body := map[string]any{
+			"product_id":        productID,
+			"quantity":          1,
+			"price_cents":       price,
+			"purchased_on_date": date,
+		}
+		if variantID != nil {
+			body["variant_id"] = *variantID
+		}
+		if storeID != nil {
+			body["store_id"] = *storeID
+		}
+		rec := doReq(t, h, http.MethodPost, "/api/items", body, adminTok)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("add purchase: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	t.Run("product price history normalizes per-count unit prices", func(t *testing.T) {
+		productID := createProduct(t, "Eggs", 12)
+		variantID := createVariant(t, productID, "18 Count", "count_value", "count_unit", 18, "ct")
+		addPurchase(t, productID, nil, nil, 360, "2026-11-01")
+		addPurchase(t, productID, &variantID, nil, 450, "2026-12-01")
+
+		rec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", productID), nil, adminTok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET product: %d %s", rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Variants     []Variant    `json:"variants"`
+			PriceHistory PriceHistory `json:"price_history"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if len(resp.Variants) != 1 || resp.Variants[0].CountValue == nil || *resp.Variants[0].CountValue != 18 || *resp.Variants[0].CountUnit != "ct" {
+			t.Fatalf("expected 18 ct variant, got %+v", resp.Variants)
+		}
+		ph := resp.PriceHistory
+		if ph.LastPurchase == nil || ph.LastPurchase.UnitPriceUnit == nil || *ph.LastPurchase.UnitPriceUnit != "ct" || ph.LastPurchase.UnitPriceCents == nil || math.Abs(*ph.LastPurchase.UnitPriceCents-25) > 1e-6 {
+			t.Fatalf("expected last purchase 25 cents/ct, got %+v", ph.LastPurchase)
+		}
+		if len(ph.Entries) != 2 {
+			t.Fatalf("expected 2 price history entries, got %+v", ph.Entries)
+		}
+		if ph.Entries[0].UnitPriceUnit == nil || *ph.Entries[0].UnitPriceUnit != "ct" || ph.Entries[0].UnitPriceCents == nil || math.Abs(*ph.Entries[0].UnitPriceCents-25) > 1e-6 {
+			t.Fatalf("expected newest entry 25 cents/ct, got %+v", ph.Entries[0])
+		}
+		if ph.Entries[1].UnitPriceUnit == nil || *ph.Entries[1].UnitPriceUnit != "ct" || ph.Entries[1].UnitPriceCents == nil || math.Abs(*ph.Entries[1].UnitPriceCents-30) > 1e-6 {
+			t.Fatalf("expected older entry 30 cents/ct, got %+v", ph.Entries[1])
+		}
+	})
+
+	t.Run("compares count packs across stores via per-count unit price", func(t *testing.T) {
+		productID := createProduct(t, "Trash Bags", 12)
+		variantID := createVariant(t, productID, "18 Count", "count_value", "count_unit", 18, "ct")
+		storeAID := createStore(t, "Count Store A")
+		storeBID := createStore(t, "Count Store B")
+		addPurchase(t, productID, nil, &storeAID, 360, "2026-12-01")
+		addPurchase(t, productID, &variantID, &storeBID, 450, "2026-11-01")
+
+		rec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/shopping?store_layout_id=%d", storeAID), nil, adminTok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET shopping: %d %s", rec.Code, rec.Body.String())
+		}
+		var out struct{ Shopping ShoppingState }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		var hint *ShoppingPriceHint
+		for _, group := range out.Shopping.Groups {
+			for _, item := range group.Items {
+				if item.ProductID == productID {
+					hint = item.PriceHint
+				}
+			}
+		}
+		if hint == nil || hint.CheaperStore == nil {
+			t.Fatalf("expected cheaper-store hint, got %+v", hint)
+		}
+		cheaper := hint.CheaperStore
+		if cheaper.StoreName != "Count Store B" || cheaper.ComparedBy != "unit_price" {
+			t.Fatalf("expected Store B compared by unit price, got %+v", cheaper)
+		}
+		if cheaper.UnitPriceUnit == nil || *cheaper.UnitPriceUnit != "ct" || cheaper.UnitPriceCents == nil || math.Abs(*cheaper.UnitPriceCents-25) > 1e-6 {
+			t.Fatalf("expected 25 cents/ct nudge, got %+v", cheaper)
+		}
+		if math.Abs(cheaper.SavingsPercent-16.7) > 1e-6 {
+			t.Fatalf("expected 16.7%% savings, got %+v", cheaper)
+		}
+	})
+
+	t.Run("skips comparison between count and weight dimensions", func(t *testing.T) {
+		productID := createProduct(t, "Paper Towels", 12)
+		countVariantID := createVariant(t, productID, "12 ct", "count_value", "count_unit", 12, "ct")
+		weightVariantID := createVariant(t, productID, "16 oz", "weight_value", "weight_unit", 16, "oz")
+		storeAID := createStore(t, "Count Store C")
+		storeBID := createStore(t, "Count Store D")
+		addPurchase(t, productID, &countVariantID, &storeAID, 360, "2026-12-01")
+		addPurchase(t, productID, &weightVariantID, &storeBID, 300, "2026-11-01")
+
+		rec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/shopping?store_layout_id=%d", storeAID), nil, adminTok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET shopping: %d %s", rec.Code, rec.Body.String())
+		}
+		var out struct{ Shopping ShoppingState }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		var hint *ShoppingPriceHint
+		for _, group := range out.Shopping.Groups {
+			for _, item := range group.Items {
+				if item.ProductID == productID {
+					hint = item.PriceHint
+				}
+			}
+		}
+		if hint == nil || hint.CheaperStore != nil {
+			t.Fatalf("expected incomparable count/weight comparison to be skipped, got %+v", hint)
+		}
+	})
+}

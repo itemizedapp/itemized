@@ -130,6 +130,8 @@ describe("VariantModal", () => {
       weight_unit: null,
       length_value: null,
       length_unit: null,
+      count_value: null,
+      count_unit: null,
       barcodes: [
         { barcode: "049000028904", default_quantity: 1 },
         { barcode: "049000028911", default_quantity: 6 },
@@ -226,6 +228,8 @@ describe("VariantModal", () => {
         weight_unit: null,
         length_value: null,
         length_unit: null,
+        count_value: null,
+        count_unit: null,
         barcodes: [],
       },
     });
@@ -241,5 +245,57 @@ describe("VariantModal", () => {
     expect(patchBody).toMatchObject({ name: "12 oz Can", volume_value: 12, volume_unit: "fl_oz" });
     expect(onSaved).toHaveBeenCalledWith("Variant updated.");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("VariantModal count measurement", () => {
+  it("auto-selects ct for Count and submits count fields", async () => {
+    vi.restoreAllMocks();
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }))
+    );
+
+    let postBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/products/1/variants" && init?.method === "POST") {
+          postBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return new Response(JSON.stringify({ variant: { id: 31 } }), { status: 201 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const { onSaved } = renderVariantModal();
+    fireEvent.change(screen.getByLabelText("Variant name"), { target: { value: "18 Count" } });
+    fireEvent.click(screen.getByRole("button", { name: /Measurement \(Optional\)/i }));
+    fireEvent.change(screen.getByLabelText("Variant measurement type"), { target: { value: "count" } });
+    expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("ct");
+    fireEvent.change(screen.getByLabelText("Variant measurement value"), { target: { value: "18" } });
+    expect(screen.getByText("18 ct")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Variant" }));
+
+    await waitFor(() => expect(postBody).not.toBeNull());
+    expect(postBody).toMatchObject({
+      name: "18 Count",
+      count_value: 18,
+      count_unit: "ct",
+      volume_value: null,
+      weight_value: null,
+      length_value: null,
+    });
+    expect(onSaved).toHaveBeenCalledWith("Variant created.");
   });
 });

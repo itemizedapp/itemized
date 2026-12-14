@@ -66,7 +66,7 @@ func TestClassifierUnconfiguredAndOpenAICompat(t *testing.T) {
 
 func TestClassifierUnitValidationAndPrompt(t *testing.T) {
 	prompt := buildPrompt("Pepsi Cola", "67.63 fl oz", nil)
-	for _, want := range []string{`"fl_oz"`, `"short_ton"`, `"volume"`, `"weight"`, `"length"`} {
+	for _, want := range []string{`"fl_oz"`, `"short_ton"`, `"volume"`, `"weight"`, `"length"`, `"count"`, `"ct"`} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("expected prompt to contain canonical token %s", want)
 		}
@@ -79,6 +79,12 @@ func TestClassifierUnitValidationAndPrompt(t *testing.T) {
 		`{"choices":[{"message":{"content":"{\"product_name\":\"Soda, Cola\",\"product_value\":67.63,\"product_unit_type\":\"volume\",\"product_unit\":\"fl oz\",\"category_id\":null}"}}]}`,
 		// Mismatched unit type (volume with weight unit "oz") -> coerced to nil
 		`{"choices":[{"message":{"content":"{\"product_name\":\"Soda, Cola\",\"product_value\":12,\"product_unit_type\":\"volume\",\"product_unit\":\"oz\",\"category_id\":null}"}}]}`,
+		// Valid count measurement
+		`{"choices":[{"message":{"content":"{\"product_name\":\"Eggs, Large\",\"product_value\":18,\"product_unit_type\":\"count\",\"product_unit\":\"ct\",\"category_id\":null}"}}]}`,
+		// Invalid count unit "dozen" -> coerced to nil
+		`{"choices":[{"message":{"content":"{\"product_name\":\"Eggs, Large\",\"product_value\":12,\"product_unit_type\":\"count\",\"product_unit\":\"dozen\",\"category_id\":null}"}}]}`,
+		// Invalid count unit "pods" -> coerced to nil
+		`{"choices":[{"message":{"content":"{\"product_name\":\"Dishwasher Pods\",\"product_value\":36,\"product_unit_type\":\"count\",\"product_unit\":\"pods\",\"category_id\":null}"}}]}`,
 	}
 	idx := 0
 	c := NewClassifier()
@@ -117,6 +123,30 @@ func TestClassifierUnitValidationAndPrompt(t *testing.T) {
 	}
 	if got3.ProductValue != nil || got3.ProductUnitType != nil || got3.ProductUnit != nil {
 		t.Fatalf("expected mismatched unit type coerced to nil, got %+v", got3)
+	}
+
+	got4, err := c.Classify(context.Background(), cfg, "Eggs, Large", "18 ct", nil)
+	if err != nil {
+		t.Fatalf("Classify 4 failed: %v", err)
+	}
+	if got4.ProductValue == nil || *got4.ProductValue != 18 || got4.ProductUnitType == nil || *got4.ProductUnitType != "count" || got4.ProductUnit == nil || *got4.ProductUnit != "ct" {
+		t.Fatalf("expected valid count measurement preserved, got %+v", got4)
+	}
+
+	got5, err := c.Classify(context.Background(), cfg, "Eggs, Large", "12 count", nil)
+	if err != nil {
+		t.Fatalf("Classify 5 failed: %v", err)
+	}
+	if got5.ProductValue != nil || got5.ProductUnitType != nil || got5.ProductUnit != nil {
+		t.Fatalf("expected invalid count unit \"dozen\" coerced to nil, got %+v", got5)
+	}
+
+	got6, err := c.Classify(context.Background(), cfg, "Dishwasher Pods", "36 count", nil)
+	if err != nil {
+		t.Fatalf("Classify 6 failed: %v", err)
+	}
+	if got6.ProductValue != nil || got6.ProductUnitType != nil || got6.ProductUnit != nil {
+		t.Fatalf("expected invalid count unit \"pods\" coerced to nil, got %+v", got6)
 	}
 }
 

@@ -20,12 +20,19 @@ func TestValidateMeasurement(t *testing.T) {
 		{"valid volume", Measurement{VolumeValue: floatPtr(16), VolumeUnit: strPtr("fl_oz")}, false},
 		{"valid weight", Measurement{WeightValue: floatPtr(500), WeightUnit: strPtr("g")}, false},
 		{"valid length", Measurement{LengthValue: floatPtr(10), LengthUnit: strPtr("m")}, false},
+		{"valid count", Measurement{CountValue: floatPtr(12), CountUnit: strPtr("ct")}, false},
 		{"multiple types", Measurement{
 			VolumeValue: floatPtr(1), VolumeUnit: strPtr("l"),
 			WeightValue: floatPtr(1), WeightUnit: strPtr("kg"),
 		}, true},
+		{"count and weight", Measurement{
+			CountValue: floatPtr(12), CountUnit: strPtr("ct"),
+			WeightValue: floatPtr(1), WeightUnit: strPtr("kg"),
+		}, true},
 		{"missing unit", Measurement{VolumeValue: floatPtr(12)}, true},
+		{"missing count unit", Measurement{CountValue: floatPtr(12)}, true},
 		{"invalid unit", Measurement{WeightValue: floatPtr(12), WeightUnit: strPtr("bushels")}, true},
+		{"invalid count unit", Measurement{CountValue: floatPtr(12), CountUnit: strPtr("dozen")}, true},
 	}
 
 	for _, tc := range cases {
@@ -272,6 +279,12 @@ func TestCalculateUnitPrice(t *testing.T) {
 	upLen := CalculateUnitPrice(int64Ptr(500), Measurement{LengthValue: floatPtr(200), LengthUnit: strPtr("cm")}, Measurement{})
 	if upLen == nil || upLen.Unit != "m" || math.Abs(upLen.Cents-250) > 1e-6 {
 		t.Fatalf("expected 250 cents/m, got %+v", upLen)
+	}
+
+	// Count measurements normalize to price per ct: 12 ct at 360 cents => 30 cents/ct.
+	upCount := CalculateUnitPrice(int64Ptr(360), Measurement{CountValue: floatPtr(12), CountUnit: strPtr("ct")}, Measurement{})
+	if upCount == nil || upCount.Unit != "ct" || math.Abs(upCount.Cents-30) > 1e-6 {
+		t.Fatalf("expected 30 cents/ct, got %+v", upCount)
 	}
 
 	// Nil price or missing/zero measurement returns nil.

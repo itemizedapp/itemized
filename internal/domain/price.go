@@ -73,6 +73,9 @@ func hasPositiveMeasurement(m Measurement) bool {
 	if m.LengthValue != nil && *m.LengthValue > 0 && m.LengthUnit != nil && *m.LengthUnit != "" {
 		return true
 	}
+	if m.CountValue != nil && *m.CountValue > 0 && m.CountUnit != nil && *m.CountUnit != "" {
+		return true
+	}
 	return false
 }
 
@@ -103,6 +106,14 @@ func CalculateUnitPrice(priceCents *int64, variantMeas, productMeas Measurement)
 	}
 	if m.LengthValue != nil && *m.LengthValue > 0 && m.LengthUnit != nil {
 		if denom, unit := normalizeLength(*m.LengthValue, *m.LengthUnit); denom > 0 {
+			return &UnitPrice{
+				Cents: float64(*priceCents) / denom,
+				Unit:  unit,
+			}
+		}
+	}
+	if m.CountValue != nil && *m.CountValue > 0 && m.CountUnit != nil {
+		if denom, unit := normalizeCount(*m.CountValue, *m.CountUnit); denom > 0 {
 			return &UnitPrice{
 				Cents: float64(*priceCents) / denom,
 				Unit:  unit,
@@ -176,6 +187,15 @@ func normalizeLength(val float64, unit string) (float64, string) {
 		return val, "m"
 	case "km":
 		return val * 1000, "m"
+	default:
+		return 0, ""
+	}
+}
+
+func normalizeCount(val float64, unit string) (float64, string) {
+	switch unit {
+	case "ct":
+		return val, "ct"
 	default:
 		return 0, ""
 	}

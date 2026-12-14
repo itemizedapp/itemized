@@ -91,6 +91,8 @@ describe("CartReviewModal", () => {
                 weight_unit: "lb",
                 length_value: null,
                 length_unit: null,
+                count_value: null,
+                count_unit: null,
                 barcodes: [],
               },
             ],

@@ -4156,3 +4156,163 @@ func TestSettingsLLMConnectionTestEndpoint(t *testing.T) {
 		t.Fatalf("expected 403 in DemoMode, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestCountMeasurementProductVariantPurchaseAndCart(t *testing.T) {
+	e := newShoppingListTestEnv(t)
+
+	baseProduct := func(name string) map[string]any {
+		return map[string]any{
+			"name":                name,
+			"category_id":         e.catID,
+			"default_location_id": e.locID,
+			"label_print_mode":    "none",
+		}
+	}
+
+	// Invalid unit, incomplete pair, and multi-dimension payloads are rejected.
+	badCases := []map[string]any{
+		{"count_value": 12, "count_unit": "dozen"},
+		{"count_value": 12},
+		{"count_unit": "ct"},
+		{"count_value": 12, "count_unit": "ct", "weight_value": 1, "weight_unit": "lb"},
+	}
+	for i, extra := range badCases {
+		body := baseProduct("Eggs")
+		for k, v := range extra {
+			body[k] = v
+		}
+		rec := doReq(t, e.h, http.MethodPost, "/api/products", body, e.tok)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("case %d expected 422, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Create a product with a count measurement.
+	prod := e.createProduct(t, map[string]any{
+		"name":        "Eggs",
+		"count_value": 12,
+		"count_unit":  "ct",
+	})
+	if prod.CountValue == nil || *prod.CountValue != 12 || prod.CountUnit == nil || *prod.CountUnit != "ct" {
+		t.Fatalf("expected product 12 ct, got %+v", prod)
+	}
+
+	// Update the product count measurement.
+	updateBody := baseProduct("Eggs")
+	updateBody["count_value"] = 18
+	updateBody["count_unit"] = "ct"
+	rec := doReq(t, e.h, http.MethodPatch, fmt.Sprintf("/api/products/%d", prod.ID), updateBody, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update product expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var prodUpdate struct{ Product Product }
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodUpdate)
+	if prodUpdate.Product.CountValue == nil || *prodUpdate.Product.CountValue != 18 {
+		t.Fatalf("expected updated product 18 ct, got %+v", prodUpdate.Product)
+	}
+
+	// Create a variant with a count measurement.
+	rec = doReq(t, e.h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", prod.ID), map[string]any{
+		"name":        "Large Carton",
+		"count_value": 18,
+		"count_unit":  "ct",
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create variant expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var variantCreate struct{ Variant Variant }
+	_ = json.Unmarshal(rec.Body.Bytes(), &variantCreate)
+	if variantCreate.Variant.CountValue == nil || *variantCreate.Variant.CountValue != 18 || variantCreate.Variant.CountUnit == nil || *variantCreate.Variant.CountUnit != "ct" {
+		t.Fatalf("expected variant 18 ct, got %+v", variantCreate.Variant)
+	}
+
+	// Update the variant count measurement.
+	rec = doReq(t, e.h, http.MethodPatch, fmt.Sprintf("/api/variants/%d", variantCreate.Variant.ID), map[string]any{
+		"name":        "Large Carton",
+		"count_value": 24,
+		"count_unit":  "ct",
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update variant expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, e.h, http.MethodGet, fmt.Sprintf("/api/products/%d", prod.ID), nil, e.tok)
+	var detail struct{ Variants []Variant }
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	if len(detail.Variants) != 1 || detail.Variants[0].CountValue == nil || *detail.Variants[0].CountValue != 24 || *detail.Variants[0].CountUnit != "ct" {
+		t.Fatalf("expected persisted variant 24 ct, got %+v", detail.Variants)
+	}
+
+	// Purchase workflow creates a product and variant with count measurements.
+	rec = doReq(t, e.h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"new_product": map[string]any{
+			"name":                "Dishwasher Pods",
+			"category_id":         e.catID,
+			"default_location_id": e.locID,
+			"count_value":         36,
+			"count_unit":          "ct",
+			"label_print_mode":    "none",
+		},
+		"variant_name":        "Tub",
+		"variant_count_value": 36,
+		"variant_count_unit":  "ct",
+		"quantity":            1,
+		"label_print_mode":    "none",
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("purchase expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var purch struct{ Product Product }
+	_ = json.Unmarshal(rec.Body.Bytes(), &purch)
+	if purch.Product.CountValue == nil || *purch.Product.CountValue != 36 || purch.Product.CountUnit == nil || *purch.Product.CountUnit != "ct" {
+		t.Fatalf("expected purchased product 36 ct, got %+v", purch.Product)
+	}
+
+	// Purchase workflow rejects invalid/incomplete/multi count measurements.
+	for i, body := range []map[string]any{
+		{"product_id": prod.ID, "variant_count_value": 12, "variant_count_unit": "dozen", "quantity": 1},
+		{"product_id": prod.ID, "variant_count_value": 12, "quantity": 1},
+		{"product_id": prod.ID, "variant_count_value": 12, "variant_count_unit": "ct", "variant_weight_value": 1, "variant_weight_unit": "lb", "quantity": 1},
+	} {
+		rec := doReq(t, e.h, http.MethodPost, "/api/workflows/purchase", body, e.tok)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("purchase case %d expected 422, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Shopping cart accepts and updates count variant measurements.
+	rec = doReq(t, e.h, http.MethodPost, "/api/shopping/cart", map[string]any{
+		"product_id":          prod.ID,
+		"variant_name":        "Cart Count",
+		"variant_count_value": 12,
+		"variant_count_unit":  "ct",
+		"quantity":            1,
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("add cart expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var cartOut struct{ Shopping ShoppingState }
+	_ = json.Unmarshal(rec.Body.Bytes(), &cartOut)
+	if len(cartOut.Shopping.CartItems) != 1 || cartOut.Shopping.CartItems[0].VariantID == nil {
+		t.Fatalf("expected cart item with variant, got %+v", cartOut.Shopping.CartItems)
+	}
+	cartItemID := cartOut.Shopping.CartItems[0].ID
+
+	rec = doReq(t, e.h, http.MethodPatch, fmt.Sprintf("/api/shopping/cart/%d", cartItemID), map[string]any{
+		"variant_count_value": 18,
+		"variant_count_unit":  "ct",
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update cart expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	for i, body := range []map[string]any{
+		{"variant_count_value": 12, "variant_count_unit": "dozen"},
+		{"variant_count_value": 12},
+		{"variant_count_value": 12, "variant_count_unit": "ct", "variant_weight_value": 1, "variant_weight_unit": "lb"},
+	} {
+		rec := doReq(t, e.h, http.MethodPatch, fmt.Sprintf("/api/shopping/cart/%d", cartItemID), body, e.tok)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("cart case %d expected 422, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+}

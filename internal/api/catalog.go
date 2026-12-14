@@ -58,6 +58,8 @@ type Variant struct {
 	WeightUnit  *string   `json:"weight_unit"`
 	LengthValue *float64  `json:"length_value"`
 	LengthUnit  *string   `json:"length_unit"`
+	CountValue  *float64  `json:"count_value"`
+	CountUnit   *string   `json:"count_unit"`
 	Barcodes    []Barcode `json:"barcodes"`
 	CreatedAt   string    `json:"created_at"`
 	UpdatedAt   string    `json:"updated_at"`
@@ -88,6 +90,8 @@ type Product struct {
 	WeightUnit                  *string  `json:"weight_unit"`
 	LengthValue                 *float64 `json:"length_value"`
 	LengthUnit                  *string  `json:"length_unit"`
+	CountValue                  *float64 `json:"count_value"`
+	CountUnit                   *string  `json:"count_unit"`
 	InStockCount                int      `json:"in_stock_count"`
 	NextDueOnDate               *string  `json:"next_due_on_date"`
 	NextLocationName            string   `json:"next_location_name,omitempty"`
@@ -605,6 +609,8 @@ type productInput struct {
 	WeightUnit                  *string  `json:"weight_unit"`
 	LengthValue                 *float64 `json:"length_value"`
 	LengthUnit                  *string  `json:"length_unit"`
+	CountValue                  *float64 `json:"count_value"`
+	CountUnit                   *string  `json:"count_unit"`
 }
 
 func (p *productInput) validate() error {
@@ -628,6 +634,7 @@ func (p *productInput) validate() error {
 		VolumeValue: p.VolumeValue, VolumeUnit: p.VolumeUnit,
 		WeightValue: p.WeightValue, WeightUnit: p.WeightUnit,
 		LengthValue: p.LengthValue, LengthUnit: p.LengthUnit,
+		CountValue: p.CountValue, CountUnit: p.CountUnit,
 	})
 }
 
@@ -647,6 +654,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			       p.use_average_for_due_date, p.use_item_names, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
 			       p.shopping_list_quantity,
 			       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit, p.length_value, p.length_unit,
+			       p.count_value, p.count_unit,
 			       p.created_at, p.updated_at
 			FROM products p`
 
@@ -876,9 +884,9 @@ type rowScanner interface {
 
 func scanProduct(r rowScanner) (Product, error) {
 	var p Product
-	var lu, volU, wtU, lenU sql.NullString
+	var lu, volU, wtU, lenU, cntU sql.NullString
 	var defDue, openDue, frzDue, thawDue, minVal, shopQty sql.NullInt64
-	var volV, wtV, lenV sql.NullFloat64
+	var volV, wtV, lenV, cntV sql.NullFloat64
 	var useAvg, useItemNames, manShop int
 	err := r.Scan(
 		&p.ID, &lu, &p.Name, &p.CategoryID, &p.DefaultLocationID,
@@ -886,6 +894,7 @@ func scanProduct(r rowScanner) (Product, error) {
 		&useAvg, &useItemNames, &p.LabelPrintMode, &minVal, &manShop,
 		&shopQty,
 		&volV, &volU, &wtV, &wtU, &lenV, &lenU,
+		&cntV, &cntU,
 		&p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
@@ -906,6 +915,7 @@ func scanProduct(r rowScanner) (Product, error) {
 	p.VolumeValue, p.VolumeUnit = nullFloatPtr(volV), nullStrPtr(volU)
 	p.WeightValue, p.WeightUnit = nullFloatPtr(wtV), nullStrPtr(wtU)
 	p.LengthValue, p.LengthUnit = nullFloatPtr(lenV), nullStrPtr(lenU)
+	p.CountValue, p.CountUnit = nullFloatPtr(cntV), nullStrPtr(cntU)
 	return p, nil
 }
 
@@ -1102,7 +1112,7 @@ func (s *Server) getProductByID(ctx context.Context, id int64) (*Product, error)
 
 func (s *Server) listVariantsWithBarcodes(ctx context.Context, productID int64) ([]Variant, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT id, product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, created_at, updated_at
+		SELECT id, product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit, created_at, updated_at
 		FROM variants WHERE product_id = ? ORDER BY id ASC
 	`, productID)
 	if err != nil {
@@ -1113,14 +1123,15 @@ func (s *Server) listVariantsWithBarcodes(ctx context.Context, productID int64) 
 	var list []Variant
 	for rows.Next() {
 		var v Variant
-		var volV, wtV, lenV sql.NullFloat64
-		var volU, wtU, lenU sql.NullString
-		if err := rows.Scan(&v.ID, &v.ProductID, &v.Name, &volV, &volU, &wtV, &wtU, &lenV, &lenU, &v.CreatedAt, &v.UpdatedAt); err != nil {
+		var volV, wtV, lenV, cntV sql.NullFloat64
+		var volU, wtU, lenU, cntU sql.NullString
+		if err := rows.Scan(&v.ID, &v.ProductID, &v.Name, &volV, &volU, &wtV, &wtU, &lenV, &lenU, &cntV, &cntU, &v.CreatedAt, &v.UpdatedAt); err != nil {
 			return nil, err
 		}
 		v.VolumeValue, v.VolumeUnit = nullFloatPtr(volV), nullStrPtr(volU)
 		v.WeightValue, v.WeightUnit = nullFloatPtr(wtV), nullStrPtr(wtU)
 		v.LengthValue, v.LengthUnit = nullFloatPtr(lenV), nullStrPtr(lenU)
+		v.CountValue, v.CountUnit = nullFloatPtr(cntV), nullStrPtr(cntU)
 		v.Barcodes = []Barcode{}
 		list = append(list, v)
 	}
@@ -1277,12 +1288,14 @@ func (s *Server) insertProduct(ctx context.Context, exec sqlExecer, req productI
 			default_due_days, default_due_days_on_open, default_due_days_on_freeze, default_due_days_on_thaw,
 			use_average_for_due_date, use_item_names, label_print_mode, minimum_value, manually_added_to_shopping_list,
 			volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit,
+			count_value, count_unit,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, nextID, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
 		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
+		req.CountValue, req.CountUnit,
 		now, now)
 	if err != nil {
 		return 0, err
@@ -2101,12 +2114,14 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 			default_due_days = ?, default_due_days_on_open = ?, default_due_days_on_freeze = ?, default_due_days_on_thaw = ?,
 			use_average_for_due_date = ?, use_item_names = ?, label_print_mode = ?, minimum_value = ?, manually_added_to_shopping_list = ?,
 			volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?,
+			count_value = ?, count_unit = ?,
 			updated_at = ?
 		WHERE id = ?
 	`, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
 		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
+		req.CountValue, req.CountUnit,
 		now, id)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -2209,6 +2224,8 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 		WeightUnit  *string  `json:"weight_unit"`
 		LengthValue *float64 `json:"length_value"`
 		LengthUnit  *string  `json:"length_unit"`
+		CountValue  *float64 `json:"count_value"`
+		CountUnit   *string  `json:"count_unit"`
 		Barcodes    []struct {
 			Barcode         string `json:"barcode"`
 			DefaultQuantity int    `json:"default_quantity"`
@@ -2226,6 +2243,7 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 		VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
 		WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
 		LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
+		CountValue: req.CountValue, CountUnit: req.CountUnit,
 	}); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -2250,9 +2268,9 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 
 	now := db.NowUTC()
 	res, err := tx.ExecContext(r.Context(), `
-		INSERT INTO variants (product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, productID, req.Name, req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit, now, now)
+		INSERT INTO variants (product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, productID, req.Name, req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit, req.CountValue, req.CountUnit, now, now)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -2295,6 +2313,7 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 			VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
 			WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
 			LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
+			CountValue: req.CountValue, CountUnit: req.CountUnit,
 			Barcodes: createdBarcodes, CreatedAt: now, UpdatedAt: now,
 		},
 	})
@@ -2314,6 +2333,8 @@ func (s *Server) handleUpdateVariant(w http.ResponseWriter, r *http.Request) {
 		WeightUnit  *string  `json:"weight_unit"`
 		LengthValue *float64 `json:"length_value"`
 		LengthUnit  *string  `json:"length_unit"`
+		CountValue  *float64 `json:"count_value"`
+		CountUnit   *string  `json:"count_unit"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -2322,15 +2343,16 @@ func (s *Server) handleUpdateVariant(w http.ResponseWriter, r *http.Request) {
 		VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
 		WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
 		LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
+		CountValue: req.CountValue, CountUnit: req.CountUnit,
 	}); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	now := db.NowUTC()
 	res, err := s.DB.ExecContext(r.Context(), `
-		UPDATE variants SET name = ?, volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?, updated_at = ?
+		UPDATE variants SET name = ?, volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?, count_value = ?, count_unit = ?, updated_at = ?
 		WHERE id = ?
-	`, strings.TrimSpace(req.Name), req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit, now, id)
+	`, strings.TrimSpace(req.Name), req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit, req.CountValue, req.CountUnit, now, id)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return

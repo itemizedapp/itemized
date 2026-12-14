@@ -454,6 +454,8 @@ func isValidMeasurementTuple(val *float64, unitType, unit *string) bool {
 		return domain.ValidWeightUnits[*unit]
 	case "length":
 		return domain.ValidLengthUnits[*unit]
+	case "count":
+		return domain.ValidCountUnits[*unit]
 	default:
 		return false
 	}
@@ -788,11 +790,12 @@ func buildPromptWithContext(title, quantity string, categories []CategoryOption,
 - "matched_product_id": integer ID from the provided existing_products list if one already represents the exact same generic product (e.g., a different brand or package size of the same item), otherwise null
 - "product_name": standardized generic product name following the naming rules below (always populate this, even when matched_product_id is set)
 - "product_value": numeric total quantity or null
-- "product_unit_type": MUST be one of the exact strings "volume", "weight", "length", or null
+- "product_unit_type": MUST be one of the exact strings "volume", "weight", "length", "count", or null
 - "product_unit": MUST be one of the exact enum strings matching "product_unit_type" (never display text like "fl oz", "liters", or "pounds"):
   - for "volume": "ml", "l", "tsp", "tbsp", "fl_oz", "cup", "pt", "qt", "gal"
   - for "weight": "mg", "g", "kg", "oz", "lb", "t", "short_ton"
   - for "length": "mm", "cm", "m", "km", "in", "ft", "yd", "mi"
+  - for "count": "ct" (use "count" with "ct" for piece-count retail packages such as eggs, dishwasher pods, paper towel rolls, trash bags, or tablets; report the number of pieces, e.g. 12 for a dozen)
   - or null if no measurement applies
 - "category_id": integer ID from the provided categories list if obvious match, otherwise null
 

@@ -41,11 +41,11 @@ Itemized calculates due dates automatically when you add, open, freeze, or thaw 
 
 ## Managing individual and bulk items
 
-On inventory lists, products show a **Consume** quick-action button on mobile cards and desktop rows to log one unit with **Undo**. Disable **Quick Actions** under **Settings → Account & Preferences** to scan printed QR labels instead of tapping list rows.
+On inventory lists, products show a **Consume** quick-action button on mobile cards and desktop rows to log one unit with **Undo**. Disable **Quick Actions** under **Settings → Account & Preferences** to scan printed QR labels.
 
-Select products in any list view to open the bulk action bar (**Consume**, **Add to List**—or **Add to Cart** for out-of-stock selections—and **More** for **Consume All**, **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, and **Delete Product**). Checked selections persist when drilling into products.
+Select products in any list view to open the bulk action bar (**Consume**, **Add to List**, and **More** for **Consume All**, **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, and **Delete Product**). Checked selections persist when drilling into products.
 
-Open any product to inspect metadata, **Measurement**, variants, barcodes, **Items in Stock**, **Price History**, and collapsible **Consumed History** (up to 20 recent units with **Spoiled** / **Missing** badges and **Restore**). Select items to **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, **Reprint Labels**, or bulk **Mark Spoiled**.
+Open any product to inspect metadata, **Measurement**, variants, barcodes, **Items in Stock**, **Price History**, and collapsible **Consumed History** (with **Spoiled** / **Missing** badges and **Restore**). Select items to **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, **Reprint Labels**, or bulk **Mark Spoiled**.
 
 ## Naming individual items
 
@@ -59,5 +59,6 @@ For varied leftovers or homemade batches stored under one product (such as `Left
 When you record a store or price on purchases (**Shopping**, **Scan / Action**, or inline in **Items in Stock**), the product page tracks:
 
 - **Last Price** and **Lowest Price** across all recorded purchases, including consumed stock.
-- **Normalized unit prices** (e.g., per `oz`, `100 g`, `fl oz`, or `100 ml`) when a **Measurement** is set on the variant or product.
+- **Normalized unit prices** (e.g., per `oz`, `100 g`, `fl oz`, `100 ml`, or `ct`) when a **Measurement** is set on the variant or product.
+- **Count packages**: **Count** (`ct`) is a fourth mutually exclusive measurement for pieces (`12 ct` equals a dozen), with unit prices normalized per `ct`.
 - **Inline editing**: Update or clear an item's store and price in **Items in Stock** (price fields evaluate math like `9.99 / 3`).

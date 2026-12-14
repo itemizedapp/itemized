@@ -21,6 +21,9 @@ var (
 		"mm": true, "cm": true, "m": true, "km": true,
 		"in": true, "ft": true, "yd": true, "mi": true,
 	}
+	ValidCountUnits = map[string]bool{
+		"ct": true,
+	}
 )
 
 type Measurement struct {
@@ -30,6 +33,8 @@ type Measurement struct {
 	WeightUnit  *string  `json:"weight_unit"`
 	LengthValue *float64 `json:"length_value"`
 	LengthUnit  *string  `json:"length_unit"`
+	CountValue  *float64 `json:"count_value"`
+	CountUnit   *string  `json:"count_unit"`
 }
 
 func hasPair(val *float64, unit *string) (present bool, incomplete bool) {
@@ -44,14 +49,15 @@ func hasPair(val *float64, unit *string) (present bool, incomplete bool) {
 	return false, false
 }
 
-// ValidateMeasurement ensures at most one of volume, weight, or length is set,
+// ValidateMeasurement ensures at most one of volume, weight, length, or count is set,
 // and that any provided value has a valid matching unit.
 func ValidateMeasurement(m Measurement) error {
 	volPresent, volInc := hasPair(m.VolumeValue, m.VolumeUnit)
 	wtPresent, wtInc := hasPair(m.WeightValue, m.WeightUnit)
 	lenPresent, lenInc := hasPair(m.LengthValue, m.LengthUnit)
+	cntPresent, cntInc := hasPair(m.CountValue, m.CountUnit)
 
-	if volInc || wtInc || lenInc {
+	if volInc || wtInc || lenInc || cntInc {
 		return errors.New("measurement value and unit must both be provided")
 	}
 
@@ -74,8 +80,14 @@ func ValidateMeasurement(m Measurement) error {
 			return errors.New("invalid length unit")
 		}
 	}
+	if cntPresent {
+		count++
+		if !ValidCountUnits[*m.CountUnit] {
+			return errors.New("invalid count unit")
+		}
+	}
 	if count > 1 {
-		return errors.New("only one measurement type (volume, weight, or length) may be set")
+		return errors.New("only one measurement type (volume, weight, length, or count) may be set")
 	}
 	return nil
 }

@@ -1,0 +1,2 @@
+- **Count-based package measurements.** Record piece-count package sizes such as `12 ct` eggs or `36 ct` pods on products and variants, and compare normalized per-count unit prices and cross-store deal hints.
+  Upgrade note: Adds the additive SQLite migration `018_count_measurement.sql`, which adds nullable `count_value` and `count_unit` columns to `products` and `variants`; existing data and measurements are unaffected.

@@ -1,0 +1,39 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Opt-in LLM product classification
+LLM product classification SHALL be disabled by default and SHALL not be required to run the application. Product classification and bulk reclassification SHALL be active (`llm_enabled: true` in `/api/auth/status`) only when both a shared provider (`anthropic`, `openai`, `gemini`, or `openai-compatible` with custom base URL such as Ollama) and a product classification model (`llm_model` / `LLM_MODEL`) are configured (from an operator `LLMOverride` when present, from settings or environment outside Demo Mode, or strictly from `LLM_*` environment variables in Demo Mode); leaving `llm_model` blank SHALL disable product classification independently of receipt scanning. When configured with a provider, `llm_model`, and optional API key, the system SHALL normalize a raw UPC title, optional description, and quantity into a standardized generic product name following the comma-inverted `Item`, `Item, Variety`, or `Item, Variety, Detail` convention (omitting brands, sizes, packaging, and broad store-department prefixes such as `Meat,`, `Produce,`, `Bakery,`, `Beverage,`, `Snack,`, `Prepared Foods,`, `Canned,`, or `Frozen,` while preserving actual dish or product-type nouns such as `Soup,`, `Salad,`, `Sauce,`, `Stew,`, `Broth,`, `Juice,`, or `Soda,` and never changing the fundamental product type; preferring plural for countable items and singular for uncountable items), a structured measurement (`value`, `unit_type` in `"volume"`, `"weight"`, `"length"`, or `"count"`, and matching `unit`—where `"count"` accepts `"ct"` only, discarding invalid tuples), an optional matching `category_id` from the household's existing categories, and an optional `matched_product_id` from the household's existing catalog. The classification request to the LLM SHALL include relevant candidate existing products (prioritizing leading-prefix matches over secondary modifier matches) and common naming prefixes from the household's catalog (always including any existing non-department prefix matching the input's leading prefix) so the LLM can match an existing generic product or align new names with established catalog prefixes. Any returned `matched_product_id` SHALL be strictly validated against the household's existing products (falling back to `null` if invalid). For the `gemini` provider, the system SHALL send the API key in the `x-goog-api-key` HTTP request header rather than a URL query parameter, and classification failure warnings returned to API clients SHALL be sanitized so raw upstream URLs, credentials, or response bodies are not exposed.
+
+#### Scenario: Purchase flow works when LLM is unconfigured
+- **WHEN** no LLM provider or classification model is configured and a user scans an unknown barcode
+- **THEN** the system skips LLM classification without error and presents the raw OpenFoodFacts title for manual product selection or creation
+
+#### Scenario: Leaving product classification model blank disables classification while preserving receipt scanning
+- **WHEN** `llm_provider = "openai"` and `llm_receipt_model = "gpt-4o-mini"` are configured while `llm_model` is blank
+- **THEN** `GET /api/auth/status` returns `llm_enabled: false` and `receipt_scan_enabled: true`, UPC lookups skip LLM classification, and `POST /api/products/reclassify/suggest` rejects requests as unconfigured
+
+#### Scenario: LLM classification returns structured suggestion
+- **WHEN** an LLM provider and `llm_model` are configured, no existing product matches, and classification succeeds
+- **THEN** the system returns a standardized `Item, Variety, Detail` product name, `matched_product_id: null`, optional measurement, and a `category_id` that is either `null` or an exact existing category ID
+
+#### Scenario: LLM classification extracts count measurement for pack-count retail products
+- **WHEN** an LLM provider and `llm_model` are configured and a scanned barcode's title or quantity describes count-based packaging (e.g., `"18 Large Eggs"` or `"36 Dishwasher Pods"`)
+- **THEN** the classification prompt permits `product_unit_type: "count"` with `product_unit: "ct"`, valid `(value, "count", "ct")` responses are preserved on the suggestion, and invalid count units (such as `"dozen"` or `"pods"`) are discarded
+
+#### Scenario: LLM classification matches an existing household product
+- **WHEN** an LLM provider and `llm_model` are configured and the scanned OpenFoodFacts title/description corresponds to an existing product passed in the catalog candidate context (e.g., `"Mustard, Dijon"`)
+- **THEN** the system returns `matched_product_id` set to that existing product's exact ID alongside a standardized fallback `product_name`, optional measurement, and optional `category_id`
+
+#### Scenario: Invalid matched_product_id from LLM is discarded
+- **WHEN** the LLM returns a `matched_product_id` that does not exist in the provided catalog candidates
+- **THEN** the system sets `matched_product_id` to `null` instead of returning an invalid product reference
+
+#### Scenario: Gemini request authenticates via header and sanitizes errors
+- **WHEN** `llm_provider` is `gemini` and a classification request is sent
+- **THEN** the outbound HTTP request includes `x-goog-api-key` with no `key=` query parameter in the URL
+- **AND** if the upstream request fails, the API returns a generic warning without leaking the API key or raw transport URL
+
+#### Scenario: Environment-configured LLM enables classification in Demo Mode
+- **WHEN** `DEMO_MODE=true` and both `LLM_PROVIDER` and `LLM_MODEL` are set in the environment
+- **THEN** `GET /api/auth/status` returns `llm_enabled: true`, and `POST /api/upc/classify` and `POST /api/products/reclassify/suggest` operate using the environment-configured provider subject to the demo LLM rate limit without exposing `LLM_API_KEY`

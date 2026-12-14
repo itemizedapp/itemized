@@ -132,7 +132,9 @@ func (s *Server) loadShoppingPriceHintRows(ctx context.Context, productIDs []int
 		       COALESCE(NULLIF(i.purchased_on_date, ''), substr(i.created_at, 1, 10)) AS eff_date,
 		       i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       v.volume_value, v.volume_unit, v.weight_value, v.weight_unit, v.length_value, v.length_unit,
-		       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit, p.length_value, p.length_unit
+		       v.count_value, v.count_unit,
+		       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit, p.length_value, p.length_unit,
+		       p.count_value, p.count_unit
 		FROM items i
 		JOIN products p ON p.id = i.product_id
 		LEFT JOIN store_layouts sl ON sl.id = i.store_id
@@ -149,12 +151,14 @@ func (s *Server) loadShoppingPriceHintRows(ctx context.Context, productIDs []int
 		var productID, priceCents int64
 		var effDate, storeName string
 		var storeID sql.NullInt64
-		var vVolVal, vWtVal, vLenVal, pVolVal, pWtVal, pLenVal sql.NullFloat64
-		var vVolUnit, vWtUnit, vLenUnit, pVolUnit, pWtUnit, pLenUnit sql.NullString
+		var vVolVal, vWtVal, vLenVal, vCntVal, pVolVal, pWtVal, pLenVal, pCntVal sql.NullFloat64
+		var vVolUnit, vWtUnit, vLenUnit, vCntUnit, pVolUnit, pWtUnit, pLenUnit, pCntUnit sql.NullString
 		if err := rows.Scan(
 			&productID, &effDate, &storeID, &storeName, &priceCents,
 			&vVolVal, &vVolUnit, &vWtVal, &vWtUnit, &vLenVal, &vLenUnit,
+			&vCntVal, &vCntUnit,
 			&pVolVal, &pVolUnit, &pWtVal, &pWtUnit, &pLenVal, &pLenUnit,
+			&pCntVal, &pCntUnit,
 		); err != nil {
 			return err
 		}
@@ -166,6 +170,8 @@ func (s *Server) loadShoppingPriceHintRows(ctx context.Context, productIDs []int
 			WeightUnit:  nullStringPtr(vWtUnit),
 			LengthValue: nullFloat64Ptr(vLenVal),
 			LengthUnit:  nullStringPtr(vLenUnit),
+			CountValue:  nullFloat64Ptr(vCntVal),
+			CountUnit:   nullStringPtr(vCntUnit),
 		}
 		prodMeas := domain.Measurement{
 			VolumeValue: nullFloat64Ptr(pVolVal),
@@ -174,6 +180,8 @@ func (s *Server) loadShoppingPriceHintRows(ctx context.Context, productIDs []int
 			WeightUnit:  nullStringPtr(pWtUnit),
 			LengthValue: nullFloat64Ptr(pLenVal),
 			LengthUnit:  nullStringPtr(pLenUnit),
+			CountValue:  nullFloat64Ptr(pCntVal),
+			CountUnit:   nullStringPtr(pCntUnit),
 		}
 
 		var unitCents *float64
@@ -389,6 +397,8 @@ func (s *Server) buildProductPriceHistory(ctx context.Context, p *Product, varia
 			WeightUnit:  v.WeightUnit,
 			LengthValue: v.LengthValue,
 			LengthUnit:  v.LengthUnit,
+			CountValue:  v.CountValue,
+			CountUnit:   v.CountUnit,
 		}
 	}
 	prodMeas := domain.Measurement{
@@ -398,6 +408,8 @@ func (s *Server) buildProductPriceHistory(ctx context.Context, p *Product, varia
 		WeightUnit:  p.WeightUnit,
 		LengthValue: p.LengthValue,
 		LengthUnit:  p.LengthUnit,
+		CountValue:  p.CountValue,
+		CountUnit:   p.CountUnit,
 	}
 
 	rows, err := s.DB.QueryContext(ctx, `

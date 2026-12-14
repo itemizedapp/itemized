@@ -155,6 +155,8 @@ describe("ProductFormPage rolling-average due days default", () => {
                 weight_unit: null,
                 length_value: null,
                 length_unit: null,
+                count_value: null,
+                count_unit: null,
                 in_stock_count: 1,
                 next_due_on_date: null,
                 on_shopping_list: false,
@@ -293,6 +295,8 @@ describe("ProductFormPage rolling-average due days default", () => {
       weight_unit: null,
       length_value: null,
       length_unit: null,
+      count_value: null,
+      count_unit: null,
       in_stock_count: 1,
       next_due_on_date: null,
       next_location_name: "Fridge",
@@ -383,6 +387,8 @@ describe("ProductFormPage rolling-average due days default", () => {
       weight_unit: null,
       length_value: null,
       length_unit: null,
+      count_value: null,
+      count_unit: null,
       in_stock_count: 0,
       next_due_on_date: null,
       on_shopping_list: false,
@@ -484,6 +490,8 @@ describe("ProductFormPage rolling-average due days default", () => {
                 weight_unit: null,
                 length_value: null,
                 length_unit: null,
+                count_value: null,
+                count_unit: null,
                 in_stock_count: 0,
                 next_due_on_date: null,
                 on_shopping_list: false,
@@ -549,5 +557,92 @@ describe("ProductFormPage rolling-average due days default", () => {
 
     expect(await screen.findByText("Product Updated")).toBeInTheDocument();
     expect(savedBodies[1]).toMatchObject({ name: "Leftovers", use_item_names: false });
+  });
+});
+
+describe("ProductFormPage count measurement editing", () => {
+  it("loads a product count measurement and submits count_value and count_unit", async () => {
+    vi.restoreAllMocks();
+    const savedBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [{ id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry" }] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }] }), { status: 200 });
+        }
+        if (url === "/api/products/55" && (!init?.method || init.method === "GET")) {
+          return new Response(
+            JSON.stringify({
+              product: {
+                id: 55,
+                name: "Eggs",
+                category_id: 1,
+                category_name: "Pantry",
+                default_location_id: 1,
+                default_location_name: "Pantry",
+                default_due_days: 21,
+                default_due_days_on_open: null,
+                default_due_days_on_freeze: null,
+                default_due_days_on_thaw: null,
+                use_average_for_due_date: false,
+                use_item_names: false,
+                label_print_mode: "none",
+                minimum_value: null,
+                manually_added_to_shopping_list: false,
+                volume_value: null,
+                volume_unit: null,
+                weight_value: null,
+                weight_unit: null,
+                length_value: null,
+                length_unit: null,
+                count_value: 12,
+                count_unit: "ct",
+                in_stock_count: 0,
+                next_due_on_date: null,
+                on_shopping_list: false,
+                low_stock: false,
+                low_stock_amount: null,
+                due_soon: false,
+                overdue: false,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/55" && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body));
+          savedBodies.push(body);
+          return new Response(JSON.stringify({ product: { id: 55, ...body } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/55/edit"]}>
+          <Routes>
+            <Route path="/products/:id/edit" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Product Updated</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /Measurement \(Optional\)/i }));
+    await waitFor(() => expect(screen.getByLabelText("Product measurement type")).toHaveValue("count"));
+    await waitFor(() => expect(screen.getByLabelText("Product measurement value")).toHaveValue("12"));
+    expect(screen.getByLabelText("Product measurement unit")).toHaveValue("ct");
+    expect(screen.getByText("12 ct")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Product measurement value"), { target: { value: "18" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Product Updated")).toBeInTheDocument();
+    expect(savedBodies[0]).toMatchObject({ name: "Eggs", count_value: 18, count_unit: "ct" });
   });
 });

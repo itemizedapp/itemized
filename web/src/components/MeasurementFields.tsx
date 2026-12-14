@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { OptionalNumberInput } from "./NumberInput";
 
-export type MeasurementType = "" | "volume" | "weight" | "length";
+export type MeasurementType = "" | "volume" | "weight" | "length" | "count";
 
 export interface MeasurementDraft {
   type: MeasurementType;
@@ -17,6 +17,8 @@ export interface HasMeasurement {
   weight_unit: string | null;
   length_value: number | null;
   length_unit: string | null;
+  count_value: number | null;
+  count_unit: string | null;
 }
 
 export const EMPTY_MEASUREMENT: MeasurementDraft = { type: "", value: "", unit: "" };
@@ -25,6 +27,7 @@ export const MEASUREMENT_UNITS: Record<Exclude<MeasurementType, "">, string[]> =
   volume: ["ml", "l", "tsp", "tbsp", "fl_oz", "cup", "pt", "qt", "gal"],
   weight: ["mg", "g", "kg", "oz", "lb", "t", "short_ton"],
   length: ["mm", "cm", "m", "km", "in", "ft", "yd", "mi"],
+  count: ["ct"],
 };
 
 export function measurementFromEntity(entity: HasMeasurement): MeasurementDraft {
@@ -37,6 +40,9 @@ export function measurementFromEntity(entity: HasMeasurement): MeasurementDraft 
   if (entity.length_value != null && entity.length_unit) {
     return { type: "length", value: String(entity.length_value), unit: entity.length_unit };
   }
+  if (entity.count_value != null && entity.count_unit) {
+    return { type: "count", value: String(entity.count_value), unit: entity.count_unit };
+  }
   return { ...EMPTY_MEASUREMENT };
 }
 
@@ -46,7 +52,7 @@ export function measurementFromLLM(
   unit?: string | null
 ): MeasurementDraft {
   if (value == null || !unitType || !unit) return { ...EMPTY_MEASUREMENT };
-  if (unitType !== "volume" && unitType !== "weight" && unitType !== "length") {
+  if (unitType !== "volume" && unitType !== "weight" && unitType !== "length" && unitType !== "count") {
     return { ...EMPTY_MEASUREMENT };
   }
   if (!MEASUREMENT_UNITS[unitType].includes(unit)) {
@@ -65,6 +71,8 @@ export function measurementToPayload(draft: MeasurementDraft) {
     weight_unit: draft.type === "weight" && validNum != null && draft.unit ? draft.unit : null,
     length_value: draft.type === "length" && validNum != null && draft.unit ? validNum : null,
     length_unit: draft.type === "length" && validNum != null && draft.unit ? draft.unit : null,
+    count_value: draft.type === "count" && validNum != null && draft.unit ? validNum : null,
+    count_unit: draft.type === "count" && validNum != null && draft.unit ? draft.unit : null,
   };
 }
 
@@ -77,6 +85,8 @@ export function measurementToVariantWorkflowPayload(draft: MeasurementDraft) {
     variant_weight_unit: p.weight_unit,
     variant_length_value: p.length_value,
     variant_length_unit: p.length_unit,
+    variant_count_value: p.count_value,
+    variant_count_unit: p.count_unit,
   };
 }
 
@@ -88,6 +98,7 @@ export function formatMeasurement(entity: HasMeasurement | MeasurementDraft): st
   if (entity.volume_value != null && entity.volume_unit) return `${entity.volume_value} ${entity.volume_unit}`;
   if (entity.weight_value != null && entity.weight_unit) return `${entity.weight_value} ${entity.weight_unit}`;
   if (entity.length_value != null && entity.length_unit) return `${entity.length_value} ${entity.length_unit}`;
+  if (entity.count_value != null && entity.count_unit) return `${entity.count_value} ${entity.count_unit}`;
   return null;
 }
 
@@ -149,6 +160,7 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
             <option value="volume">Volume</option>
             <option value="weight">Weight</option>
             <option value="length">Length</option>
+            <option value="count">Count</option>
           </select>
 
           <OptionalNumberInput
