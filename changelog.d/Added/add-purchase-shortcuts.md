@@ -1,1 +1,0 @@
-- **Quick Add shortcuts for barcode-less products.** `Scan → Purchase` now displays one-tap shortcut chips for recent barcode-less products such as leftovers and produce, jumping straight to **Put Away Immediately** with **Item Name** focused for individually named products.
