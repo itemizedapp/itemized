@@ -7,6 +7,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.13.0] - 2026-12-13
+
+1.13.0 adds count-based package measurements so you can record piece-count sizes such as `12 ct` eggs or `36 ct` pods, then compare normalized per-count unit prices and cross-store deal hints. `Scan → Purchase` now offers one-tap shortcuts for recent barcode-less products like leftovers and produce, and Demo Mode includes a new `Leftovers` product that shows custom per-item names. Product data upgrades automatically through the additive `018_count_measurement` migration; no manual steps are required.
+
+### Upgrade notes
+
+- Adds the additive SQLite migration `018_count_measurement.sql`, which adds nullable `count_value` and `count_unit` columns to `products` and `variants`; existing data and measurements are unaffected.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+- **No new required environment variables.** Pull the new image or replace the binary and restart.
+
+### Added
+
+- **Count-based package measurements.** Record piece-count package sizes such as `12 ct` eggs or `36 ct` pods on products and variants, and compare normalized per-count unit prices and cross-store deal hints.
+- **Leftovers in Demo Mode.** Demo Mode now includes a `Leftovers` product with custom per-item names, showing named dishes across the refrigerator, freezer, and recent consumption history.
+- **Quick Add shortcuts for barcode-less products.** `Scan → Purchase` now displays one-tap shortcut chips for recent barcode-less products such as leftovers and produce, jumping straight to **Put Away Immediately** with **Item Name** focused for individually named products.
+
 ## [1.12.0] - 2026-12-13
 
 1.12.0 streamlines shopping-mode Put Away and hardens Consume All. Put Away now lists committed items in first-printed barcode order, adds a **Default Location** action so you can clear default-location items individually, and keeps freezer expiration dates consistent when you set or change locations. Consume All now performs its updates, counts, and undo snapshot inside a single transaction so results stay correct under concurrent edits. This release has no database migrations or new required configuration.
@@ -480,7 +496,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/itemizedapp/itemized/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/itemizedapp/itemized/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/itemizedapp/itemized/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/itemizedapp/itemized/compare/v1.10.0...v1.11.0

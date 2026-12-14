@@ -1,1 +1,0 @@
-- **Leftovers in Demo Mode.** Demo Mode now includes a `Leftovers` product with custom per-item names, showing named dishes across the refrigerator, freezer, and recent consumption history.
