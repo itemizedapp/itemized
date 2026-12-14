@@ -2,12 +2,14 @@ package demo
 
 import (
 	"context"
+	"database/sql"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
 
 	"itemized/internal/db"
+	"itemized/internal/domain"
 )
 
 func TestSeedPopulatesExpectedStatesAndFTS(t *testing.T) {
@@ -117,6 +119,7 @@ func TestSeedPopulatesExpectedStatesAndFTS(t *testing.T) {
 		"Beef, Ground",
 		"Berries, Mixed",
 		"Coffee, Whole Bean",
+		"Leftovers",
 		"Milk, Whole",
 		"Oil, Olive, Extra Virgin",
 		"Paper Towels",
@@ -138,6 +141,126 @@ func TestSeedPopulatesExpectedStatesAndFTS(t *testing.T) {
 		if err := conn.QueryRow(`SELECT COUNT(1) FROM products_fts WHERE products_fts MATCH ?`, query).Scan(&ftsHits); err != nil || ftsHits < 1 {
 			t.Fatalf("expected FTS5 hit for %s, got %d (err=%v)", query, ftsHits, err)
 		}
+	}
+
+	// Verify the Leftovers custom item naming example.
+	var (
+		leftoversUseItemNames int
+		leftoversCategory     string
+		leftoversLocation     string
+		leftoversDueDays      int
+		leftoversFreezeDays   int
+		leftoversPrintMode    string
+	)
+	if err := conn.QueryRow(`
+		SELECT p.use_item_names, c.name, l.name, p.default_due_days, p.default_due_days_on_freeze, p.label_print_mode
+		FROM products p
+		JOIN categories c ON c.id = p.category_id
+		JOIN locations l ON l.id = p.default_location_id
+		WHERE p.name = 'Leftovers'
+	`).Scan(&leftoversUseItemNames, &leftoversCategory, &leftoversLocation, &leftoversDueDays, &leftoversFreezeDays, &leftoversPrintMode); err != nil {
+		t.Fatalf("query Leftovers product: %v", err)
+	}
+	if leftoversUseItemNames != 1 || leftoversCategory != "Food" || leftoversLocation != "Refrigerator" ||
+		leftoversDueDays != 4 || leftoversFreezeDays != 90 || leftoversPrintMode != "per_item" {
+		t.Fatalf("unexpected Leftovers product: useItemNames=%d category=%q location=%q dueDays=%d freezeDays=%d printMode=%q",
+			leftoversUseItemNames, leftoversCategory, leftoversLocation, leftoversDueDays, leftoversFreezeDays, leftoversPrintMode)
+	}
+
+	type namedItem struct {
+		name                     string
+		location                 string
+		purchased, due, consumed sql.NullString
+	}
+	itemRows, err := conn.Query(`
+		SELECT i.name, l.name, i.purchased_on_date, i.due_on_date, i.consumed_on_date
+		FROM items i
+		JOIN products p ON p.id = i.product_id
+		JOIN locations l ON l.id = i.location_id
+		WHERE p.name = 'Leftovers'
+	`)
+	if err != nil {
+		t.Fatalf("query Leftovers items: %v", err)
+	}
+	gotNamedItems := make(map[string]namedItem)
+	for itemRows.Next() {
+		var ni namedItem
+		if err := itemRows.Scan(&ni.name, &ni.location, &ni.purchased, &ni.due, &ni.consumed); err != nil {
+			itemRows.Close()
+			t.Fatalf("scan Leftovers item: %v", err)
+		}
+		gotNamedItems[ni.name] = ni
+	}
+	if err := itemRows.Err(); err != nil {
+		itemRows.Close()
+		t.Fatalf("iterate Leftovers items: %v", err)
+	}
+	itemRows.Close()
+	if len(gotNamedItems) != 3 {
+		t.Fatalf("expected 3 named Leftovers items, got %d: %+v", len(gotNamedItems), gotNamedItems)
+	}
+	wantNamedItems := map[string]namedItem{
+		"Chicken Tortilla Soup":     {location: "Refrigerator", purchased: sql.NullString{String: "2026-11-23", Valid: true}, due: sql.NullString{String: "2026-11-27", Valid: true}},
+		"Beef Chili":                {location: "Freezer", purchased: sql.NullString{String: "2026-11-15", Valid: true}, due: sql.NullString{String: "2027-02-13", Valid: true}},
+		"Roasted Vegetable Lasagna": {location: "Refrigerator", purchased: sql.NullString{String: "2026-11-17", Valid: true}, due: sql.NullString{String: "2026-11-21", Valid: true}, consumed: sql.NullString{String: "2026-11-20", Valid: true}},
+	}
+	for name, want := range wantNamedItems {
+		got, ok := gotNamedItems[name]
+		if !ok {
+			t.Fatalf("missing named Leftovers item %q", name)
+		}
+		if got.location != want.location || got.purchased.String != want.purchased.String || got.purchased.Valid != want.purchased.Valid ||
+			got.due.String != want.due.String || got.due.Valid != want.due.Valid ||
+			got.consumed.String != want.consumed.String || got.consumed.Valid != want.consumed.Valid {
+			t.Fatalf("named item %q = %+v, want %+v", name, got, want)
+		}
+	}
+
+	// Every unnamed seeded item must store NULL, never an empty string.
+	var emptyNameCount int
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM items WHERE name = ''`).Scan(&emptyNameCount); err != nil {
+		t.Fatalf("count empty item names: %v", err)
+	}
+	if emptyNameCount != 0 {
+		t.Fatalf("expected no empty-string items.name rows, got %d", emptyNameCount)
+	}
+
+	// Active item-name search matches Leftovers while consumed names do not.
+	matchActiveLeftovers := func(query string) bool {
+		clean := domain.NormalizeSearchQuery(query)
+		keywords := domain.SearchKeywords(clean)
+		if domain.MatchProductSearch("Leftovers", clean, keywords).Matched {
+			return true
+		}
+		nameRows, err := conn.Query(`
+			SELECT i.name
+			FROM items i
+			JOIN products p ON p.id = i.product_id
+			WHERE p.name = 'Leftovers' AND i.consumed_on_date IS NULL AND i.name IS NOT NULL AND TRIM(i.name) != ''
+		`)
+		if err != nil {
+			t.Fatalf("query active Leftovers item names: %v", err)
+		}
+		defer nameRows.Close()
+		for nameRows.Next() {
+			var n string
+			if err := nameRows.Scan(&n); err != nil {
+				t.Fatalf("scan active Leftovers item name: %v", err)
+			}
+			if domain.MatchProductSearch(n, clean, keywords).Matched {
+				return true
+			}
+		}
+		if err := nameRows.Err(); err != nil {
+			t.Fatalf("iterate active Leftovers item names: %v", err)
+		}
+		return false
+	}
+	if !matchActiveLeftovers("Tortilla Soup") {
+		t.Fatalf("expected active item-name search %q to match Leftovers", "Tortilla Soup")
+	}
+	if matchActiveLeftovers("Lasagna") {
+		t.Fatalf("expected consumed item-name search %q not to match Leftovers", "Lasagna")
 	}
 
 	// Verify sample Stores and priced items are seeded and custom shopping sessions/stores are wiped on Reset.
@@ -183,6 +306,18 @@ func TestSeedPopulatesExpectedStatesAndFTS(t *testing.T) {
 	if customLayoutCount != 0 || dismissals != 0 || cartItems != 0 || putAwayItems != 0 || seededLayouts != 1 {
 		t.Fatalf("expected demo reset to wipe shopping data and restore sample layout; customLayouts=%d dismissals=%d cart=%d putAway=%d seeded=%d",
 			customLayoutCount, dismissals, cartItems, putAwayItems, seededLayouts)
+	}
+
+	// Reset restores Leftovers and its named items.
+	var resetUseItemNames, resetNamedItems int
+	if err := conn.QueryRow(`SELECT use_item_names FROM products WHERE name = 'Leftovers'`).Scan(&resetUseItemNames); err != nil {
+		t.Fatalf("query Leftovers after reset: %v", err)
+	}
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM items WHERE product_id = (SELECT id FROM products WHERE name = 'Leftovers')`).Scan(&resetNamedItems); err != nil {
+		t.Fatalf("query Leftovers items after reset: %v", err)
+	}
+	if resetUseItemNames != 1 || resetNamedItems != 3 {
+		t.Fatalf("expected Leftovers with use_item_names=1 and 3 items after reset, got useItemNames=%d items=%d", resetUseItemNames, resetNamedItems)
 	}
 }
 
@@ -251,5 +386,28 @@ func TestManagerLazyResetAndConcurrency(t *testing.T) {
 	wantNext := time.Date(2026, 11, 25, 19, 0, 0, 0, time.UTC)
 	if got := mgr.NextResetAt(); !got.Equal(wantNext) {
 		t.Fatalf("NextResetAt after rollover = %v, want %v", got, wantNext)
+	}
+
+	// Named Leftovers dates follow the current UTC date of each reset.
+	var soupDates string
+	if err := conn.QueryRow(`SELECT purchased_on_date || '|' || due_on_date FROM items WHERE name = 'Chicken Tortilla Soup'`).Scan(&soupDates); err != nil {
+		t.Fatalf("query seeded Leftovers soup dates: %v", err)
+	}
+	if soupDates != "2026-11-23|2026-11-27" {
+		t.Fatalf("seeded Leftovers soup dates = %q, want %q", soupDates, "2026-11-23|2026-11-27")
+	}
+
+	// Advance the clock to a later UTC date and reset again.
+	clockMu.Lock()
+	cur = time.Date(2026, 11, 26, 19, 0, 0, 0, time.UTC)
+	clockMu.Unlock()
+	if err := mgr.EnsureFresh(context.Background()); err != nil {
+		t.Fatalf("EnsureFresh after date rollover: %v", err)
+	}
+	if err := conn.QueryRow(`SELECT purchased_on_date || '|' || due_on_date FROM items WHERE name = 'Chicken Tortilla Soup'`).Scan(&soupDates); err != nil {
+		t.Fatalf("query Leftovers soup dates after date rollover: %v", err)
+	}
+	if soupDates != "2026-11-24|2026-11-28" {
+		t.Fatalf("recomputed Leftovers soup dates = %q, want %q", soupDates, "2026-11-24|2026-11-28")
 	}
 }

@@ -535,3 +535,119 @@ func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
 		t.Fatalf("expected demo_reset_at advanced to 19:00:00Z, got %s", rec.Body.String())
 	}
 }
+
+func TestDemoModeLeftoversNamedItemsSearchAndDetail(t *testing.T) {
+	clearDemoLLMEnv(t)
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	mgr, err := demo.NewManagerWithClock(conn, time.Hour, func() time.Time {
+		return time.Date(2026, 11, 25, 17, 15, 0, 0, time.UTC)
+	})
+	if err != nil {
+		t.Fatalf("new demo manager: %v", err)
+	}
+	spaFS := fstest.MapFS{
+		"index.html": {Data: []byte("<!doctype html><html><body>itemized-spa</body></html>")},
+	}
+	srv := NewServer(conn, spaFS)
+	srv.EnableDemoMode(mgr)
+	h := srv.Handler()
+
+	// Active item-name search returns the Leftovers product with its name unchanged.
+	rec := doReq(t, h, http.MethodGet, "/api/products?q=Tortilla+Soup&status=all", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/products?q=Tortilla+Soup expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var searchResp struct {
+		Products []Product `json:"products"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&searchResp); err != nil {
+		t.Fatalf("decode Leftovers search: %v", err)
+	}
+	var leftovers *Product
+	for i := range searchResp.Products {
+		if searchResp.Products[i].Name == "Leftovers" {
+			leftovers = &searchResp.Products[i]
+		}
+	}
+	if leftovers == nil {
+		t.Fatalf("expected Tortilla Soup search to return Leftovers, got %+v", searchResp.Products)
+	}
+	if !leftovers.UseItemNames {
+		t.Fatalf("expected Leftovers use_item_names true, got %+v", leftovers)
+	}
+
+	// Consumed item names are not searched.
+	rec = doReq(t, h, http.MethodGet, "/api/products?q=Lasagna&status=all", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/products?q=Lasagna expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var consumedSearch struct {
+		Products []Product `json:"products"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&consumedSearch); err != nil {
+		t.Fatalf("decode Lasagna search: %v", err)
+	}
+	for _, p := range consumedSearch.Products {
+		if p.Name == "Leftovers" {
+			t.Fatalf("expected consumed Lasagna search not to match Leftovers, got %+v", p)
+		}
+	}
+
+	// Product detail exposes active named items and consumed history.
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", leftovers.ID), nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/products/%d expected 200, got %d: %s", leftovers.ID, rec.Code, rec.Body.String())
+	}
+	var detail struct {
+		Items          []Item `json:"items"`
+		RecentConsumed []Item `json:"recent_consumed"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&detail); err != nil {
+		t.Fatalf("decode Leftovers detail: %v", err)
+	}
+	activeNames := map[string]bool{}
+	for _, it := range detail.Items {
+		if it.Name != nil {
+			activeNames[*it.Name] = true
+		}
+	}
+	if !activeNames["Chicken Tortilla Soup"] || !activeNames["Beef Chili"] {
+		t.Fatalf("expected active named Leftovers items, got %+v", detail.Items)
+	}
+	consumedNames := map[string]bool{}
+	for _, it := range detail.RecentConsumed {
+		if it.Name != nil {
+			consumedNames[*it.Name] = true
+		}
+	}
+	if !consumedNames["Roasted Vegetable Lasagna"] {
+		t.Fatalf("expected recent_consumed to include Roasted Vegetable Lasagna, got %+v", detail.RecentConsumed)
+	}
+
+	// Items endpoint exposes the product name alongside the custom item name.
+	rec = doReq(t, h, http.MethodGet, "/api/items", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/items expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var itemsResp struct {
+		Items []Item `json:"items"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&itemsResp); err != nil {
+		t.Fatalf("decode items: %v", err)
+	}
+	foundNamed := false
+	for _, it := range itemsResp.Items {
+		if it.ProductName == "Leftovers" && it.Name != nil && *it.Name != "" {
+			foundNamed = true
+			break
+		}
+	}
+	if !foundNamed {
+		t.Fatalf("expected GET /api/items to expose a named Leftovers item, got %+v", itemsResp.Items)
+	}
+}

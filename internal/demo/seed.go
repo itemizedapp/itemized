@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -202,6 +203,7 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		dueDaysFreeze  *int
 		dueDaysThaw    *int
 		useAvgDue      bool
+		useItemNames   bool
 		labelPrintMode string
 		minValue       *int
 		manualShop     bool
@@ -220,6 +222,10 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		if p.useAvgDue {
 			useAvg = 1
 		}
+		useNames := 0
+		if p.useItemNames {
+			useNames = 1
+		}
 		manualShop := 0
 		if p.manualShop {
 			manualShop = 1
@@ -228,13 +234,13 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 			INSERT INTO products (
 				name, category_id, default_location_id,
 				default_due_days, default_due_days_on_open, default_due_days_on_freeze, default_due_days_on_thaw,
-				use_average_for_due_date, label_print_mode, minimum_value, manually_added_to_shopping_list,
+				use_average_for_due_date, use_item_names, label_print_mode, minimum_value, manually_added_to_shopping_list,
 				volume_value, volume_unit, weight_value, weight_unit,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, p.name, p.categoryID, p.defaultLocID,
 			p.dueDays, p.dueDaysOpen, p.dueDaysFreeze, p.dueDaysThaw,
-			useAvg, mode, p.minValue, manualShop,
+			useAvg, useNames, mode, p.minValue, manualShop,
 			p.volVal, p.volUnit, p.wtVal, p.wtUnit,
 			nowStr, nowStr)
 		if err != nil {
@@ -272,6 +278,7 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		productID  int64
 		variantID  *int64
 		locID      int64
+		name       string
 		storeID    *int64
 		priceCents *int64
 		purchased  *string
@@ -282,10 +289,14 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	}
 
 	insertItem := func(it itemSeed) error {
+		var name any
+		if trimmed := strings.TrimSpace(it.name); trimmed != "" {
+			name = trimmed
+		}
 		_, err := tx.ExecContext(ctx, `
-			INSERT INTO items (product_id, variant_id, location_id, store_id, price_cents, purchased_on_date, opened_on_date, due_on_date, consumed_on_date, notes, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, it.productID, it.variantID, it.locID, it.storeID, it.priceCents, it.purchased, it.opened, it.due, it.consumed, it.notes, nowStr, nowStr)
+			INSERT INTO items (product_id, variant_id, location_id, name, store_id, price_cents, purchased_on_date, opened_on_date, due_on_date, consumed_on_date, notes, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, it.productID, it.variantID, it.locID, name, it.storeID, it.priceCents, it.purchased, it.opened, it.due, it.consumed, it.notes, nowStr, nowStr)
 		if err != nil {
 			return fmt.Errorf("seed item for product %d: %w", it.productID, err)
 		}
@@ -574,6 +585,28 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 			productID: soapID, locID: kitchenID,
 			purchased: strPtr(dateOffset(-20)),
 		}); err != nil {
+			return err
+		}
+	}
+
+	// Leftovers: custom per-item names across due-soon, frozen, and consumed states
+	leftoversID, err := insertProduct(productSeed{
+		name: "Leftovers", categoryID: foodID, defaultLocID: fridgeID,
+		dueDays: intPtr(4), dueDaysFreeze: intPtr(90),
+		useItemNames: true, labelPrintMode: "per_item",
+	})
+	if err != nil {
+		return err
+	}
+	for _, it := range []itemSeed{
+		{productID: leftoversID, locID: fridgeID, name: "Chicken Tortilla Soup",
+			purchased: strPtr(dateOffset(-2)), due: strPtr(dateOffset(2))},
+		{productID: leftoversID, locID: freezerID, name: "Beef Chili",
+			purchased: strPtr(dateOffset(-10)), due: strPtr(dateOffset(80))},
+		{productID: leftoversID, locID: fridgeID, name: "Roasted Vegetable Lasagna",
+			purchased: strPtr(dateOffset(-8)), due: strPtr(dateOffset(-4)), consumed: strPtr(dateOffset(-5))},
+	} {
+		if err := insertItem(it); err != nil {
 			return err
 		}
 	}
