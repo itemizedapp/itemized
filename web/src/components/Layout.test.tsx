@@ -812,4 +812,168 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     expect(within(mobileNav).getByRole("button", { name: "Scan" })).toBeInTheDocument();
     expect(screen.queryByTestId("custom-dock")).not.toBeInTheDocument();
   });
+
+  it("provides a 1-tap mobile top-header Quick Search trigger across main routes without changing the bottom dock", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/categories") return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        return new Response(JSON.stringify({ products: [], status_counts: {} }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const routes = [
+      { path: "/", title: "Inventory", expectDock: true },
+      { path: "/shopping", title: "Shopping", expectDock: true },
+      { path: "/locations", title: "Locations", expectDock: true },
+      { path: "/settings", title: "Settings", expectDock: false },
+    ];
+
+    for (const route of routes) {
+      const { unmount } = render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={[route.path]}>
+            <Layout
+              user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
+              onLogout={() => {}}
+              title={route.title}
+            >
+              <div>Main Content</div>
+            </Layout>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      const header = screen.getByRole("banner");
+      const mobileSearchBtn = within(header).getByRole("button", { name: "Quick Search" });
+      expect(mobileSearchBtn.className).toContain("lg:hidden");
+
+      fireEvent.click(mobileSearchBtn);
+      expect(screen.getByRole("dialog", { name: "Quick Search" })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Close Quick Search" }));
+      expect(screen.queryByRole("dialog", { name: "Quick Search" })).not.toBeInTheDocument();
+
+      if (route.expectDock) {
+        const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
+        expect(mobileNav).toHaveClass("grid-cols-1");
+        expect(within(mobileNav).getByRole("button", { name: "Scan" })).toBeInTheDocument();
+      } else {
+        expect(screen.queryByRole("navigation", { name: "Mobile navigation" })).not.toBeInTheDocument();
+      }
+
+      unmount();
+    }
+  });
+
+  it("supports Cmd+K, Ctrl+K, and / shortcuts, suppresses / while typing, shows shortcut in help modal, and navigates with arrow keys and Enter", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/categories") return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        if (url.startsWith("/api/products?status=all&q=")) {
+          return new Response(
+            JSON.stringify({
+              products: [
+                {
+                  id: 7,
+                  name: "Leftovers",
+                  category_id: 1,
+                  category_name: "Prepared Food",
+                  default_location_id: 1,
+                  default_location_name: "Kitchen",
+                  next_location_name: "Freezer",
+                  in_stock_count: 2,
+                  matched_item_names: ["Chicken Tortilla Soup"],
+                  on_shopping_list: false,
+                  low_stock: false,
+                  due_soon: false,
+                  overdue: false,
+                },
+                {
+                  id: 8,
+                  name: "Tortilla Chips",
+                  category_id: 2,
+                  category_name: "Snacks",
+                  default_location_id: 2,
+                  default_location_name: "Pantry",
+                  in_stock_count: 1,
+                  on_shopping_list: true,
+                  low_stock: true,
+                  low_stock_amount: 1,
+                  due_soon: false,
+                  overdue: false,
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ status_counts: {} }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/locations"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Locations"
+          >
+            <div>
+              <input aria-label="Inline filter" />
+              <LocationEcho />
+            </div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // Shortcuts modal documents Quick Search
+    fireEvent.keyDown(window, { key: "?" });
+    const helpDialog = screen.getByRole("dialog", { name: "Keyboard Shortcuts" });
+    expect(within(helpDialog).getByText("Quick Search")).toBeInTheDocument();
+    expect(within(helpDialog).getByText("Cmd/Ctrl+K or /")).toBeInTheDocument();
+
+    // "/" is suppressed when typing in an input, while Cmd+K toggles Quick Search even from an input
+    const inlineInput = screen.getByLabelText("Inline filter");
+    fireEvent.keyDown(inlineInput, { key: "/" });
+    expect(screen.queryByRole("dialog", { name: "Quick Search" })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(inlineInput, { key: "k", metaKey: true });
+    expect(screen.getByRole("dialog", { name: "Quick Search" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Keyboard Shortcuts" })).not.toBeInTheDocument();
+
+    // Pressing Cmd+K again closes Quick Search
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.queryByRole("dialog", { name: "Quick Search" })).not.toBeInTheDocument();
+
+    // Ctrl+K also toggles Quick Search open and closed
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.getByRole("dialog", { name: "Quick Search" })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Quick Search" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("current-url").textContent).toBe("/locations");
+
+    // "/" outside inputs opens Quick Search; navigate results with ArrowDown + Enter
+    fireEvent.keyDown(window, { key: "/" });
+    const searchInput = screen.getByPlaceholderText("Search products...");
+    fireEvent.change(searchInput, { target: { value: "tortilla" } });
+
+    const options = await screen.findAllByRole("option");
+    expect(options[0]).toHaveTextContent("Leftovers · Chicken Tortilla Soup");
+    expect(options[1]).toHaveTextContent("Tortilla Chips");
+
+    fireEvent.keyDown(searchInput, { key: "ArrowDown" });
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+
+    expect(screen.queryByRole("dialog", { name: "Quick Search" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("current-url").textContent).toBe("/products/8");
+  });
 });

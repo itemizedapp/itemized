@@ -18,8 +18,10 @@ Itemized uses SQLite FTS5 trigram indexing so you can find products even with pa
 
 ## Quick Search and mobile Search
 
-- **Desktop**: Click **Quick Search** in the sidebar to open the search modal, type a partial product name, and click a result to jump directly to its detail page.
-- **Mobile**: Use the inline **Filter products...** input at the top of any inventory list, or navigate directly to `/search` for cross-status search (navigating back from a product detail page restores your previous query and results automatically).
+- **Desktop**: Click **Quick Search** in the sidebar, press `Cmd+K` / `Ctrl+K` anywhere, or press `/` outside an input field to open Quick Search. Use `ArrowUp` and `ArrowDown` to move between matches, press `Enter` to open the highlighted product, or press `Esc` to close.
+- **Mobile**: Tap the search icon in the top header on any screen to open global cross-status Quick Search without leaving the current page or crowding the bottom **Scan** dock.
+- **Inline list filter and `/search`**: Use the **Filter products...** input at the top of any inventory list to narrow the current view, or deep-link directly to `/search?q=...` (navigating back from a product detail page restores your query, results, and scroll position automatically).
+- **Rich results**: Matches show each product's category, location, stock count, due-date and shopping-list badges, and any matching active custom item names (for example, `Leftovers · Chicken Tortilla Soup`).
 
 ## Keyboard shortcuts
 

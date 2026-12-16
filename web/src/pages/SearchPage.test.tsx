@@ -169,4 +169,71 @@ describe("SearchPage", () => {
     expect(screen.queryByRole("separator")).not.toBeInTheDocument();
     expect(screen.queryByText("No products match this search.")).not.toBeInTheDocument();
   });
+
+  it("renders rich product metadata, matched custom item names, and supports keyboard navigation on /search", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/products?status=all&q=")) {
+          return new Response(
+            JSON.stringify({
+              products: [
+                {
+                  id: 10,
+                  name: "Leftovers",
+                  category_name: "Prepared Food",
+                  default_location_name: "Kitchen",
+                  next_location_name: "Freezer",
+                  in_stock_count: 2,
+                  next_due_on_date: "2026-12-10",
+                  overdue: true,
+                  matched_item_names: ["Chicken Tortilla Soup"],
+                },
+                {
+                  id: 11,
+                  name: "Tortilla Chips",
+                  category_name: "Snacks",
+                  default_location_name: "Pantry",
+                  in_stock_count: 1,
+                  on_shopping_list: true,
+                  low_stock_amount: 1,
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify(MOCK_PRODUCT_DETAIL), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/search?q=tortilla"]}>
+          <LocationAndBackControls />
+          <Routes>
+            <Route path="/search" element={<SearchPage />} />
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const options = await screen.findAllByRole("option");
+    expect(options[0]).toHaveTextContent("Leftovers · Chicken Tortilla Soup");
+    expect(options[0]).toHaveTextContent("Prepared Food • Freezer");
+    expect(options[0]).toHaveTextContent("Overdue (2026-12-10)");
+    expect(options[1]).toHaveTextContent("Need 1");
+
+    const input = screen.getByPlaceholderText("Search products...");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(screen.getByTestId("current-url").textContent).toBe("/products/11"));
+    expect(await screen.findByRole("link", { name: "Back to search results" })).toHaveAttribute(
+      "href",
+      "/search?q=tortilla"
+    );
+  });
 });

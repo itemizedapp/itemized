@@ -64,6 +64,13 @@ export const KEYBOARD_SHORTCUTS: KeyboardShortcut[] = [
     route: "/help",
   },
   {
+    keys: "Cmd/Ctrl+K or /",
+    label: "Quick Search",
+    description: "Open global Quick Search across all products and named items",
+    category: "Actions",
+    key: "k",
+  },
+  {
     keys: "n",
     label: "New Product",
     description: "Create a new product",

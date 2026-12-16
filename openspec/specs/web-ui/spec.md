@@ -7,7 +7,7 @@ Defines the responsive React web interface and installable PWA for browsing, sea
 ## Requirements
 
 ### Requirement: Responsive application shell and PWA support
-The web application SHALL provide a responsive layout with a persistent desktop sidebar (replacing `Scan / Action` with **`Scan`** and using the `Store` icon for **`Shopping`**), a solid non-blurred top header bar that uses `position: fixed` across the full viewport width at `top: 0` on mobile viewports (with matching top offset on the main column below it so content is unobstructed) to suppress iOS standalone PWA top scroll-edge blur, a mobile drawer and pure-action mobile bottom dock (`< 1024px`) using stacked icon-over-label tiles, top and bottom safe-area inset handling, document root (`html` and `body`) backgrounds matching the top header surface (`#ffffff` in light mode, `#0f172a` in dark mode) so the iOS status bar / notch area blends seamlessly with the header in both themes, automatic iOS input-focus zoom prevention without disabling manual pinch-to-zoom, the custom box brand logo in navigation and auth screens, and an installable PWA manifest with iOS full-screen home-screen meta tags (using `apple-mobile-web-app-status-bar-style` set to `default` rather than `black-translucent`), favicons, and Apple Touch Icon assets.
+The web application SHALL provide a responsive layout with a persistent desktop sidebar (replacing `Scan / Action` with **`Scan`** and using the `Store` icon for **`Shopping`**), a solid non-blurred top header bar that uses `position: fixed` across the full viewport width at `top: 0` on mobile viewports (with matching top offset on the main column below it so content is unobstructed) to suppress iOS standalone PWA top scroll-edge blur, a 1-tap **`Quick Search`** icon button in the mobile top header (`< 1024px`) alongside the Help button so global cross-status search is reachable from any screen, a mobile drawer and pure-action mobile bottom dock (`< 1024px`) using stacked icon-over-label tiles, top and bottom safe-area inset handling, document root (`html` and `body`) backgrounds matching the top header surface (`#ffffff` in light mode, `#0f172a` in dark mode) so the iOS status bar / notch area blends seamlessly with the header in both themes, automatic iOS input-focus zoom prevention without disabling manual pinch-to-zoom, the custom box brand logo in navigation and auth screens, and an installable PWA manifest with iOS full-screen home-screen meta tags (using `apple-mobile-web-app-status-bar-style` set to `default` rather than `black-translucent`), favicons, and Apple Touch Icon assets.
 
 On mobile viewports (`< 1024px`), the top header SHALL display text-only **`Inventory`** (`indigo` bottom underline when active on `/`) and **`Shopping`** (`emerald` bottom underline when active on `/shopping`, with an inline `emerald` count pill when active shopping count `N > 0`) navigation tabs when viewing `/` or `/shopping`, and SHALL display the screen `{title}` on all other routes (and on desktop `>= 1024px`). Switching from `/` to `/shopping` SHALL save the current list URL and scroll position, and tapping **`Inventory`** in the mobile top header SHALL return to the most recently visited inventory list URL (defaulting to `/` when none was visited yet) with its prior scroll position restored.
 
@@ -18,6 +18,11 @@ When no page-level dock takeover is active, the mobile bottom dock (`< 1024px`) 
 #### Scenario: Mobile viewport displays bottom navigation dock
 - **WHEN** a user opens an inventory list page (`/`) on a mobile viewport with no items selected
 - **THEN** the sidebar collapses into a toggleable drawer, the mobile top header displays text-only `Inventory` (`indigo` underline) and `Shopping` (`emerald` count pill when `N > 0`), and the bottom dock renders a full-width `grid-cols-1` `Scan` (`indigo`) button
+
+#### Scenario: Mobile top header provides 1-tap global Quick Search without altering bottom dock
+- **WHEN** a user views any main screen (such as `/`, `/shopping`, `/locations`, or `/settings`) on a mobile viewport (`< 1024px`) and taps the `Quick Search` button in the top header
+- **THEN** the unified Quick Search modal opens immediately over the current screen
+- **AND** the mobile bottom dock layout remains unchanged (`grid-cols-1` `Scan` on inventory/subpages, or omitted on `/settings`, `/shopping/stores`, and `/help`)
 
 #### Scenario: Active tab highlighted in mobile bottom navigation dock
 - **WHEN** a user views `/shopping` on a mobile viewport
@@ -76,7 +81,9 @@ The navigation sidebar SHALL provide inventory status views (`In Stock`, `Due So
 - **THEN** one `Shopping` link (`/shopping`) is rendered with live shopping badges instead of separate `Shopping List` and `Shopping Mode` links
 
 ### Requirement: Products list, sorting, and quick search
-The Products view SHALL display matching inventory list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location views) with stock counts, next-due item location, next due date, and status badges in a responsive table (desktop) / card layout (mobile with a padded checkbox tap target) with selection checkboxes, a mobile-only segmented status strip (`In Stock | Due Soon | Overdue | All`, using proportional tab widths without label truncation, matching Shopping Mode's tab height, and displaying responsive amber/rose indicator dots on narrow phones that upgrade to numeric count pills on wider mobile/tablet containers when counts `> 0`) and named removable Location/Category filter chips, bulk `Delete Product`, `Merge`, `Reclassify`, `Consume` (`amber`), `Consume All`, `Mark Spoiled`, `Add to List` (`indigo`), `Add to Cart` (`emerald`), and `Remove from List`, column/mobile sorting, filter/scroll/selection restoration across `/products/:id` drill-in, and Quick Search / `/search`. `/?status=shopping_list` SHALL redirect to `/shopping`.
+The Products view SHALL display matching inventory list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location views) with stock counts, next-due item location, next due date, and status badges in a responsive table (desktop) / card layout (mobile with a padded checkbox tap target) with selection checkboxes, a mobile-only segmented status strip (`In Stock | Due Soon | Overdue | All`, using proportional tab widths without label truncation, matching Shopping Mode's tab height, and displaying responsive amber/rose indicator dots on narrow phones that upgrade to numeric count pills on wider mobile/tablet containers when counts `> 0`) and named removable Location/Category filter chips, bulk `Delete Product`, `Merge`, `Reclassify`, `Consume` (`amber`), `Consume All`, `Mark Spoiled`, `Add to List` (`indigo`), `Add to Cart` (`emerald`), and `Remove from List`, column/mobile sorting, filter/scroll/selection restoration across `/products/:id` drill-in, and a unified global Quick Search shared by the desktop/mobile modal and `/search`. `/?status=shopping_list` SHALL redirect to `/shopping`.
+
+The unified Quick Search presentation SHALL use modal/sheet chrome matching the application's dialogs (top-anchored with top safe-area spacing on mobile so results remain above soft keyboards, centered command-palette sizing on desktop with a keyboard hint footer), query `GET /api/products?status=all&q=...` as the user types, omit the results divider and empty-results message while the query is empty, render `"No products match this search."` when a non-empty query returns zero matches, preserve `>= 16px` mobile input font sizing, and support `ArrowDown`, `ArrowUp`, `Enter` (opening the active result), and `Escape` (closing the modal even when focus is inside the search input). Each result row SHALL display the product name, matched active custom item names (`Product · Item Name`, summarizing additional matches when more than two match), category and location context (`next_location_name` falling back to `default_location_name`), stock count pill (`N in stock`), and `Overdue`, `Due`, and `Shopping List` / `Need N` status badges matching the inventory views, without selection checkboxes or merge controls. `/search` SHALL delegate to the same shared Quick Search presentation while keeping `?q=` URL syncing, deep-linking, and scroll/back-navigation restoration across `/products/:id`.
 
 #### Scenario: Mobile inventory view displays segmented status pills and active filter chips
 - **WHEN** a user opens an inventory list page (`/`) on a mobile viewport (optionally filtered by a location or category)
@@ -145,7 +152,7 @@ The Products view SHALL display matching inventory list views (`In Stock`, `Due 
 - **AND** confirming sends only the included rows to `POST /api/products/reclassify/apply`, closes the modal, clears the selection, and refreshes the product list and sidebar counts
 
 #### Scenario: Search views do not expose product merge controls
-- **WHEN** a user uses desktop Quick Search or the mobile `/search` page
+- **WHEN** a user uses Quick Search (modal or `/search`)
 - **THEN** no selection checkboxes, product merge actions, or bulk reclassification actions are displayed
 
 #### Scenario: Sorting inventory list via desktop table column headers
@@ -174,16 +181,29 @@ The Products view SHALL display matching inventory list views (`In Stock`, `Due 
 - **THEN** the inline `Clear Filters` button appears in the primary toolbar row without adding extra vertical spacing below the toolbar or pushing the product list downward, while narrower viewports continue to render the wrapped `Clear Filters` button in a spaced secondary row below the primary toolbar row
 
 #### Scenario: Quick fuzzy search navigates to product
-- **WHEN** a user opens Quick Search from the desktop sidebar, types a partial product name, and selects a result
-- **THEN** the application navigates directly to that product's detail view
+- **WHEN** a user opens Quick Search (from the desktop sidebar, mobile header, or keyboard shortcut), types a partial product name, and selects a result
+- **THEN** the application navigates directly to that product's detail view and closes the Quick Search modal
+
+#### Scenario: Quick Search renders rich product metadata, status badges, and matched custom item names
+- **WHEN** Quick Search displays matching products from `GET /api/products?status=all&q=...`
+- **THEN** each result row shows the product name, category and location context (`next_location_name` or `default_location_name`), stock count pill (`N in stock`), and applicable `Overdue`, `Due`, and `Shopping List` / `Need N` badges matching the inventory list
+- **AND** when a result includes `matched_item_names` (such as `["Chicken Tortilla Soup"]` for `"Leftovers"`), the row renders the matched custom item name(s) alongside the product name (e.g., `Leftovers · Chicken Tortilla Soup`)
+
+#### Scenario: Navigating Quick Search results with arrow keys, Enter, and Escape
+- **WHEN** Quick Search has one or more results and focus is in the search input
+- **THEN** pressing `ArrowDown` and `ArrowUp` cycles the active result selection, pressing `Enter` navigates to the active product, and pressing `Escape` closes the Quick Search modal
+
+#### Scenario: Dedicated /search route delegates to the shared Quick Search UI
+- **WHEN** a user visits `/search` directly (or deep-links to `/search?q=<query>`)
+- **THEN** the page renders the same shared Quick Search presentation and rich result rows as the Quick Search modal, omits the divider and empty-results message while the query is empty, syncs `?q=` in the URL, and queries `GET /api/products?status=all&q=...` as the user types
 
 #### Scenario: Mobile dock Search opens dedicated search page with identical behavior
 - **WHEN** a user visits `/search` directly on a mobile viewport (without a `Search` button in the bottom dock)
-- **THEN** the page displays an auto-focused `"Search products..."` input box with the same height, vertical padding (`py-2`), icon inset (`left-3` / `pl-9`), and corner radius (`rounded-xl`) as the `"Filter products..."` input box on the Inventory tab and no divider or empty results space while the query is empty, queries `GET /api/products?status=all&q=...` as the user types, and displays a divider followed by matching products with their name and in-stock count identically to the Quick Search modal
+- **THEN** the page displays the shared auto-focused `"Search products..."` input box (`>= 16px` font size on mobile, matching the Inventory filter input dimensions) with no divider or empty results space while the query is empty, queries `GET /api/products?status=all&q=...` as the user types, and displays a divider followed by matching products with the same rich metadata, status badges, and matched item names as the Quick Search modal
 
 #### Scenario: Mobile search page displays empty-results message when no products match
-- **WHEN** a user enters a non-empty search query on `/search` that matches no products
-- **THEN** the page displays the divider below the search input and renders `"No products match this search."`
+- **WHEN** a user enters a non-empty search query on `/search` (or in the Quick Search modal) that matches no products
+- **THEN** the view displays the divider below the search input and renders `"No products match this search."`
 
 #### Scenario: Navigating back from a product opened via mobile search restores prior search results
 - **WHEN** a user enters a query on `/search`, scrolls the results list, selects a matching product to navigate to `/products/:id`, and then navigates back (either via browser/iOS back navigation or the Product Detail page's back button)
@@ -328,15 +348,20 @@ The web application SHALL provide views to create, edit, nest, and delete `Categ
 - **AND** if saving fails with an API error, the edit form remains open and displays the error message inline
 
 ### Requirement: Keyboard shortcuts for desktop navigation
-The web application SHALL support Gmail-style keyboard shortcuts when focus is not inside a text input: `g i` (In Stock), `g s` (Shopping at `/shopping`), `g d` (Due Soon), `g o` (Overdue), `g a` (All Items), `n` (New), `Esc` (close active modal or navigate back), and `?` (open keyboard shortcuts help dialog).
+The web application SHALL support desktop and command-palette keyboard shortcuts: `Cmd+K` / `Ctrl+K` globally (even inside inputs) to toggle Quick Search, `/` outside inputs to open Quick Search, `g i` (In Stock), `g s` (Shopping), `g d` (Due Soon), `g o` (Overdue), `g a` (All Items), `g ?` (Open Help), `n` (New), `Esc` (close active modal or navigate back), and `?` (shortcuts modal), listing Quick Search in the shortcuts modal.
 
 #### Scenario: Navigating with keyboard shortcut
 - **WHEN** a user presses `g` followed by `s` outside of an input field
 - **THEN** the application navigates to `/shopping`
 
+#### Scenario: Opening and toggling Quick Search with Cmd+K, Ctrl+K, or /
+- **WHEN** a user presses `Cmd+K` or `Ctrl+K` anywhere in the app (even while focus is inside an input), or presses `/` outside of an input field
+- **THEN** Quick Search opens and focuses its search input (without typing `/` into the field), and pressing `Cmd+K` or `Ctrl+K` again while Quick Search is open closes it
+- **AND** opening the Keyboard Shortcuts help modal (`?`) lists the Quick Search shortcut
+
 #### Scenario: Shortcuts suppressed while typing
-- **WHEN** a user types `g` or `n` inside a search or form input
-- **THEN** no navigation shortcut is triggered
+- **WHEN** a user types `g`, `n`, or `/` inside a search or form input
+- **THEN** no navigation or `/` Quick Search shortcut is triggered
 
 ### Requirement: Authentication and settings views
 The web application SHALL provide dedicated views for first-run Admin setup, Login (displaying an OIDC sign-in button when OIDC is configured, or automatically redirecting to `/api/auth/oidc/login` without rendering the local email/password form when Force OIDC is active on an initialized instance), and Settings organized into navigable panels synced to the URL query parameter (`/settings?tab=<id>`, defaulting to `account`): a consistent, top-anchored, independently scrollable left vertical sub-navigation and independently scrollable content pane on desktop (`>= md`) collapsing to a custom styled grouped dropdown menu preserving hierarchy (closing on selection, outside click, or `Escape`) on mobile (`< md`), grouped into **Personal** panels accessible to all authenticated users (**Account & Preferences** [`account`]: email, password, appearance theme, and quick-actions preference; **Notifications** [`notifications`]: PWA push device enrollment, test notification, and daily digest preferences; **API Tokens** [`api-tokens`]: personal Bearer token creation and revocation) and **Admin** panels visible only to administrators (**General** [`general`]: `base_url`, `due_date_average_count`, `currency_code`, `timezone`, and `audit_interval_days`; **Users & SSO** [`users-sso`]: household user management and OIDC configuration including Force OIDC; **AI & Classification** [`ai`]: LLM product classification provider settings; **Label Printing** [`printing`]: printers CRUD + test print and ZPL label template editor with variable reference and reset-to-default). General, OIDC, and AI & Classification forms SHALL each save independently via partial `PATCH /api/settings` requests. In the General panel, when `base_url_source` is `"env"`, the Base URL input SHALL be read-only with a `"Managed by BASE_URL environment variable"` notice and omitted from `PATCH /api/settings`; when not env-managed, the input SHALL bind to `base_url_configured` with the effective `base_url` shown as a placeholder and SHALL include `base_url` in `PATCH /api/settings` only when edited (so saving unrelated General fields never persists a request-derived URL, and clearing the input reverts to the derived fallback). When an authenticated user clicks Logout, the web application SHALL revoke the session via `POST /api/auth/logout`, clear cached authenticated application data, reset the browser route to `/`, and immediately transition to the Login view (or trigger the Force OIDC redirect when Force OIDC is active) without requiring a manual page refresh.

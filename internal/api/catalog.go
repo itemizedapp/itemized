@@ -96,6 +96,7 @@ type Product struct {
 	NextDueOnDate               *string  `json:"next_due_on_date"`
 	NextLocationName            string   `json:"next_location_name,omitempty"`
 	NextItemID                  *int64   `json:"-"`
+	MatchedItemNames            []string `json:"matched_item_names,omitempty"`
 	OnShoppingList              bool     `json:"on_shopping_list"`
 	LowStock                    bool     `json:"low_stock"`
 	LowStockAmount              *int     `json:"low_stock_amount"`
@@ -757,14 +758,49 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		}
 		if fuzzyFilter {
 			m := domain.MatchProductSearch(p.Name, cleanQ, keywords)
+			type itemNameMatch struct {
+				name  string
+				match domain.SearchMatch
+			}
+			matchedItemsByKey := make(map[string]itemNameMatch)
 			for _, itemName := range activeItemNames[p.ID] {
-				im := domain.MatchProductSearch(itemName, cleanQ, keywords)
-				if im.Matched && (!m.Matched || im.Tier > m.Tier || (im.Tier == m.Tier && im.Similarity > m.Similarity)) {
-					m = im
+				trimmedName := strings.TrimSpace(itemName)
+				if trimmedName == "" {
+					continue
+				}
+				im := domain.MatchProductSearch(trimmedName, cleanQ, keywords)
+				if im.Matched {
+					if !m.Matched || im.Tier > m.Tier || (im.Tier == m.Tier && im.Similarity > m.Similarity) {
+						m = im
+					}
+					key := strings.ToLower(trimmedName)
+					prev, exists := matchedItemsByKey[key]
+					if !exists || im.Tier > prev.match.Tier || (im.Tier == prev.match.Tier && im.Similarity > prev.match.Similarity) {
+						matchedItemsByKey[key] = itemNameMatch{name: trimmedName, match: im}
+					}
 				}
 			}
 			if !m.Matched {
 				continue
+			}
+			if len(matchedItemsByKey) > 0 {
+				matchedItems := make([]itemNameMatch, 0, len(matchedItemsByKey))
+				for _, entry := range matchedItemsByKey {
+					matchedItems = append(matchedItems, entry)
+				}
+				sort.SliceStable(matchedItems, func(i, j int) bool {
+					if matchedItems[i].match.Tier != matchedItems[j].match.Tier {
+						return matchedItems[i].match.Tier > matchedItems[j].match.Tier
+					}
+					if matchedItems[i].match.Similarity != matchedItems[j].match.Similarity {
+						return matchedItems[i].match.Similarity > matchedItems[j].match.Similarity
+					}
+					return strings.ToLower(matchedItems[i].name) < strings.ToLower(matchedItems[j].name)
+				})
+				p.MatchedItemNames = make([]string, len(matchedItems))
+				for i, entry := range matchedItems {
+					p.MatchedItemNames[i] = entry.name
+				}
 			}
 			if c, ok := catMap[p.CategoryID]; ok {
 				p.CategoryName = c.HierarchyName

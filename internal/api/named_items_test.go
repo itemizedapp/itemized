@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 
 	"itemized/internal/db"
@@ -151,6 +153,20 @@ func TestNamedItemsLifecycleAndSearch(t *testing.T) {
 	if len(prodSearch.Products) != 1 || prodSearch.Products[0].ID != leftResp.Product.ID || prodSearch.Products[0].Name != "Leftovers" {
 		t.Fatalf("expected Leftovers returned for tortilla search, got %+v", prodSearch.Products)
 	}
+	if !reflect.DeepEqual(prodSearch.Products[0].MatchedItemNames, []string{"Chicken Tortilla Soup"}) {
+		t.Fatalf("expected matched_item_names [Chicken Tortilla Soup], got %+v", prodSearch.Products[0].MatchedItemNames)
+	}
+
+	// Empty query and product-name-only query omit matched_item_names from JSON.
+	for _, path := range []string{"/api/products?status=all", "/api/products?q=leftovers&status=all"} {
+		rec = doReq(t, h, http.MethodGet, path, nil, tok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "matched_item_names") {
+			t.Fatalf("expected %s to omit matched_item_names, got %s", path, rec.Body.String())
+		}
+	}
 
 	// Consume Beef Chili, then search "chili" -> should not match once no active item is named chili.
 	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/items/%d/consume", chiliID), nil, tok)
@@ -221,5 +237,29 @@ func TestNamedItemsLifecycleAndSearch(t *testing.T) {
 	})
 	if directPayload.ItemName != directNamed || directPayload.ProductName != "Leftovers" {
 		t.Fatalf("unexpected itemLabelPayload: %+v", directPayload)
+	}
+
+	// 8. Multiple and case-insensitively duplicate active item names are deduplicated and relevance-ordered.
+	for _, itemName := range []string{"Chicken Tortilla Soup", "  chicken tortilla soup  ", "Tortilla Espanola"} {
+		rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+			"product_id": leftResp.Product.ID,
+			"name":       itemName,
+			"quantity":   1,
+		}, tok)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create named item %q: %d %s", itemName, rec.Code, rec.Body.String())
+		}
+	}
+	rec = doReq(t, h, http.MethodGet, "/api/products?q=tortilla&status=all", nil, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search tortilla dedup: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodSearch)
+	if len(prodSearch.Products) != 1 {
+		t.Fatalf("expected 1 product, got %+v", prodSearch.Products)
+	}
+	expectedMatches := []string{"Tortilla Espanola", "Chicken Tortilla Soup"}
+	if !reflect.DeepEqual(prodSearch.Products[0].MatchedItemNames, expectedMatches) {
+		t.Fatalf("expected matched_item_names %v, got %v", expectedMatches, prodSearch.Products[0].MatchedItemNames)
 	}
 }

@@ -19,11 +19,12 @@ import {
   Store,
   X,
 } from "lucide-react";
-import { apiFetch, Category, Location, Product, ShoppingState, User } from "../api";
+import { apiFetch, Category, Location, ShoppingState, User } from "../api";
 import { BrandLogo } from "./BrandLogo";
 import { useHelp } from "./HelpContext";
 import { buildHierarchyTree, flattenHierarchyTree } from "./HierarchySelect";
 import { ModalBackdrop } from "./ModalBackdrop";
+import { QuickSearchModal } from "./QuickSearch";
 import { ScanMode, ScannerDrawer } from "./ScannerDrawer";
 import { PurchaseDestination } from "./shopping/PurchaseItemForm";
 import { getLastInventoryUrl, saveMainScrollPosition, setLastInventoryUrl } from "../scrollRestore";
@@ -131,7 +132,6 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
     [openScanner]
   );
   const mobileDockValue = useMemo(() => ({ setMobileDock }), []);
-  const [searchQuery, setSearchQuery] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const refreshedBoundaryRef = useRef<string | null>(null);
@@ -174,11 +174,6 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
     queryKey: ["shopping"],
     queryFn: () => apiFetch<{ shopping: ShoppingState }>("/api/shopping"),
   });
-  const { data: quickSearchData } = useQuery({
-    queryKey: ["quick-search", searchQuery],
-    queryFn: () => apiFetch<{ products: Product[] }>(`/api/products?status=all&q=${encodeURIComponent(searchQuery)}`),
-    enabled: searchOpen && searchQuery.trim().length > 0,
-  });
 
   const categories = catData?.categories || [];
   const locations = locData?.locations || [];
@@ -196,9 +191,18 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
     }
   }, [loc.pathname, loc.search]);
 
-  // Gmail-style keyboard shortcuts (g+i, g+s, g+d, g+o, g+a, n, Esc, ?)
+  // Gmail-style and command-palette keyboard shortcuts (Cmd/Ctrl+K, /, g+i, g+s, g+d, g+o, g+a, n, Esc, ?)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        pendingPrefix.current = null;
+        if (prefixTimer.current) clearTimeout(prefixTimer.current);
+        setHelpOpen(false);
+        setSearchOpen((v) => !v);
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const isTyping =
         target &&
@@ -214,6 +218,14 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
         if (searchOpen) { setSearchOpen(false); return; }
         if (scannerOpen) { setScannerOpen(false); return; }
         if (loc.pathname !== "/") { navigate("/"); }
+        return;
+      }
+      if (e.key === "/" && !scannerOpen) {
+        e.preventDefault();
+        pendingPrefix.current = null;
+        if (prefixTimer.current) clearTimeout(prefixTimer.current);
+        setHelpOpen(false);
+        setSearchOpen(true);
         return;
       }
       if (pendingPrefix.current === "g") {
@@ -572,6 +584,15 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                   {headerActions}
                   <button
                     type="button"
+                    onClick={() => setSearchOpen(true)}
+                    aria-label="Quick Search"
+                    title="Quick Search"
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white lg:hidden"
+                  >
+                    <Search className="h-4 w-4 text-slate-600 dark:text-slate-300" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => openHelpForScreen(screenIdForPathname(loc.pathname))}
                     aria-label="Help for this screen"
                     title="Help"
@@ -651,46 +672,14 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
       />
 
       {/* Quick Search Modal */}
-      {searchOpen && (
-        <ModalBackdrop
-          onClose={() => setSearchOpen(false)}
-          ariaLabel="Quick Search"
-          className="flex items-start justify-center p-4 pt-20"
-        >
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
-              <Search className="h-4 w-4 text-slate-400" />
-              <input
-                autoFocus
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search products..."
-                className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 outline-none dark:text-white dark:placeholder:text-slate-500"
-              />
-              <button type="button" onClick={() => setSearchOpen(false)} className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-2 max-h-72 space-y-1 overflow-y-auto">
-              {(quickSearchData?.products || []).map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    setSearchOpen(false);
-                    setSearchQuery("");
-                    navigate(`/products/${p.id}`);
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <span className="font-medium text-slate-900 dark:text-white">{p.name}</span>
-                  <span className="text-xs text-slate-600 dark:text-slate-400">{p.in_stock_count} in stock</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </ModalBackdrop>
-      )}
+      <QuickSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelectProduct={(p) => {
+          setSearchOpen(false);
+          navigate(`/products/${p.id}`);
+        }}
+      />
 
       {/* Keyboard Shortcuts Help Modal */}
       {helpOpen && (
