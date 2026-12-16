@@ -146,6 +146,7 @@ export const ShoppingPage: React.FC = () => {
   const [selectedPutAwayIds, setSelectedPutAwayIds] = useState<number[]>([]);
   const [expandedPutAwayGroups, setExpandedPutAwayGroups] = useState<Record<number, boolean>>({});
   const [putAwayLocId, setPutAwayLocId] = useState<number>(0);
+  const [setAsDefaultLocation, setSetAsDefaultLocation] = useState<boolean>(false);
 
   useEffect(() => {
     return () => {
@@ -330,6 +331,30 @@ export const ShoppingPage: React.FC = () => {
     [cartItems]
   );
   const inCartCount = cartItems.length;
+
+  const selectedPutAwayItems = useMemo(() => {
+    const selectedSet = new Set(selectedPutAwayIds);
+    return putAwayItems.filter((item) => selectedSet.has(item.item_id));
+  }, [putAwayItems, selectedPutAwayIds]);
+
+  const selectedPutAwayProducts = useMemo(() => {
+    const seen = new Set<number>();
+    const list: { id: number; name: string }[] = [];
+    for (const item of selectedPutAwayItems) {
+      if (!seen.has(item.product_id)) {
+        seen.add(item.product_id);
+        list.push({ id: item.product_id, name: item.product_name });
+      }
+    }
+    return list;
+  }, [selectedPutAwayItems]);
+
+  const hasNonDefaultPutAwayTarget = useMemo(
+    () =>
+      putAwayLocId > 0 &&
+      selectedPutAwayItems.some((item) => item.default_location_id !== putAwayLocId),
+    [putAwayLocId, selectedPutAwayItems]
+  );
 
   // Keep selected Put Away IDs pruned when put_away_items changes without auto-checking items.
   useEffect(() => {
@@ -624,16 +649,31 @@ export const ShoppingPage: React.FC = () => {
     }));
   };
 
-  const handleTransferToLocation = async (itemIds: number[], locationId: number) => {
+  const handleTransferToLocation = async (
+    itemIds: number[],
+    locationId: number,
+    updateDefaultLocation = false
+  ) => {
     if (itemIds.length === 0 || !locationId || transferring) return;
     setTransferring(true);
     setPageError(null);
     try {
+      const payload: {
+        item_ids: number[];
+        location_id: number;
+        set_as_default_location?: boolean;
+      } = {
+        item_ids: itemIds,
+        location_id: locationId,
+      };
+      if (updateDefaultLocation) {
+        payload.set_as_default_location = true;
+      }
       const res = await apiFetch<ShoppingTransferResponse>(
         "/api/shopping/put-away/transfer",
         {
           method: "POST",
-          body: JSON.stringify({ item_ids: itemIds, location_id: locationId }),
+          body: JSON.stringify(payload),
         }
       );
       applyShoppingUpdate(res.shopping);
@@ -642,7 +682,12 @@ export const ShoppingPage: React.FC = () => {
       for (const url of res.pdf_urls || []) {
         await openPDFForPrint(url);
       }
-      showStatusNotice(`Placed ${res.transferred} item(s).`);
+      const defaultUpdated = (res.default_location_updated ?? 0) > 0 || updateDefaultLocation;
+      showStatusNotice(
+        defaultUpdated
+          ? `Placed ${res.transferred} item(s) and updated default location.`
+          : `Placed ${res.transferred} item(s).`
+      );
     } catch (err) {
       setPageError(err instanceof Error ? err.message : "Failed to put away items");
     } finally {
@@ -663,8 +708,9 @@ export const ShoppingPage: React.FC = () => {
         return;
       }
       setPutAwayLocId(res.location.id);
+      setSetAsDefaultLocation(false);
       if (selectedPutAwayIds.length > 0) {
-        await handleTransferToLocation(selectedPutAwayIds, res.location.id);
+        await handleTransferToLocation(selectedPutAwayIds, res.location.id, false);
         setLocationScanError(null);
         setLocationScanOpen(false);
       } else {
@@ -860,6 +906,7 @@ export const ShoppingPage: React.FC = () => {
             disabled={transferring || selectedPutAwayIds.length === 0}
             onClick={() => {
               setPutAwayLocId(0);
+              setSetAsDefaultLocation(false);
               setLocationScanError(null);
               setLocationScanOpen(true);
             }}
@@ -1735,6 +1782,7 @@ export const ShoppingPage: React.FC = () => {
                   disabled={transferring || selectedPutAwayIds.length === 0}
                   onClick={() => {
                     setPutAwayLocId(0);
+                    setSetAsDefaultLocation(false);
                     setLocationScanError(null);
                     setLocationScanOpen(true);
                   }}
@@ -2039,6 +2087,7 @@ export const ShoppingPage: React.FC = () => {
       {locationScanOpen && (
         <ModalBackdrop
           onClose={() => {
+            setSetAsDefaultLocation(false);
             setLocationScanError(null);
             setLocationScanOpen(false);
           }}
@@ -2060,6 +2109,7 @@ export const ShoppingPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
+                  setSetAsDefaultLocation(false);
                   setLocationScanError(null);
                   setLocationScanOpen(false);
                 }}
@@ -2097,10 +2147,39 @@ export const ShoppingPage: React.FC = () => {
                 <HierarchySelect
                   items={locations}
                   value={putAwayLocId || null}
-                  onChange={(id) => setPutAwayLocId(id || 0)}
+                  onChange={(id) => {
+                    const nextLocId = id || 0;
+                    setPutAwayLocId(nextLocId);
+                    if (
+                      !nextLocId ||
+                      !selectedPutAwayItems.some((item) => item.default_location_id !== nextLocId)
+                    ) {
+                      setSetAsDefaultLocation(false);
+                    }
+                  }}
                   placeholder="Select destination location..."
                   ariaLabel="Put away location"
                 />
+                {hasNonDefaultPutAwayTarget && (
+                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+                    <input
+                      type="checkbox"
+                      checked={setAsDefaultLocation}
+                      onChange={(e) => setSetAsDefaultLocation(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <div className="min-w-0 flex-1 text-xs">
+                      <div className="font-medium text-slate-900 dark:text-white">
+                        {selectedPutAwayProducts.length === 1
+                          ? `Also set as default location for ${selectedPutAwayProducts[0].name}`
+                          : "Set as default location"}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        Future purchases and shopping commits will default to this location.
+                      </p>
+                    </div>
+                  </label>
+                )}
                 <button
                   type="button"
                   disabled={
@@ -2110,7 +2189,12 @@ export const ShoppingPage: React.FC = () => {
                   }
                   onClick={async () => {
                     if (!putAwayLocId || selectedPutAwayIds.length === 0) return;
-                    await handleTransferToLocation(selectedPutAwayIds, putAwayLocId);
+                    await handleTransferToLocation(
+                      selectedPutAwayIds,
+                      putAwayLocId,
+                      setAsDefaultLocation && hasNonDefaultPutAwayTarget
+                    );
+                    setSetAsDefaultLocation(false);
                     setLocationScanError(null);
                     setLocationScanOpen(false);
                   }}

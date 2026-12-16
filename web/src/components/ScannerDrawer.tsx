@@ -248,6 +248,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [showVariantSection, setShowVariantSection] = useState(false);
   const [purchaseQty, setPurchaseQty] = useState(1);
   const [purchaseLocId, setPurchaseLocId] = useState<number>(0);
+  const [setAsDefaultLocation, setSetAsDefaultLocation] = useState(false);
   const [purchasedOn, setPurchasedOn] = useState(() => localTodayISO());
   const [purchaseDueDate, setPurchaseDueDate] = useState("");
   const [dueManuallyEdited, setDueManuallyEdited] = useState(false);
@@ -507,6 +508,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setNewProdCatId(0);
     setNewProdLocId(0);
     setPurchaseLocId(0);
+    setSetAsDefaultLocation(false);
     setPurchaseQty(1);
     setPurchasedOn(localTodayISO());
     setPurchaseDueDate("");
@@ -608,6 +610,19 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     }
   };
 
+  // Reset opt-in default-location checkbox when leaving immediate mode or matching the current default.
+  useEffect(() => {
+    if (
+      purchaseDestination !== "immediate" ||
+      creatingNew ||
+      !purchaseProduct ||
+      purchaseLocId <= 0 ||
+      purchaseLocId === purchaseProduct.default_location_id
+    ) {
+      setSetAsDefaultLocation(false);
+    }
+  }, [purchaseDestination, creatingNew, purchaseProduct, purchaseLocId]);
+
   // Keep Due Date synced to purchasedOn + freezer state until manually edited.
   useEffect(() => {
     if (mode !== "purchase" || dueManuallyEdited) return;
@@ -683,6 +698,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setLlmMatchedProduct(null);
     setLiveSimilarProducts([]);
     setPurchaseLocId(p.default_location_id);
+    setSetAsDefaultLocation(false);
     setGoingToFreezer(defaultFreezer);
     setPurchasedOn(today);
     setDueManuallyEdited(false);
@@ -902,6 +918,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setSecondBarcodeQty(1);
     setPurchaseQty(1);
     setPurchaseLocId(0);
+    setSetAsDefaultLocation(false);
     setPurchasedOn(localTodayISO());
     setPurchaseDueDate("");
     setDueManuallyEdited(false);
@@ -1014,6 +1031,12 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         invalidateInventory();
       } else {
         const enteredItemName = purchaseItemName.trim();
+        const shouldSetAsDefault =
+          setAsDefaultLocation &&
+          !creatingNew &&
+          purchaseProduct != null &&
+          purchaseLocId > 0 &&
+          purchaseLocId !== purchaseProduct.default_location_id;
         const res = await apiFetch<{ product: Product; items: Item[]; print_warnings?: string[]; pdf_urls?: string[] }>("/api/workflows/purchase", {
           method: "POST",
           body: JSON.stringify({
@@ -1021,6 +1044,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             ...(enteredItemName ? { name: enteredItemName } : {}),
             ...(parsedPrice != null ? { price_cents: parsedPrice } : {}),
             location_id: purchaseLocId || undefined,
+            ...(shouldSetAsDefault ? { set_as_default_location: true } : {}),
           }),
         });
         for (const pdfUrl of res.pdf_urls || []) {
@@ -1813,7 +1837,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     setNewProdLocId(id);
                     const loc = effectiveLocations.find((l) => l.id === id);
                     if (loc) setGoingToFreezer(loc.is_freezer);
+                    if (!id || id === purchaseProduct?.default_location_id) {
+                      setSetAsDefaultLocation(false);
+                    }
                   }}
+                  defaultLocationId={purchaseProduct?.default_location_id}
+                  productName={purchaseProduct?.name}
+                  setAsDefaultLocation={setAsDefaultLocation}
+                  onSetAsDefaultLocationChange={setSetAsDefaultLocation}
                   stores={effectiveStores}
                   storeId={purchaseStoreId}
                   onStoreIdChange={setPurchaseStoreId}

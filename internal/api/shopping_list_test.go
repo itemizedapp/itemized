@@ -1071,3 +1071,72 @@ func TestShoppingListQuantityParityAndClearing(t *testing.T) {
 		t.Fatalf("expected toggle-off to clear manual and quantity, got manual=%d quantity=%v", manual, stored)
 	}
 }
+
+func TestShoppingListPutAwaySetAsDefaultLocation(t *testing.T) {
+	e := newShoppingListTestEnv(t)
+
+	rec := doReq(t, e.h, http.MethodPost, "/api/locations", map[string]any{"name": "Garage"}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create second location expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var locResp struct {
+		Location struct{ ID int64 } `json:"location"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &locResp)
+	altLocID := locResp.Location.ID
+
+	// 1. Default / false leaves product.default_location_id unchanged.
+	p1 := e.createProduct(t, map[string]any{"name": "Oat Milk"})
+	e.seedPending(t, p1.ID, 1, "")
+	rec = doReq(t, e.h, http.MethodPost, "/api/shopping-list/"+itoa(p1.ID)+"/put-away", map[string]any{
+		"location_id":             altLocID,
+		"set_as_default_location": false,
+		"label_print_mode":        "none",
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put-away false expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var gotDef int64
+	if err := e.conn.QueryRow(`SELECT default_location_id FROM products WHERE id = ?`, p1.ID).Scan(&gotDef); err != nil {
+		t.Fatalf("query default_location_id: %v", err)
+	}
+	if gotDef != e.locID {
+		t.Fatalf("expected default_location_id unchanged (%d), got %d", e.locID, gotDef)
+	}
+
+	// 2. set_as_default_location=true updates product.default_location_id atomically.
+	p2 := e.createProduct(t, map[string]any{"name": "Almond Milk"})
+	e.seedPending(t, p2.ID, 1, "")
+	rec = doReq(t, e.h, http.MethodPost, "/api/shopping-list/"+itoa(p2.ID)+"/put-away", map[string]any{
+		"location_id":             altLocID,
+		"set_as_default_location": true,
+		"label_print_mode":        "none",
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put-away true expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := e.conn.QueryRow(`SELECT default_location_id FROM products WHERE id = ?`, p2.ID).Scan(&gotDef); err != nil {
+		t.Fatalf("query default_location_id: %v", err)
+	}
+	if gotDef != altLocID {
+		t.Fatalf("expected default_location_id updated to %d, got %d", altLocID, gotDef)
+	}
+
+	// 3. Invalid location_id returns 422 without updating default_location_id.
+	p3 := e.createProduct(t, map[string]any{"name": "Soy Milk"})
+	e.seedPending(t, p3.ID, 1, "")
+	rec = doReq(t, e.h, http.MethodPost, "/api/shopping-list/"+itoa(p3.ID)+"/put-away", map[string]any{
+		"location_id":             99999,
+		"set_as_default_location": true,
+		"label_print_mode":        "none",
+	}, e.tok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid location_id expected 422, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := e.conn.QueryRow(`SELECT default_location_id FROM products WHERE id = ?`, p3.ID).Scan(&gotDef); err != nil {
+		t.Fatalf("query default_location_id: %v", err)
+	}
+	if gotDef != e.locID {
+		t.Fatalf("expected default_location_id unchanged (%d) on 422, got %d", e.locID, gotDef)
+	}
+}

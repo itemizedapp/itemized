@@ -1326,3 +1326,181 @@ func TestShoppingPutAwayOrderSelectiveDoneAndFreezerReconciliation(t *testing.T)
 		t.Fatalf("expected exactly 1 reprint (mango only, not berries), got jobs=%d pdfs=%v", len(drv.jobs)-jobsBefore, doneResp.PDFURLs)
 	}
 }
+
+func TestShoppingPutAwaySetAsDefaultLocation(t *testing.T) {
+	srv, h, adminToken, memberToken := setupShoppingTestEnv(t)
+
+	createLoc := func(name string, freezer bool) int64 {
+		rec := doReq(t, h, http.MethodPost, "/api/locations", map[string]any{
+			"name": name, "is_freezer": freezer,
+		}, adminToken)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create loc %s failed: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Location struct{ ID int64 } `json:"location"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Location.ID
+	}
+	pantryID := createLoc("Pantry", false)
+	fridgeID := createLoc("Fridge", false)
+	garageID := createLoc("Garage", false)
+	freezerID := createLoc("Chest Freezer", true)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Staples"}, adminToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create cat failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var catOut struct {
+		Category struct{ ID int64 } `json:"category"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
+
+	createProd := func(name string, defLoc int64) int64 {
+		rec := doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+			"name":                name,
+			"category_id":         catOut.Category.ID,
+			"default_location_id": defLoc,
+			"label_print_mode":    "none",
+		}, adminToken)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create prod %s failed: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Product struct{ ID int64 } `json:"product"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Product.ID
+	}
+
+	pastaID := createProd("Pasta", pantryID)
+	beansID := createProd("Black Beans", pantryID)
+	milkID := createProd("Whole Milk", fridgeID)
+	sparklingID := createProd("Sparkling Water", pantryID)
+
+	for _, entry := range []struct {
+		pid int64
+		qty int
+	}{
+		{pastaID, 1},
+		{beansID, 1},
+		{milkID, 2},
+		{sparklingID, 2},
+	} {
+		rec = doReq(t, h, http.MethodPost, "/api/shopping/cart", map[string]any{
+			"product_id":        entry.pid,
+			"quantity":          entry.qty,
+			"details_confirmed": true,
+		}, adminToken)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("stage cart %d failed: %d %s", entry.pid, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart/commit", nil, adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("commit cart failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var commitResp struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &commitResp)
+
+	byProduct := make(map[int64][]int64)
+	for _, pa := range commitResp.Shopping.PutAwayItems {
+		byProduct[pa.ProductID] = append(byProduct[pa.ProductID], pa.ItemID)
+	}
+
+	// 1. Omitted / false set_as_default_location leaves default_location_id unchanged.
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/put-away/transfer", map[string]any{
+		"item_ids":                byProduct[pastaID],
+		"location_id":             fridgeID,
+		"set_as_default_location": false,
+	}, memberToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("transfer pasta failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var tResp struct {
+		Shopping               ShoppingState `json:"shopping"`
+		Transferred            int           `json:"transferred"`
+		DefaultLocationUpdated int           `json:"default_location_updated"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &tResp)
+	if tResp.Transferred != 1 || tResp.DefaultLocationUpdated != 0 {
+		t.Fatalf("expected transferred=1 default_location_updated=0, got %+v", tResp)
+	}
+	pastaProd, _ := srv.getProductByID(context.Background(), pastaID)
+	if pastaProd.DefaultLocationID != pantryID {
+		t.Fatalf("expected pasta default_location_id to remain %d, got %d", pantryID, pastaProd.DefaultLocationID)
+	}
+
+	// 2. Stale / non-put-away item_ids with set_as_default_location=true must NOT mutate default_location_id.
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/put-away/transfer", map[string]any{
+		"item_ids":                byProduct[pastaID],
+		"location_id":             garageID,
+		"set_as_default_location": true,
+	}, adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stale transfer failed: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &tResp)
+	if tResp.Transferred != 0 || tResp.DefaultLocationUpdated != 0 {
+		t.Fatalf("expected stale transfer=0 default_location_updated=0, got %+v", tResp)
+	}
+	pastaProd, _ = srv.getProductByID(context.Background(), pastaID)
+	if pastaProd.DefaultLocationID != pantryID {
+		t.Fatalf("stale item_id must not change pasta default_location_id, got %d", pastaProd.DefaultLocationID)
+	}
+
+	// 3. Multi-item / multi-product transfer with set_as_default_location=true updates every distinct product once.
+	multiIDs := append([]int64{}, byProduct[beansID]...)
+	multiIDs = append(multiIDs, byProduct[milkID]...)
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/put-away/transfer", map[string]any{
+		"item_ids":                multiIDs,
+		"location_id":             freezerID,
+		"set_as_default_location": true,
+	}, adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("multi transfer failed: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &tResp)
+	if tResp.Transferred != 3 || tResp.DefaultLocationUpdated != 2 {
+		t.Fatalf("expected transferred=3 default_location_updated=2, got %+v", tResp)
+	}
+	beansProd, _ := srv.getProductByID(context.Background(), beansID)
+	milkProd, _ := srv.getProductByID(context.Background(), milkID)
+	if beansProd.DefaultLocationID != freezerID || milkProd.DefaultLocationID != freezerID {
+		t.Fatalf("expected both beans (%d) and milk (%d) default_location_id=%d", beansProd.DefaultLocationID, milkProd.DefaultLocationID, freezerID)
+	}
+
+	// 4. Partial Put Away with set_as_default_location=true followed by Done moves remaining sibling item to new default.
+	spark1 := byProduct[sparklingID][0]
+	spark2 := byProduct[sparklingID][1]
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/put-away/transfer", map[string]any{
+		"item_ids":                []int64{spark1},
+		"location_id":             garageID,
+		"set_as_default_location": true,
+	}, memberToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("partial transfer sparkling failed: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &tResp)
+	if tResp.Transferred != 1 || tResp.DefaultLocationUpdated != 1 || len(tResp.Shopping.PutAwayItems) != 1 {
+		t.Fatalf("expected sparkling1 transferred=1 default_location_updated=1 remaining=1, got %+v", tResp)
+	}
+	if tResp.Shopping.PutAwayItems[0].DefaultLocationID != garageID {
+		t.Fatalf("expected remaining put-away item to reflect updated default_location_id %d, got %d", garageID, tResp.Shopping.PutAwayItems[0].DefaultLocationID)
+	}
+
+	rec = doReq(t, h, http.MethodPost, "/api/shopping/put-away/done", map[string]any{
+		"item_ids": []int64{spark2},
+	}, memberToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("done for remaining sparkling2 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	spark2Item, _ := srv.getItemByID(context.Background(), spark2)
+	if spark2Item == nil || spark2Item.LocationID == nil || *spark2Item.LocationID != garageID {
+		t.Fatalf("expected remaining sparkling2 moved to updated default location %d, got %+v", garageID, spark2Item)
+	}
+}

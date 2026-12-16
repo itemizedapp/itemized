@@ -4316,3 +4316,118 @@ func TestCountMeasurementProductVariantPurchaseAndCart(t *testing.T) {
 		}
 	}
 }
+
+func TestPurchaseAndCreateItemsSetAsDefaultLocation(t *testing.T) {
+	e := newShoppingListTestEnv(t)
+
+	rec := doReq(t, e.h, http.MethodPost, "/api/locations", map[string]any{"name": "Deep Freezer", "is_freezer": true}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create alt location expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var locOut struct {
+		Location struct{ ID int64 } `json:"location"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &locOut)
+	altLocID := locOut.Location.ID
+
+	prod := e.createProduct(t, map[string]any{"name": "Sausage Links"})
+
+	// 1. Purchase workflow without opt-in leaves default unchanged.
+	rec = doReq(t, e.h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"product_id":              prod.ID,
+		"location_id":             altLocID,
+		"set_as_default_location": false,
+		"quantity":                1,
+		"label_print_mode":        "none",
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("purchase false expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var purchResp struct {
+		Product Product `json:"product"`
+		Items   []Item  `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &purchResp)
+	if purchResp.Product.DefaultLocationID != e.locID {
+		t.Fatalf("expected product default unchanged (%d), got %d", e.locID, purchResp.Product.DefaultLocationID)
+	}
+	if len(purchResp.Items) != 1 || purchResp.Items[0].LocationID == nil || *purchResp.Items[0].LocationID != altLocID {
+		t.Fatalf("expected created item at %d, got %+v", altLocID, purchResp.Items)
+	}
+
+	// 2. Purchase workflow with invalid location_id returns 422 without updating default.
+	rec = doReq(t, e.h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"product_id":              prod.ID,
+		"location_id":             99999,
+		"set_as_default_location": true,
+		"quantity":                1,
+		"label_print_mode":        "none",
+	}, e.tok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid location purchase expected 422, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Purchase workflow with set_as_default_location=true updates default atomically and returns updated product.
+	rec = doReq(t, e.h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"product_id":              prod.ID,
+		"location_id":             altLocID,
+		"set_as_default_location": true,
+		"quantity":                1,
+		"label_print_mode":        "none",
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("purchase true expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &purchResp)
+	if purchResp.Product.DefaultLocationID != altLocID {
+		t.Fatalf("expected product default updated to %d, got %d", altLocID, purchResp.Product.DefaultLocationID)
+	}
+
+	// 4. Direct POST /api/items respects set_as_default_location=false vs true and rejects invalid locations cleanly.
+	prod2 := e.createProduct(t, map[string]any{"name": "Burger Patties"})
+	rec = doReq(t, e.h, http.MethodPost, "/api/items", map[string]any{
+		"product_id":              prod2.ID,
+		"location_id":             altLocID,
+		"set_as_default_location": false,
+		"quantity":                1,
+		"label_print_mode":        "none",
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create items false expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var gotDef int64
+	_ = e.conn.QueryRow(`SELECT default_location_id FROM products WHERE id = ?`, prod2.ID).Scan(&gotDef)
+	if gotDef != e.locID {
+		t.Fatalf("expected prod2 default unchanged (%d), got %d", e.locID, gotDef)
+	}
+
+	rec = doReq(t, e.h, http.MethodPost, "/api/items", map[string]any{
+		"product_id":              prod2.ID,
+		"location_id":             99999,
+		"set_as_default_location": true,
+		"quantity":                1,
+		"label_print_mode":        "none",
+	}, e.tok)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid location create items expected 422, got %d: %s", rec.Code, rec.Body.String())
+	}
+	_ = e.conn.QueryRow(`SELECT default_location_id FROM products WHERE id = ?`, prod2.ID).Scan(&gotDef)
+	if gotDef != e.locID {
+		t.Fatalf("expected prod2 default unchanged (%d) after 422, got %d", e.locID, gotDef)
+	}
+
+	rec = doReq(t, e.h, http.MethodPost, "/api/items", map[string]any{
+		"product_id":              prod2.ID,
+		"location_id":             altLocID,
+		"set_as_default_location": true,
+		"quantity":                1,
+		"label_print_mode":        "none",
+	}, e.tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create items true expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	_ = e.conn.QueryRow(`SELECT default_location_id FROM products WHERE id = ?`, prod2.ID).Scan(&gotDef)
+	if gotDef != altLocID {
+		t.Fatalf("expected prod2 default updated to %d, got %d", altLocID, gotDef)
+	}
+}

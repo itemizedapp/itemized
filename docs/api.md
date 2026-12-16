@@ -390,6 +390,8 @@ DELETE /api/shopping-list/{{shopping_product_id}}
 
 ### Scan and workflows
 
+`POST /api/shopping-list/{id}/put-away`, `POST /api/workflows/purchase` (for existing products), and `POST /api/items` also accept an optional boolean `set_as_default_location` (default `false`). When `true` alongside an explicit valid `location_id` differing from the product's current `default_location_id`, `products.default_location_id` is updated atomically in the same transaction.
+
 ```http run
 POST /api/scan/resolve
 Content-Type: application/json
@@ -559,6 +561,8 @@ DELETE /api/shopping/cart
 # expect-status: 200
 # expect-keys: shopping
 ```
+
+`POST /api/shopping/put-away/transfer` accepts `{"item_ids": [...], "location_id": N}` plus an optional boolean `set_as_default_location` (default `false`). When `set_as_default_location` is `true`, the server atomically updates `products.default_location_id` to `location_id` for each distinct transferred product in the same transaction and returns `default_location_updated` alongside `shopping`, `transferred`, `remaining`, `print_warnings`, and `pdf_urls`. Subsequent `POST /api/shopping/put-away/done` calls sync remaining items to their product's current `default_location_id`.
 
 ```http run
 POST /api/shopping/put-away/done

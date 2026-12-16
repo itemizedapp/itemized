@@ -2128,4 +2128,189 @@ describe("ShoppingPage unified workspace", () => {
       expect(screen.getByRole("tab", { name: /List/i })).toHaveAttribute("aria-selected", "true")
     );
   });
+
+  it("shows opt-in default-location toggle in Put Away Set Location only for non-default locations across single and multi-product selections", async () => {
+    const invalidateSpy = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    const transferPayloads: Record<string, unknown>[] = [];
+    let state = makeShoppingState({
+      put_away_items: [
+        {
+          item_id: 601,
+          product_id: 5,
+          product_name: "Whole Milk",
+          variant_id: null,
+          variant_name: "Default",
+          location_id: 10,
+          location_name: "Fridge",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+        },
+        {
+          item_id: 602,
+          product_id: 6,
+          product_name: "Sourdough Bread",
+          variant_id: null,
+          variant_name: "Default",
+          location_id: 10,
+          location_name: "Fridge",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2026-12-10",
+          going_to_freezer: false,
+          notes: null,
+        },
+      ],
+      counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 2 },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: false });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url === "/api/shopping") return jsonResponse({ shopping: state });
+        if (url === "/api/shopping/put-away/transfer" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          transferPayloads.push(body);
+          const removedIds = new Set<number>(body.item_ids as number[]);
+          const nextPutAway = state.put_away_items.filter((i) => !removedIds.has(i.item_id));
+          state = makeShoppingState({
+            put_away_items: nextPutAway,
+            counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: nextPutAway.length },
+          });
+          return jsonResponse({
+            shopping: state,
+            transferred: removedIds.size,
+            default_location_updated: body.set_as_default_location ? 1 : 0,
+            remaining: nextPutAway.length,
+          });
+        }
+        return jsonResponse({});
+      })
+    );
+
+    const first = renderShopping("/shopping?tab=put-away");
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+
+    // 1. Single-product selection: matching default hides toggle; non-default shows unchecked product-specific toggle.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Whole Milk" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Set Location" })[0]);
+
+    const dialog = await screen.findByRole("dialog", { name: "Set Location" });
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+
+    // Pick matching default Fridge (10) -> toggle remains hidden
+    fireEvent.click(within(dialog).getByRole("button", { name: "Put away location" }));
+    fireEvent.click(await screen.findByText("Fridge"));
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+
+    // Pick non-default Chest Freezer (11) -> toggle appears unchecked with product name
+    fireEvent.click(within(dialog).getByRole("button", { name: "Put away location" }));
+    fireEvent.click(await screen.findByText("Chest Freezer"));
+    const toggle = within(dialog).getByRole("checkbox", {
+      name: /Also set as default location for Whole Milk/i,
+    });
+    expect(toggle).not.toBeChecked();
+
+    // Checking then switching back to Fridge resets and hides toggle
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Put away location" }));
+    fireEvent.click(await screen.findByText("Fridge"));
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+
+    // Re-selecting Chest Freezer shows toggle unchecked again; check and submit
+    fireEvent.click(within(dialog).getByRole("button", { name: "Put away location" }));
+    fireEvent.click(await screen.findByText("Chest Freezer"));
+    const toggleAgain = within(dialog).getByRole("checkbox", {
+      name: /Also set as default location for Whole Milk/i,
+    });
+    expect(toggleAgain).not.toBeChecked();
+    fireEvent.click(toggleAgain);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move 1 Item" }));
+
+    await waitFor(() =>
+      expect(transferPayloads[0]).toEqual({
+        item_ids: [601],
+        location_id: 11,
+        set_as_default_location: true,
+      })
+    );
+    expect(await screen.findByTestId("shopping-status-toast")).toHaveTextContent(
+      "Placed 1 item(s) and updated default location."
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["products"] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["product"] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["shopping"] });
+    first.unmount();
+
+    // 2. Multi-product selection: restore two products and test generic "Set as default location" toggle (off).
+    state = makeShoppingState({
+      put_away_items: [
+        {
+          item_id: 701,
+          product_id: 5,
+          product_name: "Whole Milk",
+          variant_id: null,
+          variant_name: "Default",
+          location_id: 10,
+          location_name: "Fridge",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+        },
+        {
+          item_id: 702,
+          product_id: 6,
+          product_name: "Sourdough Bread",
+          variant_id: null,
+          variant_name: "Default",
+          location_id: 10,
+          location_name: "Fridge",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2026-12-10",
+          going_to_freezer: false,
+          notes: null,
+        },
+      ],
+      counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 2 },
+    });
+    renderShopping("/shopping?tab=put-away");
+
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Whole Milk" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Sourdough Bread" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Set Location" })[0]);
+
+    const multiDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    fireEvent.click(within(multiDialog).getByRole("button", { name: "Put away location" }));
+    fireEvent.click(await screen.findByText("Chest Freezer"));
+
+    const multiToggle = within(multiDialog).getByRole("checkbox", {
+      name: /^Set as default location/i,
+    });
+    expect(multiToggle).not.toBeChecked();
+    expect(multiToggle.closest("label")?.textContent).not.toContain("Whole Milk");
+
+    // Submit without checking -> omits set_as_default_location
+    fireEvent.click(within(multiDialog).getByRole("button", { name: "Move 2 Items" }));
+    await waitFor(() =>
+      expect(transferPayloads[1]).toEqual({
+        item_ids: [701, 702],
+        location_id: 11,
+      })
+    );
+  });
 });

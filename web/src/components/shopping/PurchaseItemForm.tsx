@@ -60,6 +60,10 @@ export interface PurchaseItemFormProps {
   defaultDueDaysOnFreeze?: number | null;
   purchaseLocId: number;
   onPurchaseLocIdChange: (id: number) => void;
+  defaultLocationId?: number | null;
+  productName?: string;
+  setAsDefaultLocation?: boolean;
+  onSetAsDefaultLocationChange?: (checked: boolean) => void;
 
   // Store & Item Price (optional)
   stores?: StoreLayout[];
@@ -149,6 +153,10 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   defaultDueDaysOnFreeze,
   purchaseLocId,
   onPurchaseLocIdChange,
+  defaultLocationId = null,
+  productName = "",
+  setAsDefaultLocation = false,
+  onSetAsDefaultLocationChange,
   stores = [],
   storeId = null,
   onStoreIdChange,
@@ -381,18 +389,44 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
           </div>
         </label>
       ) : (
-        <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-          <div className="mb-1">Location</div>
-          <HierarchySelect
-            items={locations}
-            value={purchaseLocId || null}
-            onChange={(v) => onPurchaseLocIdChange(v || 0)}
-            placeholder="Select location"
-            ariaLabel="Purchase location"
-            onCreate={onCreateLocation}
-            createEntityLabel="location"
-            showFreezerOption
-          />
+        <div className="space-y-2.5">
+          <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
+            <div className="mb-1">Location</div>
+            <HierarchySelect
+              items={locations}
+              value={purchaseLocId || null}
+              onChange={(v) => onPurchaseLocIdChange(v || 0)}
+              placeholder="Select location"
+              ariaLabel="Purchase location"
+              onCreate={onCreateLocation}
+              createEntityLabel="location"
+              showFreezerOption
+            />
+          </div>
+          {!creatingNew &&
+            onSetAsDefaultLocationChange &&
+            purchaseLocId > 0 &&
+            defaultLocationId != null &&
+            purchaseLocId !== defaultLocationId && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+                <input
+                  type="checkbox"
+                  checked={setAsDefaultLocation}
+                  onChange={(e) => onSetAsDefaultLocationChange(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <div className="min-w-0 flex-1 text-xs">
+                  <div className="font-medium text-slate-900 dark:text-white">
+                    {productName
+                      ? `Also set as default location for ${productName}`
+                      : "Set as default location"}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    Future purchases and shopping commits will default to this location.
+                  </p>
+                </div>
+              </label>
+            )}
         </div>
       )}
 

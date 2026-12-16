@@ -552,12 +552,13 @@ func (s *Server) handlePutAwayShoppingListProduct(w http.ResponseWriter, r *http
 	}
 
 	var req struct {
-		Quantity        *int    `json:"quantity"`
-		LocationID      *int64  `json:"location_id"`
-		PurchasedOnDate *string `json:"purchased_on_date"`
-		DueOnDate       *string `json:"due_on_date"`
-		Notes           *string `json:"notes"`
-		LabelPrintMode  *string `json:"label_print_mode"`
+		Quantity             *int    `json:"quantity"`
+		LocationID           *int64  `json:"location_id"`
+		SetAsDefaultLocation bool    `json:"set_as_default_location"`
+		PurchasedOnDate      *string `json:"purchased_on_date"`
+		DueOnDate            *string `json:"due_on_date"`
+		Notes                *string `json:"notes"`
+		LabelPrintMode       *string `json:"label_print_mode"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -749,12 +750,22 @@ func (s *Server) handlePutAwayShoppingListProduct(w http.ResponseWriter, r *http
 	}
 	remaining := txTotal - requestQuantity
 
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE products SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ?
-		WHERE id = ?
-	`, now, productID); err != nil {
-		writeInternalError(w, "put away clear manual flag", err)
-		return
+	if req.SetAsDefaultLocation && req.LocationID != nil && locationID != product.DefaultLocationID {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE products SET default_location_id = ?, manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ?
+			WHERE id = ?
+		`, locationID, now, productID); err != nil {
+			writeInternalError(w, "put away update default location", err)
+			return
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE products SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ?
+			WHERE id = ?
+		`, now, productID); err != nil {
+			writeInternalError(w, "put away clear manual flag", err)
+			return
+		}
 	}
 
 	if err := tx.Commit(); err != nil {

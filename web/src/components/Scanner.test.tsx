@@ -4513,5 +4513,118 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     expect(purchaseBodies[1].product_id).toBe(301);
     await waitFor(() => expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument());
   });
+
+  it("reveals opt-in default-location toggle in immediate Purchase when selecting a non-default location and sends set_as_default_location only when checked", async () => {
+    const purchaseBodies: Record<string, unknown>[] = [];
+    const milkProduct = {
+      id: 401,
+      name: "Whole Milk",
+      category_id: 1,
+      category_name: "Dairy",
+      default_location_id: 1,
+      default_location_name: "Fridge",
+      default_due_days: 7,
+      calculated_due_days: null,
+      default_due_days_on_freeze: 60,
+      default_due_days_on_thaw: null,
+      use_average_for_due_date: false,
+      label_print_mode: "none",
+      minimum_value: null,
+      manually_added_to_shopping_list: false,
+      in_stock_count: 1,
+      low_stock: false,
+      on_shopping_list: false,
+      created_at: "",
+      updated_at: "",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(JSON.stringify({ printers_enabled: false }), { status: 200 });
+        }
+        if (url.startsWith("/api/workflows/purchase/shortcuts")) {
+          return new Response(JSON.stringify({ products: [] }), { status: 200 });
+        }
+        if (url === "/api/shopping") {
+          return new Response(JSON.stringify({ shopping: { cart_items: [], shopping_list: [] } }), { status: 200 });
+        }
+        if (url.startsWith("/api/products?status=all&q=")) {
+          return new Response(JSON.stringify({ products: [milkProduct] }), { status: 200 });
+        }
+        if (url === "/api/products/401") {
+          return new Response(JSON.stringify({ product: milkProduct, variants: [], items: [] }), { status: 200 });
+        }
+        if (url === "/api/workflows/purchase" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          purchaseBodies.push(body);
+          return new Response(
+            JSON.stringify({
+              product: { ...milkProduct, default_location_id: body.set_as_default_location ? body.location_id : milkProduct.default_location_id },
+              items: [{ id: 901, product_id: 401, product_name: "Whole Milk", location_id: body.location_id }],
+            }),
+            { status: 201 }
+          );
+        }
+        return new Response(JSON.stringify({ products: [], items: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          defaultPurchaseDestination="immediate"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy" }]}
+          locations={[
+            { id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" },
+            { id: 2, name: "Chest Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Chest Freezer" },
+          ]}
+        />
+      </QueryClientProvider>
+    );
+
+    const searchAndPickMilk = async (query: string) => {
+      const input = screen.getByPlaceholderText("Scan barcode or type to search...");
+      fireEvent.change(input, { target: { value: query } });
+      fireEvent.submit(input.closest("form")!);
+      fireEvent.click(await screen.findByRole("button", { name: /Whole Milk/i }));
+      await screen.findByText("Confirm & Add: Whole Milk");
+    };
+
+    // 1. Matching default hides toggle; switching to Chest Freezer reveals unchecked toggle; submitting unchecked omits flag.
+    await searchAndPickMilk("Whole Milk");
+    expect(screen.queryByRole("checkbox", { name: /default location/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Purchase location" }));
+    fireEvent.click(await screen.findByText("Chest Freezer"));
+
+    const toggle = screen.getByRole("checkbox", {
+      name: /Also set as default location for Whole Milk/i,
+    });
+    expect(toggle).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Add \(1\)/i }));
+    await waitFor(() => expect(purchaseBodies).toHaveLength(1));
+    expect(purchaseBodies[0].location_id).toBe(2);
+    expect(purchaseBodies[0].set_as_default_location).toBeUndefined();
+
+    // 2. Re-pick Whole Milk (distinct query avoids scanner duplicate-input debounce), select Chest Freezer, check toggle, submit -> sends set_as_default_location: true.
+    await searchAndPickMilk("Milk");
+    fireEvent.click(screen.getByRole("button", { name: "Purchase location" }));
+    fireEvent.click(await screen.findByText("Chest Freezer"));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Also set as default location for Whole Milk/i })
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Add \(1\)/i }));
+
+    await waitFor(() => expect(purchaseBodies).toHaveLength(2));
+    expect(purchaseBodies[1].location_id).toBe(2);
+    expect(purchaseBodies[1].set_as_default_location).toBe(true);
+  });
 });
 

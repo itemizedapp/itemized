@@ -151,4 +151,61 @@ describe("PurchaseItemForm", () => {
     fireEvent.change(totalInput, { target: { value: "9.99" } });
     expect(screen.getByTestId("derived-unit-price")).toHaveTextContent("= $3.33 each (÷ 3)");
   });
+
+  it("shows opt-in default-location checkbox in immediate mode only for existing products at a non-default location", () => {
+    const onSetAsDefaultLocationChange = vi.fn();
+    const { rerender } = render(
+      <PurchaseItemForm
+        {...baseProps({
+          destination: "immediate",
+          creatingNew: false,
+          purchaseLocId: 1,
+          defaultLocationId: 1,
+          productName: "Milk, Whole",
+          setAsDefaultLocation: false,
+          onSetAsDefaultLocationChange,
+        })}
+      />
+    );
+
+    // Matching default location hides checkbox
+    expect(screen.queryByRole("checkbox", { name: /default location/i })).not.toBeInTheDocument();
+
+    // Non-default location reveals unchecked checkbox with product name
+    rerender(
+      <PurchaseItemForm
+        {...baseProps({
+          destination: "immediate",
+          creatingNew: false,
+          purchaseLocId: 2,
+          defaultLocationId: 1,
+          productName: "Milk, Whole",
+          setAsDefaultLocation: false,
+          onSetAsDefaultLocationChange,
+        })}
+      />
+    );
+    const checkbox = screen.getByRole("checkbox", {
+      name: /Also set as default location for Milk, Whole/i,
+    });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    expect(onSetAsDefaultLocationChange).toHaveBeenCalledWith(true);
+
+    // Hidden when creating a new product
+    rerender(
+      <PurchaseItemForm
+        {...baseProps({
+          destination: "immediate",
+          creatingNew: true,
+          purchaseLocId: 2,
+          defaultLocationId: 1,
+          productName: "Milk, Whole",
+          setAsDefaultLocation: false,
+          onSetAsDefaultLocationChange,
+        })}
+      />
+    );
+    expect(screen.queryByRole("checkbox", { name: /default location/i })).not.toBeInTheDocument();
+  });
 });

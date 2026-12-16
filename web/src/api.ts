@@ -567,6 +567,7 @@ export interface ShoppingCommitResponse {
 export interface ShoppingTransferResponse {
   shopping: ShoppingState;
   transferred: number;
+  default_location_updated?: number;
   remaining: number;
   print_warnings?: string[];
   pdf_urls?: string[];

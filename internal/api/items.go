@@ -428,8 +428,9 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 		ProductID       int64   `json:"product_id"`
 		Name            *string `json:"name"`
 		VariantID       *int64  `json:"variant_id"`
-		LocationID      *int64  `json:"location_id"`
-		StoreID         *int64  `json:"store_id"`
+		LocationID           *int64  `json:"location_id"`
+		SetAsDefaultLocation bool    `json:"set_as_default_location"`
+		StoreID              *int64  `json:"store_id"`
 		PriceCents      *int64  `json:"price_cents"`
 		PurchasedOnDate *string `json:"purchased_on_date"`
 		DueOnDate       *string `json:"due_on_date"`
@@ -503,6 +504,12 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to create item")
 		return
+	}
+	if req.SetAsDefaultLocation && req.LocationID != nil && *req.LocationID > 0 && *req.LocationID != p.DefaultLocationID {
+		if _, err := tx.ExecContext(r.Context(), `UPDATE products SET default_location_id = ?, updated_at = ? WHERE id = ? AND default_location_id != ?`, *req.LocationID, now, p.ID, *req.LocationID); err != nil {
+			writeInternalError(w, "create items update default location", err)
+			return
+		}
 	}
 	if _, err := tx.ExecContext(r.Context(), `UPDATE products SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ? WHERE id = ? AND (manually_added_to_shopping_list != 0 OR shopping_list_quantity IS NOT NULL)`, now, p.ID); err != nil {
 		writeInternalError(w, "create items clear shopping list", err)

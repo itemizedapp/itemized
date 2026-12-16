@@ -238,8 +238,9 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		BarcodeQuantity    int           `json:"barcode_quantity"`
 		SecondBarcode      string        `json:"second_barcode"`
 		SecondBarcodeQty   int           `json:"second_barcode_quantity"`
-		LocationID         *int64        `json:"location_id"`
-		StoreID            *int64        `json:"store_id"`
+		LocationID           *int64        `json:"location_id"`
+		SetAsDefaultLocation bool          `json:"set_as_default_location"`
+		StoreID              *int64        `json:"store_id"`
 		PriceCents         *int64        `json:"price_cents"`
 		PurchasedOnDate    *string       `json:"purchased_on_date"`
 		DueOnDate          *string       `json:"due_on_date"`
@@ -372,6 +373,13 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		}
 		id, _ := res.LastInsertId()
 		createdIDs = append(createdIDs, id)
+	}
+
+	if req.SetAsDefaultLocation && req.ProductID != nil && *req.ProductID > 0 && req.LocationID != nil && locID != defaultLocID {
+		if _, err := tx.ExecContext(r.Context(), `UPDATE products SET default_location_id = ?, updated_at = ? WHERE id = ? AND default_location_id != ?`, locID, now, productID, locID); err != nil {
+			writeInternalError(w, "purchase update default location", err)
+			return
+		}
 	}
 
 	if _, err := tx.ExecContext(r.Context(), `UPDATE products SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ? WHERE id = ? AND (manually_added_to_shopping_list != 0 OR shopping_list_quantity IS NOT NULL)`, now, productID); err != nil {

@@ -1776,15 +1776,17 @@ func (s *Server) handleCommitShoppingCart(w http.ResponseWriter, r *http.Request
 }
 
 type putAwayPlacementResult struct {
-	placed           int
-	inventoryChanged bool
-	warnings         []string
-	pdfURLs          []string
+	placed                 int
+	defaultLocationUpdated int
+	inventoryChanged       bool
+	warnings               []string
+	pdfURLs                []string
 }
 
 // placePutAwayItems places the given put-away items into targetLocationID (or each
 // item's product default location when targetLocationID is nil), reconciles their
 // staged going_to_freezer baseline against the destination location's is_freezer,
+// optionally updates products.default_location_id when setAsDefaultLocation is true,
 // removes them from shopping_put_away_items, and batch-reprints per_item labels
 // whenever due_on_date changes.
 func (s *Server) placePutAwayItems(
@@ -1792,12 +1794,21 @@ func (s *Server) placePutAwayItems(
 	r *http.Request,
 	itemIDs []int64,
 	targetLocationID *int64,
+	setAsDefaultLocation bool,
 	locMap map[int64]Location,
 ) (putAwayPlacementResult, error) {
 	var res putAwayPlacementResult
 	now := db.NowUTC()
-	var printJobs []printer.PrintJob
-	var reprintItemIDs []int64
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return res, err
+	}
+	defer tx.Rollback()
+
+	var reprintCandidateIDs []int64
+	var placedProductIDs []int64
+	placedProductSeen := make(map[int64]bool)
 
 	seen := make(map[int64]bool, len(itemIDs))
 	for _, itemID := range itemIDs {
@@ -1807,12 +1818,24 @@ func (s *Server) placePutAwayItems(
 		seen[itemID] = true
 
 		var gtfInt int
-		var nonFreezeDue sql.NullString
-		err := s.DB.QueryRowContext(ctx, `
-			SELECT going_to_freezer, non_freezer_due_on_date
-			FROM shopping_put_away_items
-			WHERE item_id = ?
-		`, itemID).Scan(&gtfInt, &nonFreezeDue)
+		var nonFreezeDue, prevDue sql.NullString
+		var productID, defaultLocID int64
+		var prevLocID sql.NullInt64
+		var defDueOnFreeze, defDueOnThaw sql.NullInt64
+		var labelPrintMode string
+		err := tx.QueryRowContext(ctx, `
+			SELECT pa.going_to_freezer, pa.non_freezer_due_on_date,
+			       i.product_id, i.location_id, i.due_on_date,
+			       p.default_location_id, p.default_due_days_on_freeze, p.default_due_days_on_thaw, p.label_print_mode
+			FROM shopping_put_away_items pa
+			JOIN items i ON i.id = pa.item_id
+			JOIN products p ON p.id = i.product_id
+			WHERE pa.item_id = ?
+		`, itemID).Scan(
+			&gtfInt, &nonFreezeDue,
+			&productID, &prevLocID, &prevDue,
+			&defaultLocID, &defDueOnFreeze, &defDueOnThaw, &labelPrintMode,
+		)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -1820,31 +1843,23 @@ func (s *Server) placePutAwayItems(
 			return res, err
 		}
 
-		prev, err := s.getItemByID(ctx, itemID)
-		if err != nil {
-			continue
-		}
-		p, err := s.getProductByID(ctx, prev.ProductID)
-		if err != nil {
-			continue
-		}
-
-		destLocID := p.DefaultLocationID
+		destLocID := defaultLocID
 		if targetLocationID != nil {
 			destLocID = *targetLocationID
 		}
 		toLoc, locOK := locMap[destLocID]
 
-		nextDue := prev.DueOnDate
+		prevDuePtr := nullStrPtr(prevDue)
+		nextDue := prevDuePtr
 		if locOK {
 			// Use staged going_to_freezer as the starting freeze baseline.
 			wasFreezer := gtfInt != 0
 			if !wasFreezer && toLoc.IsFreezer {
 				var existingDue *time.Time
-				if prev.DueOnDate != nil {
-					existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+				if prevDuePtr != nil {
+					existingDue, _ = domain.ParseDate(*prevDuePtr)
 				}
-				nextDue = domain.FormatDate(domain.CalculateTransferDueDate(todayUTC(), existingDue, false, true, p.DefaultDueDaysOnFreeze, p.DefaultDueDaysOnThaw))
+				nextDue = domain.FormatDate(domain.CalculateTransferDueDate(todayUTC(), existingDue, false, true, nullIntPtr(defDueOnFreeze), nullIntPtr(defDueOnThaw)))
 			} else if wasFreezer && !toLoc.IsFreezer {
 				if nonFreezeDue.Valid && nonFreezeDue.String != "" {
 					v := nonFreezeDue.String
@@ -1855,38 +1870,71 @@ func (s *Server) placePutAwayItems(
 			}
 		}
 
-		dueChanged := dueDateChanged(prev.DueOnDate, nextDue)
+		dueChanged := dueDateChanged(prevDuePtr, nextDue)
 		if targetLocationID != nil {
-			if _, err := s.DB.ExecContext(ctx, `
+			if _, err := tx.ExecContext(ctx, `
 				UPDATE items SET location_id = ?, due_on_date = ?, updated_at = ? WHERE id = ?
 			`, *targetLocationID, nextDue, now, itemID); err != nil {
 				return res, err
 			}
 			res.inventoryChanged = true
-		} else if dueChanged {
-			if _, err := s.DB.ExecContext(ctx, `
-				UPDATE items SET due_on_date = ?, updated_at = ? WHERE id = ?
-			`, nextDue, now, itemID); err != nil {
-				return res, err
+			if !placedProductSeen[productID] {
+				placedProductSeen[productID] = true
+				placedProductIDs = append(placedProductIDs, productID)
 			}
-			res.inventoryChanged = true
+		} else {
+			locChanged := !prevLocID.Valid || prevLocID.Int64 != defaultLocID
+			if locChanged || dueChanged {
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE items SET location_id = ?, due_on_date = ?, updated_at = ? WHERE id = ?
+				`, defaultLocID, nextDue, now, itemID); err != nil {
+					return res, err
+				}
+				res.inventoryChanged = true
+			}
 		}
 
-		if _, err := s.DB.ExecContext(ctx, `
+		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM shopping_put_away_items WHERE item_id = ?
 		`, itemID); err != nil {
 			return res, err
 		}
 		res.placed++
 
-		if p.LabelPrintMode == "per_item" && dueChanged {
-			if updated, err := s.getItemByID(ctx, itemID); err == nil {
-				printJobs = append(printJobs, printer.PrintJob{
-					EntityType: printer.EntityItem,
-					Payload:    s.itemLabelPayload(ctx, r, *updated),
-				})
-				reprintItemIDs = append(reprintItemIDs, updated.ID)
+		if labelPrintMode == "per_item" && dueChanged {
+			reprintCandidateIDs = append(reprintCandidateIDs, itemID)
+		}
+	}
+
+	if targetLocationID != nil && setAsDefaultLocation && len(placedProductIDs) > 0 {
+		for _, pid := range placedProductIDs {
+			uRes, err := tx.ExecContext(ctx, `
+				UPDATE products SET default_location_id = ?, updated_at = ?
+				WHERE id = ? AND default_location_id != ?
+			`, *targetLocationID, now, pid, *targetLocationID)
+			if err != nil {
+				return res, err
 			}
+			if n, _ := uRes.RowsAffected(); n > 0 {
+				res.defaultLocationUpdated++
+				res.inventoryChanged = true
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return res, err
+	}
+
+	var printJobs []printer.PrintJob
+	var reprintItemIDs []int64
+	for _, itemID := range reprintCandidateIDs {
+		if updated, err := s.getItemByID(ctx, itemID); err == nil {
+			printJobs = append(printJobs, printer.PrintJob{
+				EntityType: printer.EntityItem,
+				Payload:    s.itemLabelPayload(ctx, r, *updated),
+			})
+			reprintItemIDs = append(reprintItemIDs, updated.ID)
 		}
 	}
 
@@ -1899,8 +1947,9 @@ func (s *Server) placePutAwayItems(
 
 func (s *Server) handleTransferPutAwayItems(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ItemIDs    []int64 `json:"item_ids"`
-		LocationID int64   `json:"location_id"`
+		ItemIDs              []int64 `json:"item_ids"`
+		LocationID           int64   `json:"location_id"`
+		SetAsDefaultLocation bool    `json:"set_as_default_location"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -1924,14 +1973,14 @@ func (s *Server) handleTransferPutAwayItems(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	res, err := s.placePutAwayItems(r.Context(), r, req.ItemIDs, &req.LocationID, locMap)
+	res, err := s.placePutAwayItems(r.Context(), r, req.ItemIDs, &req.LocationID, req.SetAsDefaultLocation, locMap)
 	if err != nil {
 		writeInternalError(w, "put-away transfer items", err)
 		return
 	}
 
 	s.publishShoppingChanged("put_away_updated")
-	if res.inventoryChanged {
+	if res.inventoryChanged || res.defaultLocationUpdated > 0 {
 		s.publishInventoryChanged()
 	}
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
@@ -1940,11 +1989,12 @@ func (s *Server) handleTransferPutAwayItems(w http.ResponseWriter, r *http.Reque
 		remaining = state.Counts.PutAway
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"shopping":       state,
-		"transferred":    res.placed,
-		"remaining":      remaining,
-		"print_warnings": res.warnings,
-		"pdf_urls":       res.pdfURLs,
+		"shopping":                 state,
+		"transferred":              res.placed,
+		"default_location_updated": res.defaultLocationUpdated,
+		"remaining":                remaining,
+		"print_warnings":           res.warnings,
+		"pdf_urls":                 res.pdfURLs,
 	})
 }
 
@@ -1997,7 +2047,7 @@ func (s *Server) handleCompletePutAway(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 
-	res, err := s.placePutAwayItems(r.Context(), r, targetIDs, nil, locMap)
+	res, err := s.placePutAwayItems(r.Context(), r, targetIDs, nil, false, locMap)
 	if err != nil {
 		writeInternalError(w, "complete put-away place items", err)
 		return

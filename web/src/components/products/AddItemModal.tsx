@@ -48,6 +48,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [quantity, setQuantity] = useState(1);
   const [purchasedOn, setPurchasedOn] = useState(() => localTodayISO());
   const [purchaseLocId, setPurchaseLocId] = useState<number>(product.default_location_id || 0);
+  const [setAsDefaultLocation, setSetAsDefaultLocation] = useState<boolean>(false);
   const [dueManuallyEdited, setDueManuallyEdited] = useState(false);
   const [dueOn, setDueOn] = useState(() => {
     const loc = locations.find((l) => l.id === product.default_location_id);
@@ -148,6 +149,9 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
         ...(storeId != null ? { store_id: storeId } : {}),
         ...(parsedPrice != null ? { price_cents: parsedPrice } : {}),
         location_id: purchaseLocId,
+        ...(setAsDefaultLocation && purchaseLocId !== product.default_location_id
+          ? { set_as_default_location: true }
+          : {}),
         purchased_on_date: purchasedOn || undefined,
         due_on_date: dueOn || undefined,
         quantity,
@@ -250,7 +254,16 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             goingToFreezer={false}
             onGoingToFreezerChange={() => {}}
             purchaseLocId={purchaseLocId}
-            onPurchaseLocIdChange={setPurchaseLocId}
+            onPurchaseLocIdChange={(id) => {
+              setPurchaseLocId(id);
+              if (!id || id === product.default_location_id) {
+                setSetAsDefaultLocation(false);
+              }
+            }}
+            defaultLocationId={product.default_location_id}
+            productName={product.name}
+            setAsDefaultLocation={setAsDefaultLocation}
+            onSetAsDefaultLocationChange={setSetAsDefaultLocation}
             stores={stores}
             storeId={storeId}
             onStoreIdChange={setStoreId}
