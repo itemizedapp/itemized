@@ -438,7 +438,7 @@ export interface ShoppingCheaperStore {
   purchased_on_date: string;
   unit_price_cents: number | null;
   unit_price_unit: string | null;
-  compared_by: "unit_price" | "package_price";
+  compared_by: "unit_price" | "item_price";
   savings_percent: number;
 }
 
@@ -501,7 +501,7 @@ export interface ShoppingCartItem {
   variant_name?: string;
   store_id?: number | null;
   store_name?: string;
-  unit_price_cents?: number | null;
+  item_price_cents?: number | null;
   default_location_id: number;
   default_location_name: string;
   default_location_is_freezer: boolean;
@@ -585,7 +585,7 @@ export interface ReceiptMatchLine {
   description: string;
   quantity: number | null;
   total_price_cents: number | null;
-  unit_price_cents: number | null;
+  item_price_cents: number | null;
 }
 
 export interface ReceiptMatchResult {
@@ -598,7 +598,7 @@ export interface ReceiptMatchResult {
 
 export interface ReceiptApplyUpdate {
   cart_item_id: number;
-  unit_price_cents: number | null;
+  item_price_cents: number | null;
 }
 
 export interface ReceiptApplyInput {

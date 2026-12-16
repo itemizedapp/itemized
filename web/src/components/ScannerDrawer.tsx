@@ -31,7 +31,7 @@ import {
 } from "./MeasurementFields";
 import { PurchaseDestination, PurchaseItemForm } from "./shopping/PurchaseItemForm";
 import {
-  computeUnitPriceMinorUnits,
+  computeItemPriceMinorUnits,
   parsePriceInputToMinorUnits,
   PriceEntryMode,
 } from "../utils/currency";
@@ -253,7 +253,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [dueManuallyEdited, setDueManuallyEdited] = useState(false);
   const [goingToFreezer, setGoingToFreezer] = useState(false);
   const [purchaseStoreId, setPurchaseStoreId] = useState<number | null>(defaultStoreId);
-  const [unitPriceInput, setUnitPriceInput] = useState("");
+  const [itemPriceInput, setItemPriceInput] = useState("");
   const [priceMode, setPriceMode] = useState<PriceEntryMode>("each");
   const [createdStores, setCreatedStores] = useState<StoreLayout[]>([]);
   const [purchaseItemName, setPurchaseItemName] = useState("");
@@ -513,7 +513,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setDueManuallyEdited(false);
     setGoingToFreezer(false);
     setPurchaseStoreId(defaultStoreId);
-    setUnitPriceInput("");
+    setItemPriceInput("");
     setPriceMode("each");
     setPurchaseItemName("");
     setPendingFocusItemName(false);
@@ -907,7 +907,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setDueManuallyEdited(false);
     setGoingToFreezer(false);
     setPurchaseStoreId(defaultStoreId);
-    setUnitPriceInput("");
+    setItemPriceInput("");
     setPriceMode("each");
     setPurchaseItemName("");
     setPendingFocusItemName(false);
@@ -954,16 +954,16 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setErrorMsg("Please select a location.");
       return;
     }
-    const parsedPriceInput = parsePriceInputToMinorUnits(unitPriceInput, currencyCode);
+    const parsedPriceInput = parsePriceInputToMinorUnits(itemPriceInput, currencyCode);
     if (parsedPriceInput === "invalid") {
       setErrorMsg(
         priceMode === "total"
           ? "Enter a valid non-negative total price."
-          : "Enter a valid non-negative unit price."
+          : "Enter a valid non-negative item price."
       );
       return;
     }
-    const parsedPrice = computeUnitPriceMinorUnits(parsedPriceInput, priceMode, purchaseQty);
+    const parsedPrice = computeItemPriceMinorUnits(parsedPriceInput, priceMode, purchaseQty);
     setSubmittingPurchase(true);
     try {
       const commonPayload: Record<string, unknown> = {
@@ -1000,7 +1000,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           method: "POST",
           body: JSON.stringify({
             ...commonPayload,
-            ...(parsedPrice != null ? { unit_price_cents: parsedPrice } : {}),
+            ...(parsedPrice != null ? { item_price_cents: parsedPrice } : {}),
             going_to_freezer: goingToFreezer,
             details_confirmed: true,
           }),
@@ -1818,8 +1818,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   storeId={purchaseStoreId}
                   onStoreIdChange={setPurchaseStoreId}
                   onStoreCreated={(s) => setCreatedStores((prev) => [...prev, s])}
-                  unitPriceInput={unitPriceInput}
-                  onUnitPriceInputChange={setUnitPriceInput}
+                  itemPriceInput={itemPriceInput}
+                  onItemPriceInputChange={setItemPriceInput}
                   priceMode={priceMode}
                   onPriceModeChange={setPriceMode}
                   currencyCode={currencyCode}

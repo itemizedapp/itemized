@@ -151,9 +151,9 @@ func TestReceiptMatchEndpoint(t *testing.T) {
 	cart2 := addReceiptCartItem(t, h, tok, pid2, 1, false)
 
 	receiptContent := fmt.Sprintf(`{"matched_store_id":%d,"store_name":"Costco","receipt_date":"2026-08-01","lines":[`+
-		`{"cart_item_id":%d,"confidence":0.95,"description":"2pct MILK","quantity":2,"total_price_cents":898,"unit_price_cents":null},`+
-		`{"cart_item_id":999999,"confidence":0.4,"description":"MYSTERY","quantity":1,"total_price_cents":199,"unit_price_cents":null},`+
-		`{"cart_item_id":null,"confidence":0.2,"description":"BANANAS","quantity":1,"total_price_cents":129,"unit_price_cents":null}]}`,
+		`{"cart_item_id":%d,"confidence":0.95,"description":"2pct MILK","quantity":2,"total_price_cents":898,"item_price_cents":null},`+
+		`{"cart_item_id":999999,"confidence":0.4,"description":"MYSTERY","quantity":1,"total_price_cents":199,"item_price_cents":null},`+
+		`{"cart_item_id":null,"confidence":0.2,"description":"BANANAS","quantity":1,"total_price_cents":129,"item_price_cents":null}]}`,
 		storeID, cart1)
 	var captured string
 	srv.LLM.HTTPClient = &http.Client{
@@ -190,8 +190,8 @@ func TestReceiptMatchEndpoint(t *testing.T) {
 	if len(got.Lines) != 3 {
 		t.Fatalf("expected 3 lines, got %d", len(got.Lines))
 	}
-	if got.Lines[0].UnitPriceCents == nil || *got.Lines[0].UnitPriceCents != 449 {
-		t.Fatalf("expected computed 449 unit price, got %+v", got.Lines[0])
+	if got.Lines[0].ItemPriceCents == nil || *got.Lines[0].ItemPriceCents != 449 {
+		t.Fatalf("expected computed 449 item price, got %+v", got.Lines[0])
 	}
 	if got.Lines[1].CartItemID != nil {
 		t.Fatalf("expected hallucinated cart id cleared, got %v", *got.Lines[1].CartItemID)
@@ -265,8 +265,8 @@ func TestApplyReceiptAtomicAndSingleSSE(t *testing.T) {
 	rec := doReq(t, h, http.MethodPost, "/api/shopping/cart/apply-receipt", map[string]any{
 		"store_id": storeID,
 		"updates": []map[string]any{
-			{"cart_item_id": cart1, "unit_price_cents": 499},
-			{"cart_item_id": cart2, "unit_price_cents": 249},
+			{"cart_item_id": cart1, "item_price_cents": 499},
+			{"cart_item_id": cart2, "item_price_cents": 249},
 		},
 	}, tok)
 	if rec.Code != http.StatusOK {
@@ -291,7 +291,7 @@ func TestApplyReceiptAtomicAndSingleSSE(t *testing.T) {
 		{cart2, 249, true},
 	} {
 		var gotStore, gotPrice, gotConfirmed int64
-		err := srv.DB.QueryRow(`SELECT COALESCE(store_id,0), COALESCE(unit_price_cents,-1), details_confirmed FROM shopping_cart_items WHERE id = ?`, tc.cartID).
+		err := srv.DB.QueryRow(`SELECT COALESCE(store_id,0), COALESCE(item_price_cents,-1), details_confirmed FROM shopping_cart_items WHERE id = ?`, tc.cartID).
 			Scan(&gotStore, &gotPrice, &gotConfirmed)
 		if err != nil {
 			t.Fatalf("load cart %d: %v", tc.cartID, err)
@@ -320,7 +320,7 @@ func TestApplyReceiptAtomicAndSingleSSE(t *testing.T) {
 	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart/apply-receipt", map[string]any{
 		"store_id": 999999,
 		"updates": []map[string]any{
-			{"cart_item_id": cart1, "unit_price_cents": 1},
+			{"cart_item_id": cart1, "item_price_cents": 1},
 		},
 	}, tok)
 	if rec.Code != http.StatusUnprocessableEntity {
@@ -330,8 +330,8 @@ func TestApplyReceiptAtomicAndSingleSSE(t *testing.T) {
 	// A later invalid update must roll back an earlier valid update in the same batch.
 	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart/apply-receipt", map[string]any{
 		"updates": []map[string]any{
-			{"cart_item_id": cart1, "unit_price_cents": 1},
-			{"cart_item_id": 999999, "unit_price_cents": 2},
+			{"cart_item_id": cart1, "item_price_cents": 1},
+			{"cart_item_id": 999999, "item_price_cents": 2},
 		},
 	}, tok)
 	if rec.Code != http.StatusUnprocessableEntity {
@@ -345,7 +345,7 @@ func TestApplyReceiptAtomicAndSingleSSE(t *testing.T) {
 		{cart2, 249},
 	} {
 		var gotPrice int64
-		if err := srv.DB.QueryRow(`SELECT unit_price_cents FROM shopping_cart_items WHERE id = ?`, tc.cartID).Scan(&gotPrice); err != nil {
+		if err := srv.DB.QueryRow(`SELECT item_price_cents FROM shopping_cart_items WHERE id = ?`, tc.cartID).Scan(&gotPrice); err != nil {
 			t.Fatalf("reload cart %d: %v", tc.cartID, err)
 		}
 		if gotPrice != tc.price {
@@ -356,7 +356,7 @@ func TestApplyReceiptAtomicAndSingleSSE(t *testing.T) {
 	// Negative price rejected and nothing changes.
 	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart/apply-receipt", map[string]any{
 		"updates": []map[string]any{
-			{"cart_item_id": cart1, "unit_price_cents": -1},
+			{"cart_item_id": cart1, "item_price_cents": -1},
 		},
 	}, tok)
 	if rec.Code != http.StatusUnprocessableEntity {

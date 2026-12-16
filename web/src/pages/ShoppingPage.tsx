@@ -1569,9 +1569,9 @@ export const ShoppingPage: React.FC = () => {
                                 {item.store_name}
                               </span>
                             )}
-                            {item.unit_price_cents != null && (
+                            {item.item_price_cents != null && (
                               <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                                {formatMinorUnits(item.unit_price_cents, currencyCode)}
+                                {formatMinorUnits(item.item_price_cents, currencyCode)}
                               </span>
                             )}
                             {item.going_to_freezer && (
@@ -1651,9 +1651,9 @@ export const ShoppingPage: React.FC = () => {
                                 {item.store_name}
                               </span>
                             )}
-                            {item.unit_price_cents != null && (
+                            {item.item_price_cents != null && (
                               <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                                {formatMinorUnits(item.unit_price_cents, currencyCode)}
+                                {formatMinorUnits(item.item_price_cents, currencyCode)}
                               </span>
                             )}
                             {item.going_to_freezer && (

@@ -12,7 +12,7 @@ import {
   Variant,
 } from "../../api";
 import {
-  computeUnitPriceMinorUnits,
+  computeItemPriceMinorUnits,
   formatMinorUnits,
   getCurrencyMinorUnits,
   minorUnitsToInputString,
@@ -153,7 +153,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
     priceMode === "total" &&
     parsedPriceDraft !== null &&
     parsedPriceDraft !== "invalid"
-      ? computeUnitPriceMinorUnits(parsedPriceDraft, "total", items.length)
+      ? computeItemPriceMinorUnits(parsedPriceDraft, "total", items.length)
       : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -200,7 +200,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
         setErrorMsg(
           isBulk && priceMode === "total"
             ? "Enter a valid non-negative total price."
-            : "Enter a valid non-negative price."
+            : "Enter a valid non-negative item price."
         );
         return;
       }
@@ -208,7 +208,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
         parsed === null
           ? null
           : isBulk
-            ? computeUnitPriceMinorUnits(parsed, priceMode, items.length)
+            ? computeItemPriceMinorUnits(parsed, priceMode, items.length)
             : parsed;
     }
     if (dirtyFields.has("notes")) {
@@ -508,7 +508,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                 <span>
                   {isBulk && priceMode === "total"
                     ? `Total Price (${currencyCode})`
-                    : `Price (${currencyCode})`}
+                    : `Item Price (${currencyCode})`}
                 </span>
                 {(priceInput !== "" || mixedPriceUntouched) && (
                   <button
@@ -528,7 +528,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                 <input
                   type="text"
                   inputMode="text"
-                  aria-label={isBulk && priceMode === "total" ? "Edit total price" : "Edit price"}
+                  aria-label={isBulk && priceMode === "total" ? "Edit total price" : "Edit item price"}
                   value={priceInput}
                   onChange={(e) => {
                     markDirty("price_cents");

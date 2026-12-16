@@ -34,7 +34,7 @@ function cartItem(overrides: Partial<ShoppingCartItem>): ShoppingCartItem {
     variant_name: "",
     store_id: null,
     store_name: "",
-    unit_price_cents: null,
+    item_price_cents: null,
     default_location_id: 1,
     default_location_name: "Pantry",
     default_location_is_freezer: false,
@@ -72,7 +72,7 @@ const MATCH_RESULT: ReceiptMatchResult = {
       description: "2pct MILK",
       quantity: 2,
       total_price_cents: 898,
-      unit_price_cents: 449,
+      item_price_cents: 449,
     },
     {
       cart_item_id: null,
@@ -80,7 +80,7 @@ const MATCH_RESULT: ReceiptMatchResult = {
       description: "BANANAS",
       quantity: 1,
       total_price_cents: 129,
-      unit_price_cents: null,
+      item_price_cents: null,
     },
   ],
   unmatched_line_indices: [1],
@@ -169,8 +169,8 @@ describe("ReceiptMatchModal", () => {
     expect(applyReceiptMock).toHaveBeenCalledWith({
       store_id: 7,
       updates: [
-        { cart_item_id: 101, unit_price_cents: 449 },
-        { cart_item_id: 102, unit_price_cents: 129 },
+        { cart_item_id: 101, item_price_cents: 449 },
+        { cart_item_id: 102, item_price_cents: 129 },
       ],
     });
     expect(onApplied).toHaveBeenCalledWith(EMPTY_SHOPPING);
@@ -195,7 +195,7 @@ describe("ReceiptMatchModal", () => {
           description: "571542 LEMON JUICE",
           quantity: null,
           total_price_cents: 999,
-          unit_price_cents: null,
+          item_price_cents: null,
         },
       ],
       unmatched_line_indices: [],
@@ -212,7 +212,7 @@ describe("ReceiptMatchModal", () => {
     await waitFor(() => {
       expect(applyReceiptMock).toHaveBeenCalledWith({
         store_id: 7,
-        updates: [{ cart_item_id: 103, unit_price_cents: 500 }],
+        updates: [{ cart_item_id: 103, item_price_cents: 500 }],
       });
     });
   });

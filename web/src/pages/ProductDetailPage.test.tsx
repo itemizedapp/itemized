@@ -1167,7 +1167,7 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     fireEvent.click(within(mobileList).getByRole("button", { name: "Edit item #5" }));
     const editModal = screen.getByTestId("item-edit-modal");
     fireEvent.change(within(editModal).getByLabelText("Edit store"), { target: { value: "1" } });
-    fireEvent.change(within(editModal).getByLabelText("Edit price"), { target: { value: "4.25" } });
+    fireEvent.change(within(editModal).getByLabelText("Edit item price"), { target: { value: "4.25" } });
     fireEvent.click(within(editModal).getByRole("button", { name: "Save Changes" }));
 
     await waitFor(() => expect(patchBody).not.toBeNull());
@@ -1269,7 +1269,7 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     const mobileList = await screen.findByTestId("items-mobile-list");
     fireEvent.click(within(mobileList).getByRole("button", { name: "Edit item #5" }));
     const editModal = screen.getByTestId("item-edit-modal");
-    const priceInput = within(editModal).getByLabelText("Edit price");
+    const priceInput = within(editModal).getByLabelText("Edit item price");
     fireEvent.change(priceInput, { target: { value: "9.99 / 3" } });
     fireEvent.blur(priceInput);
     expect(priceInput).toHaveValue("3.33");
@@ -1347,7 +1347,7 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     fireEvent.change(within(modal).getByLabelText("Existing variant"), { target: { value: "11" } });
     fireEvent.change(within(modal).getByLabelText("Quantity"), { target: { value: "2" } });
     fireEvent.change(within(modal).getByLabelText("Store"), { target: { value: "1" } });
-    fireEvent.change(within(modal).getByLabelText("Unit price"), { target: { value: "4.50" } });
+    fireEvent.change(within(modal).getByLabelText("Item price"), { target: { value: "4.50" } });
     fireEvent.click(within(modal).getByRole("button", { name: "Add 2 Items" }));
 
     await waitFor(() => expect(purchaseBody).not.toBeNull());

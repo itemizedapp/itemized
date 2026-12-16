@@ -734,7 +734,7 @@ func TestMigration011StoreAndPriceTracking(t *testing.T) {
 	}
 	storeID, _ := res.LastInsertId()
 
-	// Negative price_cents on items and negative unit_price_cents on shopping_cart_items must fail.
+	// Negative price_cents on items and negative item_price_cents on shopping_cart_items must fail.
 	if _, err := conn.Exec(`
 		INSERT INTO items (product_id, location_id, store_id, price_cents, created_at, updated_at)
 		VALUES (?, ?, ?, -1, ?, ?)
@@ -742,13 +742,13 @@ func TestMigration011StoreAndPriceTracking(t *testing.T) {
 		t.Fatalf("expected CHECK constraint failure for negative items.price_cents")
 	}
 	if _, err := conn.Exec(`
-		INSERT INTO shopping_cart_items (product_id, quantity, store_id, unit_price_cents, created_at, updated_at)
+		INSERT INTO shopping_cart_items (product_id, quantity, store_id, item_price_cents, created_at, updated_at)
 		VALUES (?, 1, ?, -5, ?, ?)
 	`, prodID, storeID, now, now); err == nil {
-		t.Fatalf("expected CHECK constraint failure for negative shopping_cart_items.unit_price_cents")
+		t.Fatalf("expected CHECK constraint failure for negative shopping_cart_items.item_price_cents")
 	}
 
-	// Valid store_id + price_cents/unit_price_cents succeed.
+	// Valid store_id + price_cents/item_price_cents succeed.
 	res, err = conn.Exec(`
 		INSERT INTO items (product_id, location_id, store_id, price_cents, created_at, updated_at)
 		VALUES (?, ?, ?, 599, ?, ?)
@@ -759,7 +759,7 @@ func TestMigration011StoreAndPriceTracking(t *testing.T) {
 	itemID, _ := res.LastInsertId()
 
 	res, err = conn.Exec(`
-		INSERT INTO shopping_cart_items (product_id, quantity, store_id, unit_price_cents, created_at, updated_at)
+		INSERT INTO shopping_cart_items (product_id, quantity, store_id, item_price_cents, created_at, updated_at)
 		VALUES (?, 2, ?, 599, ?, ?)
 	`, prodID, storeID, now, now)
 	if err != nil {
@@ -783,11 +783,11 @@ func TestMigration011StoreAndPriceTracking(t *testing.T) {
 
 	var gotCartStore sql.NullInt64
 	var gotCartPrice int64
-	if err := conn.QueryRow(`SELECT store_id, unit_price_cents FROM shopping_cart_items WHERE id = ?`, cartID).Scan(&gotCartStore, &gotCartPrice); err != nil {
+	if err := conn.QueryRow(`SELECT store_id, item_price_cents FROM shopping_cart_items WHERE id = ?`, cartID).Scan(&gotCartStore, &gotCartPrice); err != nil {
 		t.Fatalf("query cart after store delete: %v", err)
 	}
 	if gotCartStore.Valid || gotCartPrice != 599 {
-		t.Fatalf("expected cart store_id=NULL and unit_price_cents=599, got store=%+v price=%d", gotCartStore, gotCartPrice)
+		t.Fatalf("expected cart store_id=NULL and item_price_cents=599, got store=%+v price=%d", gotCartStore, gotCartPrice)
 	}
 }
 
@@ -944,5 +944,83 @@ func TestMigration018CountMeasurement(t *testing.T) {
 	}
 	if countValue.Valid || countUnit.Valid {
 		t.Fatalf("expected migrated product count measurement to be NULL, got value=%+v unit=%+v", countValue, countUnit)
+	}
+}
+
+func TestMigration019RenameItemPriceCents(t *testing.T) {
+	now := NowUTC()
+	dbPath := t.TempDir() + "/legacy_018.db"
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	preMigration := []string{
+		"001_initial.sql", "002_product_merges.sql", "003_user_theme.sql",
+		"004_user_quick_actions.sql", "005_api_tokens.sql", "006_notifications.sql",
+		"007_universal_label_printing.sql", "008_shopping_mode.sql", "009_shopping_list_pending.sql",
+		"010_unify_shopping.sql", "011_store_and_price_tracking.sql", "012_clean_ingress_base_url.sql",
+		"013_home_assistant_identities.sql", "014_shopping_list_quantity.sql", "015_consumed_reason.sql",
+		"016_location_last_audited.sql", "017_named_items.sql", "018_count_measurement.sql",
+	}
+	for _, m := range preMigration {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+
+	res, err := rawDB.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Pantry', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Pantry', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Oats', ?, ?, ?, ?)`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert product: %v", err)
+	}
+	prodID, _ := res.LastInsertId()
+
+	res, err = rawDB.Exec(`
+		INSERT INTO shopping_cart_items (product_id, quantity, unit_price_cents, created_at, updated_at)
+		VALUES (?, 2, 429, ?, ?)
+	`, prodID, now, now)
+	if err != nil {
+		t.Fatalf("insert pre-019 cart item: %v", err)
+	}
+	cartID, _ := res.LastInsertId()
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 019 failed: %v", err)
+	}
+
+	var gotPrice int64
+	if err := rawDB.QueryRow(`SELECT item_price_cents FROM shopping_cart_items WHERE id = ?`, cartID).Scan(&gotPrice); err != nil {
+		t.Fatalf("query item_price_cents after migration: %v", err)
+	}
+	if gotPrice != 429 {
+		t.Fatalf("expected preserved item_price_cents=429, got %d", gotPrice)
+	}
+
+	if _, err := rawDB.Exec(`
+		INSERT INTO shopping_cart_items (product_id, quantity, item_price_cents, created_at, updated_at)
+		VALUES (?, 1, -10, ?, ?)
+	`, prodID, now, now); err == nil {
+		t.Fatalf("expected CHECK constraint failure for negative item_price_cents after migration")
 	}
 }

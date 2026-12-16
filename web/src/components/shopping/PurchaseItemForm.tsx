@@ -2,7 +2,7 @@ import React from "react";
 import { ChevronDown, ChevronRight, Plus, ScanBarcode, Snowflake } from "lucide-react";
 import { Category, Location, Product, ShoppingPriceHint, StoreLayout, Variant } from "../../api";
 import {
-  computeUnitPriceMinorUnits,
+  computeItemPriceMinorUnits,
   formatMinorUnits,
   getCurrencyMinorUnits,
   parsePriceInputToMinorUnits,
@@ -61,13 +61,13 @@ export interface PurchaseItemFormProps {
   purchaseLocId: number;
   onPurchaseLocIdChange: (id: number) => void;
 
-  // Store & Unit Price (optional)
+  // Store & Item Price (optional)
   stores?: StoreLayout[];
   storeId?: number | null;
   onStoreIdChange?: (id: number | null) => void;
   onStoreCreated?: (store: StoreLayout) => void;
-  unitPriceInput?: string;
-  onUnitPriceInputChange?: (val: string) => void;
+  itemPriceInput?: string;
+  onItemPriceInputChange?: (val: string) => void;
   priceMode?: PriceEntryMode;
   onPriceModeChange?: (mode: PriceEntryMode) => void;
   currencyCode?: string;
@@ -153,8 +153,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   storeId = null,
   onStoreIdChange,
   onStoreCreated,
-  unitPriceInput = "",
-  onUnitPriceInputChange,
+  itemPriceInput = "",
+  onItemPriceInputChange,
   priceMode = "each",
   onPriceModeChange,
   currencyCode = "USD",
@@ -418,8 +418,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         </label>
       )}
 
-      {/* Optional Store & Unit Price */}
-      {(onStoreIdChange || onUnitPriceInputChange) && (
+      {/* Optional Store & Item Price */}
+      {(onStoreIdChange || onItemPriceInputChange) && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {onStoreIdChange && (
             <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
@@ -434,39 +434,39 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
               />
             </div>
           )}
-          {onUnitPriceInputChange && (() => {
-            const parsedDraft = unitPriceInput
-              ? parsePriceInputToMinorUnits(unitPriceInput, currencyCode)
+          {onItemPriceInputChange && (() => {
+            const parsedDraft = itemPriceInput
+              ? parsePriceInputToMinorUnits(itemPriceInput, currencyCode)
               : null;
-            const derivedUnitMinor =
+            const derivedItemMinor =
               priceMode === "total" &&
               quantity > 1 &&
               parsedDraft !== null &&
               parsedDraft !== "invalid"
-                ? computeUnitPriceMinorUnits(parsedDraft, "total", quantity)
+                ? computeItemPriceMinorUnits(parsedDraft, "total", quantity)
                 : null;
             return (
               <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
                 <div className="mb-1">
                   {priceMode === "total"
                     ? `Total Price (${currencyCode}, optional)`
-                    : `Unit Price (${currencyCode}, optional)`}
+                    : `Item Price (${currencyCode}, optional)`}
                 </div>
                 <div className="flex items-stretch gap-1.5">
                   <input
                     type="text"
                     inputMode="text"
-                    value={unitPriceInput}
-                    onChange={(e) => onUnitPriceInputChange(e.target.value)}
+                    value={itemPriceInput}
+                    onChange={(e) => onItemPriceInputChange(e.target.value)}
                     onBlur={() =>
-                      onUnitPriceInputChange(resolvePriceDraftOnBlur(unitPriceInput, currencyCode))
+                      onItemPriceInputChange(resolvePriceDraftOnBlur(itemPriceInput, currencyCode))
                     }
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
-                        const resolved = resolvePriceDraftOnBlur(unitPriceInput, currencyCode);
-                        if (resolved !== unitPriceInput) {
+                        const resolved = resolvePriceDraftOnBlur(itemPriceInput, currencyCode);
+                        if (resolved !== itemPriceInput) {
                           e.preventDefault();
-                          onUnitPriceInputChange(resolved);
+                          onItemPriceInputChange(resolved);
                         }
                       }
                     }}
@@ -475,7 +475,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                         ? "e.g. 500 or 1000/2"
                         : "e.g. 4.99 or 9.99/3"
                     }
-                    aria-label={priceMode === "total" ? "Total price" : "Unit price"}
+                    aria-label={priceMode === "total" ? "Total price" : "Item price"}
                     className="h-10 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                   {onPriceModeChange && (
@@ -506,12 +506,12 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                     </div>
                   )}
                 </div>
-                {derivedUnitMinor !== null && (
+                {derivedItemMinor !== null && (
                   <span
                     data-testid="derived-unit-price"
                     className="mt-1 block text-[11px] text-slate-600 dark:text-slate-300"
                   >
-                    {`= ${formatMinorUnits(derivedUnitMinor, currencyCode)} each (÷ ${quantity})`}
+                    {`= ${formatMinorUnits(derivedItemMinor, currencyCode)} each (÷ ${quantity})`}
                   </span>
                 )}
                 {priceError && (

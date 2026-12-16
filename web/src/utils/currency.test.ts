@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  computeUnitPriceMinorUnits,
+  computeItemPriceMinorUnits,
   formatMinorUnits,
   formatUnitPrice,
   minorUnitsToInputString,
@@ -62,14 +62,14 @@ describe("currency utilities", () => {
     expect(parsePriceInputToMinorUnits("500.5", "JPY")).toBe("invalid");
   });
 
-  it("computes per-unit minor units in Each and Total modes", () => {
-    expect(computeUnitPriceMinorUnits(null, "total", 3)).toBeNull();
-    expect(computeUnitPriceMinorUnits(999, "each", 3)).toBe(999);
-    expect(computeUnitPriceMinorUnits(999, "total", 3)).toBe(333);
-    expect(computeUnitPriceMinorUnits(1000, "total", 3)).toBe(333);
-    expect(computeUnitPriceMinorUnits(1001, "total", 3)).toBe(334);
-    expect(computeUnitPriceMinorUnits(499, "total", 1)).toBe(499);
-    expect(computeUnitPriceMinorUnits(499, "total", 0)).toBe(499);
+  it("computes per-item minor units in Each and Total modes", () => {
+    expect(computeItemPriceMinorUnits(null, "total", 3)).toBeNull();
+    expect(computeItemPriceMinorUnits(999, "each", 3)).toBe(999);
+    expect(computeItemPriceMinorUnits(999, "total", 3)).toBe(333);
+    expect(computeItemPriceMinorUnits(1000, "total", 3)).toBe(333);
+    expect(computeItemPriceMinorUnits(1001, "total", 3)).toBe(334);
+    expect(computeItemPriceMinorUnits(499, "total", 1)).toBe(499);
+    expect(computeItemPriceMinorUnits(499, "total", 0)).toBe(499);
   });
 
   it("resolves valid math drafts on blur and preserves plain decimals or invalid drafts", () => {

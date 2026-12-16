@@ -23,7 +23,7 @@ const (
 
 type receiptApplyUpdate struct {
 	CartItemID     int64  `json:"cart_item_id"`
-	UnitPriceCents *int64 `json:"unit_price_cents"`
+	ItemPriceCents *int64 `json:"item_price_cents"`
 }
 
 type receiptApplyRequest struct {
@@ -194,7 +194,7 @@ func (s *Server) handleApplyReceipt(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, "invalid cart_item_id")
 			return
 		}
-		if u.UnitPriceCents != nil && *u.UnitPriceCents < 0 {
+		if u.ItemPriceCents != nil && *u.ItemPriceCents < 0 {
 			writeError(w, http.StatusUnprocessableEntity, "price cannot be negative")
 			return
 		}
@@ -206,15 +206,15 @@ func (s *Server) handleApplyReceipt(w http.ResponseWriter, r *http.Request) {
 		if hasStoreChange {
 			res, err = tx.ExecContext(r.Context(), `
 				UPDATE shopping_cart_items
-				SET store_id = ?, unit_price_cents = ?, updated_at = ?
+				SET store_id = ?, item_price_cents = ?, updated_at = ?
 				WHERE id = ?
-			`, storeID, u.UnitPriceCents, now, u.CartItemID)
+			`, storeID, u.ItemPriceCents, now, u.CartItemID)
 		} else {
 			res, err = tx.ExecContext(r.Context(), `
 				UPDATE shopping_cart_items
-				SET unit_price_cents = ?, updated_at = ?
+				SET item_price_cents = ?, updated_at = ?
 				WHERE id = ?
-			`, u.UnitPriceCents, now, u.CartItemID)
+			`, u.ItemPriceCents, now, u.CartItemID)
 		}
 		if err != nil {
 			writeInternalError(w, "update cart item from receipt", err)

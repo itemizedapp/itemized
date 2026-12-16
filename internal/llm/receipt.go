@@ -47,7 +47,7 @@ type ReceiptLineMatch struct {
 	Description     string   `json:"description"`
 	Quantity        *float64 `json:"quantity"`
 	TotalPriceCents *int64   `json:"total_price_cents"`
-	UnitPriceCents  *int64   `json:"unit_price_cents"`
+	ItemPriceCents  *int64   `json:"item_price_cents"`
 }
 
 // ReceiptParseResult is the sanitized preview returned to the client.
@@ -110,8 +110,8 @@ func (c *Classifier) ParseReceipt(ctx context.Context, cfg Config, images []Rece
 		if line.CartItemID != nil && !cartIDs[*line.CartItemID] {
 			line.CartItemID = nil
 		}
-		if line.UnitPriceCents != nil && *line.UnitPriceCents < 0 {
-			line.UnitPriceCents = nil
+		if line.ItemPriceCents != nil && *line.ItemPriceCents < 0 {
+			line.ItemPriceCents = nil
 		}
 		if line.TotalPriceCents != nil && *line.TotalPriceCents < 0 {
 			line.TotalPriceCents = nil
@@ -119,10 +119,10 @@ func (c *Classifier) ParseReceipt(ctx context.Context, cfg Config, images []Rece
 		if line.Quantity != nil && *line.Quantity <= 0 {
 			line.Quantity = nil
 		}
-		if line.UnitPriceCents == nil && line.TotalPriceCents != nil && line.Quantity != nil && *line.Quantity > 0 {
-			unit := int64(math.Round(float64(*line.TotalPriceCents) / *line.Quantity))
-			if unit >= 0 {
-				line.UnitPriceCents = &unit
+		if line.ItemPriceCents == nil && line.TotalPriceCents != nil && line.Quantity != nil && *line.Quantity > 0 {
+			itemPrice := int64(math.Round(float64(*line.TotalPriceCents) / *line.Quantity))
+			if itemPrice >= 0 {
+				line.ItemPriceCents = &itemPrice
 			}
 		}
 		if line.CartItemID == nil {
@@ -148,7 +148,7 @@ type rawReceiptLine struct {
 	Description     string          `json:"description"`
 	Quantity        json.RawMessage `json:"quantity"`
 	TotalPriceCents json.RawMessage `json:"total_price_cents"`
-	UnitPriceCents  json.RawMessage `json:"unit_price_cents"`
+	ItemPriceCents  json.RawMessage `json:"item_price_cents"`
 }
 
 func parseReceiptJSON(raw string) (ReceiptParseResult, error) {
@@ -178,8 +178,8 @@ func parseReceiptJSON(raw string) (ReceiptParseResult, error) {
 		if n, ok := parseFlexibleInt64(rl.TotalPriceCents); ok {
 			line.TotalPriceCents = &n
 		}
-		if n, ok := parseFlexibleInt64(rl.UnitPriceCents); ok {
-			line.UnitPriceCents = &n
+		if n, ok := parseFlexibleInt64(rl.ItemPriceCents); ok {
+			line.ItemPriceCents = &n
 		}
 		out.Lines = append(out.Lines, line)
 	}
@@ -201,10 +201,10 @@ Return a single JSON object with keys:
   - "description": the receipt line text as printed
   - "quantity": numeric quantity ONLY when a quantity is printed on the receipt line; otherwise null. Never copy quantity from the provided cart items.
   - "total_price_cents": integer line total in minor units (e.g. cents for USD), or null
-  - "unit_price_cents": integer per-unit price in minor units ONLY when the receipt explicitly prints a per-unit price; otherwise null
+  - "item_price_cents": integer per-item price in minor units ONLY when the receipt explicitly prints a per-item price; otherwise null
 - Copy quantity only from text printed on the receipt. Do not infer it from the matching cart item or from the line total.
-- When the receipt shows a single price with no printed quantity (for example "571542 LEMON JUICE 9.99"), treat that price as the line total: set "total_price_cents", leave "quantity" and "unit_price_cents" null. Do NOT put it in unit_price_cents.
-- When the receipt prints an explicit quantity and unit price (for example "2x LEMON JUICE 4.99 9.98"), return the printed quantity, the explicit unit price, and the line total.
+- When the receipt shows a single price with no printed quantity (for example "571542 LEMON JUICE 9.99"), treat that price as the line total: set "total_price_cents", leave "quantity" and "item_price_cents" null. Do NOT put it in item_price_cents.
+- When the receipt prints an explicit quantity and per-item price (for example "2x LEMON JUICE 4.99 9.98"), return the printed quantity, the explicit item price, and the line total.
 - Prices MUST be non-negative integers in minor units of currency %s (never dollars as decimals).
 - Match abbreviations and OCR noise to the most plausible In Cart item. Never invent cart_item_id or matched_store_id values that are not in the provided lists.
 - If two photos overlap, deduplicate repeated lines.

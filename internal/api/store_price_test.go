@@ -488,7 +488,7 @@ func TestShoppingPriceHints(t *testing.T) {
 
 		// Cart items receive the same batched hint metadata.
 		rec := doReq(t, env.h, http.MethodPost, "/api/shopping/cart", map[string]any{
-			"product_id": productID, "quantity": 1, "store_id": wfmID, "unit_price_cents": 599,
+			"product_id": productID, "quantity": 1, "store_id": wfmID, "item_price_cents": 599,
 		}, env.token)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("add cart item: %d %s", rec.Code, rec.Body.String())
@@ -554,7 +554,7 @@ func TestShoppingPriceHints(t *testing.T) {
 		}
 	})
 
-	t.Run("compares raw package prices when neither purchase has measurements", func(t *testing.T) {
+	t.Run("compares raw item prices when neither purchase has measurements", func(t *testing.T) {
 		env := setupHintEnv(t)
 		productID := createProduct(t, env, "Paper Towels", 0, "")
 		storeAID := createStore(t, env, "Store A")
@@ -564,8 +564,8 @@ func TestShoppingPriceHints(t *testing.T) {
 
 		state := getShopping(t, env, fmt.Sprintf("/api/shopping?store_layout_id=%d", storeAID))
 		hint := listHint(t, state, productID)
-		if hint == nil || hint.CheaperStore == nil || hint.CheaperStore.StoreName != "Store B" || hint.CheaperStore.ComparedBy != "package_price" {
-			t.Fatalf("expected package-price nudge, got %+v", hint)
+		if hint == nil || hint.CheaperStore == nil || hint.CheaperStore.StoreName != "Store B" || hint.CheaperStore.ComparedBy != "item_price" {
+			t.Fatalf("expected item-price nudge, got %+v", hint)
 		}
 		if math.Abs(hint.CheaperStore.SavingsPercent-20) > 1e-6 {
 			t.Fatalf("expected 20%% savings, got %+v", hint.CheaperStore)

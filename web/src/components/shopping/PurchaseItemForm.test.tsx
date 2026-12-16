@@ -88,10 +88,10 @@ describe("PurchaseItemForm", () => {
     expect(screen.getByLabelText("Due Date")).toBeInTheDocument();
   });
 
-  it("renders optional Store and Unit Price inputs when handlers are supplied", () => {
+  it("renders optional Store and Item Price inputs when handlers are supplied", () => {
     const qc = new QueryClient();
     const onStoreIdChange = vi.fn();
-    const onUnitPriceInputChange = vi.fn();
+    const onItemPriceInputChange = vi.fn();
     render(
       <QueryClientProvider client={qc}>
         <PurchaseItemForm
@@ -99,18 +99,18 @@ describe("PurchaseItemForm", () => {
             stores: [{ id: 3, name: "Costco", categories: [], created_at: "", updated_at: "" }],
             storeId: 3,
             onStoreIdChange,
-            unitPriceInput: "6.99",
-            onUnitPriceInputChange,
+            itemPriceInput: "6.99",
+            onItemPriceInputChange,
             currencyCode: "USD",
           })}
         />
       </QueryClientProvider>
     );
     expect(screen.getByLabelText("Store")).toHaveValue("3");
-    expect(screen.getByLabelText("Unit price")).toHaveValue("6.99");
+    expect(screen.getByLabelText("Item price")).toHaveValue("6.99");
   });
 
-  it("supports arithmetic evaluation on blur and Each/Total toggle with per-unit preview", () => {
+  it("supports arithmetic evaluation on blur and Each/Total toggle with per-item preview", () => {
     const qc = new QueryClient();
     const Wrapper: React.FC = () => {
       const [price, setPrice] = React.useState("9.99 / 3");
@@ -123,8 +123,8 @@ describe("PurchaseItemForm", () => {
               stores: [],
               storeId: null,
               onStoreIdChange: vi.fn(),
-              unitPriceInput: price,
-              onUnitPriceInputChange: setPrice,
+              itemPriceInput: price,
+              onItemPriceInputChange: setPrice,
               priceMode,
               onPriceModeChange: setPriceMode,
               currencyCode: "USD",
@@ -140,9 +140,9 @@ describe("PurchaseItemForm", () => {
     expect(eachBtn).toHaveAttribute("aria-checked", "true");
     expect(totalBtn).toHaveAttribute("aria-checked", "false");
 
-    const unitInput = screen.getByLabelText("Unit price");
-    fireEvent.blur(unitInput);
-    expect(unitInput).toHaveValue("3.33");
+    const itemPriceInput = screen.getByLabelText("Item price");
+    fireEvent.blur(itemPriceInput);
+    expect(itemPriceInput).toHaveValue("3.33");
     expect(screen.queryByTestId("derived-unit-price")).not.toBeInTheDocument();
 
     fireEvent.click(totalBtn);

@@ -192,7 +192,7 @@ func TestDemoModeEnvConfiguredLLM(t *testing.T) {
 		t.Fatalf("POST match-receipt expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 	rec = doReq(t, h, http.MethodPost, "/api/shopping/cart/apply-receipt", map[string]any{
-		"updates": []map[string]any{{"cart_item_id": cart, "unit_price_cents": 399}},
+		"updates": []map[string]any{{"cart_item_id": cart, "item_price_cents": 399}},
 	}, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST apply-receipt expected 200, got %d: %s", rec.Code, rec.Body.String())

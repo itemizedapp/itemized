@@ -306,7 +306,7 @@ describe("CartReviewModal", () => {
     expect(screen.getByRole("button", { name: "Add to Cart (1)" })).toBeInTheDocument();
   });
 
-  it("allows quick-creating a store and saving store_id and unit_price_cents on cart item", async () => {
+  it("allows quick-creating a store and saving store_id and item_price_cents on cart item", async () => {
     let patchBody: Record<string, unknown> | null = null;
     vi.stubGlobal(
       "fetch",
@@ -373,13 +373,13 @@ describe("CartReviewModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save new store" }));
     await waitFor(() => expect(screen.getByLabelText("Store")).toHaveValue("12"));
 
-    fireEvent.change(screen.getByLabelText("Unit price"), { target: { value: "3.49" } });
+    fireEvent.change(screen.getByLabelText("Item price"), { target: { value: "3.49" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
 
     await waitFor(() => expect(patchBody).not.toBeNull());
     expect(patchBody).toMatchObject({
       store_id: 12,
-      unit_price_cents: 349,
+      item_price_cents: 349,
       details_confirmed: true,
     });
   });
@@ -445,7 +445,7 @@ describe("CartReviewModal", () => {
     await waitFor(() => expect(patchBody).not.toBeNull());
     expect(patchBody).toMatchObject({
       quantity: 3,
-      unit_price_cents: 333,
+      item_price_cents: 333,
     });
   });
 });

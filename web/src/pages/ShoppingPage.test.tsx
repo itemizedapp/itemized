@@ -1704,7 +1704,7 @@ describe("ShoppingPage unified workspace", () => {
     expect(await screen.findByRole("heading", { name: "Stores" })).toBeInTheDocument();
   });
 
-  it("displays store and formatted unit price badges on In Cart items", async () => {
+  it("displays store and formatted item price badges on In Cart items", async () => {
     const shoppingState = makeShoppingState({
       cart_items: [
         {
@@ -1715,7 +1715,7 @@ describe("ShoppingPage unified workspace", () => {
           variant_id: null,
           store_id: 1,
           store_name: "Costco",
-          unit_price_cents: 479,
+          item_price_cents: 479,
           default_location_id: 1,
           default_location_name: "Fridge",
           default_location_is_freezer: false,
@@ -1768,7 +1768,7 @@ describe("ShoppingPage unified workspace", () => {
           variant_id: null,
           store_id: 1,
           store_name: "Costco",
-          unit_price_cents: 479,
+          item_price_cents: 479,
           default_location_id: 1,
           default_location_name: "Fridge",
           default_location_is_freezer: false,
@@ -1834,7 +1834,7 @@ describe("ShoppingPage unified workspace", () => {
           variant_id: null,
           store_id: null,
           store_name: "",
-          unit_price_cents: null,
+          item_price_cents: null,
           default_location_id: 1,
           default_location_name: "Fridge",
           default_location_is_freezer: false,

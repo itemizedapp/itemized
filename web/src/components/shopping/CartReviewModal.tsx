@@ -16,7 +16,7 @@ import {
   Variant,
 } from "../../api";
 import {
-  computeUnitPriceMinorUnits,
+  computeItemPriceMinorUnits,
   minorUnitsToInputString,
   parsePriceInputToMinorUnits,
   PriceEntryMode,
@@ -148,7 +148,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
   const [goingToFreezer, setGoingToFreezer] = useState<boolean>(false);
   const [labelPrintMode, setLabelPrintMode] = useState<"none" | "single" | "per_item">("per_item");
   const [storeId, setStoreId] = useState<number | null>(null);
-  const [unitPriceInput, setUnitPriceInput] = useState<string>("");
+  const [itemPriceInput, setItemPriceInput] = useState<string>("");
   const [priceMode, setPriceMode] = useState<PriceEntryMode>("each");
   const [notes, setNotes] = useState<string>("");
 
@@ -227,7 +227,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       }
       setLabelPrintMode(activeCartItem.label_print_mode);
       setStoreId(activeCartItem.store_id ?? null);
-      setUnitPriceInput(minorUnitsToInputString(activeCartItem.unit_price_cents, currencyCode));
+      setItemPriceInput(minorUnitsToInputString(activeCartItem.item_price_cents, currencyCode));
       setNotes(activeCartItem.notes ?? "");
       setVariantId(activeCartItem.variant_id ?? null);
       setVariantName(
@@ -264,7 +264,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       setDueManuallyEdited(false);
       setLabelPrintMode(activeListItem.label_print_mode);
       setStoreId(defaultStoreId ?? null);
-      setUnitPriceInput("");
+      setItemPriceInput("");
       setNotes("");
       setVariantId(null);
       setVariantName("");
@@ -443,16 +443,16 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     e.preventDefault();
     if (submitting || activeProductId <= 0) return;
 
-    const parsedPriceInput = parsePriceInputToMinorUnits(unitPriceInput, currencyCode);
+    const parsedPriceInput = parsePriceInputToMinorUnits(itemPriceInput, currencyCode);
     if (parsedPriceInput === "invalid") {
       setErrorMsg(
         priceMode === "total"
           ? "Enter a valid non-negative total price."
-          : "Enter a valid non-negative unit price."
+          : "Enter a valid non-negative item price."
       );
       return;
     }
-    const parsedUnitPrice = computeUnitPriceMinorUnits(parsedPriceInput, priceMode, quantity);
+    const parsedItemPrice = computeItemPriceMinorUnits(parsedPriceInput, priceMode, quantity);
 
     setSubmitting(true);
     setErrorMsg(null);
@@ -466,7 +466,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
             body: JSON.stringify({
               variant_id: variantId,
               store_id: storeId,
-              unit_price_cents: parsedUnitPrice,
+              item_price_cents: parsedItemPrice,
               quantity,
               purchased_on_date: purchasedOn || null,
               due_on_date: dueOn || null,
@@ -514,7 +514,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               product_id: activeListItem.product_id,
               variant_id: variantId,
               store_id: storeId,
-              unit_price_cents: parsedUnitPrice,
+              item_price_cents: parsedItemPrice,
               quantity,
               purchased_on_date: purchasedOn || localTodayISO(),
               due_on_date: dueOn || null,
@@ -710,8 +710,8 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
             storeId={storeId}
             onStoreIdChange={setStoreId}
             onStoreCreated={(s) => setCreatedStores((prev) => [...prev, s])}
-            unitPriceInput={unitPriceInput}
-            onUnitPriceInputChange={setUnitPriceInput}
+            itemPriceInput={itemPriceInput}
+            onItemPriceInputChange={setItemPriceInput}
             priceMode={priceMode}
             onPriceModeChange={setPriceMode}
             currencyCode={currencyCode}

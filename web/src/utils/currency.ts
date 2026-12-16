@@ -125,7 +125,7 @@ export function parsePriceInputToMinorUnits(
   return Number.isSafeInteger(combined) ? combined : "invalid";
 }
 
-export function computeUnitPriceMinorUnits(
+export function computeItemPriceMinorUnits(
   parsedMinorUnits: number | null,
   mode: PriceEntryMode,
   quantity: number

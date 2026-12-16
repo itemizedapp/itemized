@@ -290,7 +290,7 @@ func compareShoppingPricePoints(reference, candidate *shoppingPricePoint) (strin
 		return "unit_price", shoppingPriceSavings(*reference.unitPriceCents, *candidate.unitPriceCents), true
 	}
 	if reference.unitPriceCents == nil && candidate.unitPriceCents == nil {
-		return "package_price", shoppingPriceSavings(float64(reference.priceCents), float64(candidate.priceCents)), true
+		return "item_price", shoppingPriceSavings(float64(reference.priceCents), float64(candidate.priceCents)), true
 	}
 	return "", 0, false
 }

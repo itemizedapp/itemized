@@ -13,7 +13,7 @@ import {
   usePrintersEnabled,
   Variant,
 } from "../../api";
-import { computeUnitPriceMinorUnits, parsePriceInputToMinorUnits, PriceEntryMode } from "../../utils/currency";
+import { computeItemPriceMinorUnits, parsePriceInputToMinorUnits, PriceEntryMode } from "../../utils/currency";
 import { computeDefaultDueISO, localTodayISO } from "../../utils/dueDate";
 import { HierarchyCreateInput } from "../HierarchySelect";
 import { EMPTY_MEASUREMENT, MeasurementDraft, measurementToVariantWorkflowPayload } from "../MeasurementFields";
@@ -61,7 +61,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   });
   const [labelPrintMode, setLabelPrintMode] = useState<"none" | "single" | "per_item">(product.label_print_mode);
   const [storeId, setStoreId] = useState<number | null>(null);
-  const [unitPriceInput, setUnitPriceInput] = useState("");
+  const [itemPriceInput, setItemPriceInput] = useState("");
   const [priceMode, setPriceMode] = useState<PriceEntryMode>("each");
   const [itemName, setItemName] = useState("");
   const [notes, setNotes] = useState("");
@@ -123,16 +123,16 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       return;
     }
 
-    const parsedPriceInput = parsePriceInputToMinorUnits(unitPriceInput, currencyCode);
+    const parsedPriceInput = parsePriceInputToMinorUnits(itemPriceInput, currencyCode);
     if (parsedPriceInput === "invalid") {
       setErrorMsg(
         priceMode === "total"
           ? "Enter a valid non-negative total price."
-          : "Enter a valid non-negative unit price."
+          : "Enter a valid non-negative item price."
       );
       return;
     }
-    const parsedPrice = computeUnitPriceMinorUnits(parsedPriceInput, priceMode, quantity);
+    const parsedPrice = computeItemPriceMinorUnits(parsedPriceInput, priceMode, quantity);
 
     setSubmitting(true);
     try {
@@ -255,8 +255,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             storeId={storeId}
             onStoreIdChange={setStoreId}
             onStoreCreated={onStoreCreated}
-            unitPriceInput={unitPriceInput}
-            onUnitPriceInputChange={setUnitPriceInput}
+            itemPriceInput={itemPriceInput}
+            onItemPriceInputChange={setItemPriceInput}
             priceMode={priceMode}
             onPriceModeChange={setPriceMode}
             currencyCode={currencyCode}

@@ -405,9 +405,9 @@ func TestClassifierBlocksCrossHostRedirects(t *testing.T) {
 
 func TestParseReceiptMultimodalPayloadsAcrossProviders(t *testing.T) {
 	const receiptJSON = `{"matched_store_id":1,"store_name":"Costco","receipt_date":"2026-08-01","lines":[` +
-		`{"cart_item_id":10,"confidence":0.9,"description":"MILK","quantity":2,"total_price_cents":898,"unit_price_cents":null},` +
-		`{"cart_item_id":999,"confidence":0.5,"description":"BANANAS","quantity":1,"total_price_cents":null,"unit_price_cents":-5},` +
-		`{"cart_item_id":null,"confidence":0.2,"description":"UNKNOWN","quantity":"3","total_price_cents":"600","unit_price_cents":null}]}`
+		`{"cart_item_id":10,"confidence":0.9,"description":"MILK","quantity":2,"total_price_cents":898,"item_price_cents":null},` +
+		`{"cart_item_id":999,"confidence":0.5,"description":"BANANAS","quantity":1,"total_price_cents":null,"item_price_cents":-5},` +
+		`{"cart_item_id":null,"confidence":0.2,"description":"UNKNOWN","quantity":"3","total_price_cents":"600","item_price_cents":null}]}`
 
 	images := []ReceiptImage{
 		{MIMEType: "image/jpeg", Data: []byte("receipt-image-one")},
@@ -467,14 +467,14 @@ func TestParseReceiptMultimodalPayloadsAcrossProviders(t *testing.T) {
 			if len(got.Lines) != 3 {
 				t.Fatalf("expected 3 lines, got %d", len(got.Lines))
 			}
-			if got.Lines[0].UnitPriceCents == nil || *got.Lines[0].UnitPriceCents != 449 {
-				t.Fatalf("expected computed unit price 449, got %+v", got.Lines[0])
+			if got.Lines[0].ItemPriceCents == nil || *got.Lines[0].ItemPriceCents != 449 {
+				t.Fatalf("expected computed item price 449, got %+v", got.Lines[0])
 			}
-			if got.Lines[1].CartItemID != nil || got.Lines[1].UnitPriceCents != nil {
+			if got.Lines[1].CartItemID != nil || got.Lines[1].ItemPriceCents != nil {
 				t.Fatalf("expected invalid cart id and negative price cleared, got %+v", got.Lines[1])
 			}
-			if got.Lines[2].UnitPriceCents == nil || *got.Lines[2].UnitPriceCents != 200 {
-				t.Fatalf("expected string values parsed and unit fallback, got %+v", got.Lines[2])
+			if got.Lines[2].ItemPriceCents == nil || *got.Lines[2].ItemPriceCents != 200 {
+				t.Fatalf("expected string values parsed and item price fallback, got %+v", got.Lines[2])
 			}
 			if len(got.UnmatchedLineIndices) != 2 || got.UnmatchedLineIndices[0] != 1 || got.UnmatchedLineIndices[1] != 2 {
 				t.Fatalf("unexpected unmatched indices: %v", got.UnmatchedLineIndices)
@@ -516,8 +516,8 @@ func TestParseReceiptStripsHallucinatedStoreAndInvalidDate(t *testing.T) {
 
 func TestParseReceiptQuantityAwarePricing(t *testing.T) {
 	const receiptJSON = `{"matched_store_id":1,"store_name":"Costco","receipt_date":null,"lines":[` +
-		`{"cart_item_id":10,"confidence":0.97,"description":"571542 LEMON JUICE","quantity":null,"total_price_cents":999,"unit_price_cents":null},` +
-		`{"cart_item_id":11,"confidence":0.95,"description":"2x LEMON JUICE 4.99 9.98","quantity":2,"total_price_cents":998,"unit_price_cents":499}]}`
+		`{"cart_item_id":10,"confidence":0.97,"description":"571542 LEMON JUICE","quantity":null,"total_price_cents":999,"item_price_cents":null},` +
+		`{"cart_item_id":11,"confidence":0.95,"description":"2x LEMON JUICE 4.99 9.98","quantity":2,"total_price_cents":998,"item_price_cents":499}]}`
 
 	var capturedPrompt string
 	c := NewClassifier()
@@ -549,7 +549,7 @@ func TestParseReceiptQuantityAwarePricing(t *testing.T) {
 		t.Fatalf("expected 2 lines, got %d", len(got.Lines))
 	}
 
-	// A single printed price with no printed quantity is a line total, not a unit price.
+	// A single printed price with no printed quantity is a line total, not an item price.
 	noQty := got.Lines[0]
 	if noQty.Quantity != nil {
 		t.Fatalf("expected missing printed quantity to stay null, got %v", *noQty.Quantity)
@@ -557,17 +557,17 @@ func TestParseReceiptQuantityAwarePricing(t *testing.T) {
 	if noQty.TotalPriceCents == nil || *noQty.TotalPriceCents != 999 {
 		t.Fatalf("expected total_price_cents=999, got %+v", noQty.TotalPriceCents)
 	}
-	if noQty.UnitPriceCents != nil {
-		t.Fatalf("expected no unit price fallback without a printed quantity, got %v", *noQty.UnitPriceCents)
+	if noQty.ItemPriceCents != nil {
+		t.Fatalf("expected no item price fallback without a printed quantity, got %v", *noQty.ItemPriceCents)
 	}
 
-	// An explicit printed quantity preserves the printed unit price.
+	// An explicit printed quantity preserves the printed item price.
 	withQty := got.Lines[1]
 	if withQty.Quantity == nil || *withQty.Quantity != 2 {
 		t.Fatalf("expected printed quantity 2, got %+v", withQty.Quantity)
 	}
-	if withQty.UnitPriceCents == nil || *withQty.UnitPriceCents != 499 {
-		t.Fatalf("expected explicit unit price 499, got %+v", withQty.UnitPriceCents)
+	if withQty.ItemPriceCents == nil || *withQty.ItemPriceCents != 499 {
+		t.Fatalf("expected explicit item price 499, got %+v", withQty.ItemPriceCents)
 	}
 	if withQty.TotalPriceCents == nil || *withQty.TotalPriceCents != 998 {
 		t.Fatalf("expected total 998, got %+v", withQty.TotalPriceCents)

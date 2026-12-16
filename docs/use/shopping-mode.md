@@ -33,7 +33,7 @@ All household devices share live **List**, **In Cart**, and **Put Away** state o
 
 On the **List** tab:
 
-- Tap **Add to Cart** to set quantity, store, unit price (math like `9.99 / 3`, plus **Each | Total**), freezer status, variant, and expiration upfront (**Ready**), or **Quick +N** to stage the needed quantity with the selected store (`Needs Details`).
+- Tap **Add to Cart** to set quantity, store, item price (math like `9.99 / 3`, plus **Each | Total**), freezer status, variant, and expiration upfront (**Ready**), or **Quick +N** to stage the needed quantity with the selected store (`Needs Details`).
 - Tap **Hide for now** to hide a card for this trip without removing it from the list.
 - Every card has a **Need [- N +]** stepper before **Quick +N** / **Add to Cart**: **+** raises the target and **-** lowers it to the low-stock floor. The badge shows amber **Min need N** for low-stock items or **Manually added** for pinned items; stepping a pinned item from `1` to `0` removes it and its staged **In Cart** entries.
 - When price history exists, cards show the latest paid price (`~$4.29` or `~$4.29 · Costco`) and a quiet **Cheaper at <Store>** hint when the selected store's recent price is at least 10% higher.
@@ -42,7 +42,7 @@ On the **List** tab:
 On the **In Cart** tab:
 
 - Unreviewed check-offs float to **Needs Details** with an **Add Details** action.
-- Confirmed items appear under **Ready** with their variant, store and unit price (when recorded), effective expiration date, **Freezer** badge (applying `default_due_days_on_freeze` before labels print), and +/- quantity controls.
+- Confirmed items appear under **Ready** with their variant, store and item price (when recorded), effective expiration date, **Freezer** badge (applying `default_due_days_on_freeze` before labels print), and +/- quantity controls.
 - When a receipt model is configured, **Match Receipt** (**Beta**) opens a review sheet to attach 1–4 photos, confirm the store, assign **Unmatched Receipt Lines**, and adjust **Each | Total** prices. A single printed price defaults to **Total**; explicit quantities can use **Each**.
 
 ## Finish & Print and Put Away

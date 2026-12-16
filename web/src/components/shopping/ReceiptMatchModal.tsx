@@ -11,7 +11,7 @@ import {
   useCurrencyCode,
 } from "../../api";
 import {
-  computeUnitPriceMinorUnits,
+  computeItemPriceMinorUnits,
   minorUnitsToInputString,
   parsePriceInputToMinorUnits,
   PriceEntryMode,
@@ -54,12 +54,12 @@ function makePreview(file: File): string {
 
 function draftForLine(line: ReceiptMatchLine, fallbackQuantity: number, currencyCode?: string): PriceDraft {
   const hasPrintedQuantity = line.quantity != null && line.quantity > 0;
-  // A single printed price with no printed quantity is the line total, not a unit price.
+  // A single printed price with no printed quantity is the line total, not an item price.
   if (!hasPrintedQuantity && line.total_price_cents != null) {
     return { input: minorUnitsToInputString(line.total_price_cents, currencyCode), mode: "total" };
   }
-  if (line.unit_price_cents != null) {
-    return { input: minorUnitsToInputString(line.unit_price_cents, currencyCode), mode: "each" };
+  if (line.item_price_cents != null) {
+    return { input: minorUnitsToInputString(line.item_price_cents, currencyCode), mode: "each" };
   }
   if (line.total_price_cents != null) {
     return { input: minorUnitsToInputString(line.total_price_cents, currencyCode), mode: "total" };
@@ -213,7 +213,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
     setApplying(true);
     setError(null);
     try {
-      const updates: Array<{ cart_item_id: number; unit_price_cents: number | null }> = [];
+      const updates: Array<{ cart_item_id: number; item_price_cents: number | null }> = [];
       for (const item of cartItems) {
         if (!included[item.id]) continue;
         const lineIndex = assignments[item.id];
@@ -228,7 +228,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
         const quantity = line.quantity != null && line.quantity > 0 ? line.quantity : item.quantity;
         updates.push({
           cart_item_id: item.id,
-          unit_price_cents: computeUnitPriceMinorUnits(parsed, draft.mode, quantity),
+          item_price_cents: computeItemPriceMinorUnits(parsed, draft.mode, quantity),
         });
       }
       const res = await applyReceipt({
