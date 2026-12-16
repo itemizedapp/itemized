@@ -1,1 +1,0 @@
-- **Opt-in default storage location update on Put Away and immediate Purchase.** Added an unchecked **Also set as default location** toggle when placing items into a non-default location in Shopping Mode's **Put Away** (`Set Location`) or during immediate **Purchase**, atomically updating the product's default storage location alongside moving or creating the items.

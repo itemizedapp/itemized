@@ -7,6 +7,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.14.0] - 2026-12-15
+
+1.14.0 unifies Quick Search so it opens in one tap from the mobile header or via `Cmd+K` / `Ctrl+K` / `/` on desktop, adds an opt-in **Also set as default location** toggle to Put Away and immediate Purchase, and clarifies **Item Price** vs. **Unit Price** terminology across purchase, cart, and item edit forms. The included migration renames the cart's item price column automatically, and REST API consumers should note the field renames described below.
+
+### Upgrade notes
+
+- SQLite migration `019_rename_item_price_cents.sql` automatically renames `shopping_cart_items.unit_price_cents` to `item_price_cents` with no data loss. REST API breaking changes: shopping cart and receipt matching/apply payloads rename `unit_price_cents` to `item_price_cents`, and `ShoppingCheaperStore.compared_by` renames `"package_price"` to `"item_price"`.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+- **No new required environment variables.** Pull the new image or replace the binary and restart.
+
+### Added
+
+- **Opt-in default storage location update on Put Away and immediate Purchase.** Added an unchecked **Also set as default location** toggle when placing items into a non-default location in Shopping Mode's **Put Away** (`Set Location`) or during immediate **Purchase**, atomically updating the product's default storage location alongside moving or creating the items.
+
+### Changed
+
+- **Clearer Item Price vs. Unit Price terminology.** Purchase, cart, and item edit forms now label per-item entry as **Item Price** (and multi-quantity totals as **Total Price**), reserving **Unit Price** strictly for normalized per-measurement prices in Product Price History.
+- **Unified Quick Search & Mobile Access.** Global Quick Search now opens in one tap from the mobile top header or via `Cmd+K` / `Ctrl+K` and `/` on desktop, shares a unified modal and `/search` layout with arrow-key navigation, and surfaces category, location, status badges, and matching custom item names (such as `Leftovers · Chicken Tortilla Soup`).
+
 ## [1.13.0] - 2026-12-13
 
 1.13.0 adds count-based package measurements so you can record piece-count sizes such as `12 ct` eggs or `36 ct` pods, then compare normalized per-count unit prices and cross-store deal hints. `Scan → Purchase` now offers one-tap shortcuts for recent barcode-less products like leftovers and produce, and Demo Mode includes a new `Leftovers` product that shows custom per-item names. Product data upgrades automatically through the additive `018_count_measurement` migration; no manual steps are required.
@@ -496,7 +515,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.13.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.14.0...HEAD
+[1.14.0]: https://github.com/itemizedapp/itemized/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/itemizedapp/itemized/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/itemizedapp/itemized/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/itemizedapp/itemized/compare/v1.11.0...v1.11.1
