@@ -1,1 +1,0 @@
-- **Unified Quick Search & Mobile Access.** Global Quick Search now opens in one tap from the mobile top header or via `Cmd+K` / `Ctrl+K` and `/` on desktop, shares a unified modal and `/search` layout with arrow-key navigation, and surfaces category, location, status badges, and matching custom item names (such as `Leftovers · Chicken Tortilla Soup`).
