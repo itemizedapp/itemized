@@ -411,14 +411,14 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     expect(screen.getByRole("main").className).not.toContain("pb-[calc(5rem+env(safe-area-inset-bottom))]");
     unmountStores();
 
-    // On "/help": bottom dock is also omitted completely
+    // On "/help": bottom dock and header contextual Help button are omitted
     render(
       <QueryClientProvider client={qc}>
         <MemoryRouter initialEntries={["/help"]}>
           <Layout
             user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
             onLogout={() => {}}
-            title="Help"
+            title="User Guide"
           >
             <LocationEcho />
           </Layout>
@@ -426,7 +426,8 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
       </QueryClientProvider>
     );
 
-    expect(screen.getByRole("heading", { name: "Help" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "User Guide" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Help for this screen" })).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Mobile navigation" })).not.toBeInTheDocument();
     expect(screen.getByRole("main").className).not.toContain("pb-[calc(5rem+env(safe-area-inset-bottom))]");
   });
@@ -612,23 +613,54 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
       </QueryClientProvider>
     );
 
+    expect(screen.getByRole("button", { name: "Help for this screen" })).toBeInTheDocument();
+
     // Press '?' to open Keyboard Shortcuts modal
     fireEvent.keyDown(window, { key: "?" });
     expect(screen.getByRole("heading", { name: "Keyboard Shortcuts" })).toBeInTheDocument();
     expect(screen.getByText("g ?")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Open full Help guide/i })).toHaveAttribute("href", "/help");
+    expect(screen.getByRole("link", { name: /Open User Guide/i })).toHaveAttribute("href", "/help");
 
     // Close modal with Escape
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("heading", { name: "Keyboard Shortcuts" })).not.toBeInTheDocument();
 
-    // Press 'g' then '?' to navigate to /help
+    // Press 'g' then '?' to navigate to /help (header Help button hides on /help)
     fireEvent.keyDown(window, { key: "g" });
     fireEvent.keyDown(window, { key: "?" });
     expect(screen.getByTestId("current-url").textContent).toBe("/help");
+    expect(screen.queryByRole("button", { name: "Help for this screen" })).not.toBeInTheDocument();
   });
 
-  it("aligns sidebar footer Help and account settings links with matching padding, icons, and active states", () => {
+  it("omits the header contextual Help button on /help/* subroutes", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/categories") return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        return new Response(JSON.stringify({ status_counts: {} }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/help/use/inventory"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="User Guide"
+          >
+            <div>Article</div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.queryByRole("button", { name: "Help for this screen" })).not.toBeInTheDocument();
+  });
+
+  it("aligns sidebar footer User Guide and account settings links with matching padding, icons, and active states", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
@@ -645,7 +677,7 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
           <Layout
             user={{ id: 1, email: "very.long.user.email@example.com", role: "admin", created_at: "", updated_at: "" }}
             onLogout={() => {}}
-            title="Help"
+            title="User Guide"
           >
             <div>Main Content</div>
           </Layout>
@@ -653,30 +685,31 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
       </QueryClientProvider>
     );
 
-    const helpLink = screen.getByRole("link", { name: "Help" });
+    const userGuideLink = screen.getByRole("link", { name: "User Guide" });
     const settingsLink = screen.getByRole("link", { name: "very.long.user.email@example.com" });
     const logoutBtn = screen.getByRole("button", { name: "Logout" });
     const sidebarFooter = settingsLink.closest("div.border-t");
 
     for (const cls of ["px-2", "py-1.5", "rounded-lg", "gap-2"]) {
-      expect(helpLink.className).toContain(cls);
+      expect(userGuideLink.className).toContain(cls);
       expect(settingsLink.className).toContain(cls);
     }
     expect(settingsLink.className).toContain("min-w-0");
     expect(settingsLink.className).toContain("flex-1");
-    expect(helpLink.querySelector("svg")?.getAttribute("class")).toContain("shrink-0");
+    expect(userGuideLink.querySelector("svg")?.getAttribute("class")).toContain("shrink-0");
+    expect(userGuideLink.querySelector("svg")?.getAttribute("class")).toContain("lucide-book-open");
     expect(settingsLink.querySelector("svg")?.getAttribute("class")).toContain("shrink-0");
     expect(logoutBtn.className).toContain("shrink-0");
     expect(sidebarFooter?.className).toContain("pb-[calc(0.75rem+env(safe-area-inset-bottom))]");
 
-    // On /help: Help is active, Settings is inactive
-    expect(helpLink.className).toContain("bg-indigo-600/20");
-    expect(helpLink.className).toContain("text-indigo-300");
+    // On /help: User Guide is active, Settings is inactive
+    expect(userGuideLink.className).toContain("bg-indigo-600/20");
+    expect(userGuideLink.className).toContain("text-indigo-300");
     expect(settingsLink.className).not.toContain("bg-indigo-600/20");
 
     unmount();
 
-    // On /settings: Settings is active, Help is inactive
+    // On /settings: Settings is active, User Guide is inactive
     render(
       <QueryClientProvider client={qc}>
         <MemoryRouter initialEntries={["/settings"]}>
@@ -691,11 +724,11 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
       </QueryClientProvider>
     );
 
-    const helpLinkOnSettings = screen.getByRole("link", { name: "Help" });
+    const userGuideLinkOnSettings = screen.getByRole("link", { name: "User Guide" });
     const settingsLinkOnSettings = screen.getByRole("link", { name: "very.long.user.email@example.com" });
     expect(settingsLinkOnSettings.className).toContain("bg-indigo-600/20");
     expect(settingsLinkOnSettings.className).toContain("text-indigo-300");
-    expect(helpLinkOnSettings.className).not.toContain("bg-indigo-600/20");
+    expect(userGuideLinkOnSettings.className).not.toContain("bg-indigo-600/20");
   });
 
   it("shows the unified Shopping sidebar link with a live badge and defaults Scan to cart on /shopping", async () => {

@@ -32,6 +32,6 @@ Launching from the home screen opens itemized full-screen with safe-area support
 2. Tap the **Install app** banner, or open the three-dot menu and choose **Add to Home screen**.
 3. Confirm **Install**.
 
-## Offline Help on mobile
+## Offline User Guide on mobile
 
-Once loaded, itemized's in-app Help center works offline so you can check workflows or keyboard shortcuts even without a signal.
+Once loaded, itemized's in-app User Guide works offline so you can check workflows or keyboard shortcuts even without a signal.

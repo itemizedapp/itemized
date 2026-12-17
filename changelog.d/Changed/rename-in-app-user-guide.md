@@ -1,0 +1,1 @@
+- **User Guide navigation clarity.** Renamed the full in-app documentation view and sidebar link to **User Guide** (with a book icon, keeping `/help` URLs unchanged) while keeping the top-right **Help** button for contextual screen help and hiding it on `/help` pages.

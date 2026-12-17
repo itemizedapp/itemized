@@ -94,8 +94,8 @@ export const HelpPage: React.FC = () => {
       groups={navGroups}
       activeId={activeId}
       onSelect={handleSelectNav}
-      navAriaLabel="Help navigation"
-      mobileSelectLabel="Help guide"
+      navAriaLabel="User Guide navigation"
+      mobileSelectLabel="User Guide"
     >
       {slug && activePage ? (
         <div className="space-y-5">
@@ -104,7 +104,7 @@ export const HelpPage: React.FC = () => {
               to="/help"
               className="inline-flex items-center gap-1.5 text-sm font-medium text-indigo-700 hover:text-indigo-800 hover:underline dark:text-indigo-300 dark:hover:text-indigo-200"
             >
-              <ArrowLeft className="h-4 w-4" /> Back to Help
+              <ArrowLeft className="h-4 w-4" /> Back to User Guide
             </Link>
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
               Version {HELP_VERSION}
@@ -124,12 +124,12 @@ export const HelpPage: React.FC = () => {
       ) : (
         <div className="space-y-6">
           <section
-            aria-label="Search Help"
+            aria-label="User Guide search"
             className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900/70"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="help-search-input" className="text-sm font-semibold text-slate-900 dark:text-white">
-                Search offline Help
+                Search User Guide
               </label>
               <span className="text-xs text-slate-700 dark:text-slate-300">Version {HELP_VERSION}</span>
             </div>

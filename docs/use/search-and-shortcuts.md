@@ -25,6 +25,6 @@ Itemized uses SQLite FTS5 trigram indexing so you can find products even with pa
 
 ## Keyboard shortcuts
 
-Press `?` anywhere outside an input field to toggle the keyboard shortcuts cheat sheet, or press `g` then `?` to open the full in-app Help center.
+Press `?` anywhere outside an input field to toggle the keyboard shortcuts cheat sheet, or press `g` then `?` to open the full in-app User Guide.
 
 <!-- GENERATED:SHORTCUTS -->

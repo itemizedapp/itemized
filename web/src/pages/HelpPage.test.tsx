@@ -21,7 +21,7 @@ describe("In-app Help and Contextual Help", () => {
       </MemoryRouter>
     );
 
-    const searchInput = screen.getByLabelText(/Search offline Help/i);
+    const searchInput = screen.getByLabelText(/Search User Guide/i);
     expect(document.activeElement).toBe(searchInput);
 
     expect(screen.getByText("Add your first product")).toBeInTheDocument();
@@ -45,7 +45,7 @@ describe("In-app Help and Contextual Help", () => {
     });
 
     // Desktop left sub-nav highlights active guide and navigates directly between guides and Overview
-    const helpNav = screen.getByRole("navigation", { name: "Help navigation" });
+    const helpNav = screen.getByRole("navigation", { name: "User Guide navigation" });
     expect(within(helpNav).getByRole("button", { name: "Label printing and visual label designer" })).toHaveAttribute(
       "aria-current",
       "page"
@@ -56,9 +56,9 @@ describe("In-app Help and Contextual Help", () => {
     });
 
     // Mobile custom grouped dropdown preserves entry-point hierarchy and navigates back to Overview
-    const mobileTrigger = screen.getByRole("button", { name: /^Help guide:/ });
+    const mobileTrigger = screen.getByRole("button", { name: /^User Guide:/ });
     fireEvent.click(mobileTrigger);
-    const mobileMenu = screen.getByRole("menu", { name: "Help guide" });
+    const mobileMenu = screen.getByRole("menu", { name: "User Guide" });
     expect(within(mobileMenu).getByText("Get started")).toBeInTheDocument();
     expect(within(mobileMenu).getByText("Use itemized")).toBeInTheDocument();
     expect(within(mobileMenu).getByText("Configure & connect")).toBeInTheDocument();
@@ -69,13 +69,13 @@ describe("In-app Help and Contextual Help", () => {
 
     // Outside click closes dropdown
     fireEvent.mouseDown(document.body);
-    expect(screen.queryByRole("menu", { name: "Help guide" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menu", { name: "User Guide" })).not.toBeInTheDocument();
 
-    // Selecting Overview returns to Help landing
+    // Selecting Overview returns to User Guide landing
     fireEvent.click(mobileTrigger);
-    fireEvent.click(within(screen.getByRole("menu", { name: "Help guide" })).getByRole("menuitemradio", { name: "Overview" }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "User Guide" })).getByRole("menuitemradio", { name: "Overview" }));
     await waitFor(() => {
-      expect(screen.getByLabelText(/Search offline Help/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/Search User Guide/i)).toBeInTheDocument();
     });
   });
 
@@ -133,6 +133,8 @@ describe("In-app Help and Contextual Help", () => {
     await waitFor(() => {
       expect(drawer.textContent).toContain("Label printing and visual label designer");
     });
+    expect(drawer.textContent).toContain("Offline User Guide");
+    expect(within(drawer).getByRole("link", { name: "Open User Guide" })).toHaveAttribute("href", "/help");
 
     // Close contextual help and confirm unsaved input is preserved
     fireEvent.click(screen.getByRole("button", { name: "Close contextual help" }));

@@ -122,9 +122,9 @@ export const ContextualHelpDrawer: React.FC<ContextualHelpDrawerProps> = ({
       </div>
 
       <div className="flex items-center justify-between border-t border-slate-800 px-4 py-2.5 text-xs text-slate-400">
-        <span>Offline Help {bundle ? `(${bundle.HELP_VERSION})` : ""}</span>
+        <span>Offline User Guide {bundle ? `(${bundle.HELP_VERSION})` : ""}</span>
         <Link to="/help" onClick={onClose} className="font-medium text-indigo-300 hover:underline">
-          All Help guides
+          Open User Guide
         </Link>
       </div>
     </aside>

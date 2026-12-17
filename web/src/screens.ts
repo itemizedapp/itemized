@@ -21,8 +21,8 @@ export const APP_SCREENS: AppScreen[] = [
   { id: "pair", kind: "route", label: "Pair Client", routePath: "/pair" },
   { id: "pair-code", kind: "route", label: "Pair Client Code", routePath: "/pair/:code" },
   { id: "settings", kind: "route", label: "Settings", routePath: "/settings" },
-  { id: "help", kind: "route", label: "Help", routePath: "/help" },
-  { id: "help-article", kind: "route", label: "Help Article", routePath: "/help/*" },
+  { id: "help", kind: "route", label: "User Guide", routePath: "/help" },
+  { id: "help-article", kind: "route", label: "User Guide Article", routePath: "/help/*" },
 
   // Settings sections / cards (must match SettingsPage.tsx and settings components)
   { id: "settings/account", kind: "settings", label: "Account" },

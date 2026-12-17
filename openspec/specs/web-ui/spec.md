@@ -348,7 +348,7 @@ The web application SHALL provide views to create, edit, nest, and delete `Categ
 - **AND** if saving fails with an API error, the edit form remains open and displays the error message inline
 
 ### Requirement: Keyboard shortcuts for desktop navigation
-The web application SHALL support desktop and command-palette keyboard shortcuts: `Cmd+K` / `Ctrl+K` globally (even inside inputs) to toggle Quick Search, `/` outside inputs to open Quick Search, `g i` (In Stock), `g s` (Shopping), `g d` (Due Soon), `g o` (Overdue), `g a` (All Items), `g ?` (Open Help), `n` (New), `Esc` (close active modal or navigate back), and `?` (shortcuts modal), listing Quick Search in the shortcuts modal.
+The web application SHALL support desktop and command-palette keyboard shortcuts: `Cmd+K` / `Ctrl+K` globally (even inside inputs) to toggle Quick Search, `/` outside inputs to open Quick Search, `g i` (In Stock), `g s` (Shopping), `g d` (Due Soon), `g o` (Overdue), `g a` (All Items), `g ?` (Open User Guide), `n` (New), `Esc` (close active modal or navigate back), and `?` (shortcuts modal), listing Quick Search in the shortcuts modal.
 
 #### Scenario: Navigating with keyboard shortcut
 - **WHEN** a user presses `g` followed by `s` outside of an input field
@@ -490,11 +490,11 @@ The web application SHALL render the brand name in lowercase as `itemized` every
 - **THEN** `itemized` appears in lowercase everywhere mid-sentence or in labels, and `Itemized` is capitalized only when it starts a sentence
 
 ### Requirement: Sidebar footer menu alignment
-The navigation sidebar footer (in both the desktop sidebar and mobile slide-out drawer) SHALL align the `Help` link and the account/settings link (`user.email`) on the same leading horizontal axis with matching padding, icon sizing, icon-to-label spacing, and interactive surface styling, while preserving email truncation, the right-aligned `Logout` button (outside demo mode), and mobile bottom safe-area inset padding.
+The navigation sidebar footer (in both the desktop sidebar and mobile slide-out drawer) SHALL align the `User Guide` link (`BookOpen` icon linking to `/help`) and the account/settings link (`user.email`) on the same leading horizontal axis with matching padding, icon sizing, icon-to-label spacing, and interactive surface styling, while preserving email truncation, the right-aligned `Logout` button (outside demo mode), and mobile bottom safe-area inset padding.
 
 #### Scenario: Help and account settings links align vertically in sidebar footer
 - **WHEN** a user views the navigation sidebar footer on desktop or in the mobile slide-out drawer
-- **THEN** the `Help` link and the account/settings (`user.email`) link share the same horizontal inset (`px-2`), vertical padding (`py-1.5`), rounded surface treatment (`rounded-lg`), and icon-to-label gap (`gap-2`) so their icons and text labels align on the same vertical axis
+- **THEN** the `User Guide` link and the account/settings (`user.email`) link share the same horizontal inset (`px-2`), vertical padding (`py-1.5`), rounded surface treatment (`rounded-lg`), and icon-to-label gap (`gap-2`) so their icons and text labels align on the same vertical axis
 
 #### Scenario: Long email address truncates without misaligning icons or pushing Logout out of view
 - **WHEN** a signed-in user has a long email address in a non-demo session

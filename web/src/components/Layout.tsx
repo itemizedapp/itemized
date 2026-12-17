@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  BookOpen,
   Box,
   Clock,
   FolderTree,
@@ -444,8 +445,8 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
               : "text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
           }`}
         >
-          <HelpCircle className="h-4 w-4 shrink-0" />
-          <span>Help</span>
+          <BookOpen className="h-4 w-4 shrink-0" />
+          <span>User Guide</span>
         </Link>
         <div className="flex items-center justify-between gap-1 text-xs">
           <Link
@@ -510,11 +511,11 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
       {/* Main column */}
       {(() => {
         const showWorkspaceHeaderTabs = loc.pathname === "/" || loc.pathname === "/shopping";
+        const isUserGuideRoute = loc.pathname === "/help" || loc.pathname.startsWith("/help/");
         const hideMobileBottomDock =
           loc.pathname === "/settings" ||
           loc.pathname === "/shopping/stores" ||
-          loc.pathname === "/help" ||
-          loc.pathname.startsWith("/help/");
+          isUserGuideRoute;
         const saveInventoryScrollIfOnList = () => {
           if (loc.pathname === "/") {
             saveMainScrollPosition(`${loc.pathname}${loc.search}`);
@@ -591,16 +592,18 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                   >
                     <Search className="h-4 w-4 text-slate-600 dark:text-slate-300" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => openHelpForScreen(screenIdForPathname(loc.pathname))}
-                    aria-label="Help for this screen"
-                    title="Help"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
-                  >
-                    <HelpCircle className="h-4 w-4 text-indigo-600 dark:text-indigo-300" />
-                    <span className="hidden sm:inline">Help</span>
-                  </button>
+                  {!isUserGuideRoute && (
+                    <button
+                      type="button"
+                      onClick={() => openHelpForScreen(screenIdForPathname(loc.pathname))}
+                      aria-label="Help for this screen"
+                      title="Help"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
+                    >
+                      <HelpCircle className="h-4 w-4 text-indigo-600 dark:text-indigo-300" />
+                      <span className="hidden sm:inline">Help</span>
+                    </button>
+                  )}
                 </div>
               </header>
 
@@ -707,7 +710,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                 onClick={() => setHelpOpen(false)}
                 className="text-xs font-medium text-indigo-700 hover:text-indigo-800 hover:underline dark:text-indigo-400 dark:hover:text-indigo-300"
               >
-                Open full Help guide →
+                Open User Guide →
               </Link>
             </div>
           </div>

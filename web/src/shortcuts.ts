@@ -56,8 +56,8 @@ export const KEYBOARD_SHORTCUTS: KeyboardShortcut[] = [
   },
   {
     keys: "g ?",
-    label: "Open Help",
-    description: "Open the in-app Help center",
+    label: "Open User Guide",
+    description: "Open the in-app User Guide",
     category: "Help",
     prefix: "g",
     key: "?",
