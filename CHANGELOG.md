@@ -7,6 +7,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.14.1] - 2026-12-16
+
+This patch release improves receipt matching for item-level discounts and Costco `/<sku>` instant savings, renames the in-app documentation view to **User Guide** while keeping contextual **Help** one tap away, and puts **Put Away Immediately** first in the **Scan → Purchase** destination toggle. No database migrations or new required configuration are included.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+
+### Changed
+
+- **User Guide navigation clarity.** Renamed the full in-app documentation view and sidebar link to **User Guide** (with a book icon, keeping `/help` URLs unchanged) while keeping the top-right **Help** button for contextual screen help and hiding it on `/help` pages.
+- **Scan Purchase destination toggle order.** Flipped the **Put Away Immediately** and **Add to Cart** buttons in **Scan → Purchase** so **Put Away Immediately** is on the left and **Add to Cart** is on the right, matching the **Inventory** / **Shopping** workspace layout.
+
+### Fixed
+
+- **Item-level receipt rebates and discounts.** Receipt matching now folds item-level discounts and Costco `/<sku>` instant savings into the parent item's net price and displays an `Includes -$X.XX discount` indicator during review instead of leaving rebate lines unmatched.
+
 ## [1.14.0] - 2026-12-15
 
 1.14.0 unifies Quick Search so it opens in one tap from the mobile header or via `Cmd+K` / `Ctrl+K` / `/` on desktop, adds an opt-in **Also set as default location** toggle to Put Away and immediate Purchase, and clarifies **Item Price** vs. **Unit Price** terminology across purchase, cart, and item edit forms. The included migration renames the cart's item price column automatically, and REST API consumers should note the field renames described below.
@@ -515,7 +533,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.14.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.14.1...HEAD
+[1.14.1]: https://github.com/itemizedapp/itemized/compare/v1.14.0...v1.14.1
 [1.14.0]: https://github.com/itemizedapp/itemized/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/itemizedapp/itemized/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/itemizedapp/itemized/compare/v1.11.1...v1.12.0
