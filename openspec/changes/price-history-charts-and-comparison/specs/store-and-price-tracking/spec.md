@@ -1,0 +1,109 @@
+# Spec Delta: store-and-price-tracking
+
+## MODIFIED Requirements
+
+### Requirement: Normalized unit-price calculation from measurements
+When a priced purchase has a measurement (variant first, falling back to product), the system SHALL normalize the unit price into canonical units (`oz`, `100g`, `fl_oz`, `100ml`, `ft`, `m`, `ct`) and SHALL convert normalized unit prices across imperial and metric units within the same dimension (`oz` <-> `100g`, `fl_oz` <-> `100ml`, `ft` <-> `m`), rejecting cross-dimension or missing-measurement conversions.
+
+#### Scenario: Comparing different package sizes in weight units
+- **WHEN** a product's 16 `oz` variant was bought for `$4.00` (`400` minor units) and a 2 `lb` (`32 oz`) variant was bought for `$6.40` (`640` minor units)
+- **THEN** the computed unit prices normalize to `$0.25 / oz` and `$0.20 / oz` respectively
+
+#### Scenario: Comparing different pack sizes in count units
+- **WHEN** a product's `12 ct` variant was bought for `$3.60` (`360` minor units) and an `18 ct` variant was bought for `$4.50` (`450` minor units)
+- **THEN** the computed unit prices normalize to `$0.30 / ct` and `$0.25 / ct` (`unit_price_unit: "ct"`) respectively
+
+#### Scenario: Converting unit prices across imperial and metric units of the same dimension
+- **WHEN** a product has a `16 oz` (`453.59237 g`) purchase at `$4.00` (`$0.25 / oz`) and a `500 g` purchase at `$4.00` (`$0.80 / 100 g`)
+- **THEN** converting the `16 oz` unit price to `100g` yields `~$0.8818 / 100g` (and likewise across `fl_oz` <-> `100ml` and `ft` <-> `m`) so both entries can be compared on the same axis
+
+#### Scenario: Cross-dimension conversions remain incomparable
+- **WHEN** one purchase has a weight unit (`oz` or `100g`) and another has a volume (`fl_oz` or `100ml`), length (`ft` or `m`), or count (`ct`) unit
+- **THEN** conversion is rejected as incomparable without falling back to an assumed density or ratio
+
+#### Scenario: Missing or zero measurement omits unit price
+- **WHEN** neither the item's variant nor its product defines a positive measurement
+- **THEN** the price history entry exposes `unit_price_cents: null` and `unit_price_unit: null` without error
+
+### Requirement: Persistent per-product price history across active and consumed items
+`GET /api/products/{id}` SHALL include `price_history` computed across all `items` for that product (including consumed items) where `price_cents IS NOT NULL OR store_id IS NOT NULL`. It SHALL return `last_purchase`, `lowest_price` (aligned to the Unified Comparison Basis: lowest comparable unit price when available, else lowest `price_cents`), and up to 50 grouped `entries` ordered newest first with `quantity` and effective measurement metadata.
+
+#### Scenario: Consuming all items preserves product price history
+- **WHEN** a product's only purchased items (`$4.99` at `"Trader Joe's"`) are marked consumed
+- **THEN** `GET /api/products/{id}` (even with default `include_consumed=false`) still returns `"Trader Joe's"` and `499` in `price_history`
+
+#### Scenario: Multi-unit batch purchase collapses into a single history entry
+- **WHEN** a user commits or purchases `quantity = 4` of the same variant on `"2026-12-04"` at `"Aldi"` for `199` minor units each
+- **THEN** `price_history.entries` represents that purchase as a single grouped entry with `quantity: 4` and `price_cents: 199`
+
+#### Scenario: Lowest price identifies cheapest priced purchase even when older
+- **WHEN** a product was purchased for `$3.99` at `"Aldi"` on `"2026-11-01"` and `$4.99` at `"Whole Foods"` on `"2026-12-01"`
+- **THEN** `price_history.last_purchase` reports `$4.99` at `"Whole Foods"` and `price_history.lowest_price` reports `$3.99` at `"Aldi"`
+
+#### Scenario: Lowest price prefers lower unit price over lower shrinkflated item price
+- **WHEN** a product was purchased for `$4.00` (`500 g`, `$0.80 / 100 g`) on `"2026-01-12"` and `$3.80` (`400 g`, `$0.95 / 100 g`) on `"2026-03-15"`
+- **THEN** `price_history.last_purchase` reports `$3.80` (`400 g`) and `price_history.lowest_price` reports `$4.00` (`$0.80 / 100 g`)
+
+### Requirement: Cross-store recent price comparison rules
+Cross-store shopping deal hints SHALL compare each store's most recent priced `Item` purchase and emit `cheaper_store` only when savings are at least `10%`. Comparisons SHALL use normalized unit prices (`"unit_price"`) when both latest purchases share a measurement dimension (converting imperial <-> metric or matching `ct`), raw `price_cents` (`"item_price"`) when neither has measurements, and SHALL skip partial or cross-dimension pairs.
+
+#### Scenario: Comparing different package sizes via normalized unit price
+- **WHEN** Store A's latest purchase is a `16 oz` variant at `$4.00` (`$0.25 / oz`) and Store B's latest purchase is a `32 oz` variant at `$6.40` (`$0.20 / oz`, `20%` cheaper per `oz`)
+- **THEN** the comparison evaluates `"unit_price"` and identifies Store B as `20%` cheaper even though its item price (`$6.40`) is higher
+
+#### Scenario: Comparing imperial and metric variants of the same dimension across stores
+- **WHEN** Store A's latest purchase is a `16 oz` variant at `$4.50` (`~$0.992 / 100 g`) and Store B's latest purchase is a `500 g` variant at `$4.00` (`$0.80 / 100 g`, `~19.4%` cheaper per `100 g`)
+- **THEN** the comparison evaluates `"unit_price"` by converting between `oz` and `100g` and identifies Store B as cheaper
+
+#### Scenario: Comparing different count pack sizes across stores via per-count unit price
+- **WHEN** Store A's latest purchase is a `12 ct` variant at `$3.60` (`$0.30 / ct`) and Store B's latest purchase is an `18 ct` variant at `$4.50` (`$0.25 / ct`, `16.7%` cheaper per `ct`)
+- **THEN** the comparison evaluates `"unit_price"` with `unit_price_unit: "ct"` and identifies Store B as cheaper even though its item price (`$4.50`) is higher
+
+#### Scenario: Outdated historical sale does not trigger a false cheaper-store hint
+- **WHEN** Store B had an older purchase at `$2.00` in January, a newer purchase at `$5.00` in November, and Store A's latest purchase is `$4.80` in December
+- **THEN** Store B's latest price (`$5.00`) is compared against Store A (`$4.80`), so no cheaper-store nudge is emitted
+
+#### Scenario: Incomparable measurements skip cross-store comparison
+- **WHEN** Store A's latest purchase uses a variant with weight (`16 oz`) or count (`12 ct`) and Store B's latest purchase uses a variant with no measurement or a different dimension (such as `fl_oz` or `oz` vs `ct`)
+- **THEN** the system skips cross-store comparison and omits `cheaper_store` instead of producing an inaccurate comparison
+
+## ADDED Requirements
+
+### Requirement: Range-scoped product price history and analytics endpoint
+`GET /api/products/{id}/price-history` SHALL accept an optional `range` query parameter (`3m`, `1y`, or `all`, defaulting to `all`, rejecting invalid values with HTTP 422 and unknown products with HTTP 404) and SHALL return all matching grouped price history entries within that range without the 50-entry cap, along with `comparison_basis`, `comparison_unit`, `unit_trend_status`, `last_purchase`, `lowest_price`, `trend`, `deal`, and per-store summaries.
+
+#### Scenario: Lifting the 50-entry cap and filtering by date range
+- **WHEN** a product has 75 distinct priced purchase dates spanning 18 months, including 20 within the last 3 months and 45 within the last 1 year
+- **THEN** `GET /api/products/{id}/price-history?range=all` returns all 75 entries, `range=1y` returns the 45 entries within 1 year, and `range=3m` returns the 20 entries within 3 months with summaries scoped to each window
+
+#### Scenario: Rejecting invalid range parameter or unknown product
+- **WHEN** a client requests `GET /api/products/{id}/price-history?range=6m` or targets a non-existent product ID
+- **THEN** the endpoint returns HTTP 422 Unprocessable Entity for invalid `range` and HTTP 404 Not Found for an unknown product
+
+#### Scenario: Computing shrinkflation unit-price trend across comparable purchases
+- **WHEN** a product has prior `500 g` purchases averaging `$0.80 / 100 g` (such as `$4.15` at `"Trader Joe's"`, `$4.00` at `"Aldi"`, `$3.85` at `"Trader Joe's"`) and a latest `400 g` purchase at `"Aldi"` for `$3.80` (`$0.95 / 100 g`)
+- **THEN** the response reports `comparison_basis: "unit_price"`, `comparison_unit: "100g"`, `unit_trend_status: "available"`, `trend` showing `+18.8%` (`"up"`, prior avg `$0.80 / 100 g` vs latest `$0.95 / 100 g`), `lowest_price` pointing to `$3.85` (`$0.77 / 100 g`) at `"Trader Joe's"`, and `deal: null`
+
+#### Scenario: Falling back to item price when latest or prior measurements are incomparable
+- **WHEN** a product has a `500 g` purchase at `"Trader Joe's"` (`$4.15`), an unmeasured purchase at `"Trader Joe's"` (`$3.85`), and a latest unmeasured purchase at `"Aldi"` (`$3.80`)
+- **THEN** the response reports `comparison_basis: "item_price"`, `unit_trend_status: "partial_or_incomparable"`, `trend` showing `-5.0%` (`"down"`, prior avg `$4.00` vs latest `$3.80`), `lowest_price` at `$3.80` (`"Aldi"`), and `deal: "lowest"`
+
+#### Scenario: Ignoring isolated unmeasured prior entries when comparable unit history exists
+- **WHEN** a product has a `500 g` purchase (`$4.00`), an older or middle unmeasured purchase (`$3.90`), and a latest `400 g` purchase (`$3.80`)
+- **THEN** the endpoint evaluates `comparison_basis: "unit_price"` using only the same-dimension comparable entries (`500 g` and `400 g`), ignoring the unmeasured entry in unit-price trend and lowest-unit calculations
+
+#### Scenario: Distinguishing unmeasured products from partial-measurement products
+- **WHEN** a product has priced purchases and none have measurements
+- **THEN** the response reports `comparison_basis: "item_price"` and `unit_trend_status: "no_measurements"`
+
+#### Scenario: Converting same-dimension imperial and metric entries to latest canonical unit
+- **WHEN** a product has a `16 oz` purchase at `$4.00` and a latest `500 g` purchase at `$4.00`
+- **THEN** `comparison_basis` is `"unit_price"`, `comparison_unit` is `"100g"`, and the `16 oz` entry includes `comparable_unit_price_cents` converted to `100g` for unified trend, lowest-price, and chart plotting
+
+#### Scenario: Per-store comparison summaries reflect latest and lowest prices per store
+- **WHEN** a product has purchases at both `"Trader Joe's"` and `"Aldi"` within the selected range
+- **THEN** `store_summaries` includes one summary per store with its `latest` entry, `lowest` entry (aligned to `comparison_basis`), and `last_purchased_date`, ordered by lowest comparable price first
+
+#### Scenario: Emitting deal badge only with sufficient comparable history
+- **WHEN** the latest comparable entry equals the minimum comparable price across at least 2 comparable entries, or is within 5% above that minimum
+- **THEN** `deal` is `"lowest"` or `"near_lowest"` respectively; when fewer than 2 comparable entries exist or the latest entry exceeds 5% above minimum, `deal` is `null`
