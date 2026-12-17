@@ -1,0 +1,1 @@
+- **Scan Purchase destination toggle order.** Flipped the **Put Away Immediately** and **Add to Cart** buttons in **Scan → Purchase** so **Put Away Immediately** is on the left and **Add to Cart** is on the right, matching the **Inventory** / **Shopping** workspace layout.

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const { prepareZXingModuleMock, readBarcodesMock } = vi.hoisted(() => ({
@@ -3341,6 +3341,10 @@ describe("BarcodeScanner and ScannerDrawer", () => {
 
     const destGroup = screen.getByRole("radiogroup", { name: "Purchase destination" });
     expect(destGroup).toBeInTheDocument();
+    expect(within(destGroup).getAllByRole("radio").map((radio) => radio.textContent?.trim())).toEqual([
+      "Put Away Immediately",
+      "Add to Cart",
+    ]);
     expect(screen.getByRole("radio", { name: "Add to Cart" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: "Put Away Immediately" })).toHaveAttribute("aria-checked", "false");
 
@@ -3391,6 +3395,11 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       </QueryClientProvider>
     );
 
+    const destGroup = screen.getByRole("radiogroup", { name: "Purchase destination" });
+    expect(within(destGroup).getAllByRole("radio").map((radio) => radio.textContent?.trim())).toEqual([
+      "Put Away Immediately",
+      "Add to Cart",
+    ]);
     expect(screen.getByRole("radio", { name: "Put Away Immediately" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: "Add to Cart" })).toHaveAttribute("aria-checked", "false");
   });

@@ -1538,19 +1538,6 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
               <button
                 type="button"
                 role="radio"
-                aria-checked={purchaseDestination === "cart"}
-                onClick={() => onPurchaseDestinationChange("cart")}
-                className={`rounded-lg py-1.5 text-xs font-medium transition ${
-                  purchaseDestination === "cart"
-                    ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-800 dark:text-emerald-300"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                }`}
-              >
-                Add to Cart
-              </button>
-              <button
-                type="button"
-                role="radio"
                 aria-checked={purchaseDestination === "immediate"}
                 onClick={() => onPurchaseDestinationChange("immediate")}
                 className={`rounded-lg py-1.5 text-xs font-medium transition ${
@@ -1560,6 +1547,19 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                 }`}
               >
                 Put Away Immediately
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={purchaseDestination === "cart"}
+                onClick={() => onPurchaseDestinationChange("cart")}
+                className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                  purchaseDestination === "cart"
+                    ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-800 dark:text-emerald-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                Add to Cart
               </button>
             </div>
           )}
