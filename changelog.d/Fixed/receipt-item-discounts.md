@@ -1,0 +1,1 @@
+- **Item-level receipt rebates and discounts.** Receipt matching now folds item-level discounts and Costco `/<sku>` instant savings into the parent item's net price and displays an `Includes -$X.XX discount` indicator during review instead of leaving rebate lines unmatched.

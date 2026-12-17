@@ -585,6 +585,142 @@ func TestParseReceiptQuantityAwarePricing(t *testing.T) {
 	}
 }
 
+func TestParseReceiptItemDiscountsAndCostcoFallback(t *testing.T) {
+	prompt := buildReceiptPrompt(ReceiptParseInput{CurrencyCode: "USD"})
+	for _, want := range []string{
+		"discount_cents",
+		"0000406416 /1726089",
+		"PRE-discount",
+		"basket-level",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("expected receipt prompt to contain %q", want)
+		}
+	}
+
+	makeClassifier := func(payload string) *Classifier {
+		c := NewClassifier()
+		c.HTTPClient = &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				body := `{"choices":[{"message":{"content":` + strconvQuote(payload) + `}}]}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			}),
+		}
+		return c
+	}
+
+	cfg := Config{Provider: "openai", ReceiptModel: "vision-model", BaseURL: "http://llm.test"}
+	imgs := []ReceiptImage{{MIMEType: "image/jpeg", Data: []byte("x")}}
+	input := ReceiptParseInput{
+		CurrencyCode: "USD",
+		Stores:       []ReceiptStore{{ID: 1, Name: "Costco"}},
+		CartItems: []ReceiptCartItem{
+			{CartItemID: 10, ProductName: "Coffee, KS House", Quantity: 1},
+			{CartItemID: 11, ProductName: "Juice, Lemon", Quantity: 2},
+			{CartItemID: 12, ProductName: "Milk, Whole", Quantity: 1},
+		},
+	}
+
+	t.Run("costco discount_cents extraction nets single-price line without setting item_price_cents", func(t *testing.T) {
+		c := makeClassifier(`{"matched_store_id":1,"store_name":"Costco","receipt_date":"2026-12-16","lines":[` +
+			`{"cart_item_id":10,"confidence":0.96,"description":"1726089 KS HOUSE","quantity":null,"total_price_cents":1799,"item_price_cents":null,"discount_cents":500}]}`)
+		got, err := c.ParseReceipt(context.Background(), cfg, imgs, input)
+		if err != nil {
+			t.Fatalf("ParseReceipt failed: %v", err)
+		}
+		if len(got.Lines) != 1 || len(got.UnmatchedLineIndices) != 0 {
+			t.Fatalf("expected 1 matched line, got lines=%+v unmatched=%v", got.Lines, got.UnmatchedLineIndices)
+		}
+		line := got.Lines[0]
+		if line.TotalPriceCents == nil || *line.TotalPriceCents != 1299 {
+			t.Fatalf("expected net total_price_cents=1299, got %+v", line.TotalPriceCents)
+		}
+		if line.ItemPriceCents != nil {
+			t.Fatalf("expected item_price_cents=nil when quantity absent, got %+v", line.ItemPriceCents)
+		}
+		if line.DiscountCents == nil || *line.DiscountCents != 500 {
+			t.Fatalf("expected discount_cents=500, got %+v", line.DiscountCents)
+		}
+	})
+
+	for _, tc := range []struct {
+		name        string
+		rebatePrice int
+	}{
+		{name: "stray costco rebate with negative price (-500)", rebatePrice: -500},
+		{name: "stray costco rebate with positive price (500)", rebatePrice: 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := fmt.Sprintf(`{"matched_store_id":1,"store_name":"Costco","receipt_date":null,"lines":[`+
+				`{"cart_item_id":10,"confidence":0.95,"description":"1726089 KS HOUSE","quantity":null,"total_price_cents":1799,"item_price_cents":null},`+
+				`{"cart_item_id":null,"confidence":0.1,"description":"0000406416 /1726089","quantity":null,"total_price_cents":%d,"item_price_cents":null},`+
+				`{"cart_item_id":null,"confidence":0.2,"description":"1067610 ORG EGGNOG","quantity":null,"total_price_cents":799,"item_price_cents":null}]}`, tc.rebatePrice)
+			got, err := makeClassifier(payload).ParseReceipt(context.Background(), cfg, imgs, input)
+			if err != nil {
+				t.Fatalf("ParseReceipt failed: %v", err)
+			}
+			if len(got.Lines) != 2 {
+				t.Fatalf("expected stray rebate line dropped leaving 2 lines, got %d (%+v)", len(got.Lines), got.Lines)
+			}
+			if got.Lines[0].TotalPriceCents == nil || *got.Lines[0].TotalPriceCents != 1299 {
+				t.Fatalf("expected folded net total 1299, got %+v", got.Lines[0])
+			}
+			if got.Lines[0].DiscountCents == nil || *got.Lines[0].DiscountCents != 500 {
+				t.Fatalf("expected folded discount_cents=500, got %+v", got.Lines[0])
+			}
+			if got.Lines[0].ItemPriceCents != nil {
+				t.Fatalf("expected item_price_cents to remain nil, got %+v", got.Lines[0].ItemPriceCents)
+			}
+			if len(got.UnmatchedLineIndices) != 1 || got.UnmatchedLineIndices[0] != 1 {
+				t.Fatalf("expected unmatched_line_indices=[1] after dropping stray line, got %v", got.UnmatchedLineIndices)
+			}
+		})
+	}
+
+	t.Run("duplicate stray costco rebate line does not double-subtract", func(t *testing.T) {
+		payload := `{"matched_store_id":1,"store_name":"Costco","receipt_date":null,"lines":[` +
+			`{"cart_item_id":10,"confidence":0.95,"description":"1726089 KS HOUSE","quantity":null,"total_price_cents":1799,"item_price_cents":null,"discount_cents":500},` +
+			`{"cart_item_id":null,"confidence":0.1,"description":"E 0000406416 /1726089","quantity":null,"total_price_cents":-500,"item_price_cents":null}]}`
+		got, err := makeClassifier(payload).ParseReceipt(context.Background(), cfg, imgs, input)
+		if err != nil {
+			t.Fatalf("ParseReceipt failed: %v", err)
+		}
+		if len(got.Lines) != 1 {
+			t.Fatalf("expected duplicate stray line dropped, got %+v", got.Lines)
+		}
+		if got.Lines[0].TotalPriceCents == nil || *got.Lines[0].TotalPriceCents != 1299 || got.Lines[0].DiscountCents == nil || *got.Lines[0].DiscountCents != 500 {
+			t.Fatalf("expected no double subtraction (net 1299, discount 500), got %+v", got.Lines[0])
+		}
+	})
+
+	t.Run("multi-quantity discount recomputes net total and item price and clamps at zero", func(t *testing.T) {
+		payload := `{"matched_store_id":1,"store_name":"Costco","receipt_date":null,"lines":[` +
+			`{"cart_item_id":11,"confidence":0.95,"description":"2x LEMON JUICE 4.99 9.98","quantity":2,"total_price_cents":998,"item_price_cents":499,"discount_cents":100},` +
+			`{"cart_item_id":12,"confidence":0.9,"description":"1/2 GAL MILK","quantity":null,"total_price_cents":400,"item_price_cents":null,"discount_cents":500},` +
+			`{"cart_item_id":null,"confidence":0.3,"description":"BANANAS","quantity":1,"total_price_cents":null,"item_price_cents":-5}]}`
+		got, err := makeClassifier(payload).ParseReceipt(context.Background(), cfg, imgs, input)
+		if err != nil {
+			t.Fatalf("ParseReceipt failed: %v", err)
+		}
+		if len(got.Lines) != 3 {
+			t.Fatalf("expected 3 lines (1/2 GAL MILK not treated as rebate), got %+v", got.Lines)
+		}
+		if got.Lines[0].TotalPriceCents == nil || *got.Lines[0].TotalPriceCents != 898 || got.Lines[0].ItemPriceCents == nil || *got.Lines[0].ItemPriceCents != 449 || got.Lines[0].DiscountCents == nil || *got.Lines[0].DiscountCents != 100 {
+			t.Fatalf("unexpected multi-qty discounted line: %+v", got.Lines[0])
+		}
+		if got.Lines[1].TotalPriceCents == nil || *got.Lines[1].TotalPriceCents != 0 || got.Lines[1].DiscountCents == nil || *got.Lines[1].DiscountCents != 400 {
+			t.Fatalf("expected zero-clamped net price and clamped discount=400, got %+v", got.Lines[1])
+		}
+		if got.Lines[2].ItemPriceCents != nil || got.Lines[2].TotalPriceCents != nil || got.Lines[2].DiscountCents != nil {
+			t.Fatalf("expected normal negative price cleared without affecting other lines, got %+v", got.Lines[2])
+		}
+	})
+}
+
 func TestParseReceiptUnconfigured(t *testing.T) {
 	c := NewClassifier()
 	got, err := c.ParseReceipt(context.Background(), Config{}, nil, ReceiptParseInput{})

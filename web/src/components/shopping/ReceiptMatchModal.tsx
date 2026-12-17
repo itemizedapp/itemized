@@ -12,6 +12,7 @@ import {
 } from "../../api";
 import {
   computeItemPriceMinorUnits,
+  formatMinorUnits,
   minorUnitsToInputString,
   parsePriceInputToMinorUnits,
   PriceEntryMode,
@@ -469,6 +470,14 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                           <span className="text-xs text-slate-500 dark:text-slate-400">
                             Qty {item.quantity}
                           </span>
+                          {line?.discount_cents != null && line.discount_cents > 0 && (
+                            <span
+                              data-testid={`receipt-discount-${item.id}`}
+                              className="text-xs font-medium text-emerald-700 dark:text-emerald-400"
+                            >
+                              Includes -{formatMinorUnits(line.discount_cents, currencyCode)} discount
+                            </span>
+                          )}
                         </div>
                       </div>
                     );
@@ -505,6 +514,9 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                               {lineLabel(line, index)}
                               {line.total_price_cents != null
                                 ? ` · ${minorUnitsToInputString(line.total_price_cents, currencyCode)}`
+                                : ""}
+                              {line.discount_cents != null && line.discount_cents > 0
+                                ? ` (-${formatMinorUnits(line.discount_cents, currencyCode)} discount)`
                                 : ""}
                             </span>
                             <select

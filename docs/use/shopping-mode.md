@@ -43,7 +43,7 @@ On the **In Cart** tab:
 
 - Unreviewed check-offs float to **Needs Details** with an **Add Details** action.
 - Confirmed items under **Ready** show variant, store and price, effective expiration, **Freezer** badge (applying `default_due_days_on_freeze` before printing), and +/- controls.
-- When a receipt model is configured, **Match Receipt** (**Beta**) attaches 1–4 photos, confirms the store, assigns **Unmatched Receipt Lines**, and adjusts **Each | Total** prices (single prices default to **Total**; explicit quantities can use **Each**).
+- When a receipt model is configured, **Match Receipt** (**Beta**) attaches 1–4 photos, confirms the store, automatically folds item-level rebates and discounts (such as Costco instant savings) into net line prices with a visible discount callout during review, assigns **Unmatched Receipt Lines**, and adjusts **Each | Total** prices (single prices default to **Total**; explicit quantities can use **Each**).
 
 ## Finish & Print and Put Away
 

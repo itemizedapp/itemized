@@ -249,4 +249,96 @@ describe("ReceiptMatchModal", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("receipt matching failed");
     expect(screen.getByRole("heading", { name: "Match Receipt" })).toBeInTheDocument();
   });
+
+  it("displays discount indicators for matched and unmatched discounted receipt lines", async () => {
+    const coffee = cartItem({
+      id: 201,
+      product_id: 21,
+      product_name: "Coffee, KS House",
+      quantity: 1,
+    });
+    const lemon = cartItem({
+      id: 202,
+      product_id: 22,
+      product_name: "Juice, Lemon",
+      quantity: 2,
+    });
+    const eggnog = cartItem({
+      id: 203,
+      product_id: 23,
+      product_name: "Eggnog, Organic",
+      quantity: 1,
+    });
+    matchReceiptMock.mockResolvedValueOnce({
+      matched_store_id: 7,
+      store_name: "Costco",
+      receipt_date: "2026-12-16",
+      lines: [
+        {
+          cart_item_id: 201,
+          confidence: 0.96,
+          description: "1726089 KS HOUSE",
+          quantity: null,
+          total_price_cents: 1299,
+          item_price_cents: null,
+          discount_cents: 500,
+        },
+        {
+          cart_item_id: 202,
+          confidence: 0.94,
+          description: "2x LEMON JUICE 4.99 9.98",
+          quantity: 2,
+          total_price_cents: 898,
+          item_price_cents: 449,
+          discount_cents: 100,
+        },
+        {
+          cart_item_id: null,
+          confidence: 0.35,
+          description: "1067610 ORG EGGNOG",
+          quantity: null,
+          total_price_cents: 549,
+          item_price_cents: null,
+          discount_cents: 250,
+        },
+      ],
+      unmatched_line_indices: [2],
+    });
+
+    renderModal(vi.fn(), vi.fn(), [coffee, lemon, eggnog]);
+    await analyze();
+
+    // Quantity-absent Costco line defaults to Total mode with net price 12.99 and discount callout.
+    expect(screen.getByLabelText("Price for Coffee, KS House")).toHaveValue("12.99");
+    const coffeeRow = screen.getByTestId("receipt-row-201");
+    expect(within(coffeeRow).getByRole("button", { name: "Total" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("receipt-discount-201")).toHaveTextContent("Includes -$5.00 discount");
+
+    // Multi-quantity discounted line defaults to Each mode with net item price 4.49.
+    expect(screen.getByLabelText("Price for Juice, Lemon")).toHaveValue("4.49");
+    const lemonRow = screen.getByTestId("receipt-row-202");
+    expect(within(lemonRow).getByRole("button", { name: "Each" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("receipt-discount-202")).toHaveTextContent("Includes -$1.00 discount");
+
+    // Unmatched discounted line displays (-$2.50 discount) and shows Includes -$2.50 discount once assigned.
+    fireEvent.click(screen.getByRole("button", { name: /Unmatched Receipt Lines \(1\)/ }));
+    expect(screen.getByText(/Line 3: 1067610 ORG EGGNOG · 5\.49 \(-\$2\.50 discount\)/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Assign Line 3: 1067610 ORG EGGNOG"), {
+      target: { value: "203" },
+    });
+    expect(screen.getByLabelText("Price for Eggnog, Organic")).toHaveValue("5.49");
+    expect(screen.getByTestId("receipt-discount-203")).toHaveTextContent("Includes -$2.50 discount");
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Prices" }));
+    await waitFor(() => {
+      expect(applyReceiptMock).toHaveBeenCalledWith({
+        store_id: 7,
+        updates: [
+          { cart_item_id: 201, item_price_cents: 1299 },
+          { cart_item_id: 202, item_price_cents: 449 },
+          { cart_item_id: 203, item_price_cents: 549 },
+        ],
+      });
+    });
+  });
 });

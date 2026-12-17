@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -48,6 +49,7 @@ type ReceiptLineMatch struct {
 	Quantity        *float64 `json:"quantity"`
 	TotalPriceCents *int64   `json:"total_price_cents"`
 	ItemPriceCents  *int64   `json:"item_price_cents"`
+	DiscountCents   *int64   `json:"discount_cents,omitempty"`
 }
 
 // ReceiptParseResult is the sanitized preview returned to the client.
@@ -104,6 +106,7 @@ func (c *Classifier) ParseReceipt(ctx context.Context, cfg Config, images []Rece
 		}
 	}
 
+	out.Lines = foldCostcoSKURebates(out.Lines)
 	out.UnmatchedLineIndices = []int{}
 	for i := range out.Lines {
 		line := &out.Lines[i]
@@ -118,6 +121,35 @@ func (c *Classifier) ParseReceipt(ctx context.Context, cfg Config, images []Rece
 		}
 		if line.Quantity != nil && *line.Quantity <= 0 {
 			line.Quantity = nil
+		}
+		if line.DiscountCents != nil && *line.DiscountCents <= 0 {
+			line.DiscountCents = nil
+		}
+		if line.DiscountCents != nil {
+			gross, hasGross := grossLineTotalCents(*line)
+			if !hasGross {
+				line.DiscountCents = nil
+			} else {
+				discount := *line.DiscountCents
+				if discount > gross {
+					discount = gross
+				}
+				if discount <= 0 {
+					line.DiscountCents = nil
+				} else {
+					line.DiscountCents = &discount
+					netTotal := gross - discount
+					if line.TotalPriceCents != nil || (line.Quantity != nil && *line.Quantity > 0) {
+						line.TotalPriceCents = &netTotal
+					}
+					if line.Quantity != nil && *line.Quantity > 0 {
+						itemPrice := int64(math.Round(float64(netTotal) / *line.Quantity))
+						line.ItemPriceCents = &itemPrice
+					} else if line.ItemPriceCents != nil {
+						line.ItemPriceCents = &netTotal
+					}
+				}
+			}
 		}
 		if line.ItemPriceCents == nil && line.TotalPriceCents != nil && line.Quantity != nil && *line.Quantity > 0 {
 			itemPrice := int64(math.Round(float64(*line.TotalPriceCents) / *line.Quantity))
@@ -149,6 +181,112 @@ type rawReceiptLine struct {
 	Quantity        json.RawMessage `json:"quantity"`
 	TotalPriceCents json.RawMessage `json:"total_price_cents"`
 	ItemPriceCents  json.RawMessage `json:"item_price_cents"`
+	DiscountCents   json.RawMessage `json:"discount_cents"`
+}
+
+var costcoSKURebateRe = regexp.MustCompile(`(?i)^\s*(?:[A-Z]\s+)?\d{4,}\s*/\s*(\d{4,})\b`)
+
+func extractCostcoRebateSKU(desc string) (string, bool) {
+	m := costcoSKURebateRe.FindStringSubmatch(desc)
+	if len(m) < 2 {
+		return "", false
+	}
+	return m[1], true
+}
+
+func lineContainsSKU(desc, sku string) bool {
+	if sku == "" {
+		return false
+	}
+	start := 0
+	for {
+		idx := strings.Index(desc[start:], sku)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		end := pos + len(sku)
+		leftOK := pos == 0 || ((desc[pos-1] < '0' || desc[pos-1] > '9') && desc[pos-1] != '/')
+		rightOK := end == len(desc) || desc[end] < '0' || desc[end] > '9'
+		if leftOK && rightOK {
+			return true
+		}
+		start = pos + 1
+	}
+}
+
+func absInt64(v int64) (int64, bool) {
+	if v == 0 || v == math.MinInt64 {
+		return 0, false
+	}
+	if v < 0 {
+		return -v, true
+	}
+	return v, true
+}
+
+func rebateMagnitude(line ReceiptLineMatch) (int64, bool) {
+	for _, ptr := range []*int64{line.TotalPriceCents, line.ItemPriceCents, line.DiscountCents} {
+		if ptr != nil {
+			if amt, ok := absInt64(*ptr); ok {
+				return amt, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func foldCostcoSKURebates(lines []ReceiptLineMatch) []ReceiptLineMatch {
+	if len(lines) == 0 {
+		return lines
+	}
+	out := make([]ReceiptLineMatch, 0, len(lines))
+	for _, line := range lines {
+		sku, ok := extractCostcoRebateSKU(line.Description)
+		if !ok {
+			out = append(out, line)
+			continue
+		}
+		anyMatchIdx := -1
+		undiscountedIdx := -1
+		for j := len(out) - 1; j >= 0; j-- {
+			if !lineContainsSKU(out[j].Description, sku) {
+				continue
+			}
+			if anyMatchIdx < 0 {
+				anyMatchIdx = j
+			}
+			if out[j].DiscountCents == nil || *out[j].DiscountCents <= 0 {
+				undiscountedIdx = j
+				break
+			}
+		}
+		if undiscountedIdx >= 0 {
+			if amt, ok := rebateMagnitude(line); ok && amt > 0 {
+				d := amt
+				out[undiscountedIdx].DiscountCents = &d
+			}
+			continue
+		}
+		if anyMatchIdx >= 0 {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func grossLineTotalCents(line ReceiptLineMatch) (int64, bool) {
+	if line.TotalPriceCents != nil {
+		return *line.TotalPriceCents, true
+	}
+	if line.ItemPriceCents != nil && line.Quantity != nil && *line.Quantity > 0 {
+		return int64(math.Round(float64(*line.ItemPriceCents) * *line.Quantity)), true
+	}
+	if line.ItemPriceCents != nil {
+		return *line.ItemPriceCents, true
+	}
+	return 0, false
 }
 
 func parseReceiptJSON(raw string) (ReceiptParseResult, error) {
@@ -181,6 +319,9 @@ func parseReceiptJSON(raw string) (ReceiptParseResult, error) {
 		if n, ok := parseFlexibleInt64(rl.ItemPriceCents); ok {
 			line.ItemPriceCents = &n
 		}
+		if n, ok := parseFlexibleInt64(rl.DiscountCents); ok {
+			line.DiscountCents = &n
+		}
 		out.Lines = append(out.Lines, line)
 	}
 	return out, nil
@@ -200,12 +341,16 @@ Return a single JSON object with keys:
   - "confidence": number from 0 to 1 indicating match confidence
   - "description": the receipt line text as printed
   - "quantity": numeric quantity ONLY when a quantity is printed on the receipt line; otherwise null. Never copy quantity from the provided cart items.
-  - "total_price_cents": integer line total in minor units (e.g. cents for USD), or null
-  - "item_price_cents": integer per-item price in minor units ONLY when the receipt explicitly prints a per-item price; otherwise null
+  - "total_price_cents": integer PRE-discount line total in minor units (e.g. cents for USD), or null
+  - "item_price_cents": integer PRE-discount per-item price in minor units ONLY when the receipt explicitly prints a per-item price; otherwise null
+  - "discount_cents": positive integer item-level discount, rebate, coupon, or instant savings in minor units applying to this line, or null when none
 - Copy quantity only from text printed on the receipt. Do not infer it from the matching cart item or from the line total.
 - When the receipt shows a single price with no printed quantity (for example "571542 LEMON JUICE 9.99"), treat that price as the line total: set "total_price_cents", leave "quantity" and "item_price_cents" null. Do NOT put it in item_price_cents.
 - When the receipt prints an explicit quantity and per-item price (for example "2x LEMON JUICE 4.99 9.98"), return the printed quantity, the explicit item price, and the line total.
-- Prices MUST be non-negative integers in minor units of currency %s (never dollars as decimals).
+- Keep "total_price_cents" (and explicit "item_price_cents", if printed) as the PRE-discount printed price. Put any item-level rebate, coupon, or instant savings (including trailing-minus notation like "5.00-") in "discount_cents" as a positive integer. Do NOT subtract the discount yourself and do NOT emit item-level rebate or coupon lines as separate entries in "lines".
+- Costco instant savings example: "1726089 KS HOUSE 17.99" followed by "0000406416 /1726089 5.00-" MUST produce ONE line for "1726089 KS HOUSE" with "total_price_cents": 1799, "discount_cents": 500, "quantity": null, and "item_price_cents": null.
+- Ignore basket-level or subtotal-level discounts (for example "$10 off $50" or a loyalty percentage off the whole receipt) rather than attaching them to an item or emitting them as lines.
+- Prices and discounts MUST be non-negative integers in minor units of currency %s (never dollars as decimals).
 - Match abbreviations and OCR noise to the most plausible In Cart item. Never invent cart_item_id or matched_store_id values that are not in the provided lists.
 - If two photos overlap, deduplicate repeated lines.
 - Do not create new products, stores, or categories.

@@ -248,6 +248,53 @@ func TestReceiptMatchEndpoint(t *testing.T) {
 	_ = cart2
 }
 
+func TestReceiptMatchEndpointCostcoDiscountFolding(t *testing.T) {
+	clearDemoLLMEnv(t)
+	srv, h, tok, catID, locID := setupCatalogTestServer(t)
+	configureReceiptMatching(t, h, tok)
+
+	storeID := createReceiptStore(t, h, tok, "Costco")
+	pid := createReceiptProduct(t, h, tok, "Coffee, KS House", catID, locID)
+	cartID := addReceiptCartItem(t, h, tok, pid, 1, true)
+
+	receiptContent := fmt.Sprintf(`{"matched_store_id":%d,"store_name":"Costco","receipt_date":"2026-12-16","lines":[`+
+		`{"cart_item_id":%d,"confidence":0.95,"description":"1726089 KS HOUSE","quantity":null,"total_price_cents":1799,"item_price_cents":null},`+
+		`{"cart_item_id":null,"confidence":0.1,"description":"0000406416 /1726089","quantity":null,"total_price_cents":-500,"item_price_cents":null}]}`,
+		storeID, cartID)
+	srv.LLM.HTTPClient = &http.Client{
+		Transport: apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := fmt.Sprintf(`{"choices":[{"message":{"content":%q}}]}`, receiptContent)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}),
+	}
+
+	rec := doReceiptUpload(t, h, tok, []receiptTestFile{{name: "costco.jpg", data: receiptJPEG}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var got llm.ReceiptParseResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(got.Lines) != 1 || len(got.UnmatchedLineIndices) != 0 {
+		t.Fatalf("expected 1 line and 0 unmatched indices, got lines=%+v unmatched=%v", got.Lines, got.UnmatchedLineIndices)
+	}
+	if got.Lines[0].TotalPriceCents == nil || *got.Lines[0].TotalPriceCents != 1299 {
+		t.Fatalf("expected net total_price_cents=1299, got %+v", got.Lines[0].TotalPriceCents)
+	}
+	if got.Lines[0].ItemPriceCents != nil {
+		t.Fatalf("expected item_price_cents=nil, got %+v", got.Lines[0].ItemPriceCents)
+	}
+	if got.Lines[0].DiscountCents == nil || *got.Lines[0].DiscountCents != 500 {
+		t.Fatalf("expected discount_cents=500, got %+v", got.Lines[0].DiscountCents)
+	}
+}
+
 func TestApplyReceiptAtomicAndSingleSSE(t *testing.T) {
 	clearDemoLLMEnv(t)
 	srv, h, tok, catID, locID := setupCatalogTestServer(t)

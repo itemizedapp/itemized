@@ -588,6 +588,7 @@ export interface ReceiptMatchLine {
   quantity: number | null;
   total_price_cents: number | null;
   item_price_cents: number | null;
+  discount_cents?: number | null;
 }
 
 export interface ReceiptMatchResult {
