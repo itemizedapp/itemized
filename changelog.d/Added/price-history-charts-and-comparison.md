@@ -1,1 +1,0 @@
-- **Product price history chart and store comparisons.** Added interactive `3M | 1Y | All` price history charts (`Unit Price` and `Item Price` modes), unit-anchored shrinkflation trend and deal badges, cross-system metric/imperial unit conversion, and per-store price comparison summaries on product detail pages.

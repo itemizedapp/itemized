@@ -7,6 +7,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.15.0] - 2026-12-17
+
+1.15.0 brings rich price tracking to product detail pages: interactive `3M | 1Y | All` price history charts, unit-anchored shrinkflation trends and deal badges, cross-system unit conversion, and per-store price comparisons. Unit prices now normalize to each product's default measurement unit, and Demo Mode seeds three sample stores with over a year of realistic multi-size purchase history. This release has no database migrations or new required configuration.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+
+### Added
+
+- **Product price history chart and store comparisons.** Added interactive `3M | 1Y | All` price history charts (`Unit Price` and `Item Price` modes), unit-anchored shrinkflation trend and deal badges, cross-system metric/imperial unit conversion, and per-store price comparison summaries on product detail pages.
+
+### Changed
+
+- **Richer demo price history and unit-price variants.** Demo mode now seeds three sample stores (`Neighborhood Market`, `Valley Bulk Club`, and `Corner Co-op`), multi-size variants across weight, volume, and count units, over a year of realistic purchase history on every store-bought product, and cross-store Shopping List deal hints.
+- **Product-default normalized unit prices.** Price History and shopping deal comparisons now normalize unit prices to each product's default measurement unit (such as `/ lb` or `/ gal` for human-scale units while still scaling tiny units like `g` to `/ 100 g` and `ml` to `/ 100 ml`, falling back to the most recent purchase's unit when no default measurement is set).
+
 ## [1.14.1] - 2026-12-16
 
 This patch release improves receipt matching for item-level discounts and Costco `/<sku>` instant savings, renames the in-app documentation view to **User Guide** while keeping contextual **Help** one tap away, and puts **Put Away Immediately** first in the **Scan → Purchase** destination toggle. No database migrations or new required configuration are included.
@@ -533,7 +551,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.14.1...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/itemizedapp/itemized/compare/v1.14.1...v1.15.0
 [1.14.1]: https://github.com/itemizedapp/itemized/compare/v1.14.0...v1.14.1
 [1.14.0]: https://github.com/itemizedapp/itemized/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/itemizedapp/itemized/compare/v1.12.0...v1.13.0
