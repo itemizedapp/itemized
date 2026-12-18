@@ -204,6 +204,7 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("POST /api/products/reclassify/suggest", s.handleReclassifySuggest)
 	authed.HandleFunc("POST /api/products/reclassify/apply", s.handleReclassifyApply)
 	authed.HandleFunc("GET /api/products/{id}", s.handleGetProduct)
+	authed.HandleFunc("GET /api/products/{id}/price-history", s.handleGetProductPriceHistory)
 	authed.HandleFunc("PATCH /api/products/{id}", s.handleUpdateProduct)
 	authed.HandleFunc("DELETE /api/products/{id}", s.handleDeleteProduct)
 	authed.HandleFunc("POST /api/products/{id}/toggle-shopping-list", s.handleToggleShoppingList)

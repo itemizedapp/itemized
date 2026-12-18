@@ -298,3 +298,79 @@ func TestCalculateUnitPrice(t *testing.T) {
 		t.Fatalf("expected nil for zero measurement, got %+v", got)
 	}
 }
+
+func TestConvertUnitPrice(t *testing.T) {
+	// 16 oz at $4.00 => 25 cents/oz => ~88.1849 cents/100g.
+	upOz := CalculateUnitPrice(int64Ptr(400), Measurement{WeightValue: floatPtr(16), WeightUnit: strPtr("oz")}, Measurement{})
+	to100g, ok := ConvertUnitPrice(upOz, "100g")
+	if !ok || to100g == nil || to100g.Unit != "100g" || math.Abs(to100g.Cents-88.18490487) > 1e-4 {
+		t.Fatalf("expected ~88.1849 cents/100g, got %+v (ok=%v)", to100g, ok)
+	}
+	backOz, ok := ConvertUnitPrice(to100g, "oz")
+	if !ok || backOz == nil || backOz.Unit != "oz" || math.Abs(backOz.Cents-25.0) > 1e-6 {
+		t.Fatalf("expected round-trip 25 cents/oz, got %+v (ok=%v)", backOz, ok)
+	}
+
+	// Volume: 100 cents / fl_oz => ~338.1402 cents / 100ml and round-trip.
+	to100ml, ok := ConvertUnitPrice(&UnitPrice{Cents: 100, Unit: "fl_oz"}, "100ml")
+	if !ok || to100ml == nil || to100ml.Unit != "100ml" || math.Abs(to100ml.Cents-338.140227) > 1e-4 {
+		t.Fatalf("expected ~338.1402 cents/100ml, got %+v (ok=%v)", to100ml, ok)
+	}
+	backFlOz, ok := ConvertUnitPrice(to100ml, "fl_oz")
+	if !ok || backFlOz == nil || backFlOz.Unit != "fl_oz" || math.Abs(backFlOz.Cents-100.0) > 1e-6 {
+		t.Fatalf("expected round-trip 100 cents/fl_oz, got %+v (ok=%v)", backFlOz, ok)
+	}
+
+	// Length: 30.48 cents / ft => 100 cents / m and round-trip.
+	toM, ok := ConvertUnitPrice(&UnitPrice{Cents: 30.48, Unit: "ft"}, "m")
+	if !ok || toM == nil || toM.Unit != "m" || math.Abs(toM.Cents-100.0) > 1e-6 {
+		t.Fatalf("expected 100 cents/m, got %+v (ok=%v)", toM, ok)
+	}
+	backFt, ok := ConvertUnitPrice(toM, "ft")
+	if !ok || backFt == nil || backFt.Unit != "ft" || math.Abs(backFt.Cents-30.48) > 1e-6 {
+		t.Fatalf("expected round-trip 30.48 cents/ft, got %+v (ok=%v)", backFt, ok)
+	}
+
+	// Count identity.
+	ctSame, ok := ConvertUnitPrice(&UnitPrice{Cents: 30, Unit: "ct"}, "ct")
+	if !ok || ctSame == nil || ctSame.Unit != "ct" || ctSame.Cents != 30 {
+		t.Fatalf("expected 30 cents/ct identity, got %+v (ok=%v)", ctSame, ok)
+	}
+
+	// Reject nil, unknown, and cross-dimension pairs.
+	for _, tc := range []struct {
+		up     *UnitPrice
+		target string
+	}{
+		{nil, "100g"},
+		{&UnitPrice{Cents: 25, Unit: "oz"}, ""},
+		{&UnitPrice{Cents: 25, Unit: "unknown"}, "100g"},
+		{&UnitPrice{Cents: 25, Unit: "oz"}, "fl_oz"},
+		{&UnitPrice{Cents: 25, Unit: "oz"}, "ct"},
+		{&UnitPrice{Cents: 25, Unit: "100ml"}, "m"},
+	} {
+		if got, ok := ConvertUnitPrice(tc.up, tc.target); ok || got != nil {
+			t.Fatalf("expected cross/invalid conversion (%+v -> %q) to fail, got %+v", tc.up, tc.target, got)
+		}
+	}
+}
+
+func TestEffectiveMeasurementValueAndUnit(t *testing.T) {
+	prodMeas := Measurement{WeightValue: floatPtr(500), WeightUnit: strPtr("g")}
+	varMeas := Measurement{WeightValue: floatPtr(400), WeightUnit: strPtr("g")}
+
+	v, u := EffectiveMeasurementValueAndUnit(varMeas, prodMeas)
+	if v == nil || u == nil || *v != 400 || *u != "g" {
+		t.Fatalf("expected variant 400 g, got %v %v", v, u)
+	}
+
+	v2, u2 := EffectiveMeasurementValueAndUnit(Measurement{}, prodMeas)
+	if v2 == nil || u2 == nil || *v2 != 500 || *u2 != "g" {
+		t.Fatalf("expected product fallback 500 g, got %v %v", v2, u2)
+	}
+
+	v3, u3 := EffectiveMeasurementValueAndUnit(Measurement{}, Measurement{})
+	if v3 != nil || u3 != nil {
+		t.Fatalf("expected nil for empty measurement, got %v %v", v3, u3)
+	}
+}

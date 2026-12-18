@@ -6,6 +6,9 @@ import (
 	"math"
 	"net/http"
 	"testing"
+	"time"
+
+	"itemized/internal/domain"
 )
 
 func TestCurrencySettingsAndAuthStatus(t *testing.T) {
@@ -271,13 +274,13 @@ func TestProductPriceHistoryCrossLifecycleGroupingAndStoreDeletion(t *testing.T)
 		}
 	}
 
-	// Newer purchase: 1 unit of 2 lb variant at Whole Foods for $5.99 (599 cents).
+	// Newer purchase: 1 unit of 2 lb (32 oz) variant at Whole Foods for $6.72 (672 cents => $0.21/oz, higher than Aldi's $0.20/oz).
 	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
 		"product_id":        prodID,
 		"variant_id":        vOut.Variant.ID,
 		"quantity":          1,
 		"store_id":          s2.StoreLayout.ID,
-		"price_cents":       599,
+		"price_cents":       672,
 		"purchased_on_date": "2026-12-01",
 	}, memberTok)
 	if rec.Code != http.StatusCreated {
@@ -299,10 +302,10 @@ func TestProductPriceHistoryCrossLifecycleGroupingAndStoreDeletion(t *testing.T)
 		t.Fatalf("expected 1 in-stock item, got %d", len(prodResp.Items))
 	}
 	ph := prodResp.PriceHistory
-	if ph.LastPurchase == nil || ph.LastPurchase.PriceCents != 599 || ph.LastPurchase.StoreName != "Whole Foods" {
+	if ph.LastPurchase == nil || ph.LastPurchase.PriceCents != 672 || ph.LastPurchase.StoreName != "Whole Foods" {
 		t.Fatalf("unexpected last_purchase: %+v", ph.LastPurchase)
 	}
-	if ph.LastPurchase.UnitPriceUnit == nil || *ph.LastPurchase.UnitPriceUnit != "oz" || ph.LastPurchase.UnitPriceCents == nil || math.Abs(*ph.LastPurchase.UnitPriceCents-(599.0/32.0)) > 1e-4 {
+	if ph.LastPurchase.UnitPriceUnit == nil || *ph.LastPurchase.UnitPriceUnit != "oz" || ph.LastPurchase.UnitPriceCents == nil || math.Abs(*ph.LastPurchase.UnitPriceCents-(672.0/32.0)) > 1e-4 {
 		t.Fatalf("unexpected last_purchase unit price: %+v", ph.LastPurchase)
 	}
 	if ph.LowestPrice == nil || ph.LowestPrice.PriceCents != 320 || ph.LowestPrice.StoreName != "Aldi" {
@@ -760,6 +763,319 @@ func TestCountMeasurementUnitPriceAndCrossStoreComparison(t *testing.T) {
 		}
 		if hint == nil || hint.CheaperStore != nil {
 			t.Fatalf("expected incomparable count/weight comparison to be skipped, got %+v", hint)
+		}
+	})
+
+	t.Run("compares imperial and metric weights across stores via unit conversion", func(t *testing.T) {
+		productID := createProduct(t, "Rolled Oats Cross System", 1)
+		ozVariantID := createVariant(t, productID, "16 oz", "weight_value", "weight_unit", 16, "oz")
+		gramVariantID := createVariant(t, productID, "500 g", "weight_value", "weight_unit", 500, "g")
+		storeAID := createStore(t, "Weight Store A")
+		storeBID := createStore(t, "Weight Store B")
+		addPurchase(t, productID, &ozVariantID, &storeAID, 450, "2026-12-01")
+		addPurchase(t, productID, &gramVariantID, &storeBID, 400, "2026-11-15")
+
+		rec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/shopping?store_layout_id=%d", storeAID), nil, adminTok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET shopping: %d %s", rec.Code, rec.Body.String())
+		}
+		var out struct{ Shopping ShoppingState }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		var hint *ShoppingPriceHint
+		for _, group := range out.Shopping.Groups {
+			for _, item := range group.Items {
+				if item.ProductID == productID {
+					hint = item.PriceHint
+				}
+			}
+		}
+		if hint == nil || hint.CheaperStore == nil {
+			t.Fatalf("expected cheaper-store hint for 16 oz vs 500 g, got %+v", hint)
+		}
+		if hint.CheaperStore.StoreName != "Weight Store B" || hint.CheaperStore.ComparedBy != "unit_price" || hint.CheaperStore.SavingsPercent < 15.0 {
+			t.Fatalf("unexpected cheaper_store for imperial/metric comparison: %+v", hint.CheaperStore)
+		}
+	})
+}
+
+func TestProductPriceHistoryAnalyticsAndRanges(t *testing.T) {
+	_, h, adminTok, memberTok := setupShoppingTestEnv(t)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, adminTok)
+	var catOut struct{ Category struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
+
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Shelf"}, adminTok)
+	var locOut struct{ Location struct{ ID int64 } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locOut)
+
+	createProduct := func(t *testing.T, name string) int64 {
+		t.Helper()
+		rec := doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+			"name":                name,
+			"category_id":         catOut.Category.ID,
+			"default_location_id": locOut.Location.ID,
+			"label_print_mode":    "none",
+		}, adminTok)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create product %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct{ Product Product }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Product.ID
+	}
+
+	createWeightVariant := func(t *testing.T, productID int64, name string, val float64, unit string) int64 {
+		t.Helper()
+		rec := doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", productID), map[string]any{
+			"name": name, "weight_value": val, "weight_unit": unit,
+		}, memberTok)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create variant %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct{ Variant Variant }
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Variant.ID
+	}
+
+	createStore := func(t *testing.T, name string) int64 {
+		t.Helper()
+		rec := doReq(t, h, http.MethodPost, "/api/store-layouts", map[string]any{"name": name, "categories": []any{}}, adminTok)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create store %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			StoreLayout StoreLayout `json:"store_layout"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.StoreLayout.ID
+	}
+
+	addPurchase := func(t *testing.T, productID int64, variantID *int64, storeID *int64, price int64, date string) {
+		t.Helper()
+		body := map[string]any{
+			"product_id":        productID,
+			"quantity":          1,
+			"price_cents":       price,
+			"purchased_on_date": date,
+		}
+		if variantID != nil {
+			body["variant_id"] = *variantID
+		}
+		if storeID != nil {
+			body["store_id"] = *storeID
+		}
+		rec := doReq(t, h, http.MethodPost, "/api/items", body, memberTok)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("add purchase: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	aldiID := createStore(t, "Aldi")
+	tjID := createStore(t, "Trader Joe's")
+
+	t.Run("multi-store oats shrinkflation aligns trend, lowest_price, and store summaries", func(t *testing.T) {
+		pid := createProduct(t, "Oats, Rolled")
+		v500 := createWeightVariant(t, pid, "500 g", 500, "g")
+		v400 := createWeightVariant(t, pid, "400 g", 400, "g")
+
+		addPurchase(t, pid, &v500, &tjID, 415, "2026-01-05")
+		addPurchase(t, pid, &v500, &aldiID, 400, "2026-01-20")
+		addPurchase(t, pid, &v500, &tjID, 385, "2026-02-18")
+		addPurchase(t, pid, &v400, &aldiID, 380, "2026-03-15")
+
+		rec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history", pid), nil, memberTok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET price-history: %d %s", rec.Code, rec.Body.String())
+		}
+		var ph ProductPriceHistoryResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &ph)
+
+		if ph.Range != "all" || !ph.HasAnyEntries || ph.TotalPricedEntries != 4 {
+			t.Fatalf("unexpected header metadata: %+v", ph)
+		}
+		if ph.ComparisonBasis != "unit_price" || ph.ComparisonUnit == nil || *ph.ComparisonUnit != "100g" || ph.UnitTrendStatus != "available" {
+			t.Fatalf("expected unit_price/100g/available, got basis=%s unit=%v status=%s", ph.ComparisonBasis, ph.ComparisonUnit, ph.UnitTrendStatus)
+		}
+		if ph.Trend == nil || ph.Trend.Direction != "up" || ph.Trend.PercentChange != 18.8 || ph.Trend.PriorCount != 3 || math.Abs(ph.Trend.PriorAvg-80.0) > 1e-6 || math.Abs(ph.Trend.Latest-95.0) > 1e-6 {
+			t.Fatalf("unexpected trend: %+v", ph.Trend)
+		}
+		if ph.Deal != nil {
+			t.Fatalf("expected nil deal for +18.8%% shrinkflated item, got %q", *ph.Deal)
+		}
+		if ph.LowestPrice == nil || ph.LowestPrice.StoreName != "Trader Joe's" || ph.LowestPrice.PriceCents != 385 {
+			t.Fatalf("expected Trader Joe's $3.85 as lowest by unit, got %+v", ph.LowestPrice)
+		}
+		if len(ph.StoreSummaries) != 2 || ph.StoreSummaries[0].StoreName != "Trader Joe's" || ph.StoreSummaries[1].StoreName != "Aldi" {
+			t.Fatalf("unexpected store_summaries ordering: %+v", ph.StoreSummaries)
+		}
+		if ph.StoreSummaries[1].Lowest.PriceCents != 400 || ph.StoreSummaries[1].Latest.PriceCents != 380 {
+			t.Fatalf("expected Aldi lowest=$4.00 (500g) and latest=$3.80 (400g), got %+v", ph.StoreSummaries[1])
+		}
+
+		// Embedded GET /api/products/{id} must agree on lowest_price.
+		prodRec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", pid), nil, memberTok)
+		var prodResp struct {
+			PriceHistory PriceHistory `json:"price_history"`
+		}
+		_ = json.Unmarshal(prodRec.Body.Bytes(), &prodResp)
+		if prodResp.PriceHistory.LowestPrice == nil || prodResp.PriceHistory.LowestPrice.PriceCents != 385 || prodResp.PriceHistory.LowestPrice.StoreName != "Trader Joe's" {
+			t.Fatalf("expected embedded lowest_price aligned to unit basis, got %+v", prodResp.PriceHistory.LowestPrice)
+		}
+	})
+
+	t.Run("missing weight on latest purchase falls back to item_price with partial_or_incomparable", func(t *testing.T) {
+		pid := createProduct(t, "Oats, Missing Weight")
+		v500 := createWeightVariant(t, pid, "500 g", 500, "g")
+
+		addPurchase(t, pid, &v500, &tjID, 415, "2026-01-05")
+		addPurchase(t, pid, nil, &tjID, 385, "2026-02-18")
+		addPurchase(t, pid, nil, &aldiID, 380, "2026-03-15")
+
+		rec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history", pid), nil, memberTok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET price-history: %d %s", rec.Code, rec.Body.String())
+		}
+		var ph ProductPriceHistoryResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &ph)
+
+		if ph.ComparisonBasis != "item_price" || ph.ComparisonUnit != nil || ph.UnitTrendStatus != "partial_or_incomparable" {
+			t.Fatalf("unexpected fallback metadata: basis=%s unit=%v status=%s", ph.ComparisonBasis, ph.ComparisonUnit, ph.UnitTrendStatus)
+		}
+		if ph.Trend == nil || ph.Trend.Direction != "down" || ph.Trend.PercentChange != -5.0 || ph.Trend.PriorCount != 2 {
+			t.Fatalf("unexpected item_price trend: %+v", ph.Trend)
+		}
+		if ph.Deal == nil || *ph.Deal != "lowest" {
+			t.Fatalf("expected deal=lowest, got %v", ph.Deal)
+		}
+		if ph.LowestPrice == nil || ph.LowestPrice.PriceCents != 380 || ph.LowestPrice.StoreName != "Aldi" {
+			t.Fatalf("unexpected lowest_price: %+v", ph.LowestPrice)
+		}
+	})
+
+	t.Run("isolated unmeasured middle entry is ignored when comparable unit history exists", func(t *testing.T) {
+		pid := createProduct(t, "Oats, Isolated Gap")
+		v500 := createWeightVariant(t, pid, "500 g", 500, "g")
+		v400 := createWeightVariant(t, pid, "400 g", 400, "g")
+
+		addPurchase(t, pid, &v500, &aldiID, 400, "2026-01-05")
+		addPurchase(t, pid, nil, &aldiID, 390, "2026-02-01")
+		addPurchase(t, pid, &v400, &aldiID, 380, "2026-03-15")
+
+		rec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history", pid), nil, memberTok)
+		var ph ProductPriceHistoryResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &ph)
+
+		if ph.ComparisonBasis != "unit_price" || ph.UnitTrendStatus != "available" {
+			t.Fatalf("expected unit_price/available, got %s/%s", ph.ComparisonBasis, ph.UnitTrendStatus)
+		}
+		if ph.Trend == nil || ph.Trend.PercentChange != 18.8 || ph.Trend.PriorCount != 1 {
+			t.Fatalf("expected +18.8%% with prior_count=1 ignoring unmeasured row, got %+v", ph.Trend)
+		}
+	})
+
+	t.Run("unmeasured product reports no_measurements", func(t *testing.T) {
+		pid := createProduct(t, "Mystery Snack")
+		addPurchase(t, pid, nil, &aldiID, 400, "2026-01-05")
+		addPurchase(t, pid, nil, &aldiID, 412, "2026-03-15") // +3% above min => near_lowest
+
+		rec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history", pid), nil, memberTok)
+		var ph ProductPriceHistoryResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &ph)
+
+		if ph.ComparisonBasis != "item_price" || ph.UnitTrendStatus != "no_measurements" {
+			t.Fatalf("expected item_price/no_measurements, got %s/%s", ph.ComparisonBasis, ph.UnitTrendStatus)
+		}
+		if ph.Deal == nil || *ph.Deal != "near_lowest" {
+			t.Fatalf("expected deal=near_lowest for +3%%, got %v", ph.Deal)
+		}
+	})
+
+	t.Run("converts imperial and metric entries to latest canonical unit", func(t *testing.T) {
+		pid := createProduct(t, "Oats, Mixed Systems")
+		v16oz := createWeightVariant(t, pid, "16 oz", 16, "oz")
+		v500g := createWeightVariant(t, pid, "500 g", 500, "g")
+
+		addPurchase(t, pid, &v16oz, &tjID, 400, "2026-01-10")
+		addPurchase(t, pid, &v500g, &aldiID, 400, "2026-03-15")
+
+		rec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history", pid), nil, memberTok)
+		var ph ProductPriceHistoryResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &ph)
+
+		if ph.ComparisonBasis != "unit_price" || ph.ComparisonUnit == nil || *ph.ComparisonUnit != "100g" {
+			t.Fatalf("expected 100g comparison basis, got %s / %v", ph.ComparisonBasis, ph.ComparisonUnit)
+		}
+		if len(ph.Entries) != 2 || ph.Entries[1].ComparableUnitPriceCents == nil || ph.Entries[1].ComparableUnitPriceUnit == nil || *ph.Entries[1].ComparableUnitPriceUnit != "100g" {
+			t.Fatalf("expected converted 100g comparable unit price on 16 oz entry, got %+v", ph.Entries)
+		}
+		if math.Abs(*ph.Entries[1].ComparableUnitPriceCents-88.18490487) > 1e-3 {
+			t.Fatalf("unexpected converted cents: %v", *ph.Entries[1].ComparableUnitPriceCents)
+		}
+	})
+
+	t.Run("lifts 50-entry cap, filters 3m/1y/all, and handles single-entry filtered range", func(t *testing.T) {
+		pid := createProduct(t, "Coffee, Daily")
+		v500 := createWeightVariant(t, pid, "500 g", 500, "g")
+
+		now := time.Now().UTC()
+		// 1 purchase within 3m (10 days ago), 10 purchases 4-10 months ago (within 1y), 49 purchases > 1y ago => 60 total.
+		addPurchase(t, pid, &v500, &aldiID, 500, now.AddDate(0, 0, -10).Format(domain.DateLayout))
+		for i := 0; i < 10; i++ {
+			addPurchase(t, pid, &v500, &tjID, 480, now.AddDate(0, 0, -(120+i*15)).Format(domain.DateLayout))
+		}
+		for i := 0; i < 49; i++ {
+			addPurchase(t, pid, &v500, &aldiID, 450, now.AddDate(0, 0, -(400+i*5)).Format(domain.DateLayout))
+		}
+
+		// All: 60 entries (>50 cap)
+		recAll := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history?range=all", pid), nil, memberTok)
+		var phAll ProductPriceHistoryResponse
+		_ = json.Unmarshal(recAll.Body.Bytes(), &phAll)
+		if len(phAll.Entries) != 60 || phAll.TotalPricedEntries != 60 {
+			t.Fatalf("expected 60 uncapped entries, got len=%d total=%d", len(phAll.Entries), phAll.TotalPricedEntries)
+		}
+
+		// Embedded product detail remains capped at 50
+		recProd := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", pid), nil, memberTok)
+		var prodResp struct {
+			PriceHistory PriceHistory `json:"price_history"`
+		}
+		_ = json.Unmarshal(recProd.Body.Bytes(), &prodResp)
+		if len(prodResp.PriceHistory.Entries) != 50 {
+			t.Fatalf("expected embedded product price_history capped at 50, got %d", len(prodResp.PriceHistory.Entries))
+		}
+
+		// 1Y: 11 entries
+		rec1y := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history?range=1y", pid), nil, memberTok)
+		var ph1y ProductPriceHistoryResponse
+		_ = json.Unmarshal(rec1y.Body.Bytes(), &ph1y)
+		if len(ph1y.Entries) != 11 || ph1y.Trend == nil {
+			t.Fatalf("expected 11 entries and non-nil trend for 1y, got len=%d trend=%+v", len(ph1y.Entries), ph1y.Trend)
+		}
+
+		// 3M: 1 remaining measured purchase => trend=nil, deal=nil, unit_trend_status=insufficient_history, total_priced_entries=60
+		rec3m := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history?range=3m", pid), nil, memberTok)
+		var ph3m ProductPriceHistoryResponse
+		_ = json.Unmarshal(rec3m.Body.Bytes(), &ph3m)
+		if len(ph3m.Entries) != 1 || ph3m.TotalPricedEntries != 60 {
+			t.Fatalf("expected 1 entry in 3m and total_priced_entries=60, got len=%d total=%d", len(ph3m.Entries), ph3m.TotalPricedEntries)
+		}
+		if ph3m.Trend != nil || ph3m.Deal != nil || ph3m.UnitTrendStatus != "insufficient_history" {
+			t.Fatalf("expected nil trend/deal and insufficient_history in 1-entry 3m window, got trend=%+v deal=%v status=%s", ph3m.Trend, ph3m.Deal, ph3m.UnitTrendStatus)
+		}
+		if ph3m.ComparisonBasis != "unit_price" || ph3m.LastPurchase == nil || ph3m.LastPurchase.UnitPriceUnit == nil || *ph3m.LastPurchase.UnitPriceUnit != "100g" {
+			t.Fatalf("expected unit price preserved on single 3m purchase, got %+v", ph3m.LastPurchase)
+		}
+
+		// Invalid range & unknown product
+		badRange := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history?range=6m", pid), nil, memberTok)
+		if badRange.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422 for invalid range, got %d", badRange.Code)
+		}
+		notFound := doReq(t, h, http.MethodGet, "/api/products/999999/price-history", nil, memberTok)
+		if notFound.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 for unknown product, got %d", notFound.Code)
 		}
 	})
 }

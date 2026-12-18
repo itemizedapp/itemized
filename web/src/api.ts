@@ -215,6 +215,10 @@ export interface PriceHistorySummaryItem {
   variant_name?: string;
   unit_price_cents: number | null;
   unit_price_unit: string | null;
+  measurement_value?: number | null;
+  measurement_unit?: string | null;
+  comparable_unit_price_cents?: number | null;
+  comparable_unit_price_unit?: string | null;
 }
 
 export interface PriceHistoryEntry {
@@ -227,12 +231,67 @@ export interface PriceHistoryEntry {
   price_cents: number | null;
   unit_price_cents: number | null;
   unit_price_unit: string | null;
+  measurement_value?: number | null;
+  measurement_unit?: string | null;
+  comparable_unit_price_cents?: number | null;
+  comparable_unit_price_unit?: string | null;
 }
 
 export interface PriceHistory {
   last_purchase: PriceHistorySummaryItem | null;
   lowest_price: PriceHistorySummaryItem | null;
   entries: PriceHistoryEntry[];
+}
+
+export type PriceHistoryRange = "3m" | "1y" | "all";
+export type PriceHistoryComparisonBasis = "unit_price" | "item_price";
+export type UnitTrendStatus =
+  | "available"
+  | "no_measurements"
+  | "partial_or_incomparable"
+  | "insufficient_history";
+
+export interface PriceHistoryTrend {
+  basis: PriceHistoryComparisonBasis;
+  unit: string | null;
+  direction: "up" | "down" | "steady";
+  percent_change: number;
+  prior_avg: number;
+  latest: number;
+  prior_count: number;
+}
+
+export interface PriceHistoryStoreSummary {
+  store_id: number;
+  store_name: string;
+  latest: PriceHistorySummaryItem;
+  lowest: PriceHistorySummaryItem;
+  last_purchased_date: string;
+  entry_count: number;
+}
+
+export interface ProductPriceHistoryResponse {
+  range: PriceHistoryRange;
+  has_any_entries: boolean;
+  total_priced_entries: number;
+  comparison_basis: PriceHistoryComparisonBasis;
+  comparison_unit: string | null;
+  unit_trend_status: UnitTrendStatus;
+  last_purchase: PriceHistorySummaryItem | null;
+  lowest_price: PriceHistorySummaryItem | null;
+  trend: PriceHistoryTrend | null;
+  deal: "lowest" | "near_lowest" | null;
+  store_summaries: PriceHistoryStoreSummary[];
+  entries: PriceHistoryEntry[];
+}
+
+export function fetchProductPriceHistory(
+  productId: number | string,
+  range: PriceHistoryRange = "all"
+): Promise<ProductPriceHistoryResponse> {
+  return apiFetch<ProductPriceHistoryResponse>(
+    `/api/products/${productId}/price-history?range=${encodeURIComponent(range)}`
+  );
 }
 
 export type PrinterDriver =
@@ -683,6 +742,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 export function invalidateInventoryQueries(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: ["products"] });
   void qc.invalidateQueries({ queryKey: ["product"] });
+  void qc.invalidateQueries({ queryKey: ["product-price-history"] });
   void qc.invalidateQueries({ queryKey: ["purchase-shortcuts"] });
   void qc.invalidateQueries({ queryKey: ["quick-search"] });
   void qc.invalidateQueries({ queryKey: ["location"] });

@@ -54,6 +54,92 @@ type UnitPrice struct {
 	Unit  string  `json:"unit_price_unit"`
 }
 
+const (
+	gramsPerOunce   = 28.349523125
+	mlPerFluidOunce = 29.5735295625
+	metersPerFoot   = 0.3048
+)
+
+// UnitDimension returns the measurement dimension ("weight", "volume", "length",
+// or "count") for a canonical unit-price unit, or "" if unknown.
+func UnitDimension(unit string) string {
+	switch unit {
+	case "oz", "100g":
+		return "weight"
+	case "fl_oz", "100ml":
+		return "volume"
+	case "ft", "m":
+		return "length"
+	case "ct":
+		return "count"
+	default:
+		return ""
+	}
+}
+
+// ConvertUnitPrice converts a normalized UnitPrice to targetUnit when both share
+// the same measurement dimension (e.g. oz <-> 100g, fl_oz <-> 100ml, ft <-> m).
+// Returns (nil, false) for nil inputs or cross-dimension/unknown units.
+func ConvertUnitPrice(up *UnitPrice, targetUnit string) (*UnitPrice, bool) {
+	if up == nil || targetUnit == "" {
+		return nil, false
+	}
+	srcDim := UnitDimension(up.Unit)
+	dstDim := UnitDimension(targetUnit)
+	if srcDim == "" || srcDim != dstDim {
+		return nil, false
+	}
+	if up.Unit == targetUnit {
+		return &UnitPrice{Cents: up.Cents, Unit: targetUnit}, true
+	}
+
+	var converted float64
+	switch up.Unit + "->" + targetUnit {
+	case "oz->100g":
+		converted = up.Cents * (100.0 / gramsPerOunce)
+	case "100g->oz":
+		converted = up.Cents * (gramsPerOunce / 100.0)
+	case "fl_oz->100ml":
+		converted = up.Cents * (100.0 / mlPerFluidOunce)
+	case "100ml->fl_oz":
+		converted = up.Cents * (mlPerFluidOunce / 100.0)
+	case "ft->m":
+		converted = up.Cents / metersPerFoot
+	case "m->ft":
+		converted = up.Cents * metersPerFoot
+	default:
+		return nil, false
+	}
+	return &UnitPrice{Cents: converted, Unit: targetUnit}, true
+}
+
+// EffectiveMeasurementValueAndUnit returns the positive measurement value and unit
+// resolved from variantMeas first, falling back to productMeas.
+func EffectiveMeasurementValueAndUnit(variantMeas, productMeas Measurement) (*float64, *string) {
+	m := EffectiveMeasurement(variantMeas, productMeas)
+	if m.WeightValue != nil && *m.WeightValue > 0 && m.WeightUnit != nil && *m.WeightUnit != "" {
+		v := *m.WeightValue
+		u := *m.WeightUnit
+		return &v, &u
+	}
+	if m.VolumeValue != nil && *m.VolumeValue > 0 && m.VolumeUnit != nil && *m.VolumeUnit != "" {
+		v := *m.VolumeValue
+		u := *m.VolumeUnit
+		return &v, &u
+	}
+	if m.LengthValue != nil && *m.LengthValue > 0 && m.LengthUnit != nil && *m.LengthUnit != "" {
+		v := *m.LengthValue
+		u := *m.LengthUnit
+		return &v, &u
+	}
+	if m.CountValue != nil && *m.CountValue > 0 && m.CountUnit != nil && *m.CountUnit != "" {
+		v := *m.CountValue
+		u := *m.CountUnit
+		return &v, &u
+	}
+	return nil, nil
+}
+
 // EffectiveMeasurement returns variantMeas when it specifies a positive
 // measurement, otherwise falling back to productMeas.
 func EffectiveMeasurement(variantMeas, productMeas Measurement) Measurement {

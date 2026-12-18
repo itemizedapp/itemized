@@ -6,39 +6,83 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"itemized/internal/domain"
 )
 
 type PriceHistorySummaryItem struct {
-	PriceCents      int64    `json:"price_cents"`
-	StoreID         *int64   `json:"store_id"`
-	StoreName       string   `json:"store_name,omitempty"`
-	PurchasedOnDate string   `json:"purchased_on_date"`
-	VariantID       *int64   `json:"variant_id"`
-	VariantName     string   `json:"variant_name,omitempty"`
-	UnitPriceCents  *float64 `json:"unit_price_cents"`
-	UnitPriceUnit   *string  `json:"unit_price_unit"`
+	PriceCents               int64    `json:"price_cents"`
+	StoreID                  *int64   `json:"store_id"`
+	StoreName                string   `json:"store_name,omitempty"`
+	PurchasedOnDate          string   `json:"purchased_on_date"`
+	VariantID                *int64   `json:"variant_id"`
+	VariantName              string   `json:"variant_name,omitempty"`
+	UnitPriceCents           *float64 `json:"unit_price_cents"`
+	UnitPriceUnit            *string  `json:"unit_price_unit"`
+	MeasurementValue         *float64 `json:"measurement_value,omitempty"`
+	MeasurementUnit          *string  `json:"measurement_unit,omitempty"`
+	ComparableUnitPriceCents *float64 `json:"comparable_unit_price_cents,omitempty"`
+	ComparableUnitPriceUnit  *string  `json:"comparable_unit_price_unit,omitempty"`
 }
 
 type PriceHistoryEntry struct {
-	PurchasedOnDate string   `json:"purchased_on_date"`
-	StoreID         *int64   `json:"store_id"`
-	StoreName       string   `json:"store_name,omitempty"`
-	VariantID       *int64   `json:"variant_id"`
-	VariantName     string   `json:"variant_name,omitempty"`
-	Quantity        int      `json:"quantity"`
-	PriceCents      *int64   `json:"price_cents"`
-	UnitPriceCents  *float64 `json:"unit_price_cents"`
-	UnitPriceUnit   *string  `json:"unit_price_unit"`
+	PurchasedOnDate          string   `json:"purchased_on_date"`
+	StoreID                  *int64   `json:"store_id"`
+	StoreName                string   `json:"store_name,omitempty"`
+	VariantID                *int64   `json:"variant_id"`
+	VariantName              string   `json:"variant_name,omitempty"`
+	Quantity                 int      `json:"quantity"`
+	PriceCents               *int64   `json:"price_cents"`
+	UnitPriceCents           *float64 `json:"unit_price_cents"`
+	UnitPriceUnit            *string  `json:"unit_price_unit"`
+	MeasurementValue         *float64 `json:"measurement_value,omitempty"`
+	MeasurementUnit          *string  `json:"measurement_unit,omitempty"`
+	ComparableUnitPriceCents *float64 `json:"comparable_unit_price_cents,omitempty"`
+	ComparableUnitPriceUnit  *string  `json:"comparable_unit_price_unit,omitempty"`
 }
 
 type PriceHistory struct {
 	LastPurchase *PriceHistorySummaryItem `json:"last_purchase"`
 	LowestPrice  *PriceHistorySummaryItem `json:"lowest_price"`
 	Entries      []PriceHistoryEntry      `json:"entries"`
+}
+
+type PriceHistoryTrend struct {
+	Basis         string  `json:"basis"`
+	Unit          *string `json:"unit"`
+	Direction     string  `json:"direction"`
+	PercentChange float64 `json:"percent_change"`
+	PriorAvg      float64 `json:"prior_avg"`
+	Latest        float64 `json:"latest"`
+	PriorCount    int     `json:"prior_count"`
+}
+
+type PriceHistoryStoreSummary struct {
+	StoreID           int64                   `json:"store_id"`
+	StoreName         string                  `json:"store_name"`
+	Latest            PriceHistorySummaryItem `json:"latest"`
+	Lowest            PriceHistorySummaryItem `json:"lowest"`
+	LastPurchasedDate string                  `json:"last_purchased_date"`
+	EntryCount        int                     `json:"entry_count"`
+}
+
+type ProductPriceHistoryResponse struct {
+	Range              string                     `json:"range"`
+	HasAnyEntries      bool                       `json:"has_any_entries"`
+	TotalPricedEntries int                        `json:"total_priced_entries"`
+	ComparisonBasis    string                     `json:"comparison_basis"`
+	ComparisonUnit     *string                    `json:"comparison_unit"`
+	UnitTrendStatus    string                     `json:"unit_trend_status"`
+	LastPurchase       *PriceHistorySummaryItem   `json:"last_purchase"`
+	LowestPrice        *PriceHistorySummaryItem   `json:"lowest_price"`
+	Trend              *PriceHistoryTrend         `json:"trend"`
+	Deal               *string                    `json:"deal"`
+	StoreSummaries     []PriceHistoryStoreSummary `json:"store_summaries"`
+	Entries            []PriceHistoryEntry        `json:"entries"`
 }
 
 const maxPriceHistoryEntries = 50
@@ -285,9 +329,17 @@ func (a *shoppingPriceAccumulator) buildHint(selectedStoreID *int64) *ShoppingPr
 
 func compareShoppingPricePoints(reference, candidate *shoppingPricePoint) (string, float64, bool) {
 	if reference.unitPriceCents != nil && candidate.unitPriceCents != nil &&
-		reference.unitPriceUnit != nil && candidate.unitPriceUnit != nil &&
-		*reference.unitPriceUnit == *candidate.unitPriceUnit {
-		return "unit_price", shoppingPriceSavings(*reference.unitPriceCents, *candidate.unitPriceCents), true
+		reference.unitPriceUnit != nil && candidate.unitPriceUnit != nil {
+		if *reference.unitPriceUnit == *candidate.unitPriceUnit {
+			return "unit_price", shoppingPriceSavings(*reference.unitPriceCents, *candidate.unitPriceCents), true
+		}
+		if converted, ok := domain.ConvertUnitPrice(&domain.UnitPrice{
+			Cents: *candidate.unitPriceCents,
+			Unit:  *candidate.unitPriceUnit,
+		}, *reference.unitPriceUnit); ok {
+			return "unit_price", shoppingPriceSavings(*reference.unitPriceCents, converted.Cents), true
+		}
+		return "", 0, false
 	}
 	if reference.unitPriceCents == nil && candidate.unitPriceCents == nil {
 		return "item_price", shoppingPriceSavings(float64(reference.priceCents), float64(candidate.priceCents)), true
@@ -388,6 +440,61 @@ func patchOptionalPriceCents(m map[string]any, key string, current *int64) (*int
 }
 
 func (s *Server) buildProductPriceHistory(ctx context.Context, p *Product, variants []Variant) (PriceHistory, error) {
+	res, err := s.computeProductPriceHistory(ctx, p, variants, "all", maxPriceHistoryEntries)
+	if err != nil {
+		return PriceHistory{Entries: []PriceHistoryEntry{}}, err
+	}
+	return PriceHistory{
+		LastPurchase: res.LastPurchase,
+		LowestPrice:  res.LowestPrice,
+		Entries:      res.Entries,
+	}, nil
+}
+
+var errInvalidPriceHistoryRange = errors.New("range must be one of 3m, 1y, or all")
+
+func parsePriceHistoryRange(raw string) (string, string, error) {
+	r := strings.ToLower(strings.TrimSpace(raw))
+	if r == "" || r == "all" {
+		return "all", "", nil
+	}
+	now := time.Now().UTC()
+	switch r {
+	case "3m":
+		return "3m", now.AddDate(0, -3, 0).Format(domain.DateLayout), nil
+	case "1y":
+		return "1y", now.AddDate(-1, 0, 0).Format(domain.DateLayout), nil
+	default:
+		return "", "", errInvalidPriceHistoryRange
+	}
+}
+
+func summaryItemFromEntry(e PriceHistoryEntry) *PriceHistorySummaryItem {
+	if e.PriceCents == nil {
+		return nil
+	}
+	return &PriceHistorySummaryItem{
+		PriceCents:               *e.PriceCents,
+		StoreID:                  e.StoreID,
+		StoreName:                e.StoreName,
+		PurchasedOnDate:          e.PurchasedOnDate,
+		VariantID:                e.VariantID,
+		VariantName:              e.VariantName,
+		UnitPriceCents:           e.UnitPriceCents,
+		UnitPriceUnit:            e.UnitPriceUnit,
+		MeasurementValue:         e.MeasurementValue,
+		MeasurementUnit:          e.MeasurementUnit,
+		ComparableUnitPriceCents: e.ComparableUnitPriceCents,
+		ComparableUnitPriceUnit:  e.ComparableUnitPriceUnit,
+	}
+}
+
+func (s *Server) computeProductPriceHistory(ctx context.Context, p *Product, variants []Variant, rangeParam string, limitEntries int) (ProductPriceHistoryResponse, error) {
+	normRange, cutoffDate, err := parsePriceHistoryRange(rangeParam)
+	if err != nil {
+		return ProductPriceHistoryResponse{}, err
+	}
+
 	varMeasMap := make(map[int64]domain.Measurement, len(variants))
 	for _, v := range variants {
 		varMeasMap[v.ID] = domain.Measurement{
@@ -424,7 +531,7 @@ func (s *Server) buildProductPriceHistory(ctx context.Context, p *Product, varia
 		ORDER BY eff_date DESC, i.id DESC
 	`, p.ID)
 	if err != nil {
-		return PriceHistory{Entries: []PriceHistoryEntry{}}, err
+		return ProductPriceHistoryResponse{}, err
 	}
 	defer rows.Close()
 
@@ -438,16 +545,14 @@ func (s *Server) buildProductPriceHistory(ctx context.Context, p *Product, varia
 		priceCents int64
 	}
 
-	entries := []PriceHistoryEntry{}
+	allGrouped := []PriceHistoryEntry{}
 	groupIdx := make(map[groupKey]int)
-	var lastPurchase *PriceHistorySummaryItem
-	var lowestPrice *PriceHistorySummaryItem
 
 	for rows.Next() {
 		var effDate, storeName, varName string
 		var storeID, varID, priceCents sql.NullInt64
 		if err := rows.Scan(&effDate, &storeID, &storeName, &varID, &varName, &priceCents); err != nil {
-			return PriceHistory{Entries: []PriceHistoryEntry{}}, err
+			return ProductPriceHistoryResponse{}, err
 		}
 
 		sidPtr := nullInt64Ptr(storeID)
@@ -467,25 +572,7 @@ func (s *Server) buildProductPriceHistory(ctx context.Context, p *Product, varia
 			upCents = &c
 			upUnit = &u
 		}
-
-		if pricePtr != nil {
-			summaryItem := &PriceHistorySummaryItem{
-				PriceCents:      *pricePtr,
-				StoreID:         sidPtr,
-				StoreName:       storeName,
-				PurchasedOnDate: effDate,
-				VariantID:       vidPtr,
-				VariantName:     varName,
-				UnitPriceCents:  upCents,
-				UnitPriceUnit:   upUnit,
-			}
-			if lastPurchase == nil {
-				lastPurchase = summaryItem
-			}
-			if lowestPrice == nil || *pricePtr < lowestPrice.PriceCents {
-				lowestPrice = summaryItem
-			}
-		}
+		measVal, measUnit := domain.EffectiveMeasurementValueAndUnit(varMeas, prodMeas)
 
 		key := groupKey{
 			date:       effDate,
@@ -497,29 +584,325 @@ func (s *Server) buildProductPriceHistory(ctx context.Context, p *Product, varia
 			priceCents: priceCents.Int64,
 		}
 		if idx, exists := groupIdx[key]; exists {
-			entries[idx].Quantity++
-		} else if len(entries) < maxPriceHistoryEntries {
-			groupIdx[key] = len(entries)
-			entries = append(entries, PriceHistoryEntry{
-				PurchasedOnDate: effDate,
-				StoreID:         sidPtr,
-				StoreName:       storeName,
-				VariantID:       vidPtr,
-				VariantName:     varName,
-				Quantity:        1,
-				PriceCents:      pricePtr,
-				UnitPriceCents:  upCents,
-				UnitPriceUnit:   upUnit,
+			allGrouped[idx].Quantity++
+		} else {
+			groupIdx[key] = len(allGrouped)
+			allGrouped = append(allGrouped, PriceHistoryEntry{
+				PurchasedOnDate:  effDate,
+				StoreID:          sidPtr,
+				StoreName:        storeName,
+				VariantID:        vidPtr,
+				VariantName:      varName,
+				Quantity:         1,
+				PriceCents:       pricePtr,
+				UnitPriceCents:   upCents,
+				UnitPriceUnit:    upUnit,
+				MeasurementValue: measVal,
+				MeasurementUnit:  measUnit,
 			})
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return PriceHistory{Entries: []PriceHistoryEntry{}}, err
+		return ProductPriceHistoryResponse{}, err
 	}
 
-	return PriceHistory{
-		LastPurchase: lastPurchase,
-		LowestPrice:  lowestPrice,
-		Entries:      entries,
-	}, nil
+	hasAnyEntries := len(allGrouped) > 0
+	totalPricedEntries := 0
+	filteredEntries := make([]PriceHistoryEntry, 0, len(allGrouped))
+	for _, entry := range allGrouped {
+		if entry.PriceCents != nil {
+			totalPricedEntries++
+		}
+		if cutoffDate == "" || entry.PurchasedOnDate >= cutoffDate {
+			filteredEntries = append(filteredEntries, entry)
+		}
+	}
+
+	pricedIdxs := make([]int, 0, len(filteredEntries))
+	for i := range filteredEntries {
+		if filteredEntries[i].PriceCents != nil {
+			pricedIdxs = append(pricedIdxs, i)
+		}
+	}
+
+	resp := ProductPriceHistoryResponse{
+		Range:              normRange,
+		HasAnyEntries:      hasAnyEntries,
+		TotalPricedEntries: totalPricedEntries,
+		ComparisonBasis:    "item_price",
+		UnitTrendStatus:    "insufficient_history",
+		StoreSummaries:     []PriceHistoryStoreSummary{},
+		Entries:            filteredEntries,
+	}
+
+	if len(pricedIdxs) == 1 {
+		idx := pricedIdxs[0]
+		e := &filteredEntries[idx]
+		if e.UnitPriceCents != nil && e.UnitPriceUnit != nil {
+			u := *e.UnitPriceUnit
+			c := *e.UnitPriceCents
+			e.ComparableUnitPriceCents = &c
+			e.ComparableUnitPriceUnit = &u
+			resp.ComparisonBasis = "unit_price"
+			resp.ComparisonUnit = &u
+		}
+		resp.LastPurchase = summaryItemFromEntry(*e)
+		resp.LowestPrice = summaryItemFromEntry(*e)
+	} else if len(pricedIdxs) >= 2 {
+		latestIdx := pricedIdxs[0]
+		latest := filteredEntries[latestIdx]
+
+		hasComparablePrior := false
+		var targetUnit string
+		if latest.UnitPriceCents != nil && latest.UnitPriceUnit != nil {
+			targetUnit = *latest.UnitPriceUnit
+			for _, idx := range pricedIdxs[1:] {
+				cand := filteredEntries[idx]
+				if cand.UnitPriceCents != nil && cand.UnitPriceUnit != nil {
+					if _, ok := domain.ConvertUnitPrice(&domain.UnitPrice{
+						Cents: *cand.UnitPriceCents,
+						Unit:  *cand.UnitPriceUnit,
+					}, targetUnit); ok {
+						hasComparablePrior = true
+						break
+					}
+				}
+			}
+		}
+
+		type poolPoint struct {
+			idx int
+			val float64
+		}
+		var compPool []poolPoint
+
+		if hasComparablePrior {
+			resp.ComparisonBasis = "unit_price"
+			resp.ComparisonUnit = &targetUnit
+			resp.UnitTrendStatus = "available"
+			for _, idx := range pricedIdxs {
+				e := &filteredEntries[idx]
+				if e.UnitPriceCents != nil && e.UnitPriceUnit != nil {
+					if conv, ok := domain.ConvertUnitPrice(&domain.UnitPrice{
+						Cents: *e.UnitPriceCents,
+						Unit:  *e.UnitPriceUnit,
+					}, targetUnit); ok {
+						c := conv.Cents
+						u := conv.Unit
+						e.ComparableUnitPriceCents = &c
+						e.ComparableUnitPriceUnit = &u
+						compPool = append(compPool, poolPoint{idx: idx, val: c})
+					}
+				}
+			}
+		} else {
+			resp.ComparisonBasis = "item_price"
+			hasAnyMeasurement := false
+			for _, idx := range pricedIdxs {
+				if filteredEntries[idx].UnitPriceCents != nil {
+					hasAnyMeasurement = true
+				}
+				compPool = append(compPool, poolPoint{
+					idx: idx,
+					val: float64(*filteredEntries[idx].PriceCents),
+				})
+			}
+			if hasAnyMeasurement {
+				resp.UnitTrendStatus = "partial_or_incomparable"
+			} else {
+				resp.UnitTrendStatus = "no_measurements"
+			}
+		}
+
+		resp.LastPurchase = summaryItemFromEntry(filteredEntries[latestIdx])
+
+		minPt := compPool[0]
+		for _, pt := range compPool[1:] {
+			if pt.val < minPt.val {
+				minPt = pt
+			}
+		}
+		resp.LowestPrice = summaryItemFromEntry(filteredEntries[minPt.idx])
+
+		priorCount := len(compPool) - 1
+		sum := 0.0
+		for _, pt := range compPool[1:] {
+			sum += pt.val
+		}
+		priorAvg := sum / float64(priorCount)
+		latestVal := compPool[0].val
+		pct := 0.0
+		if priorAvg > 0 {
+			pct = math.Round(((latestVal-priorAvg)/priorAvg)*1000) / 10
+		}
+		dir := "steady"
+		if priorAvg > 0 && pct > 0.5 {
+			dir = "up"
+		} else if priorAvg > 0 && pct < -0.5 {
+			dir = "down"
+		}
+		resp.Trend = &PriceHistoryTrend{
+			Basis:         resp.ComparisonBasis,
+			Unit:          resp.ComparisonUnit,
+			Direction:     dir,
+			PercentChange: pct,
+			PriorAvg:      priorAvg,
+			Latest:        latestVal,
+			PriorCount:    priorCount,
+		}
+
+		if len(compPool) >= 2 && minPt.val > 0 {
+			if latestVal <= minPt.val*1.0001 {
+				d := "lowest"
+				resp.Deal = &d
+			} else if latestVal <= minPt.val*1.05 {
+				d := "near_lowest"
+				resp.Deal = &d
+			}
+		}
+	}
+
+	// Build per-store summaries from priced entries in the selected range.
+	byStore := make(map[int64][]int)
+	var storeOrder []int64
+	for _, idx := range pricedIdxs {
+		e := filteredEntries[idx]
+		if e.StoreID == nil {
+			continue
+		}
+		sid := *e.StoreID
+		if _, exists := byStore[sid]; !exists {
+			storeOrder = append(storeOrder, sid)
+		}
+		byStore[sid] = append(byStore[sid], idx)
+	}
+
+	type storeSortItem struct {
+		summary     PriceHistoryStoreSummary
+		hasCompUnit bool
+		sortVal     float64
+	}
+	storeItems := make([]storeSortItem, 0, len(storeOrder))
+	for _, sid := range storeOrder {
+		idxs := byStore[sid]
+		latestEntry := filteredEntries[idxs[0]]
+		lowestIdx := idxs[0]
+		hasCompUnit := false
+		sortVal := float64(*latestEntry.PriceCents)
+
+		if resp.ComparisonBasis == "unit_price" {
+			var compUnitIdxs []int
+			for _, idx := range idxs {
+				if filteredEntries[idx].ComparableUnitPriceCents != nil {
+					compUnitIdxs = append(compUnitIdxs, idx)
+				}
+			}
+			if len(compUnitIdxs) > 0 {
+				hasCompUnit = true
+				lowestIdx = compUnitIdxs[0]
+				minVal := *filteredEntries[lowestIdx].ComparableUnitPriceCents
+				for _, idx := range compUnitIdxs[1:] {
+					v := *filteredEntries[idx].ComparableUnitPriceCents
+					if v < minVal {
+						minVal = v
+						lowestIdx = idx
+					}
+				}
+				sortVal = minVal
+			} else {
+				minPrice := *filteredEntries[lowestIdx].PriceCents
+				for _, idx := range idxs[1:] {
+					if *filteredEntries[idx].PriceCents < minPrice {
+						minPrice = *filteredEntries[idx].PriceCents
+						lowestIdx = idx
+					}
+				}
+				sortVal = float64(minPrice)
+			}
+		} else {
+			minPrice := *filteredEntries[lowestIdx].PriceCents
+			for _, idx := range idxs[1:] {
+				if *filteredEntries[idx].PriceCents < minPrice {
+					minPrice = *filteredEntries[idx].PriceCents
+					lowestIdx = idx
+				}
+			}
+			sortVal = float64(minPrice)
+		}
+
+		storeItems = append(storeItems, storeSortItem{
+			summary: PriceHistoryStoreSummary{
+				StoreID:           sid,
+				StoreName:         latestEntry.StoreName,
+				Latest:            *summaryItemFromEntry(latestEntry),
+				Lowest:            *summaryItemFromEntry(filteredEntries[lowestIdx]),
+				LastPurchasedDate: latestEntry.PurchasedOnDate,
+				EntryCount:        len(idxs),
+			},
+			hasCompUnit: hasCompUnit,
+			sortVal:     sortVal,
+		})
+	}
+
+	sort.Slice(storeItems, func(i, j int) bool {
+		if resp.ComparisonBasis == "unit_price" && storeItems[i].hasCompUnit != storeItems[j].hasCompUnit {
+			return storeItems[i].hasCompUnit
+		}
+		if math.Abs(storeItems[i].sortVal-storeItems[j].sortVal) > 1e-9 {
+			return storeItems[i].sortVal < storeItems[j].sortVal
+		}
+		if storeItems[i].summary.LastPurchasedDate != storeItems[j].summary.LastPurchasedDate {
+			return storeItems[i].summary.LastPurchasedDate > storeItems[j].summary.LastPurchasedDate
+		}
+		return strings.ToLower(storeItems[i].summary.StoreName) < strings.ToLower(storeItems[j].summary.StoreName)
+	})
+
+	for _, item := range storeItems {
+		resp.StoreSummaries = append(resp.StoreSummaries, item.summary)
+	}
+
+	if limitEntries > 0 && len(filteredEntries) > limitEntries {
+		resp.Entries = filteredEntries[:limitEntries]
+	} else {
+		resp.Entries = filteredEntries
+	}
+
+	return resp, nil
+}
+
+func (s *Server) handleGetProductPriceHistory(w http.ResponseWriter, r *http.Request) {
+	id, err := parseIDParam(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	rangeParam := r.URL.Query().Get("range")
+	if _, _, err := parsePriceHistoryRange(rangeParam); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	p, err := s.getProductByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	}
+	if err != nil {
+		writeInternalError(w, "price history product lookup error", err)
+		return
+	}
+	variants, err := s.listVariantsWithBarcodes(r.Context(), id)
+	if err != nil {
+		writeInternalError(w, "price history variants lookup error", err)
+		return
+	}
+	resp, err := s.computeProductPriceHistory(r.Context(), p, variants, rangeParam, 0)
+	if err != nil {
+		if errors.Is(err, errInvalidPriceHistoryRange) {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		writeInternalError(w, "price history computation error", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

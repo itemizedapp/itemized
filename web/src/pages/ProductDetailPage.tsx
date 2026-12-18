@@ -24,8 +24,9 @@ import { formatMeasurement } from "../components/MeasurementFields";
 import { NumberInput } from "../components/NumberInput";
 import { AddItemModal } from "../components/products/AddItemModal";
 import { ItemEditModal } from "../components/products/ItemEditModal";
+import { PriceHistorySection } from "../components/products/PriceHistorySection";
 import { VariantModal } from "../components/products/VariantModal";
-import { formatMinorUnits, formatUnitPrice } from "../utils/currency";
+import { formatMinorUnits } from "../utils/currency";
 
 const LABEL_MODE_LABELS: Record<string, string> = {
   per_item: "One label per item",
@@ -820,137 +821,12 @@ export const ProductDetailPage: React.FC = () => {
         )}
       </div>
 
-      {/* Compact Price History */}
-      <div
-        data-testid="price-history-section"
-        className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4"
-      >
-        <h3 className="font-semibold text-slate-900 dark:text-white">Price History</h3>
-        {priceHistory.entries.length === 0 ? (
-          <div className="text-xs text-slate-600 dark:text-slate-400">
-            No store or price history recorded yet.
-          </div>
-        ) : (
-          <>
-            {(priceHistory.last_purchase || priceHistory.lowest_price) && (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {priceHistory.last_purchase && (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3">
-                    <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Last Price
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="text-lg font-bold text-slate-900 dark:text-white">
-                        {formatMinorUnits(priceHistory.last_purchase.price_cents, currencyCode)}
-                      </span>
-                      {priceHistory.last_purchase.unit_price_cents != null && priceHistory.last_purchase.unit_price_unit && (
-                        <span className="text-xs text-slate-600 dark:text-slate-400">
-                          ({formatUnitPrice(priceHistory.last_purchase.unit_price_cents, priceHistory.last_purchase.unit_price_unit, currencyCode)})
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                      {priceHistory.last_purchase.store_name || "Store unset"} &bull; {priceHistory.last_purchase.purchased_on_date}
-                    </div>
-                  </div>
-                )}
-                {priceHistory.lowest_price && (
-                  <div className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 p-3">
-                    <div className="text-[11px] font-medium uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                      Lowest Price
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="text-lg font-bold text-emerald-900 dark:text-emerald-200">
-                        {formatMinorUnits(priceHistory.lowest_price.price_cents, currencyCode)}
-                      </span>
-                      {priceHistory.lowest_price.unit_price_cents != null && priceHistory.lowest_price.unit_price_unit && (
-                        <span className="text-xs text-emerald-800 dark:text-emerald-300">
-                          ({formatUnitPrice(priceHistory.lowest_price.unit_price_cents, priceHistory.lowest_price.unit_price_unit, currencyCode)})
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 text-xs text-emerald-800 dark:text-emerald-300">
-                      {priceHistory.lowest_price.store_name || "Store unset"} &bull; {priceHistory.lowest_price.purchased_on_date}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Mobile stacked purchase rows */}
-            <div className="space-y-2 md:hidden">
-              {priceHistory.entries.map((entry, idx) => (
-                <div
-                  key={`${entry.purchased_on_date}-${entry.store_id ?? "none"}-${entry.variant_id ?? "none"}-${entry.price_cents ?? "none"}-${idx}`}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="font-medium text-slate-900 dark:text-white">
-                      {entry.store_name || "Store unset"}
-                      {entry.quantity > 1 && (
-                        <span className="ml-1.5 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-700 dark:text-slate-300">
-                          ×{entry.quantity}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-slate-600 dark:text-slate-400">
-                      {entry.purchased_on_date}
-                      {entry.variant_name && entry.variant_name !== "Default" ? ` · ${entry.variant_name}` : ""}
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="font-semibold text-slate-900 dark:text-white">
-                      {entry.price_cents != null ? formatMinorUnits(entry.price_cents, currencyCode) : "—"}
-                    </div>
-                    {entry.unit_price_cents != null && entry.unit_price_unit && (
-                      <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                        {formatUnitPrice(entry.unit_price_cents, entry.unit_price_unit, currencyCode)}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Desktop table */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 dark:border-slate-800 font-semibold uppercase text-slate-600 dark:text-slate-400">
-                  <tr>
-                    <th className="py-2 pr-3 font-semibold">Date</th>
-                    <th className="py-2 pr-3 font-semibold">Store</th>
-                    {(Boolean(product.use_item_names) || items.some((x) => Boolean(x.name))) && (
-                      <th className="py-2 pr-3 font-semibold">Item</th>
-                    )}
-                    <th className="py-2 pr-3 font-semibold">Variant</th>
-                    <th className="py-2 pr-3 font-semibold">Qty</th>
-                    <th className="py-2 pr-3 font-semibold">Price</th>
-                    <th className="py-2 text-right font-semibold">Unit Price</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
-                  {priceHistory.entries.map((entry, idx) => (
-                    <tr key={`${entry.purchased_on_date}-${entry.store_id ?? "none"}-${entry.variant_id ?? "none"}-${entry.price_cents ?? "none"}-${idx}`}>
-                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-300">{entry.purchased_on_date}</td>
-                      <td className="py-2 pr-3 font-medium text-slate-900 dark:text-white">{entry.store_name || "—"}</td>
-                      <td className="py-2 pr-3 text-slate-600 dark:text-slate-400">{entry.variant_name || "—"}</td>
-                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-300">{entry.quantity}</td>
-                      <td className="py-2 pr-3 font-semibold text-slate-900 dark:text-white">
-                        {entry.price_cents != null ? formatMinorUnits(entry.price_cents, currencyCode) : "—"}
-                      </td>
-                      <td className="py-2 text-right text-slate-600 dark:text-slate-400">
-                        {entry.unit_price_cents != null && entry.unit_price_unit
-                          ? formatUnitPrice(entry.unit_price_cents, entry.unit_price_unit, currencyCode)
-                          : "—"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </div>
+      {/* Price History */}
+      <PriceHistorySection
+        productId={product.id}
+        fallbackPriceHistory={priceHistory}
+        currencyCode={currencyCode}
+      />
 
       {/* Inline Variant & Barcode Management */}
       <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4">

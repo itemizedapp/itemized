@@ -107,3 +107,7 @@ Cross-store shopping deal hints SHALL compare each store's most recent priced `I
 #### Scenario: Emitting deal badge only with sufficient comparable history
 - **WHEN** the latest comparable entry equals the minimum comparable price across at least 2 comparable entries, or is within 5% above that minimum
 - **THEN** `deal` is `"lowest"` or `"near_lowest"` respectively; when fewer than 2 comparable entries exist or the latest entry exceeds 5% above minimum, `deal` is `null`
+
+#### Scenario: Single priced purchase remaining in filtered range omits trend and deal
+- **WHEN** a product has 4 priced purchases in `All` (only 1 within the last 3 months) and a client requests `GET /api/products/{id}/price-history?range=3m`
+- **THEN** the response returns the single entry with `last_purchase` and `lowest_price` populated (preserving its unit price if measured), `trend: null`, `deal: null`, `unit_trend_status: "insufficient_history"`, and `total_priced_entries: 4`

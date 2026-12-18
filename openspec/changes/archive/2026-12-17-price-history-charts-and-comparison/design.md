@@ -37,18 +37,22 @@ See `proposal.md` for motivation. Today:
 
 ### 2. Unified Comparison Basis & Latest-vs-Prior-Average Trend Math
 - All calculations operate on **grouped priced purchase entries** (`price_cents != nil`, ordered newest first, collapsing same-date/variant/store/price batches so buying 4 cans on one trip counts as 1 purchase point rather than 4).
-- **Anchor unit**: Inspect the latest priced entry (`entries[0]`):
-  - If `latest` has a unit price with unit `U`, scan earlier priced entries and convert any same-dimension entry to `U` via `ConvertUnitPrice`.
-  - If **>= 1** earlier priced entry is comparable in dimension `U`:
-    - `comparison_basis = "unit_price"`
-    - `comparison_unit = U`
-    - `unit_trend_status = "available"`
-    - Comparable pool = `latest` + all earlier entries convertible to `U` (isolated unmeasured or different-dimension older entries are ignored for unit math).
-  - Else:
-    - `comparison_basis = "item_price"`
-    - `comparison_unit = null`
-    - `unit_trend_status = "no_measurements"` if zero priced entries in the window have measurements, else `"partial_or_incomparable"`.
-    - Comparable pool = all priced entries in the window using `float64(price_cents)`.
+- **Anchor unit**: Inspect the priced entries in the selected range:
+  - If `< 2` priced entries exist in the window (including 1-entry filtered ranges such as `3M` with only the latest purchase):
+    - `trend = null`, `deal = null`, `unit_trend_status = "insufficient_history"`.
+    - If the single priced entry has a unit price `U`, set `comparison_basis = "unit_price"` and `comparison_unit = U` so its unit price stays displayed cleanly without triggering `"partial_or_incomparable"`; otherwise set `comparison_basis = "item_price"` and `comparison_unit = null`.
+  - If `>= 2` priced entries exist in the window, inspect the latest priced entry (`entries[0]`):
+    - If `latest` has a unit price with unit `U`, scan earlier priced entries and convert any same-dimension entry to `U` via `ConvertUnitPrice`.
+    - If **>= 1** earlier priced entry is comparable in dimension `U`:
+      - `comparison_basis = "unit_price"`
+      - `comparison_unit = U`
+      - `unit_trend_status = "available"`
+      - Comparable pool = `latest` + all earlier entries convertible to `U` (isolated unmeasured or different-dimension older entries are ignored for unit math).
+    - Else:
+      - `comparison_basis = "item_price"`
+      - `comparison_unit = null`
+      - `unit_trend_status = "no_measurements"` if zero priced entries in the window have measurements, else `"partial_or_incomparable"`.
+      - Comparable pool = all priced entries in the window using `float64(price_cents)`.
 - **Trend (`Latest` vs. `Prior Average`)**:
   - Requires `>= 2` entries in the comparable pool (`priorCount >= 1`).
   - `priorAvg = mean(comparable[1..])`, `latestVal = comparable[0]`.
@@ -72,6 +76,7 @@ See `proposal.md` for motivation. Today:
   {
     "range": "all",
     "has_any_entries": true,
+    "total_priced_entries": 4,
     "comparison_basis": "unit_price",
     "comparison_unit": "100g",
     "unit_trend_status": "available",
@@ -121,14 +126,15 @@ See `proposal.md` for motivation. Today:
   - **Card formatting**:
     - `Unit Price` mode: `Last Price` hero `$0.95 / 100 g` + `(400 g)`, meta `Aldi • 2026-03-15 • $3.80`; `Lowest Price · By Unit` hero `$0.77 / 100 g` + `(500 g)`, meta `Trader Joe's • 2026-02-18 • $3.85`.
     - `Item Price` mode: `Last Price` hero `$3.80` + `(400 g)`, meta `Aldi • 2026-03-15 • $0.95 / 100 g`; `Lowest Price · By Unit` (when `comparison_basis === "unit_price"`) keeps hero `$3.85` + `(500 g)`, meta `Trader Joe's • 2026-02-18 • $0.77 / 100 g`.
-  - **Two-line trend badge** (always anchored to `comparison_basis`):
+  - **Two-line trend badge** (always anchored to `comparison_basis`; hidden when `trend === null`, e.g., when only 1 priced entry exists in `3M`):
     - Label: `Unit price up 18.8%` / `Unit price down ...` / `Unit price steady` (or `Item price ...`).
-    - Subtext: `$0.80 → $0.95 / 100 g` when `prior_count === 1`, `avg $0.80 → $0.95 / 100 g` when `prior_count > 1`, plus `· Unit trend unavailable` only when `unit_trend_status === "partial_or_incomparable"`.
+    - Subtext: `$0.80 → $0.95 / 100 g` when `prior_count === 1`, `Prior {prior_count} avg $0.80 → $0.95 / 100 g` when `prior_count >= 2`, plus `· Unit trend unavailable` only when `trend !== null && unit_trend_status === "partial_or_incomparable"`.
 - **Custom SVG Chart (`PriceHistoryChart.tsx`)**:
   - Plots entries chronologically (`oldest` -> `latest`) grouped into one series per store (plus an `"Unassigned Store"` series when `store_id == null` entries exist), assigned from a fixed accessible light/dark palette (`indigo-600`, `teal-600`, `amber-600`, `rose-600`, `sky-600`, `violet-600`).
   - Y-axis plots `comparable_unit_price_cents` in `Unit Price` mode (filtering out entries without `comparable_unit_price_cents` and showing a subtle caption when points are omitted) and `price_cents` in `Item Price` mode.
-  - Renders horizontal gridlines, dashed horizontal average reference line, interactive pointer + keyboard-focusable (`tabIndex={0}`, `aria-label` per point) markers, and an edge-clamped hover/focus/tap tooltip showing date, store, variant/measurement, item price, and unit price.
-  - Hidden completely when fewer than 2 plottable points exist in the active mode/range; shows an empty-range prompt with a button to switch to `All` when `range !== "all"` and `has_any_entries === true`.
+  - Renders horizontal gridlines, dashed horizontal average reference line explicitly labeled with the plotted entry count (`All {plottedCount} avg ($0.84 / 100 g)` / `All {plottedCount} avg $0.84/100g` to contrast cleanly with `Prior {prior_count} avg`), interactive pointer + keyboard-focusable (`tabIndex={0}`, `aria-label` per point) markers, and an edge-clamped hover/focus/tap tooltip showing date, store, variant/measurement, item price, and unit price.
+  - **Responsive mobile layout**: Measure the chart container's actual pixel width with `ResizeObserver` (defaulting cleanly when unavailable in SSR/JSDOM) and size the SVG `viewBox` 1:1 with the container width (`height = 180` when `width < 480`, `212` otherwise; `padLeft = 46` on mobile vs `64` on wider viewports, `padRight = 14`, `padTop = 14`, `padBottom = 26`) so `1 SVG unit === 1 CSS pixel` with zero vertical letterboxing or shrunk axis fonts/markers. On narrow screens (`sm:hidden`), render an inline selected-point detail bar beneath the chart when a point is tapped/focused while retaining the floating hover/focus tooltip on wider viewports (`hidden sm:block`).
+  - Hidden completely when fewer than 2 plottable points exist in the active mode/range; shows an empty-range prompt with a button to switch to `All` when `range !== "all"` and `has_any_entries === true`, and a compact note to switch to `All` for trends and chart when `range !== "all"` has only 1 priced entry while `total_priced_entries >= 2` (keeping **Last Price** visible and hiding trend/deal badges cleanly without showing `"Unit trend unavailable"`).
 - **Existing desktop table bug fix**: In `ProductDetailPage.tsx:922-946`, note that the `Item` header column currently renders conditionally without a matching `<td>` cell; keep the existing Price History table structure aligned (`Date`, `Store`, `Variant`, `Qty`, `Item Price`, `Unit Price`) when refactoring into `PriceHistorySection`.
 - **Note on community review**: Revised multi-store mockups matching this design were posted to GitHub issue #59; any wording or minor UI adjustments requested during review can be folded into this change via `openspec-update-change` prior to apply.
 

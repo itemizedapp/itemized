@@ -1158,8 +1158,8 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     expect(within(phSection).getByText("Lowest Price")).toBeInTheDocument();
     expect(within(phSection).getAllByText("$5.99").length).toBeGreaterThanOrEqual(1);
     expect(within(phSection).getAllByText("$3.99").length).toBeGreaterThanOrEqual(1);
-    expect(within(phSection).getByText("($0.37 / oz)")).toBeInTheDocument();
-    expect(within(phSection).getByText("($0.25 / oz)")).toBeInTheDocument();
+    expect(within(phSection).getAllByText("$0.37 / oz").length).toBeGreaterThanOrEqual(1);
+    expect(within(phSection).getAllByText("$0.25 / oz").length).toBeGreaterThanOrEqual(1);
     expect(within(phSection).getByText("×3")).toBeInTheDocument();
 
     // Edit item #5 store and price via ItemEditModal
@@ -1204,6 +1204,566 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     const emptyPh = await screen.findByTestId("price-history-section");
     expect(within(emptyPh).getByText("No store or price history recorded yet.")).toBeInTheDocument();
     expect(within(emptyPh).queryByText("$0.00")).not.toBeInTheDocument();
+  });
+
+  it("supports multi-store shrinkflation chart, Unit/Item toggle, missing-weight fallback, and 3M/1Y/All filtering", async () => {
+    const shrinkflationAllResponse = {
+      range: "all",
+      has_any_entries: true,
+      total_priced_entries: 4,
+      comparison_basis: "unit_price",
+      comparison_unit: "100g",
+      unit_trend_status: "available",
+      last_purchase: {
+        price_cents: 380,
+        store_id: 1,
+        store_name: "Aldi",
+        purchased_on_date: "2026-03-15",
+        variant_id: 11,
+        variant_name: "400 g",
+        unit_price_cents: 95,
+        unit_price_unit: "100g",
+        measurement_value: 400,
+        measurement_unit: "g",
+        comparable_unit_price_cents: 95,
+        comparable_unit_price_unit: "100g",
+      },
+      lowest_price: {
+        price_cents: 385,
+        store_id: 2,
+        store_name: "Trader Joe's",
+        purchased_on_date: "2026-02-18",
+        variant_id: 10,
+        variant_name: "500 g",
+        unit_price_cents: 77,
+        unit_price_unit: "100g",
+        measurement_value: 500,
+        measurement_unit: "g",
+        comparable_unit_price_cents: 77,
+        comparable_unit_price_unit: "100g",
+      },
+      trend: {
+        basis: "unit_price",
+        unit: "100g",
+        direction: "up",
+        percent_change: 18.8,
+        prior_avg: 80,
+        latest: 95,
+        prior_count: 3,
+      },
+      deal: null,
+      store_summaries: [
+        {
+          store_id: 2,
+          store_name: "Trader Joe's",
+          latest: {
+            price_cents: 385,
+            store_id: 2,
+            store_name: "Trader Joe's",
+            purchased_on_date: "2026-02-18",
+            variant_id: 10,
+            variant_name: "500 g",
+            unit_price_cents: 77,
+            unit_price_unit: "100g",
+            comparable_unit_price_cents: 77,
+            comparable_unit_price_unit: "100g",
+          },
+          lowest: {
+            price_cents: 385,
+            store_id: 2,
+            store_name: "Trader Joe's",
+            purchased_on_date: "2026-02-18",
+            variant_id: 10,
+            variant_name: "500 g",
+            unit_price_cents: 77,
+            unit_price_unit: "100g",
+            comparable_unit_price_cents: 77,
+            comparable_unit_price_unit: "100g",
+          },
+          last_purchased_date: "2026-02-18",
+          entry_count: 2,
+        },
+        {
+          store_id: 1,
+          store_name: "Aldi",
+          latest: {
+            price_cents: 380,
+            store_id: 1,
+            store_name: "Aldi",
+            purchased_on_date: "2026-03-15",
+            variant_id: 11,
+            variant_name: "400 g",
+            unit_price_cents: 95,
+            unit_price_unit: "100g",
+            comparable_unit_price_cents: 95,
+            comparable_unit_price_unit: "100g",
+          },
+          lowest: {
+            price_cents: 400,
+            store_id: 1,
+            store_name: "Aldi",
+            purchased_on_date: "2026-01-20",
+            variant_id: 10,
+            variant_name: "500 g",
+            unit_price_cents: 80,
+            unit_price_unit: "100g",
+            comparable_unit_price_cents: 80,
+            comparable_unit_price_unit: "100g",
+          },
+          last_purchased_date: "2026-03-15",
+          entry_count: 2,
+        },
+      ],
+      entries: [
+        {
+          purchased_on_date: "2026-03-15",
+          store_id: 1,
+          store_name: "Aldi",
+          variant_id: 11,
+          variant_name: "400 g",
+          quantity: 1,
+          price_cents: 380,
+          unit_price_cents: 95,
+          unit_price_unit: "100g",
+          measurement_value: 400,
+          measurement_unit: "g",
+          comparable_unit_price_cents: 95,
+          comparable_unit_price_unit: "100g",
+        },
+        {
+          purchased_on_date: "2026-02-18",
+          store_id: 2,
+          store_name: "Trader Joe's",
+          variant_id: 10,
+          variant_name: "500 g",
+          quantity: 1,
+          price_cents: 385,
+          unit_price_cents: 77,
+          unit_price_unit: "100g",
+          measurement_value: 500,
+          measurement_unit: "g",
+          comparable_unit_price_cents: 77,
+          comparable_unit_price_unit: "100g",
+        },
+        {
+          purchased_on_date: "2026-01-20",
+          store_id: 1,
+          store_name: "Aldi",
+          variant_id: 10,
+          variant_name: "500 g",
+          quantity: 1,
+          price_cents: 400,
+          unit_price_cents: 80,
+          unit_price_unit: "100g",
+          measurement_value: 500,
+          measurement_unit: "g",
+          comparable_unit_price_cents: 80,
+          comparable_unit_price_unit: "100g",
+        },
+        {
+          purchased_on_date: "2026-01-05",
+          store_id: 2,
+          store_name: "Trader Joe's",
+          variant_id: 10,
+          variant_name: "500 g",
+          quantity: 1,
+          price_cents: 415,
+          unit_price_cents: 83,
+          unit_price_unit: "100g",
+          measurement_value: 500,
+          measurement_unit: "g",
+          comparable_unit_price_cents: 83,
+          comparable_unit_price_unit: "100g",
+        },
+      ],
+    };
+
+    const single3mResponse = {
+      range: "3m",
+      has_any_entries: true,
+      total_priced_entries: 4,
+      comparison_basis: "unit_price",
+      comparison_unit: "100g",
+      unit_trend_status: "insufficient_history",
+      last_purchase: shrinkflationAllResponse.last_purchase,
+      lowest_price: shrinkflationAllResponse.last_purchase,
+      trend: null,
+      deal: null,
+      store_summaries: [shrinkflationAllResponse.store_summaries[1]],
+      entries: [shrinkflationAllResponse.entries[0]],
+    };
+
+    const empty1yResponse = {
+      range: "1y",
+      has_any_entries: true,
+      total_priced_entries: 4,
+      comparison_basis: "item_price",
+      comparison_unit: null,
+      unit_trend_status: "insufficient_history",
+      last_purchase: null,
+      lowest_price: null,
+      trend: null,
+      deal: null,
+      store_summaries: [],
+      entries: [],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, printers_enabled: false, currency_code: "USD", user: { id: 1, email: "a@b.c", role: "member" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(MOCK_PRODUCT_RESPONSE), { status: 200 });
+        }
+        if (url === "/api/products/1/price-history?range=all") {
+          return new Response(JSON.stringify(shrinkflationAllResponse), { status: 200 });
+        }
+        if (url === "/api/products/1/price-history?range=3m") {
+          return new Response(JSON.stringify(single3mResponse), { status: 200 });
+        }
+        if (url === "/api/products/1/price-history?range=1y") {
+          return new Response(JSON.stringify(empty1yResponse), { status: 200 });
+        }
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/store-layouts") return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const ph = await screen.findByTestId("price-history-section");
+    const lastCard = await within(ph).findByTestId("price-history-last-card");
+    const lowestCard = within(ph).getByTestId("price-history-lowest-card");
+
+    // Default Unit Price view
+    await waitFor(() => {
+      expect(within(lastCard).getByText("$0.95 / 100 g")).toBeInTheDocument();
+    });
+    expect(within(lastCard).getByText("(400 g)")).toBeInTheDocument();
+    expect(within(lastCard).getByTestId("price-history-trend-badge")).toHaveTextContent("↑ Unit price up 18.8%");
+    expect(within(lastCard).getByTestId("price-history-trend-subtext")).toHaveTextContent("Prior 3 avg $0.80 → $0.95 / 100 g");
+    expect(within(lowestCard).getByText("$0.77 / 100 g")).toBeInTheDocument();
+    expect(within(lowestCard).getByText("(500 g)")).toBeInTheDocument();
+
+    const chart = within(ph).getByTestId("price-history-chart");
+    expect(within(chart).getByText("Unit Price (USD / 100 g)")).toBeInTheDocument();
+    expect(within(chart).getByText("All 4 avg ($0.84 / 100 g)")).toBeInTheDocument();
+    expect(within(ph).getByTestId("price-history-store-summaries")).toBeInTheDocument();
+    expect(within(ph).getByTestId("store-summary-card-2")).toHaveTextContent("Trader Joe's");
+    expect(within(ph).getByTestId("store-summary-card-1")).toHaveTextContent("Aldi");
+
+    // Interactive chart tooltip via keyboard focus / click
+    const pointBtns = within(chart).getAllByRole("button");
+    fireEvent.focus(pointBtns[pointBtns.length - 1]);
+    expect(within(chart).getByTestId("price-history-chart-tooltip")).toHaveTextContent("2026-03-15");
+
+    // Toggle to Item Price -> chart and hero prices update, trend & Lowest Price remain anchored to unit price
+    fireEvent.click(within(ph).getByRole("radio", { name: "Item Price" }));
+    expect(within(chart).getByText("Item Price (USD)")).toBeInTheDocument();
+    expect(within(chart).getByText("All 4 avg ($3.95)")).toBeInTheDocument();
+    expect(within(lastCard).getByText("$3.80")).toBeInTheDocument();
+    expect(within(lastCard).getByTestId("price-history-trend-badge")).toHaveTextContent("↑ Unit price up 18.8%");
+    expect(within(lastCard).getByTestId("price-history-trend-subtext")).toHaveTextContent("Prior 3 avg $0.80 → $0.95 / 100 g");
+    expect(within(lowestCard).getByText("$3.85")).toBeInTheDocument();
+
+    // Switch All -> 3M with 1 remaining purchase: price stays visible, trend/deal/chart hide without "Unit trend unavailable"
+    fireEvent.click(within(ph).getByRole("radio", { name: "3M" }));
+    const singleNote = await within(ph).findByTestId("price-history-single-range-note");
+    expect(singleNote).toBeInTheDocument();
+    expect(within(ph).getByTestId("price-history-last-card")).toHaveTextContent("$0.95 / 100 g");
+    expect(within(ph).queryByTestId("price-history-trend-badge")).not.toBeInTheDocument();
+    expect(within(ph).queryByTestId("price-history-deal-badge")).not.toBeInTheDocument();
+    expect(within(ph).queryByTestId("price-history-chart")).not.toBeInTheDocument();
+    expect(within(ph).queryByText(/Unit trend unavailable/i)).not.toBeInTheDocument();
+
+    // Switch to 1Y (empty range) and reset back to All
+    fireEvent.click(within(ph).getByRole("radio", { name: "1Y" }));
+    const emptyRange = await within(ph).findByTestId("price-history-empty-range");
+    fireEvent.click(within(emptyRange).getByRole("button", { name: "View all history" }));
+    await waitFor(() => {
+      expect(within(ph).getByTestId("price-history-trend-badge")).toHaveTextContent("↑ Unit price up 18.8%");
+      expect(within(ph).getByTestId("price-history-chart")).toBeInTheDocument();
+    });
+    unmount();
+
+    // Missing weight fallback + unmeasured product check
+    const missingWeightResponse = {
+      range: "all",
+      has_any_entries: true,
+      total_priced_entries: 3,
+      comparison_basis: "item_price",
+      comparison_unit: null,
+      unit_trend_status: "partial_or_incomparable",
+      last_purchase: {
+        price_cents: 380,
+        store_id: 1,
+        store_name: "Aldi",
+        purchased_on_date: "2026-03-15",
+        variant_id: null,
+        variant_name: "Default",
+        unit_price_cents: null,
+        unit_price_unit: null,
+      },
+      lowest_price: {
+        price_cents: 380,
+        store_id: 1,
+        store_name: "Aldi",
+        purchased_on_date: "2026-03-15",
+        variant_id: null,
+        variant_name: "Default",
+        unit_price_cents: null,
+        unit_price_unit: null,
+      },
+      trend: {
+        basis: "item_price",
+        unit: null,
+        direction: "down",
+        percent_change: -5,
+        prior_avg: 400,
+        latest: 380,
+        prior_count: 2,
+      },
+      deal: "lowest",
+      store_summaries: [],
+      entries: [
+        { purchased_on_date: "2026-03-15", store_id: 1, store_name: "Aldi", variant_id: null, variant_name: "Default", quantity: 1, price_cents: 380, unit_price_cents: null, unit_price_unit: null },
+        { purchased_on_date: "2026-02-18", store_id: 2, store_name: "Trader Joe's", variant_id: null, variant_name: "Default", quantity: 1, price_cents: 385, unit_price_cents: null, unit_price_unit: null },
+        { purchased_on_date: "2026-01-05", store_id: 2, store_name: "Trader Joe's", variant_id: 10, variant_name: "500 g", quantity: 1, price_cents: 415, unit_price_cents: 83, unit_price_unit: "100g", measurement_value: 500, measurement_unit: "g" },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(JSON.stringify({ initialized: true, printers_enabled: false, currency_code: "USD", user: { id: 1, email: "a@b.c", role: "member" } }), { status: 200 });
+        }
+        if (url === "/api/products/1") return new Response(JSON.stringify(MOCK_PRODUCT_RESPONSE), { status: 200 });
+        if (url.startsWith("/api/products/1/price-history")) return new Response(JSON.stringify(missingWeightResponse), { status: 200 });
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/store-layouts") return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view2 = render(
+      <QueryClientProvider client={qc2}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const ph2 = await screen.findByTestId("price-history-section");
+    await waitFor(() => {
+      expect(within(ph2).getByTestId("price-history-trend-badge")).toHaveTextContent("↓ Item price down 5%");
+    });
+    expect(within(ph2).getByRole("radio", { name: "Unit Price" })).toBeDisabled();
+    expect(within(ph2).getByTestId("price-history-deal-badge")).toHaveTextContent("Lowest");
+    expect(within(ph2).getByTestId("price-history-trend-subtext")).toHaveTextContent(
+      "Prior 2 avg $4.00 → $3.80 · Unit trend unavailable"
+    );
+    expect(within(ph2).getByTestId("price-history-chart")).toHaveTextContent("All 3 avg ($3.93)");
+    view2.unmount();
+
+    // Unmeasured product hides Unit Price toggle and omits "Unit trend unavailable"
+    const unmeasuredResponse = {
+      ...missingWeightResponse,
+      total_priced_entries: 2,
+      unit_trend_status: "no_measurements",
+      trend: { basis: "item_price", unit: null, direction: "down", percent_change: -5, prior_avg: 400, latest: 380, prior_count: 1 },
+      entries: missingWeightResponse.entries.slice(0, 2),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(JSON.stringify({ initialized: true, printers_enabled: false, currency_code: "USD", user: { id: 1, email: "a@b.c", role: "member" } }), { status: 200 });
+        }
+        if (url === "/api/products/1") return new Response(JSON.stringify(MOCK_PRODUCT_RESPONSE), { status: 200 });
+        if (url.startsWith("/api/products/1/price-history")) return new Response(JSON.stringify(unmeasuredResponse), { status: 200 });
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/store-layouts") return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc3 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc3}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const ph3 = await screen.findByTestId("price-history-section");
+    await waitFor(() => {
+      expect(within(ph3).getByTestId("price-history-trend-badge")).toHaveTextContent("↓ Item price down 5%");
+    });
+    expect(within(ph3).queryByRole("radio", { name: "Unit Price" })).not.toBeInTheDocument();
+    expect(within(ph3).queryByText(/Unit trend unavailable/i)).not.toBeInTheDocument();
+  });
+
+  it("adapts SVG viewBox 1:1 on narrow mobile widths and renders inline point readout", async () => {
+    const origResizeObserver = globalThis.ResizeObserver;
+    class MockResizeObserver {
+      private cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        this.cb(
+          [{ target, contentRect: { width: 340, height: 176 } as DOMRectReadOnly } as ResizeObserverEntry],
+          this as unknown as ResizeObserver
+        );
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+
+    try {
+      const mobileHistory = {
+        range: "all",
+        has_any_entries: true,
+        total_priced_entries: 2,
+        comparison_basis: "unit_price",
+        comparison_unit: "oz",
+        unit_trend_status: "available",
+        last_purchase: {
+          price_cents: 179,
+          store_id: 1,
+          store_name: "Aldi",
+          purchased_on_date: "2026-12-17",
+          variant_id: 10,
+          variant_name: "15 oz",
+          unit_price_cents: 11.93,
+          unit_price_unit: "oz",
+          measurement_value: 15,
+          measurement_unit: "oz",
+        },
+        lowest_price: {
+          price_cents: 129,
+          store_id: 2,
+          store_name: "Valley Bulk Club",
+          purchased_on_date: "2026-11-18",
+          variant_id: 10,
+          variant_name: "15 oz",
+          unit_price_cents: 8.6,
+          unit_price_unit: "oz",
+          measurement_value: 15,
+          measurement_unit: "oz",
+        },
+        trend: {
+          basis: "unit_price",
+          unit: "oz",
+          direction: "up",
+          percent_change: 38.7,
+          prior_avg: 8.6,
+          latest: 11.93,
+          prior_count: 1,
+        },
+        deal: null,
+        store_summaries: [],
+        entries: [
+          {
+            purchased_on_date: "2026-12-17",
+            store_id: 1,
+            store_name: "Aldi",
+            variant_id: 10,
+            variant_name: "15 oz",
+            quantity: 1,
+            price_cents: 179,
+            unit_price_cents: 11.93,
+            unit_price_unit: "oz",
+            measurement_value: 15,
+            measurement_unit: "oz",
+            comparable_unit_price_cents: 11.93,
+            comparable_unit_price_unit: "oz",
+          },
+          {
+            purchased_on_date: "2026-11-18",
+            store_id: 2,
+            store_name: "Valley Bulk Club",
+            variant_id: 10,
+            variant_name: "15 oz",
+            quantity: 1,
+            price_cents: 129,
+            unit_price_cents: 8.6,
+            unit_price_unit: "oz",
+            measurement_value: 15,
+            measurement_unit: "oz",
+            comparable_unit_price_cents: 8.6,
+            comparable_unit_price_unit: "oz",
+          },
+        ],
+      };
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url === "/api/auth/status") {
+            return new Response(
+              JSON.stringify({ initialized: true, printers_enabled: false, currency_code: "USD", user: { id: 1, email: "a@b.c", role: "member" } }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/products/1") return new Response(JSON.stringify(MOCK_PRODUCT_RESPONSE), { status: 200 });
+          if (url.startsWith("/api/products/1/price-history")) return new Response(JSON.stringify(mobileHistory), { status: 200 });
+          if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+          if (url === "/api/store-layouts") return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        })
+      );
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={["/products/1"]}>
+            <Routes>
+              <Route path="/products/:id" element={<ProductDetailPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      const chart = await screen.findByTestId("price-history-chart");
+      const svg = within(chart).getByRole("img");
+      await waitFor(() => {
+        expect(svg).toHaveAttribute("viewBox", "0 0 340 176");
+      });
+
+      const pointBtns = within(chart).getAllByRole("button");
+      fireEvent.click(pointBtns[pointBtns.length - 1]);
+      const mobileReadout = within(chart).getByTestId("price-history-chart-mobile-readout");
+      expect(mobileReadout).toHaveTextContent("2026-12-17");
+      expect(mobileReadout).toHaveTextContent("Aldi");
+      expect(mobileReadout).toHaveTextContent("$1.79");
+      expect(mobileReadout).toHaveTextContent("$0.12 / oz");
+    } finally {
+      globalThis.ResizeObserver = origResizeObserver;
+    }
   });
 
   it("evaluates arithmetic expressions in ItemEditModal price field", async () => {
