@@ -59,6 +59,6 @@ For varied leftovers or homemade batches stored under one product (such as `Left
 When you record a store or price on purchases (**Shopping**, **Scan / Action**, or inline in **Items in Stock**), the product page tracks:
 
 - **Last Price** and **Lowest Price** across all recorded purchases, including consumed stock.
-- **Normalized unit prices** normalized to each product's default measurement unit (preserving human-scale units such as `lb`, `kg`, `gal`, `l`, `oz`, `fl oz`, and `ct`, while scaling tiny units such as `g` to `100 g` and `ml` to `100 ml`, or using the latest purchase's unit when no product default is set).
+- **Normalized unit prices** using the product's default unit (e.g., `lb`, `gal`, `oz`, `ct`; `g`/`ml` as `100 g`/`100 ml`, or latest purchase).
 - **Count packages**: **Count** (`ct`) is a fourth mutually exclusive measurement for pieces (`12 ct` equals a dozen), with unit prices normalized per `ct`.
 - **Inline editing**: Update or clear an item's store and price in **Items in Stock** (price fields evaluate math like `9.99 / 3`).
