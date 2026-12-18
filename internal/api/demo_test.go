@@ -651,3 +651,188 @@ func TestDemoModeLeftoversNamedItemsSearchAndDetail(t *testing.T) {
 		t.Fatalf("expected GET /api/items to expose a named Leftovers item, got %+v", itemsResp.Items)
 	}
 }
+
+func TestDemoModePriceHistoryAndShoppingHints(t *testing.T) {
+	clearDemoLLMEnv(t)
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	// Use real time.Now() because /api/products/{id}/price-history computes 3m/1y cutoffs relative to time.Now().UTC().
+	mgr, err := demo.NewManager(conn, time.Hour)
+	if err != nil {
+		t.Fatalf("new demo manager: %v", err)
+	}
+	spaFS := fstest.MapFS{
+		"index.html": {Data: []byte("<!doctype html><html><body>itemized-spa</body></html>")},
+	}
+	srv := NewServer(conn, spaFS)
+	srv.EnableDemoMode(mgr)
+	h := srv.Handler()
+
+	// 1. Verify all 3 seeded stores via GET /api/store-layouts.
+	rec := doReq(t, h, http.MethodGet, "/api/store-layouts", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/store-layouts expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var storesResp struct {
+		StoreLayouts []struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		} `json:"store_layouts"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&storesResp); err != nil {
+		t.Fatalf("decode store layouts: %v", err)
+	}
+	storeIDByName := make(map[string]int64, len(storesResp.StoreLayouts))
+	for _, sl := range storesResp.StoreLayouts {
+		storeIDByName[sl.Name] = sl.ID
+	}
+	for _, wantStore := range []string{"Neighborhood Market", "Valley Bulk Club", "Corner Co-op"} {
+		if _, ok := storeIDByName[wantStore]; !ok {
+			t.Fatalf("missing seeded store %q in %+v", wantStore, storesResp.StoreLayouts)
+		}
+	}
+
+	// 2. Map seeded product names to IDs.
+	rec = doReq(t, h, http.MethodGet, "/api/products?status=all", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/products expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var prodResp struct {
+		Products []Product `json:"products"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&prodResp); err != nil {
+		t.Fatalf("decode products: %v", err)
+	}
+	prodIDByName := make(map[string]int64, len(prodResp.Products))
+	for _, p := range prodResp.Products {
+		prodIDByName[p.Name] = p.ID
+	}
+
+	fetchHistory := func(pid int64, rng string) ProductPriceHistoryResponse {
+		t.Helper()
+		rec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history?range=%s", pid, rng), nil, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET price-history?range=%s for product %d expected 200, got %d: %s", rng, pid, rec.Code, rec.Body.String())
+		}
+		var out ProductPriceHistoryResponse
+		if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+			t.Fatalf("decode price-history?range=%s for product %d: %v", rng, pid, err)
+		}
+		return out
+	}
+
+	// 3. Verify all 14 store-bought products across range=all, range=1y, range=3m; Leftovers remains unpriced.
+	for name, pid := range prodIDByName {
+		allHist := fetchHistory(pid, "all")
+		oneYrHist := fetchHistory(pid, "1y")
+		threeMoHist := fetchHistory(pid, "3m")
+
+		if name == "Leftovers" {
+			if allHist.HasAnyEntries {
+				t.Fatalf("expected Leftovers to have no price history, got %+v", allHist)
+			}
+			continue
+		}
+
+		if allHist.ComparisonBasis != "unit_price" || allHist.UnitTrendStatus != "available" {
+			t.Fatalf("%q range=all expected unit_price/available, got basis=%q status=%q", name, allHist.ComparisonBasis, allHist.UnitTrendStatus)
+		}
+		if len(allHist.StoreSummaries) < 2 {
+			t.Fatalf("%q range=all expected >=2 store summaries, got %d", name, len(allHist.StoreSummaries))
+		}
+		if !(len(allHist.Entries) > len(oneYrHist.Entries) && len(oneYrHist.Entries) > len(threeMoHist.Entries)) {
+			t.Fatalf("%q expected strictly decreasing entry counts across all>1y>3m, got all=%d 1y=%d 3m=%d",
+				name, len(allHist.Entries), len(oneYrHist.Entries), len(threeMoHist.Entries))
+		}
+
+		switch name {
+		case "Oil, Olive, Extra Virgin", "Soap, Dish":
+			if len(threeMoHist.Entries) != 1 || len(oneYrHist.Entries) < 2 {
+				t.Fatalf("%q expected 1 entry in 3m and >=2 in 1y, got 3m=%d 1y=%d",
+					name, len(threeMoHist.Entries), len(oneYrHist.Entries))
+			}
+		default:
+			if len(threeMoHist.Entries) < 2 {
+				t.Fatalf("%q expected >=2 entries in 3m, got %d", name, len(threeMoHist.Entries))
+			}
+		}
+
+		// Product-specific analytics showcases:
+		switch name {
+		case "Pasta, Whole Grain":
+			seenUnits := map[string]bool{}
+			for _, e := range allHist.Entries {
+				if e.UnitPriceUnit != nil {
+					seenUnits[*e.UnitPriceUnit] = true
+				}
+				if e.ComparableUnitPriceCents == nil {
+					t.Fatalf("Pasta, Whole Grain entry missing comparable_unit_price_cents: %+v", e)
+				}
+			}
+			if !seenUnits["oz"] || !seenUnits["100g"] {
+				t.Fatalf("Pasta, Whole Grain expected both oz and 100g raw units, got %+v", seenUnits)
+			}
+		case "Yogurt, Greek":
+			if allHist.Trend == nil || allHist.Trend.Basis != "unit_price" || allHist.Trend.Direction != "up" {
+				t.Fatalf("Yogurt, Greek expected upward unit_price shrinkflation trend, got %+v", allHist.Trend)
+			}
+			if allHist.LastPurchase == nil || allHist.LastPurchase.PriceCents != 529 {
+				t.Fatalf("Yogurt, Greek expected latest shrinkflated price 529, got %+v", allHist.LastPurchase)
+			}
+		case "Paper Towels":
+			if allHist.ComparisonUnit == nil || *allHist.ComparisonUnit != "ct" {
+				t.Fatalf("Paper Towels expected comparison_unit 'ct', got %v", allHist.ComparisonUnit)
+			}
+		case "Salsa, Fresh":
+			for _, e := range allHist.Entries {
+				if e.VariantID != nil {
+					t.Fatalf("Salsa, Fresh expected variantless product-fallback entries, got variant_id=%d", *e.VariantID)
+				}
+			}
+		case "Beans, Black":
+			if allHist.Deal == nil || *allHist.Deal != "lowest" {
+				t.Fatalf("Beans, Black expected deal 'lowest', got %v", allHist.Deal)
+			}
+		case "Berries, Mixed":
+			if allHist.Deal == nil || *allHist.Deal != "near_lowest" {
+				t.Fatalf("Berries, Mixed expected deal 'near_lowest', got %v", allHist.Deal)
+			}
+		case "Stock, Chicken":
+			if allHist.Trend == nil || allHist.Trend.Direction != "steady" {
+				t.Fatalf("Stock, Chicken expected 'steady' trend, got %+v", allHist.Trend)
+			}
+		}
+	}
+
+	// 4. Verify Shopping List cheaper_store hints for Neighborhood Market.
+	marketID := storeIDByName["Neighborhood Market"]
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/shopping?store_layout_id=%d", marketID), nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/shopping expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var shopResp struct {
+		Shopping ShoppingState `json:"shopping"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&shopResp); err != nil {
+		t.Fatalf("decode shopping: %v", err)
+	}
+	hintsByProduct := make(map[string]*ShoppingPriceHint)
+	for _, g := range shopResp.Shopping.Groups {
+		for _, item := range g.Items {
+			hintsByProduct[item.Name] = item.PriceHint
+		}
+	}
+	for _, prodName := range []string{"Coffee, Whole Bean", "Paper Towels", "Water, Sparkling"} {
+		hint := hintsByProduct[prodName]
+		if hint == nil || hint.CheaperStore == nil {
+			t.Fatalf("expected cheaper_store hint on %q in Neighborhood Market shopping list, got %+v", prodName, hint)
+		}
+		if hint.CheaperStore.StoreName != "Valley Bulk Club" || hint.CheaperStore.ComparedBy != "unit_price" || hint.CheaperStore.SavingsPercent < 10.0 {
+			t.Fatalf("unexpected cheaper_store on %q: %+v", prodName, hint.CheaperStore)
+		}
+	}
+}

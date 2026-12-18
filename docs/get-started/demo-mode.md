@@ -16,7 +16,7 @@ Demo mode lets anyone explore itemized without creating an account or affecting 
 ## What is included
 
 - **No login required**: Visitors are signed in automatically as the demo household administrator.
-- **Sample household data**: Pre-seeded locations (*Kitchen*, *Pantry*, *Fridge*, *Freezer*), categories, products, variants, barcodes, and in-stock/due-soon/overdue items.
+- **Sample household data**: Pre-seeded locations (*Kitchen*, *Pantry*, *Fridge*, *Freezer*), categories, three sample stores (*Neighborhood Market*, *Valley Bulk Club*, and *Corner Co-op*), products with multi-size variants and barcodes, multi-year price history with normalized unit-price tracking, and in-stock/due-soon/overdue items.
 - **Top-of-window reset countdown**: A full-width banner at the very top of the window (above the `itemized` logo and header on desktop and mobile) shows when sample data will reset back to its clean baseline. On mobile it absorbs the device safe-area inset.
 
 ## Sandboxed actions in demo mode

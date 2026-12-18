@@ -265,11 +265,11 @@ func TestSeedPopulatesExpectedStatesAndFTS(t *testing.T) {
 
 	// Verify sample Stores and priced items are seeded and custom shopping sessions/stores are wiped on Reset.
 	var seededLayouts, pricedItemsCount int
-	if err := conn.QueryRow(`SELECT COUNT(1) FROM store_layouts WHERE name IN ('Neighborhood Market', 'Valley Bulk Club')`).Scan(&seededLayouts); err != nil || seededLayouts != 2 {
-		t.Fatalf("expected 2 seeded stores, got %d (err=%v)", seededLayouts, err)
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM store_layouts WHERE name IN ('Neighborhood Market', 'Valley Bulk Club', 'Corner Co-op')`).Scan(&seededLayouts); err != nil || seededLayouts != 3 {
+		t.Fatalf("expected 3 seeded stores, got %d (err=%v)", seededLayouts, err)
 	}
-	if err := conn.QueryRow(`SELECT COUNT(1) FROM items WHERE price_cents IS NOT NULL AND store_id IS NOT NULL`).Scan(&pricedItemsCount); err != nil || pricedItemsCount < 5 {
-		t.Fatalf("expected >=5 seeded priced items, got %d (err=%v)", pricedItemsCount, err)
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM items WHERE price_cents IS NOT NULL AND store_id IS NOT NULL`).Scan(&pricedItemsCount); err != nil || pricedItemsCount < 100 {
+		t.Fatalf("expected >=100 seeded priced items, got %d (err=%v)", pricedItemsCount, err)
 	}
 
 	nowStr := time.Now().UTC().Format(time.RFC3339)
@@ -302,9 +302,9 @@ func TestSeedPopulatesExpectedStatesAndFTS(t *testing.T) {
 	_ = conn.QueryRow(`SELECT COUNT(1) FROM shopping_dismissals`).Scan(&dismissals)
 	_ = conn.QueryRow(`SELECT COUNT(1) FROM shopping_cart_items`).Scan(&cartItems)
 	_ = conn.QueryRow(`SELECT COUNT(1) FROM shopping_put_away_items`).Scan(&putAwayItems)
-	_ = conn.QueryRow(`SELECT COUNT(1) FROM store_layouts WHERE name = 'Neighborhood Market'`).Scan(&seededLayouts)
-	if customLayoutCount != 0 || dismissals != 0 || cartItems != 0 || putAwayItems != 0 || seededLayouts != 1 {
-		t.Fatalf("expected demo reset to wipe shopping data and restore sample layout; customLayouts=%d dismissals=%d cart=%d putAway=%d seeded=%d",
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM store_layouts WHERE name IN ('Neighborhood Market', 'Valley Bulk Club', 'Corner Co-op')`).Scan(&seededLayouts)
+	if customLayoutCount != 0 || dismissals != 0 || cartItems != 0 || putAwayItems != 0 || seededLayouts != 3 {
+		t.Fatalf("expected demo reset to wipe shopping data and restore sample stores; customLayouts=%d dismissals=%d cart=%d putAway=%d seeded=%d",
 			customLayoutCount, dismissals, cartItems, putAwayItems, seededLayouts)
 	}
 
@@ -409,5 +409,267 @@ func TestManagerLazyResetAndConcurrency(t *testing.T) {
 	}
 	if soupDates != "2026-11-24|2026-11-28" {
 		t.Fatalf("recomputed Leftovers soup dates = %q, want %q", soupDates, "2026-11-24|2026-11-28")
+	}
+}
+
+func TestSeedPriceHistoryAndVariants(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	baseNow := time.Date(2026, 11, 25, 17, 20, 0, 0, time.UTC)
+	if _, err := NewManagerWithClock(conn, time.Hour, func() time.Time { return baseNow }); err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+
+	// 1. Zero invalid "fl oz" units with space; every product/variant passes domain.ValidateMeasurement.
+	var badUnitCount int
+	if err := conn.QueryRow(`
+		SELECT (SELECT COUNT(1) FROM products WHERE volume_unit = 'fl oz' OR weight_unit = 'fl oz' OR length_unit = 'fl oz' OR count_unit = 'fl oz') +
+		       (SELECT COUNT(1) FROM variants WHERE volume_unit = 'fl oz' OR weight_unit = 'fl oz' OR length_unit = 'fl oz' OR count_unit = 'fl oz')
+	`).Scan(&badUnitCount); err != nil {
+		t.Fatalf("check bad units: %v", err)
+	}
+	if badUnitCount != 0 {
+		t.Fatalf("expected 0 invalid 'fl oz' units, got %d", badUnitCount)
+	}
+
+	scanMeas := func(volV, wtV, lenV, cntV sql.NullFloat64, volU, wtU, lenU, cntU sql.NullString) domain.Measurement {
+		var m domain.Measurement
+		if volV.Valid {
+			v := volV.Float64
+			m.VolumeValue = &v
+		}
+		if volU.Valid {
+			u := volU.String
+			m.VolumeUnit = &u
+		}
+		if wtV.Valid {
+			v := wtV.Float64
+			m.WeightValue = &v
+		}
+		if wtU.Valid {
+			u := wtU.String
+			m.WeightUnit = &u
+		}
+		if lenV.Valid {
+			v := lenV.Float64
+			m.LengthValue = &v
+		}
+		if lenU.Valid {
+			u := lenU.String
+			m.LengthUnit = &u
+		}
+		if cntV.Valid {
+			v := cntV.Float64
+			m.CountValue = &v
+		}
+		if cntU.Valid {
+			u := cntU.String
+			m.CountUnit = &u
+		}
+		return m
+	}
+
+	prodMeas := make(map[int64]domain.Measurement)
+	prodNames := make(map[int64]string)
+	pRows, err := conn.Query(`SELECT id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit FROM products`)
+	if err != nil {
+		t.Fatalf("query products: %v", err)
+	}
+	for pRows.Next() {
+		var id int64
+		var name string
+		var vv, wv, lv, cv sql.NullFloat64
+		var vu, wu, lu, cu sql.NullString
+		if err := pRows.Scan(&id, &name, &vv, &vu, &wv, &wu, &lv, &lu, &cv, &cu); err != nil {
+			pRows.Close()
+			t.Fatalf("scan product: %v", err)
+		}
+		m := scanMeas(vv, wv, lv, cv, vu, wu, lu, cu)
+		if err := domain.ValidateMeasurement(m); err != nil {
+			pRows.Close()
+			t.Fatalf("invalid product measurement for %q: %v", name, err)
+		}
+		prodMeas[id] = m
+		prodNames[id] = name
+	}
+	if err := pRows.Err(); err != nil {
+		pRows.Close()
+		t.Fatalf("iterate products: %v", err)
+	}
+	pRows.Close()
+
+	varMeas := make(map[int64]domain.Measurement)
+	varCountsByProduct := make(map[string]int)
+	vRows, err := conn.Query(`SELECT v.id, p.name, v.volume_value, v.volume_unit, v.weight_value, v.weight_unit, v.length_value, v.length_unit, v.count_value, v.count_unit FROM variants v JOIN products p ON p.id = v.product_id`)
+	if err != nil {
+		t.Fatalf("query variants: %v", err)
+	}
+	for vRows.Next() {
+		var id int64
+		var pname string
+		var vv, wv, lv, cv sql.NullFloat64
+		var vu, wu, lu, cu sql.NullString
+		if err := vRows.Scan(&id, &pname, &vv, &vu, &wv, &wu, &lv, &lu, &cv, &cu); err != nil {
+			vRows.Close()
+			t.Fatalf("scan variant: %v", err)
+		}
+		m := scanMeas(vv, wv, lv, cv, vu, wu, lu, cu)
+		if err := domain.ValidateMeasurement(m); err != nil {
+			vRows.Close()
+			t.Fatalf("invalid variant measurement on %q (id=%d): %v", pname, id, err)
+		}
+		varMeas[id] = m
+		varCountsByProduct[pname]++
+	}
+	if err := vRows.Err(); err != nil {
+		vRows.Close()
+		t.Fatalf("iterate variants: %v", err)
+	}
+	vRows.Close()
+
+	// 2. 13 store-bought products have >= 2 variants; Salsa, Fresh and Leftovers have 0 variants.
+	multiVariantCount := 0
+	for _, pname := range prodNames {
+		vc := varCountsByProduct[pname]
+		switch pname {
+		case "Salsa, Fresh", "Leftovers":
+			if vc != 0 {
+				t.Fatalf("expected 0 variants for %q, got %d", pname, vc)
+			}
+		default:
+			if vc < 2 {
+				t.Fatalf("expected >= 2 variants for %q, got %d", pname, vc)
+			}
+			multiVariantCount++
+		}
+	}
+	if multiVariantCount != 13 {
+		t.Fatalf("expected 13 multi-variant products, got %d", multiVariantCount)
+	}
+
+	// 3. Every store-bought product spans > 365 days across >= 2 stores with non-nil unit prices; Leftovers has 0 priced items.
+	todayStr := "2026-11-25"
+	oneYearCutoff := baseNow.AddDate(0, 0, -366).Format(dateLayout)
+	type prodStat struct {
+		minDate   string
+		maxDate   string
+		stores    map[int64]bool
+		pricedCnt int
+	}
+	stats := make(map[string]*prodStat)
+	for _, pname := range prodNames {
+		stats[pname] = &prodStat{stores: make(map[int64]bool)}
+	}
+
+	iRows, err := conn.Query(`SELECT product_id, variant_id, store_id, price_cents, purchased_on_date, consumed_on_date FROM items`)
+	if err != nil {
+		t.Fatalf("query items: %v", err)
+	}
+	for iRows.Next() {
+		var pid int64
+		var vid, sid, price sql.NullInt64
+		var purch, cons sql.NullString
+		if err := iRows.Scan(&pid, &vid, &sid, &price, &purch, &cons); err != nil {
+			iRows.Close()
+			t.Fatalf("scan item: %v", err)
+		}
+		pname := prodNames[pid]
+		st := stats[pname]
+
+		if cons.Valid {
+			if !purch.Valid || purch.String > cons.String || cons.String >= todayStr {
+				iRows.Close()
+				t.Fatalf("invalid consumed history dates on %q: purchased=%v consumed=%v today=%s", pname, purch, cons, todayStr)
+			}
+		}
+
+		if price.Valid {
+			if pname == "Leftovers" {
+				iRows.Close()
+				t.Fatalf("expected Leftovers to remain unpriced")
+			}
+			st.pricedCnt++
+			if sid.Valid {
+				st.stores[sid.Int64] = true
+			}
+			if purch.Valid {
+				if st.minDate == "" || purch.String < st.minDate {
+					st.minDate = purch.String
+				}
+				if st.maxDate == "" || purch.String > st.maxDate {
+					st.maxDate = purch.String
+				}
+			}
+			var vm domain.Measurement
+			if vid.Valid {
+				vm = varMeas[vid.Int64]
+			}
+			p := price.Int64
+			if up := domain.CalculateUnitPrice(&p, vm, prodMeas[pid]); up == nil {
+				iRows.Close()
+				t.Fatalf("expected non-nil unit price for %q (variant=%v, price=%d)", pname, vid, p)
+			}
+		}
+	}
+	if err := iRows.Err(); err != nil {
+		iRows.Close()
+		t.Fatalf("iterate items: %v", err)
+	}
+	iRows.Close()
+
+	for pname, st := range stats {
+		if pname == "Leftovers" {
+			if st.pricedCnt != 0 {
+				t.Fatalf("expected 0 priced items for Leftovers, got %d", st.pricedCnt)
+			}
+			continue
+		}
+		if st.pricedCnt < 6 {
+			t.Fatalf("expected >= 6 priced items for %q, got %d", pname, st.pricedCnt)
+		}
+		if len(st.stores) < 2 {
+			t.Fatalf("expected >= 2 stores for %q, got %d", pname, len(st.stores))
+		}
+		if st.minDate == "" || st.minDate > oneYearCutoff {
+			t.Fatalf("expected %q min purchase date <= %s (> 365d span), got %s", pname, oneYearCutoff, st.minDate)
+		}
+	}
+
+	// 4. Verify Milk, Whole latest 3 consumed items preserve 10-day purchase-to-due intervals.
+	mRows, err := conn.Query(`
+		SELECT julianday(i.due_on_date) - julianday(i.purchased_on_date)
+		FROM items i
+		JOIN products p ON p.id = i.product_id
+		WHERE p.name = 'Milk, Whole' AND i.consumed_on_date IS NOT NULL
+		ORDER BY i.consumed_on_date DESC, i.id DESC
+		LIMIT 3
+	`)
+	if err != nil {
+		t.Fatalf("query Milk rolling avg rows: %v", err)
+	}
+	milkRowCount := 0
+	for mRows.Next() {
+		var span float64
+		if err := mRows.Scan(&span); err != nil {
+			mRows.Close()
+			t.Fatalf("scan milk span: %v", err)
+		}
+		if span != 10 {
+			mRows.Close()
+			t.Fatalf("expected 10-day Milk purchase-to-due span, got %v", span)
+		}
+		milkRowCount++
+	}
+	if err := mRows.Err(); err != nil {
+		mRows.Close()
+		t.Fatalf("iterate milk rows: %v", err)
+	}
+	mRows.Close()
+	if milkRowCount != 3 {
+		t.Fatalf("expected 3 consumed Milk rows, got %d", milkRowCount)
 	}
 }
