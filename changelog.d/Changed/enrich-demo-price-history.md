@@ -1,1 +1,0 @@
-- **Richer demo price history and unit-price variants.** Demo mode now seeds three sample stores (`Neighborhood Market`, `Valley Bulk Club`, and `Corner Co-op`), multi-size variants across weight, volume, and count units, over a year of realistic purchase history on every store-bought product, and cross-store Shopping List deal hints.
