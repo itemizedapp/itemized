@@ -764,17 +764,31 @@ func TestDemoModePriceHistoryAndShoppingHints(t *testing.T) {
 		// Product-specific analytics showcases:
 		switch name {
 		case "Pasta, Whole Grain":
-			seenUnits := map[string]bool{}
+			if allHist.ComparisonUnit == nil || *allHist.ComparisonUnit != "oz" {
+				t.Fatalf("Pasta, Whole Grain expected comparison_unit 'oz', got %v", allHist.ComparisonUnit)
+			}
+			seenMeasUnits := map[string]bool{}
 			for _, e := range allHist.Entries {
-				if e.UnitPriceUnit != nil {
-					seenUnits[*e.UnitPriceUnit] = true
+				if e.UnitPriceUnit == nil || *e.UnitPriceUnit != "oz" {
+					t.Fatalf("Pasta, Whole Grain expected unit_price_unit 'oz', got %v", e.UnitPriceUnit)
 				}
-				if e.ComparableUnitPriceCents == nil {
-					t.Fatalf("Pasta, Whole Grain entry missing comparable_unit_price_cents: %+v", e)
+				if e.MeasurementUnit != nil {
+					seenMeasUnits[*e.MeasurementUnit] = true
+				}
+				if e.ComparableUnitPriceCents == nil || e.ComparableUnitPriceUnit == nil || *e.ComparableUnitPriceUnit != "oz" {
+					t.Fatalf("Pasta, Whole Grain entry missing oz comparable_unit_price: %+v", e)
 				}
 			}
-			if !seenUnits["oz"] || !seenUnits["100g"] {
-				t.Fatalf("Pasta, Whole Grain expected both oz and 100g raw units, got %+v", seenUnits)
+			if !seenMeasUnits["oz"] || !seenMeasUnits["g"] {
+				t.Fatalf("Pasta, Whole Grain expected both oz and g measurement units, got %+v", seenMeasUnits)
+			}
+		case "Beef, Ground":
+			if allHist.ComparisonUnit == nil || *allHist.ComparisonUnit != "lb" {
+				t.Fatalf("Beef, Ground expected comparison_unit 'lb', got %v", allHist.ComparisonUnit)
+			}
+		case "Milk, Whole":
+			if allHist.ComparisonUnit == nil || *allHist.ComparisonUnit != "gal" {
+				t.Fatalf("Milk, Whole expected comparison_unit 'gal', got %v", allHist.ComparisonUnit)
 			}
 		case "Yogurt, Greek":
 			if allHist.Trend == nil || allHist.Trend.Basis != "unit_price" || allHist.Trend.Direction != "up" {

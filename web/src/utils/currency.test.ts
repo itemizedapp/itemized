@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeItemPriceMinorUnits,
   formatMinorUnits,
+  formatUnitLabel,
   formatUnitPrice,
   minorUnitsToInputString,
   parsePriceInputToMinorUnits,
@@ -16,11 +17,23 @@ describe("currency utilities", () => {
     expect(formatMinorUnits(1250, "JPY")).not.toContain(".");
   });
 
-  it("formats normalized unit prices and sub-cent rates cleanly", () => {
+  it("formats unit labels and normalized unit prices cleanly", () => {
+    expect(formatUnitLabel("fl_oz")).toBe("fl oz");
+    expect(formatUnitLabel("100g")).toBe("100 g");
+    expect(formatUnitLabel("100ml")).toBe("100 ml");
+    expect(formatUnitLabel("short_ton")).toBe("short ton");
+    expect(formatUnitLabel("lb")).toBe("lb");
+    expect(formatUnitLabel("gal")).toBe("gal");
+    expect(formatUnitLabel("kg")).toBe("kg");
+    expect(formatUnitLabel("ct")).toBe("ct");
+
     expect(formatUnitPrice(25, "oz", "USD")).toBe("$0.25 / oz");
+    expect(formatUnitPrice(749, "lb", "USD")).toBe("$7.49 / lb");
+    expect(formatUnitPrice(419, "gal", "USD")).toBe("$4.19 / gal");
     expect(formatUnitPrice(10, "fl_oz", "USD")).toBe("$0.10 / fl oz");
     expect(formatUnitPrice(60, "100g", "USD")).toBe("$0.60 / 100 g");
     expect(formatUnitPrice(25, "ct", "USD")).toBe("$0.25 / ct");
+    expect(formatUnitPrice(500, "short_ton", "USD")).toBe("$5.00 / short ton");
     expect(formatUnitPrice(0.4, "oz", "USD")).toBe("$0.004 / oz");
   });
 

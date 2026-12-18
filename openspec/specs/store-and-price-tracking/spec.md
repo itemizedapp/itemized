@@ -44,22 +44,42 @@ The system SHALL store prices as nullable non-negative integers in currency mino
 - **THEN** the system clears both `store_id` and `price_cents` to `null` and returns HTTP 200 with the updated item
 
 ### Requirement: Normalized unit-price calculation from measurements
-When a priced purchase has a measurement (variant first, falling back to product), the system SHALL normalize the unit price into canonical units (`oz`, `100g`, `fl_oz`, `100ml`, `ft`, `m`, `ct`) and SHALL convert normalized unit prices across imperial and metric units within the same dimension (`oz` <-> `100g`, `fl_oz` <-> `100ml`, `ft` <-> `m`), rejecting cross-dimension or missing-measurement conversions.
+When a priced purchase has a measurement (variant first, falling back to product), the system SHALL normalize the unit price into the product's default measurement mapped unit when the product defines a same-dimension measurement, or otherwise into the entry's mapped unit. Tiny units (`mg`/`g` → `100g`, `ml` → `100ml`, `tsp`/`tbsp` → `fl_oz`, `mm`/`cm` → `m`, `in` → `ft`) SHALL scale while human-scale units stay as-is. The system SHALL convert between any same-dimension units and reject cross-dimension or missing-measurement conversions.
 
 #### Scenario: Comparing different package sizes in weight units
-- **WHEN** a product's 16 `oz` variant was bought for `$4.00` (`400` minor units) and a 2 `lb` (`32 oz`) variant was bought for `$6.40` (`640` minor units)
+- **WHEN** a product with default `16 oz` has a `16 oz` variant bought for `$4.00` (`400` minor units) and a `2 lb` (`32 oz`) variant bought for `$6.40` (`640` minor units)
 - **THEN** the computed unit prices normalize to `$0.25 / oz` and `$0.20 / oz` respectively
+
+#### Scenario: Normalizing to a human-scale product default unit
+- **WHEN** a product has a default measurement of `1 lb` and variants `1 lb` bought for `$7.49` (`749` minor units) and `3 lb` bought for `$17.99` (`1799` minor units)
+- **THEN** the computed unit prices normalize to `$7.49 / lb` (`unit_price_unit: "lb"`) and `~$6.00 / lb` (`unit_price_unit: "lb"`) respectively
+
+#### Scenario: Normalizing smaller variants to a larger product default unit
+- **WHEN** a product has a default measurement of `1 gal` and a `64 fl_oz` variant bought for `$2.50` (`250` minor units)
+- **THEN** the computed unit price normalizes to `$5.00 / gal` (`unit_price_unit: "gal"`)
+
+#### Scenario: Scaling tiny measurement units to readable denominators
+- **WHEN** a product or variant measurement uses tiny units such as `500 g` at `$4.00`, `750 ml` at `$12.00`, `50 cm` at `$5.00`, `24 in` at `$4.00`, or `6 tsp` (`1 fl_oz`) at `$2.00`
+- **THEN** the computed unit prices scale to `$0.80 / 100 g` (`"100g"`), `$1.60 / 100 ml` (`"100ml"`), `$10.00 / m` (`"m"`), `$2.00 / ft` (`"ft"`), and `$2.00 / fl oz` (`"fl_oz"`) respectively
+
+#### Scenario: Anchoring cross-system variants to the product default unit
+- **WHEN** a product has a default measurement of `16 oz` and a `500 g` (`~17.637 oz`) variant is bought for `$4.00` (`400` minor units)
+- **THEN** the computed unit price normalizes to the product's default unit (`~$0.2268 / oz`, `unit_price_unit: "oz"`) rather than `"100g"`
+
+#### Scenario: Falling back to the entry's mapped unit when no product default is set
+- **WHEN** a product has no default measurement and a `2 lb` variant is bought for `$6.40` (`640` minor units) while a `16 oz` variant is bought for `$4.00` (`400` minor units)
+- **THEN** the `2 lb` entry normalizes to `$3.20 / lb` (`unit_price_unit: "lb"`) and the `16 oz` entry normalizes to `$0.25 / oz` (`unit_price_unit: "oz"`)
 
 #### Scenario: Comparing different pack sizes in count units
 - **WHEN** a product's `12 ct` variant was bought for `$3.60` (`360` minor units) and an `18 ct` variant was bought for `$4.50` (`450` minor units)
 - **THEN** the computed unit prices normalize to `$0.30 / ct` and `$0.25 / ct` (`unit_price_unit: "ct"`) respectively
 
 #### Scenario: Converting unit prices across imperial and metric units of the same dimension
-- **WHEN** a product has a `16 oz` (`453.59237 g`) purchase at `$4.00` (`$0.25 / oz`) and a `500 g` purchase at `$4.00` (`$0.80 / 100 g`)
-- **THEN** converting the `16 oz` unit price to `100g` yields `~$0.8818 / 100g` (and likewise across `fl_oz` <-> `100ml` and `ft` <-> `m`) so both entries can be compared on the same axis
+- **WHEN** a product with no default measurement has a `16 oz` (`453.59237 g`) purchase at `$4.00` (`$0.25 / oz`) and a `500 g` purchase at `$4.00` (`$0.80 / 100 g`), or when converting `$0.25 / oz` to `"lb"`
+- **THEN** converting the `16 oz` unit price to `100g` yields `~$0.8818 / 100g` and converting to `"lb"` yields `$4.00 / lb` (and likewise between any same-dimension volume or length units) so all entries compare on the same axis
 
 #### Scenario: Cross-dimension conversions remain incomparable
-- **WHEN** one purchase has a weight unit (`oz` or `100g`) and another has a volume (`fl_oz` or `100ml`), length (`ft` or `m`), or count (`ct`) unit
+- **WHEN** one purchase has a weight unit (`oz`, `lb`, or `100g`) and another has a volume (`fl_oz`, `gal`, or `100ml`), length (`ft` or `m`), or count (`ct`) unit
 - **THEN** conversion is rejected as incomparable without falling back to an assumed density or ratio
 
 #### Scenario: Missing or zero measurement omits unit price
@@ -86,7 +106,7 @@ When a priced purchase has a measurement (variant first, falling back to product
 - **THEN** `price_history.last_purchase` reports `$3.80` (`400 g`) and `price_history.lowest_price` reports `$4.00` (`$0.80 / 100 g`)
 
 ### Requirement: Price input math expressions and per-item vs. total entry
-Frontend price inputs SHALL evaluate non-negative arithmetic expressions (`+`, `-`, `*`, `/`, `×`, `÷`, and parentheses) into integer minor units while continuing to reject negative values, division by zero, malformed expressions, and plain decimal inputs exceeding the currency's minor-unit precision. Purchase, cart, and item edit forms SHALL label per-item (`Each`) entry as **`Item Price`** and multi-quantity (`Total`) entry as **`Total Price`**, reserving **`Unit Price`** strictly for normalized per-measurement prices (`oz`, `100g`, `fl_oz`, `100ml`, `ft`, `m`, `ct`). Multi-quantity purchase and cart forms SHALL provide an `Each` | `Total` entry mode defaulting to `Each`, dividing entered total prices by `quantity` (rounded to the nearest minor unit) to produce per-item `item_price_cents` / `price_cents`.
+Frontend price inputs SHALL evaluate non-negative arithmetic expressions (`+`, `-`, `*`, `/`, `×`, `÷`, and parentheses) into integer minor units while continuing to reject negative values, division by zero, malformed expressions, and plain decimal inputs exceeding the currency's minor-unit precision. Purchase, cart, and item edit forms SHALL label per-item (`Each`) entry as **`Item Price`** and multi-quantity (`Total`) entry as **`Total Price`**, reserving **`Unit Price`** strictly for normalized per-measurement prices (such as `lb`, `oz`, `100g`, `kg`, `gal`, `fl_oz`, `100ml`, `l`, `ft`, `m`, `ct`). Multi-quantity purchase and cart forms SHALL provide an `Each` | `Total` entry mode defaulting to `Each`, dividing entered total prices by `quantity` (rounded to the nearest minor unit) to produce per-item `item_price_cents` / `price_cents`.
 
 #### Scenario: Evaluating arithmetic expressions in price input
 - **WHEN** a user enters `"9.99 / 3"` or `"2.50 + 1.49"` in a USD `Item Price` or `Total Price` field and commits or blurs the input
@@ -105,7 +125,7 @@ Frontend price inputs SHALL evaluate non-negative arithmetic expressions (`+`, `
 - **THEN** the price field displays `Item Price` (never `Unit Price`) with accessible name `"Item price"` (or `"Edit item price"` when editing existing items), and switching to `Total` mode updates the label to `Total Price` with accessible name `"Total price"` (or `"Edit total price"`)
 
 ### Requirement: Cross-store recent price comparison rules
-Cross-store shopping deal hints SHALL compare each store's most recent priced `Item` purchase and emit `cheaper_store` only when savings are at least `10%`. Comparisons SHALL use normalized unit prices (`"unit_price"`) when both latest purchases share a measurement dimension (converting imperial <-> metric or matching `ct`), raw `price_cents` (`"item_price"`) when neither has measurements, and SHALL skip partial or cross-dimension pairs.
+Cross-store shopping deal hints SHALL compare each store's most recent priced `Item` purchase and emit `cheaper_store` only when savings are at least `10%`. Comparisons SHALL use normalized unit prices (`"unit_price"`) when both latest purchases share a measurement dimension (converting across any units of the same dimension), raw `price_cents` (`"item_price"`) when neither has measurements, and SHALL skip partial or cross-dimension pairs.
 
 #### Scenario: Comparing different package sizes via normalized unit price
 - **WHEN** Store A's latest purchase is a `16 oz` variant at `$4.00` (`$0.25 / oz`) and Store B's latest purchase is a `32 oz` variant at `$6.40` (`$0.20 / oz`, `20%` cheaper per `oz`)
@@ -113,7 +133,7 @@ Cross-store shopping deal hints SHALL compare each store's most recent priced `I
 
 #### Scenario: Comparing imperial and metric variants of the same dimension across stores
 - **WHEN** Store A's latest purchase is a `16 oz` variant at `$4.50` (`~$0.992 / 100 g`) and Store B's latest purchase is a `500 g` variant at `$4.00` (`$0.80 / 100 g`, `~19.4%` cheaper per `100 g`)
-- **THEN** the comparison evaluates `"unit_price"` by converting between `oz` and `100g` and identifies Store B as cheaper
+- **THEN** the comparison evaluates `"unit_price"` by converting within the weight dimension and identifies Store B as cheaper
 
 #### Scenario: Comparing different count pack sizes across stores via per-count unit price
 - **WHEN** Store A's latest purchase is a `12 ct` variant at `$3.60` (`$0.30 / ct`) and Store B's latest purchase is an `18 ct` variant at `$4.50` (`$0.25 / ct`, `16.7%` cheaper per `ct`)
@@ -128,7 +148,7 @@ Cross-store shopping deal hints SHALL compare each store's most recent priced `I
 - **THEN** the system skips cross-store comparison and omits `cheaper_store` instead of producing an inaccurate comparison
 
 ### Requirement: Range-scoped product price history and analytics endpoint
-`GET /api/products/{id}/price-history` SHALL accept an optional `range` query parameter (`3m`, `1y`, or `all`, defaulting to `all`, rejecting invalid values with HTTP 422 and unknown products with HTTP 404) and SHALL return all matching grouped price history entries within that range without the 50-entry cap, along with `comparison_basis`, `comparison_unit`, `unit_trend_status`, `last_purchase`, `lowest_price`, `trend`, `deal`, and per-store summaries.
+`GET /api/products/{id}/price-history` SHALL accept an optional `range` query parameter (`3m`, `1y`, or `all`, defaulting to `all`, rejecting invalid values with HTTP 422 and unknown products with HTTP 404) and SHALL return all matching grouped price history entries within that range without the 50-entry cap, along with `comparison_basis`, `comparison_unit`, `unit_trend_status`, `last_purchase`, `lowest_price`, `trend`, `deal`, and per-store summaries. When `comparison_basis` is `"unit_price"`, `comparison_unit` SHALL match the product's default measurement mapped unit (when set in the same dimension as the latest purchase) or otherwise the latest purchase's mapped unit.
 
 #### Scenario: Lifting the 50-entry cap and filtering by date range
 - **WHEN** a product has 75 distinct priced purchase dates spanning 18 months, including 20 within the last 3 months and 45 within the last 1 year
@@ -155,8 +175,16 @@ Cross-store shopping deal hints SHALL compare each store's most recent priced `I
 - **THEN** the response reports `comparison_basis: "item_price"` and `unit_trend_status: "no_measurements"`
 
 #### Scenario: Converting same-dimension imperial and metric entries to latest canonical unit
-- **WHEN** a product has a `16 oz` purchase at `$4.00` and a latest `500 g` purchase at `$4.00`
+- **WHEN** a product with no default measurement has a `16 oz` purchase at `$4.00` and a latest `500 g` purchase at `$4.00`
 - **THEN** `comparison_basis` is `"unit_price"`, `comparison_unit` is `"100g"`, and the `16 oz` entry includes `comparable_unit_price_cents` converted to `100g` for unified trend, lowest-price, and chart plotting
+
+#### Scenario: Anchoring mixed-system entries to the product default unit
+- **WHEN** a product has a `16 oz` default measurement, an earlier `16 oz` purchase at `$4.00`, and a latest `500 g` purchase at `$4.00`
+- **THEN** `comparison_basis` is `"unit_price"`, `comparison_unit` is `"oz"`, and both entries report `comparable_unit_price_unit: "oz"` for unified trend, lowest-price, and chart plotting
+
+#### Scenario: Falling back to the latest purchase's unit when no product default is set
+- **WHEN** a product has no default measurement, an older `16 oz` purchase at `$4.00`, and a latest `3 lb` purchase at `$17.99`
+- **THEN** `comparison_basis` is `"unit_price"`, `comparison_unit` is `"lb"`, and the `16 oz` entry includes `comparable_unit_price_cents` converted to `"lb"` (`$4.00 / lb`) for unified trend, lowest-price, and chart plotting
 
 #### Scenario: Per-store comparison summaries reflect latest and lowest prices per store
 - **WHEN** a product has purchases at both `"Trader Joe's"` and `"Aldi"` within the selected range

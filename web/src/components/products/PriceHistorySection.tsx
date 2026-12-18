@@ -8,7 +8,7 @@ import {
   PriceHistorySummaryItem,
   ProductPriceHistoryResponse,
 } from "../../api";
-import { formatMinorUnits, formatUnitPrice } from "../../utils/currency";
+import { formatMinorUnits, formatUnitLabel, formatUnitPrice } from "../../utils/currency";
 import {
   buildStoreColorMap,
   formatCompactMeasurement,
@@ -21,13 +21,6 @@ const RANGE_OPTIONS: Array<{ value: PriceHistoryRange; label: string }> = [
   { value: "1y", label: "1Y" },
   { value: "all", label: "All" },
 ];
-
-function formatDisplayUnitName(unit: string): string {
-  if (unit === "fl_oz") return "fl oz";
-  if (unit === "100g") return "100 g";
-  if (unit === "100ml") return "100 ml";
-  return unit;
-}
 
 function formatComparisonValuePair(
   priorAvg: number,
@@ -86,7 +79,9 @@ function renderSummaryPriceContent(
   options: { isLowestCard?: boolean; showMissingMeasHint?: boolean }
 ) {
   const measText = formatCompactMeasurement(item.measurement_value, item.measurement_unit);
-  const hasUnit = item.unit_price_cents != null && Boolean(item.unit_price_unit);
+  const effectiveUnitCents = item.comparable_unit_price_cents ?? item.unit_price_cents;
+  const effectiveUnit = item.comparable_unit_price_unit ?? item.unit_price_unit;
+  const hasUnit = effectiveUnitCents != null && Boolean(effectiveUnit);
   const showUnitHero = activeMode === "unit_price" && hasUnit;
 
   const primaryClass = options.isLowestCard
@@ -101,8 +96,8 @@ function renderSummaryPriceContent(
 
   const registerPrice = formatMinorUnits(item.price_cents, currencyCode);
   const unitPriceText =
-    hasUnit && item.unit_price_cents != null && item.unit_price_unit
-      ? formatUnitPrice(item.unit_price_cents, item.unit_price_unit, currencyCode)
+    hasUnit && effectiveUnitCents != null && effectiveUnit
+      ? formatUnitPrice(effectiveUnitCents, effectiveUnit, currencyCode)
       : null;
 
   return (
@@ -186,7 +181,7 @@ export const PriceHistorySection: React.FC<PriceHistorySectionProps> = ({
       return undefined;
     }
     if (effectiveData.comparison_unit) {
-      return `Normalized per ${formatDisplayUnitName(effectiveData.comparison_unit)} across comparable purchases.`;
+      return `Normalized per ${formatUnitLabel(effectiveData.comparison_unit)} across comparable purchases.`;
     }
     return undefined;
   }, [activeMode, effectiveData]);

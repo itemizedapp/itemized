@@ -1078,4 +1078,121 @@ func TestProductPriceHistoryAnalyticsAndRanges(t *testing.T) {
 			t.Fatalf("expected 404 for unknown product, got %d", notFound.Code)
 		}
 	})
+
+	t.Run("normalizes to product default human-scale unit and falls back to latest purchase when unset", func(t *testing.T) {
+		createProductWithMeas := func(t *testing.T, name string, meas map[string]any) int64 {
+			t.Helper()
+			payload := map[string]any{
+				"name":                name,
+				"category_id":         catOut.Category.ID,
+				"default_location_id": locOut.Location.ID,
+				"label_print_mode":    "none",
+			}
+			for k, v := range meas {
+				payload[k] = v
+			}
+			rec := doReq(t, h, http.MethodPost, "/api/products", payload, adminTok)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create product %s: %d %s", name, rec.Code, rec.Body.String())
+			}
+			var out struct{ Product Product }
+			_ = json.Unmarshal(rec.Body.Bytes(), &out)
+			return out.Product.ID
+		}
+		createVolumeVariant := func(t *testing.T, productID int64, name string, val float64, unit string) int64 {
+			t.Helper()
+			rec := doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", productID), map[string]any{
+				"name": name, "volume_value": val, "volume_unit": unit,
+			}, memberTok)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create volume variant %s: %d %s", name, rec.Code, rec.Body.String())
+			}
+			var out struct{ Variant Variant }
+			_ = json.Unmarshal(rec.Body.Bytes(), &out)
+			return out.Variant.ID
+		}
+
+		// 1. Beef, Ground-style: 1 lb default with 1 lb and 3 lb variants.
+		beefID := createProductWithMeas(t, "Beef, Test Ground", map[string]any{
+			"weight_value": 1, "weight_unit": "lb",
+		})
+		v1lb := createWeightVariant(t, beefID, "1 lb Pack", 1, "lb")
+		v3lb := createWeightVariant(t, beefID, "3 lb Family", 3, "lb")
+		addPurchase(t, beefID, &v3lb, &aldiID, 1799, "2026-01-10")
+		addPurchase(t, beefID, &v1lb, &tjID, 749, "2026-03-15")
+
+		rec := doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history", beefID), nil, memberTok)
+		var beefPH ProductPriceHistoryResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &beefPH)
+		if beefPH.ComparisonBasis != "unit_price" || beefPH.ComparisonUnit == nil || *beefPH.ComparisonUnit != "lb" {
+			t.Fatalf("expected lb comparison_unit for 1 lb default, got %s / %v", beefPH.ComparisonBasis, beefPH.ComparisonUnit)
+		}
+		if len(beefPH.Entries) != 2 || *beefPH.Entries[0].UnitPriceUnit != "lb" || math.Abs(*beefPH.Entries[0].UnitPriceCents-749) > 1e-4 {
+			t.Fatalf("expected 749/lb for latest 1 lb pack, got %+v", beefPH.Entries)
+		}
+		if *beefPH.Entries[1].UnitPriceUnit != "lb" || math.Abs(*beefPH.Entries[1].UnitPriceCents-(1799.0/3.0)) > 1e-4 {
+			t.Fatalf("expected 599.67/lb for 3 lb pack, got %+v", beefPH.Entries[1])
+		}
+
+		// 2. Milk, Whole-style: 1 gal default with 1 gal and 64 fl_oz variants.
+		milkID := createProductWithMeas(t, "Milk, Test Whole", map[string]any{
+			"volume_value": 1, "volume_unit": "gal",
+		})
+		vGal := createVolumeVariant(t, milkID, "1 Gallon", 1, "gal")
+		vHalf := createVolumeVariant(t, milkID, "Half Gallon", 64, "fl_oz")
+		addPurchase(t, milkID, &vHalf, &aldiID, 250, "2026-01-10")
+		addPurchase(t, milkID, &vGal, &tjID, 419, "2026-03-15")
+
+		rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history", milkID), nil, memberTok)
+		var milkPH ProductPriceHistoryResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &milkPH)
+		if milkPH.ComparisonUnit == nil || *milkPH.ComparisonUnit != "gal" {
+			t.Fatalf("expected gal comparison_unit, got %v", milkPH.ComparisonUnit)
+		}
+		if len(milkPH.Entries) != 2 || *milkPH.Entries[1].UnitPriceUnit != "gal" || math.Abs(*milkPH.Entries[1].UnitPriceCents-500) > 1e-4 {
+			t.Fatalf("expected 500/gal for 64 fl_oz variant, got %+v", milkPH.Entries)
+		}
+
+		// 3. Pasta-style: 16 oz default anchors latest 500 g variant to oz.
+		pastaID := createProductWithMeas(t, "Pasta, Anchored Default", map[string]any{
+			"weight_value": 16, "weight_unit": "oz",
+		})
+		v16oz := createWeightVariant(t, pastaID, "16 oz Box", 16, "oz")
+		v500g := createWeightVariant(t, pastaID, "500 g Bag", 500, "g")
+		addPurchase(t, pastaID, &v16oz, &tjID, 400, "2026-01-10")
+		addPurchase(t, pastaID, &v500g, &aldiID, 400, "2026-03-15")
+
+		rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history", pastaID), nil, memberTok)
+		var pastaPH ProductPriceHistoryResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &pastaPH)
+		if pastaPH.ComparisonUnit == nil || *pastaPH.ComparisonUnit != "oz" {
+			t.Fatalf("expected oz comparison_unit anchored to 16 oz default, got %v", pastaPH.ComparisonUnit)
+		}
+		if len(pastaPH.Entries) != 2 || *pastaPH.Entries[0].UnitPriceUnit != "oz" {
+			t.Fatalf("expected latest 500 g entry normalized to oz, got %+v", pastaPH.Entries)
+		}
+
+		// 4. No product default: falls back to latest purchase's mapped unit (3 lb -> lb) and converts older 16 oz entry.
+		noDefaultID := createProduct(t, "Beef, No Product Default")
+		nd16oz := createWeightVariant(t, noDefaultID, "16 oz", 16, "oz")
+		nd3lb := createWeightVariant(t, noDefaultID, "3 lb", 3, "lb")
+		addPurchase(t, noDefaultID, &nd16oz, &tjID, 400, "2026-01-10")
+		addPurchase(t, noDefaultID, &nd3lb, &aldiID, 1799, "2026-03-15")
+
+		rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d/price-history", noDefaultID), nil, memberTok)
+		var ndPH ProductPriceHistoryResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &ndPH)
+		if ndPH.ComparisonUnit == nil || *ndPH.ComparisonUnit != "lb" {
+			t.Fatalf("expected lb comparison_unit from latest 3 lb purchase, got %v", ndPH.ComparisonUnit)
+		}
+		if len(ndPH.Entries) != 2 {
+			t.Fatalf("expected 2 entries, got %d", len(ndPH.Entries))
+		}
+		if ndPH.Entries[1].UnitPriceUnit == nil || *ndPH.Entries[1].UnitPriceUnit != "oz" {
+			t.Fatalf("expected raw oz unit on older 16 oz entry without default, got %+v", ndPH.Entries[1])
+		}
+		if ndPH.Entries[1].ComparableUnitPriceUnit == nil || *ndPH.Entries[1].ComparableUnitPriceUnit != "lb" || math.Abs(*ndPH.Entries[1].ComparableUnitPriceCents-400) > 1e-3 {
+			t.Fatalf("expected 400/lb comparable unit price on 16 oz entry, got %+v", ndPH.Entries[1])
+		}
+	})
 }

@@ -1766,6 +1766,123 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     }
   });
 
+  it("renders Last Purchase and Lowest Price summary cards in comparable_unit_price_unit when present", async () => {
+    const mixedUnitHistory = {
+      range: "all",
+      has_any_entries: true,
+      total_priced_entries: 2,
+      comparison_basis: "unit_price",
+      comparison_unit: "lb",
+      unit_trend_status: "available",
+      last_purchase: {
+        price_cents: 1799,
+        store_id: 1,
+        store_name: "Costco",
+        purchased_on_date: "2026-03-15",
+        variant_id: 20,
+        variant_name: "3 lb Pack",
+        unit_price_cents: 599.67,
+        unit_price_unit: "lb",
+        measurement_value: 3,
+        measurement_unit: "lb",
+        comparable_unit_price_cents: 599.67,
+        comparable_unit_price_unit: "lb",
+      },
+      lowest_price: {
+        price_cents: 400,
+        store_id: 2,
+        store_name: "Aldi",
+        purchased_on_date: "2026-01-10",
+        variant_id: 10,
+        variant_name: "16 oz Pack",
+        unit_price_cents: 25,
+        unit_price_unit: "oz",
+        measurement_value: 16,
+        measurement_unit: "oz",
+        comparable_unit_price_cents: 400,
+        comparable_unit_price_unit: "lb",
+      },
+      trend: {
+        basis: "unit_price",
+        unit: "lb",
+        direction: "up",
+        percent_change: 49.9,
+        prior_avg: 400,
+        latest: 599.67,
+        prior_count: 1,
+      },
+      deal: null,
+      store_summaries: [],
+      entries: [
+        {
+          purchased_on_date: "2026-03-15",
+          store_id: 1,
+          store_name: "Costco",
+          variant_id: 20,
+          variant_name: "3 lb Pack",
+          quantity: 1,
+          price_cents: 1799,
+          unit_price_cents: 599.67,
+          unit_price_unit: "lb",
+          measurement_value: 3,
+          measurement_unit: "lb",
+          comparable_unit_price_cents: 599.67,
+          comparable_unit_price_unit: "lb",
+        },
+        {
+          purchased_on_date: "2026-01-10",
+          store_id: 2,
+          store_name: "Aldi",
+          variant_id: 10,
+          variant_name: "16 oz Pack",
+          quantity: 1,
+          price_cents: 400,
+          unit_price_cents: 25,
+          unit_price_unit: "oz",
+          measurement_value: 16,
+          measurement_unit: "oz",
+          comparable_unit_price_cents: 400,
+          comparable_unit_price_unit: "lb",
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, printers_enabled: false, currency_code: "USD", user: { id: 1, email: "a@b.c", role: "member" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") return new Response(JSON.stringify(MOCK_PRODUCT_RESPONSE), { status: 200 });
+        if (url.startsWith("/api/products/1/price-history")) return new Response(JSON.stringify(mixedUnitHistory), { status: 200 });
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/store-layouts") return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const lastCard = await screen.findByTestId("price-history-last-card");
+    const lowestCard = screen.getByTestId("price-history-lowest-card");
+    await waitFor(() => {
+      expect(lastCard).toHaveTextContent("$6.00 / lb");
+      expect(lowestCard).toHaveTextContent("$4.00 / lb");
+    });
+  });
+
   it("evaluates arithmetic expressions in ItemEditModal price field", async () => {
     let patchBody: Record<string, unknown> | null = null;
     vi.stubGlobal(

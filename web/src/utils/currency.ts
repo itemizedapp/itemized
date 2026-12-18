@@ -60,7 +60,12 @@ const UNIT_LABEL_MAP: Record<string, string> = {
   fl_oz: "fl oz",
   "100ml": "100 ml",
   "100g": "100 g",
+  short_ton: "short ton",
 };
+
+export function formatUnitLabel(unit: string): string {
+  return UNIT_LABEL_MAP[unit] ?? unit;
+}
 
 export function formatUnitPrice(
   unitPriceMinorUnits: number,
@@ -81,8 +86,7 @@ export function formatUnitPrice(
     minimumFractionDigits: exp,
     maximumFractionDigits: maxFrac,
   }).format(major);
-  const displayUnit = UNIT_LABEL_MAP[unit] ?? unit;
-  return `${formatted} / ${displayUnit}`;
+  return `${formatted} / ${formatUnitLabel(unit)}`;
 }
 
 export type PriceEntryMode = "each" | "total";

@@ -1,0 +1,1 @@
+- **Product-default normalized unit prices.** Price History and shopping deal comparisons now normalize unit prices to each product's default measurement unit (such as `/ lb` or `/ gal` for human-scale units while still scaling tiny units like `g` to `/ 100 g` and `ml` to `/ 100 ml`, falling back to the most recent purchase's unit when no default measurement is set).

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { PriceHistoryComparisonBasis, PriceHistoryEntry } from "../../api";
-import { formatMinorUnits, formatUnitPrice } from "../../utils/currency";
+import { formatMinorUnits, formatUnitLabel, formatUnitPrice } from "../../utils/currency";
 
 export const STORE_SERIES_COLORS = [
   "#4f46e5", // indigo-600
@@ -40,8 +40,7 @@ export function formatCompactMeasurement(
 ): string | null {
   if (value == null || !unit) return null;
   const formattedVal = Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
-  const displayUnit = unit === "fl_oz" ? "fl oz" : unit;
-  return `${formattedVal} ${displayUnit}`;
+  return `${formattedVal} ${formatUnitLabel(unit)}`;
 }
 
 function formatChartTickValue(
@@ -308,7 +307,7 @@ export const PriceHistoryChart: React.FC<PriceHistoryChartProps> = ({
   const avgLabel = `All ${chartModel.points.length} avg`;
   const chartTitle =
     mode === "unit_price" && comparisonUnit
-      ? `Unit Price (${currencyCode} / ${comparisonUnit === "fl_oz" ? "fl oz" : comparisonUnit === "100g" ? "100 g" : comparisonUnit === "100ml" ? "100 ml" : comparisonUnit})`
+      ? `Unit Price (${currencyCode} / ${formatUnitLabel(comparisonUnit)})`
       : `Item Price (${currencyCode})`;
 
   const activePointDetails = activePoint

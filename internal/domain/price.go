@@ -60,57 +60,112 @@ const (
 	metersPerFoot   = 0.3048
 )
 
+type unitSpec struct {
+	dimension  string
+	baseFactor float64
+}
+
+// unitSpecs maps every supported measurement unit (and scaled comparison unit)
+// to its dimension and multiplier into that dimension's base unit
+// (grams for weight, milliliters for volume, meters for length, each for count).
+var unitSpecs = map[string]unitSpec{
+	// Weight (base: grams)
+	"mg":        {dimension: "weight", baseFactor: 0.001},
+	"g":         {dimension: "weight", baseFactor: 1},
+	"100g":      {dimension: "weight", baseFactor: 100},
+	"kg":        {dimension: "weight", baseFactor: 1000},
+	"t":         {dimension: "weight", baseFactor: 1_000_000},
+	"oz":        {dimension: "weight", baseFactor: gramsPerOunce},
+	"lb":        {dimension: "weight", baseFactor: gramsPerOunce * 16},
+	"short_ton": {dimension: "weight", baseFactor: gramsPerOunce * 32000},
+
+	// Volume (base: milliliters)
+	"ml":    {dimension: "volume", baseFactor: 1},
+	"100ml": {dimension: "volume", baseFactor: 100},
+	"l":     {dimension: "volume", baseFactor: 1000},
+	"fl_oz": {dimension: "volume", baseFactor: mlPerFluidOunce},
+	"tsp":   {dimension: "volume", baseFactor: mlPerFluidOunce / 6},
+	"tbsp":  {dimension: "volume", baseFactor: mlPerFluidOunce / 2},
+	"cup":   {dimension: "volume", baseFactor: mlPerFluidOunce * 8},
+	"pt":    {dimension: "volume", baseFactor: mlPerFluidOunce * 16},
+	"qt":    {dimension: "volume", baseFactor: mlPerFluidOunce * 32},
+	"gal":   {dimension: "volume", baseFactor: mlPerFluidOunce * 128},
+
+	// Length (base: meters)
+	"mm": {dimension: "length", baseFactor: 0.001},
+	"cm": {dimension: "length", baseFactor: 0.01},
+	"m":  {dimension: "length", baseFactor: 1},
+	"km": {dimension: "length", baseFactor: 1000},
+	"in": {dimension: "length", baseFactor: metersPerFoot / 12},
+	"ft": {dimension: "length", baseFactor: metersPerFoot},
+	"yd": {dimension: "length", baseFactor: metersPerFoot * 3},
+	"mi": {dimension: "length", baseFactor: metersPerFoot * 5280},
+
+	// Count (base: each)
+	"ct": {dimension: "count", baseFactor: 1},
+}
+
+var scaledUnitTargets = map[string]string{
+	"mg":    "100g",
+	"g":     "100g",
+	"100g":  "100g",
+	"ml":    "100ml",
+	"100ml": "100ml",
+	"tsp":   "fl_oz",
+	"tbsp":  "fl_oz",
+	"mm":    "m",
+	"cm":    "m",
+	"in":    "ft",
+}
+
+func unitInfo(unit string) (dim string, factor float64, ok bool) {
+	spec, found := unitSpecs[unit]
+	if !found {
+		return "", 0, false
+	}
+	return spec.dimension, spec.baseFactor, true
+}
+
+// PreferredUnitPriceUnit maps a measurement unit to its readable unit-price
+// denominator, scaling tiny units (mg/g -> 100g, ml -> 100ml, tsp/tbsp -> fl_oz,
+// mm/cm -> m, in -> ft) while preserving human-scale units as-is.
+// Returns "" for unknown units.
+func PreferredUnitPriceUnit(unit string) string {
+	if mapped, ok := scaledUnitTargets[unit]; ok {
+		return mapped
+	}
+	if _, ok := unitSpecs[unit]; ok {
+		return unit
+	}
+	return ""
+}
+
 // UnitDimension returns the measurement dimension ("weight", "volume", "length",
-// or "count") for a canonical unit-price unit, or "" if unknown.
+// or "count") for a measurement or unit-price unit, or "" if unknown.
 func UnitDimension(unit string) string {
-	switch unit {
-	case "oz", "100g":
-		return "weight"
-	case "fl_oz", "100ml":
-		return "volume"
-	case "ft", "m":
-		return "length"
-	case "ct":
-		return "count"
-	default:
+	dim, _, ok := unitInfo(unit)
+	if !ok {
 		return ""
 	}
+	return dim
 }
 
 // ConvertUnitPrice converts a normalized UnitPrice to targetUnit when both share
-// the same measurement dimension (e.g. oz <-> 100g, fl_oz <-> 100ml, ft <-> m).
+// the same measurement dimension.
 // Returns (nil, false) for nil inputs or cross-dimension/unknown units.
 func ConvertUnitPrice(up *UnitPrice, targetUnit string) (*UnitPrice, bool) {
 	if up == nil || targetUnit == "" {
 		return nil, false
 	}
-	srcDim := UnitDimension(up.Unit)
-	dstDim := UnitDimension(targetUnit)
-	if srcDim == "" || srcDim != dstDim {
+	srcDim, srcFactor, srcOk := unitInfo(up.Unit)
+	dstDim, dstFactor, dstOk := unitInfo(targetUnit)
+	if !srcOk || !dstOk || srcDim != dstDim || srcFactor <= 0 {
 		return nil, false
 	}
 	if up.Unit == targetUnit {
 		return &UnitPrice{Cents: up.Cents, Unit: targetUnit}, true
 	}
-
-	var converted float64
-	switch up.Unit + "->" + targetUnit {
-	case "oz->100g":
-		converted = up.Cents * (100.0 / gramsPerOunce)
-	case "100g->oz":
-		converted = up.Cents * (gramsPerOunce / 100.0)
-	case "fl_oz->100ml":
-		converted = up.Cents * (100.0 / mlPerFluidOunce)
-	case "100ml->fl_oz":
-		converted = up.Cents * (mlPerFluidOunce / 100.0)
-	case "ft->m":
-		converted = up.Cents / metersPerFoot
-	case "m->ft":
-		converted = up.Cents * metersPerFoot
-	default:
-		return nil, false
-	}
-	return &UnitPrice{Cents: converted, Unit: targetUnit}, true
+	return &UnitPrice{Cents: up.Cents * (dstFactor / srcFactor), Unit: targetUnit}, true
 }
 
 // EffectiveMeasurementValueAndUnit returns the positive measurement value and unit
@@ -165,124 +220,46 @@ func hasPositiveMeasurement(m Measurement) bool {
 	return false
 }
 
-// CalculateUnitPrice computes a normalized unit price in canonical comparison
-// units from an item's minor-unit price and variant/product measurements.
+// CalculateUnitPrice computes a normalized unit price from an item's minor-unit
+// price and variant/product measurements. When the product defines a positive
+// measurement in the same dimension, it normalizes to the product default's
+// mapped unit (preserving human-scale units while scaling tiny units); otherwise
+// it normalizes to the entry's own mapped unit.
 // Returns nil when priceCents is nil or no positive measurement is available.
 func CalculateUnitPrice(priceCents *int64, variantMeas, productMeas Measurement) *UnitPrice {
 	if priceCents == nil {
 		return nil
 	}
-	m := EffectiveMeasurement(variantMeas, productMeas)
+	effVal, effUnit := EffectiveMeasurementValueAndUnit(variantMeas, productMeas)
+	if effVal == nil || effUnit == nil || *effVal <= 0 {
+		return nil
+	}
+	effDim, effFactor, ok := unitInfo(*effUnit)
+	if !ok {
+		return nil
+	}
 
-	if m.WeightValue != nil && *m.WeightValue > 0 && m.WeightUnit != nil {
-		if denom, unit := normalizeWeight(*m.WeightValue, *m.WeightUnit); denom > 0 {
-			return &UnitPrice{
-				Cents: float64(*priceCents) / denom,
-				Unit:  unit,
-			}
+	targetUnit := PreferredUnitPriceUnit(*effUnit)
+	if _, prodUnit := EffectiveMeasurementValueAndUnit(Measurement{}, productMeas); prodUnit != nil {
+		prodTarget := PreferredUnitPriceUnit(*prodUnit)
+		if prodTarget != "" && UnitDimension(prodTarget) == effDim {
+			targetUnit = prodTarget
 		}
 	}
-	if m.VolumeValue != nil && *m.VolumeValue > 0 && m.VolumeUnit != nil {
-		if denom, unit := normalizeVolume(*m.VolumeValue, *m.VolumeUnit); denom > 0 {
-			return &UnitPrice{
-				Cents: float64(*priceCents) / denom,
-				Unit:  unit,
-			}
-		}
-	}
-	if m.LengthValue != nil && *m.LengthValue > 0 && m.LengthUnit != nil {
-		if denom, unit := normalizeLength(*m.LengthValue, *m.LengthUnit); denom > 0 {
-			return &UnitPrice{
-				Cents: float64(*priceCents) / denom,
-				Unit:  unit,
-			}
-		}
-	}
-	if m.CountValue != nil && *m.CountValue > 0 && m.CountUnit != nil {
-		if denom, unit := normalizeCount(*m.CountValue, *m.CountUnit); denom > 0 {
-			return &UnitPrice{
-				Cents: float64(*priceCents) / denom,
-				Unit:  unit,
-			}
-		}
-	}
-	return nil
-}
 
-func normalizeWeight(val float64, unit string) (float64, string) {
-	switch unit {
-	case "oz":
-		return val, "oz"
-	case "lb":
-		return val * 16, "oz"
-	case "short_ton":
-		return val * 32000, "oz"
-	case "mg":
-		return val / 100000, "100g"
-	case "g":
-		return val / 100, "100g"
-	case "kg":
-		return val * 10, "100g"
-	case "t":
-		return val * 10000, "100g"
-	default:
-		return 0, ""
+	_, targetFactor, ok := unitInfo(targetUnit)
+	if !ok || targetFactor <= 0 {
+		return nil
 	}
-}
-
-func normalizeVolume(val float64, unit string) (float64, string) {
-	switch unit {
-	case "fl_oz":
-		return val, "fl_oz"
-	case "tsp":
-		return val / 6, "fl_oz"
-	case "tbsp":
-		return val * 0.5, "fl_oz"
-	case "cup":
-		return val * 8, "fl_oz"
-	case "pt":
-		return val * 16, "fl_oz"
-	case "qt":
-		return val * 32, "fl_oz"
-	case "gal":
-		return val * 128, "fl_oz"
-	case "ml":
-		return val / 100, "100ml"
-	case "l":
-		return val * 10, "100ml"
-	default:
-		return 0, ""
+	denom := *effVal
+	if *effUnit != targetUnit {
+		denom = *effVal * (effFactor / targetFactor)
 	}
-}
-
-func normalizeLength(val float64, unit string) (float64, string) {
-	switch unit {
-	case "in":
-		return val / 12, "ft"
-	case "ft":
-		return val, "ft"
-	case "yd":
-		return val * 3, "ft"
-	case "mi":
-		return val * 5280, "ft"
-	case "mm":
-		return val / 1000, "m"
-	case "cm":
-		return val / 100, "m"
-	case "m":
-		return val, "m"
-	case "km":
-		return val * 1000, "m"
-	default:
-		return 0, ""
+	if denom <= 0 {
+		return nil
 	}
-}
-
-func normalizeCount(val float64, unit string) (float64, string) {
-	switch unit {
-	case "ct":
-		return val, "ct"
-	default:
-		return 0, ""
+	return &UnitPrice{
+		Cents: float64(*priceCents) / denom,
+		Unit:  targetUnit,
 	}
 }
