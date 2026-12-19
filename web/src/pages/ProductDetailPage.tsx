@@ -25,7 +25,7 @@ import { formatCustomFieldValue, SensitiveValueDisplay } from "../components/Cus
 import { CustomFieldImageValue } from "../components/CustomFieldImageDisplay";
 import { HierarchyCreateInput } from "../components/HierarchySelect";
 import { ItemBulkBusyAction, ItemsBulkBar } from "../components/ItemsBulkBar";
-import { formatMeasurement } from "../components/MeasurementFields";
+import { formatMeasurement, measurementFromEntity } from "../components/MeasurementFields";
 import { NumberInput } from "../components/NumberInput";
 import { AddItemModal } from "../components/products/AddItemModal";
 import { ItemEditModal } from "../components/products/ItemEditModal";
@@ -38,6 +38,28 @@ const LABEL_MODE_LABELS: Record<string, string> = {
   single: "Single product label",
   none: "No label",
 };
+
+function formatItemMeasurement(it: {
+  volume_value?: number | null;
+  volume_unit?: string | null;
+  weight_value?: number | null;
+  weight_unit?: string | null;
+  length_value?: number | null;
+  length_unit?: string | null;
+  count_value?: number | null;
+  count_unit?: string | null;
+}): string | null {
+  return formatMeasurement({
+    volume_value: it.volume_value ?? null,
+    volume_unit: it.volume_unit ?? null,
+    weight_value: it.weight_value ?? null,
+    weight_unit: it.weight_unit ?? null,
+    length_value: it.length_value ?? null,
+    length_unit: it.length_unit ?? null,
+    count_value: it.count_value ?? null,
+    count_unit: it.count_unit ?? null,
+  });
+}
 
 export const ProductDetailPage: React.FC = () => {
   const { id } = useParams();
@@ -773,8 +795,13 @@ export const ProductDetailPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {(it.store_name || it.price_cents != null) && (
+                    {(it.store_name || it.price_cents != null || formatItemMeasurement(it)) && (
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300">
+                        {formatItemMeasurement(it) && (
+                          <span className="rounded bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 font-medium text-indigo-700 dark:text-indigo-300">
+                            {formatItemMeasurement(it)}
+                          </span>
+                        )}
                         {it.store_name && (
                           <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-medium">
                             {it.store_name}
@@ -914,10 +941,17 @@ export const ProductDetailPage: React.FC = () => {
                         <td className="py-2.5 pr-3 text-xs text-slate-600 dark:text-slate-400">{it.location_name || "—"}</td>
                         <td className="py-2.5 pr-3 text-xs text-slate-600 dark:text-slate-400">{it.purchased_on_date || "—"}</td>
                         <td className="py-2.5 pr-3 text-xs text-slate-700 dark:text-slate-300">
-                          {(it.store_name || it.price_cents != null) ? (
-                            <span>
-                              {it.store_name || "—"}
-                              {it.price_cents != null ? ` · ${formatMinorUnits(it.price_cents, currencyCode)}` : ""}
+                          {(it.store_name || it.price_cents != null || formatItemMeasurement(it)) ? (
+                            <span className="flex flex-wrap items-center gap-1">
+                              <span>
+                                {it.store_name || "—"}
+                                {it.price_cents != null ? ` · ${formatMinorUnits(it.price_cents, currencyCode)}` : ""}
+                              </span>
+                              {formatItemMeasurement(it) && (
+                                <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                  {formatItemMeasurement(it)}
+                                </span>
+                              )}
                             </span>
                           ) : (
                             <span className="text-slate-500">—</span>
@@ -1164,6 +1198,11 @@ export const ProductDetailPage: React.FC = () => {
                       {it.variant_name && (
                         <span className="text-xs text-slate-600 dark:text-slate-400">· {it.variant_name}</span>
                       )}
+                      {formatItemMeasurement(it) && (
+                        <span className="rounded bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                          {formatItemMeasurement(it)}
+                        </span>
+                      )}
                       {it.consumed_reason === "spoiled" && (
                         <span className="rounded-full bg-rose-100 dark:bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
                           Spoiled
@@ -1245,6 +1284,10 @@ export const ProductDetailPage: React.FC = () => {
         <ItemEditModal
           items={editingItems}
           useItemNames={Boolean(product.use_item_names)}
+          useItemMeasurements={Boolean(product.use_item_measurements)}
+          defaultMeasurement={
+            product.use_item_measurements ? measurementFromEntity(product) : undefined
+          }
           variants={variants}
           locations={locations}
           stores={stores}

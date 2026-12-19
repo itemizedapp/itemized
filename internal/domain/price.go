@@ -169,9 +169,9 @@ func ConvertUnitPrice(up *UnitPrice, targetUnit string) (*UnitPrice, bool) {
 }
 
 // EffectiveMeasurementValueAndUnit returns the positive measurement value and unit
-// resolved from variantMeas first, falling back to productMeas.
-func EffectiveMeasurementValueAndUnit(variantMeas, productMeas Measurement) (*float64, *string) {
-	m := EffectiveMeasurement(variantMeas, productMeas)
+// resolved as item -> variant -> product.
+func EffectiveMeasurementValueAndUnit(itemMeas, variantMeas, productMeas Measurement) (*float64, *string) {
+	m := EffectiveMeasurement(itemMeas, variantMeas, productMeas)
 	if m.WeightValue != nil && *m.WeightValue > 0 && m.WeightUnit != nil && *m.WeightUnit != "" {
 		v := *m.WeightValue
 		u := *m.WeightUnit
@@ -195,13 +195,34 @@ func EffectiveMeasurementValueAndUnit(variantMeas, productMeas Measurement) (*fl
 	return nil, nil
 }
 
-// EffectiveMeasurement returns variantMeas when it specifies a positive
-// measurement, otherwise falling back to productMeas.
-func EffectiveMeasurement(variantMeas, productMeas Measurement) Measurement {
+// EffectiveMeasurement returns itemMeas when it specifies a positive
+// measurement, otherwise falling back to variantMeas and then productMeas.
+func EffectiveMeasurement(itemMeas, variantMeas, productMeas Measurement) Measurement {
+	if hasPositiveMeasurement(itemMeas) {
+		return itemMeas
+	}
 	if hasPositiveMeasurement(variantMeas) {
 		return variantMeas
 	}
 	return productMeas
+}
+
+// measurementUnit returns the first non-empty unit configured on a measurement,
+// even when its value is nil (a unit-only product default).
+func measurementUnit(m Measurement) string {
+	if m.VolumeUnit != nil && *m.VolumeUnit != "" {
+		return *m.VolumeUnit
+	}
+	if m.WeightUnit != nil && *m.WeightUnit != "" {
+		return *m.WeightUnit
+	}
+	if m.LengthUnit != nil && *m.LengthUnit != "" {
+		return *m.LengthUnit
+	}
+	if m.CountUnit != nil && *m.CountUnit != "" {
+		return *m.CountUnit
+	}
+	return ""
 }
 
 func hasPositiveMeasurement(m Measurement) bool {
@@ -221,16 +242,17 @@ func hasPositiveMeasurement(m Measurement) bool {
 }
 
 // CalculateUnitPrice computes a normalized unit price from an item's minor-unit
-// price and variant/product measurements. When the product defines a positive
-// measurement in the same dimension, it normalizes to the product default's
-// mapped unit (preserving human-scale units while scaling tiny units); otherwise
-// it normalizes to the entry's own mapped unit.
+// price and item/variant/product measurements. When the product defines a
+// measurement unit in the same dimension (including a unit-only default with a
+// nil value), it normalizes to the product default's mapped unit (preserving
+// human-scale units while scaling tiny units); otherwise it normalizes to the
+// entry's own mapped unit.
 // Returns nil when priceCents is nil or no positive measurement is available.
-func CalculateUnitPrice(priceCents *int64, variantMeas, productMeas Measurement) *UnitPrice {
+func CalculateUnitPrice(priceCents *int64, itemMeas, variantMeas, productMeas Measurement) *UnitPrice {
 	if priceCents == nil {
 		return nil
 	}
-	effVal, effUnit := EffectiveMeasurementValueAndUnit(variantMeas, productMeas)
+	effVal, effUnit := EffectiveMeasurementValueAndUnit(itemMeas, variantMeas, productMeas)
 	if effVal == nil || effUnit == nil || *effVal <= 0 {
 		return nil
 	}
@@ -240,8 +262,8 @@ func CalculateUnitPrice(priceCents *int64, variantMeas, productMeas Measurement)
 	}
 
 	targetUnit := PreferredUnitPriceUnit(*effUnit)
-	if _, prodUnit := EffectiveMeasurementValueAndUnit(Measurement{}, productMeas); prodUnit != nil {
-		prodTarget := PreferredUnitPriceUnit(*prodUnit)
+	if prodUnit := measurementUnit(productMeas); prodUnit != "" {
+		prodTarget := PreferredUnitPriceUnit(prodUnit)
 		if prodTarget != "" && UnitDimension(prodTarget) == effDim {
 			targetUnit = prodTarget
 		}

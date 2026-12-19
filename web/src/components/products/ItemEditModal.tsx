@@ -23,6 +23,7 @@ import {
 import {
   computeItemPriceMinorUnits,
   formatMinorUnits,
+  formatUnitLabel,
   getCurrencyMinorUnits,
   minorUnitsToInputString,
   parsePriceInputToMinorUnits,
@@ -30,6 +31,13 @@ import {
   resolvePriceDraftOnBlur,
 } from "../../utils/currency";
 import { HierarchyCreateInput, HierarchySelect } from "../HierarchySelect";
+import {
+  EMPTY_MEASUREMENT,
+  MeasurementDraft,
+  MeasurementFields,
+  measurementFromEntity,
+  measurementToPayload,
+} from "../MeasurementFields";
 import { ModalBackdrop } from "../ModalBackdrop";
 import { StoreSelect } from "../shopping/StoreSelect";
 
@@ -42,7 +50,8 @@ type EditFieldKey =
   | "due_on_date"
   | "store_id"
   | "price_cents"
-  | "notes";
+  | "notes"
+  | "measurement";
 
 interface FieldConsensus<T> {
   mixed: boolean;
@@ -59,9 +68,24 @@ function getConsensus<T>(items: Item[], pick: (it: Item) => T): FieldConsensus<T
   return { mixed: false, value: first };
 }
 
+function measurementFromItem(it: Item): MeasurementDraft {
+  return measurementFromEntity({
+    volume_value: it.volume_value ?? null,
+    volume_unit: it.volume_unit ?? null,
+    weight_value: it.weight_value ?? null,
+    weight_unit: it.weight_unit ?? null,
+    length_value: it.length_value ?? null,
+    length_unit: it.length_unit ?? null,
+    count_value: it.count_value ?? null,
+    count_unit: it.count_unit ?? null,
+  });
+}
+
 interface ItemEditModalProps {
   items: Item[];
   useItemNames?: boolean;
+  useItemMeasurements?: boolean;
+  defaultMeasurement?: MeasurementDraft;
   variants: Variant[];
   locations: Location[];
   stores: StoreLayout[];
@@ -79,6 +103,8 @@ interface ItemEditModalProps {
 export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   items,
   useItemNames = false,
+  useItemMeasurements = false,
+  defaultMeasurement,
   variants,
   locations,
   stores,
@@ -105,10 +131,30 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
     const storeC = getConsensus(items, (it) => it.store_id ?? null);
     const priceC = getConsensus(items, (it) => it.price_cents ?? null);
     const notesC = getConsensus(items, (it) => it.notes ?? "");
-    return { nameC, varC, locC, purchC, openC, dueC, storeC, priceC, notesC };
+    const measKey = (it: Item) => {
+      const d = measurementFromItem(it);
+      return `${d.type}|${d.value}|${d.unit}`;
+    };
+    const measC = getConsensus(items, measKey);
+    const measDraft = measC.mixed ? { ...EMPTY_MEASUREMENT } : measurementFromItem(items[0]);
+    return { nameC, varC, locC, purchC, openC, dueC, storeC, priceC, notesC, measC, measDraft };
   }, [items]);
 
   const showItemName = Boolean(useItemNames) || items.some((it) => Boolean(it.name?.trim()));
+  const anyItemHasMeasurement = items.some((it) => Boolean(measurementFromItem(it).type));
+  const showMeasurement =
+    Boolean(useItemMeasurements) ||
+    anyItemHasMeasurement ||
+    initial.measC.mixed ||
+    Boolean(defaultMeasurement?.type);
+  const [itemMeasurement, setItemMeasurement] = useState<MeasurementDraft>(() => {
+    if (initial.measC.mixed) return { ...EMPTY_MEASUREMENT };
+    if (initial.measDraft.type && initial.measDraft.unit) return initial.measDraft;
+    if (useItemMeasurements && defaultMeasurement?.type && defaultMeasurement.unit) {
+      return { ...defaultMeasurement, value: "" };
+    }
+    return { ...EMPTY_MEASUREMENT };
+  });
   const [itemName, setItemName] = useState<string>(() =>
     initial.nameC.mixed ? "" : initial.nameC.value
   );
@@ -189,13 +235,38 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   }, [saving, onClose]);
 
   const parsedPriceDraft = priceInput ? parsePriceInputToMinorUnits(priceInput, currencyCode) : null;
+  const measurementNumericValue = (() => {
+    if (!itemMeasurement.type || !itemMeasurement.unit) return null;
+    if (itemMeasurement.value.trim() === "") return null;
+    const n = Number(itemMeasurement.value);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  })();
+  const unitPriceAvailable =
+    Boolean(useItemMeasurements) ||
+    anyItemHasMeasurement ||
+    initial.measC.mixed ||
+    Boolean(itemMeasurement.type && itemMeasurement.unit) ||
+    priceMode === "unit";
+  const unitLabel = itemMeasurement.unit
+    ? formatUnitLabel(itemMeasurement.unit)
+    : "unit";
   const derivedUnitMinor =
-    isBulk &&
-    priceMode === "total" &&
     parsedPriceDraft !== null &&
-    parsedPriceDraft !== "invalid"
+    parsedPriceDraft !== "invalid" &&
+    isBulk &&
+    priceMode === "total"
       ? computeItemPriceMinorUnits(parsedPriceDraft, "total", items.length)
-      : null;
+      : parsedPriceDraft !== null &&
+          parsedPriceDraft !== "invalid" &&
+          priceMode === "unit" &&
+          measurementNumericValue !== null
+        ? computeItemPriceMinorUnits(
+            parsedPriceDraft,
+            "unit",
+            items.length,
+            measurementNumericValue
+          )
+        : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -251,22 +322,34 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
       const parsed = parsePriceInputToMinorUnits(priceInput, currencyCode);
       if (parsed === "invalid") {
         setErrorMsg(
-          isBulk && priceMode === "total"
+          priceMode === "total"
             ? "Enter a valid non-negative total price."
-            : "Enter a valid non-negative item price."
+            : priceMode === "unit"
+              ? "Enter a valid non-negative unit price."
+              : "Enter a valid non-negative item price."
         );
+        return;
+      }
+      if (priceMode === "unit" && parsed !== null && measurementNumericValue == null) {
+        setErrorMsg("Enter a positive measurement value for Unit price.");
         return;
       }
       fields.price_cents =
         parsed === null
           ? null
-          : isBulk
-            ? computeItemPriceMinorUnits(parsed, priceMode, items.length)
-            : parsed;
+          : computeItemPriceMinorUnits(
+              parsed,
+              priceMode,
+              items.length,
+              measurementNumericValue
+            );
     }
     if (dirtyFields.has("notes")) {
       const trimmed = notes.trim();
       fields.notes = trimmed || null;
+    }
+    if (dirtyFields.has("measurement")) {
+      Object.assign(fields, measurementToPayload(itemMeasurement));
     }
     if (hasCFChanges) {
       const cfSerialized = serializeCustomFieldsDraft(scopedItemFields, cfDraft, cfDirtyKeys);
@@ -319,6 +402,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   const mixedStoreUntouched = initial.storeC.mixed && !dirtyFields.has("store_id");
   const mixedPriceUntouched = initial.priceC.mixed && !dirtyFields.has("price_cents");
   const mixedNotesUntouched = initial.notesC.mixed && !dirtyFields.has("notes");
+  const mixedMeasurementUntouched = initial.measC.mixed && !dirtyFields.has("measurement");
 
   return (
     <ModalBackdrop
@@ -529,6 +613,47 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
             })}
           </div>
 
+          {showMeasurement && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Item Measurement
+                </span>
+                {(itemMeasurement.type ||
+                  itemMeasurement.unit ||
+                  itemMeasurement.value ||
+                  mixedMeasurementUntouched) && (
+                  <button
+                    type="button"
+                    aria-label="Clear Measurement"
+                    onClick={() => {
+                      markDirty("measurement");
+                      setItemMeasurement({ ...EMPTY_MEASUREMENT });
+                    }}
+                    className="text-[11px] font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {mixedMeasurementUntouched && (
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                  Multiple values (unchanged)
+                </span>
+              )}
+              <MeasurementFields
+                value={itemMeasurement}
+                onChange={(next) => {
+                  markDirty("measurement");
+                  setItemMeasurement(next);
+                }}
+                label="Measurement (Optional)"
+                ariaPrefix="Item measurement"
+                defaultOpen
+              />
+            </div>
+          )}
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
               <div className="mb-1 flex items-center justify-between gap-1">
@@ -569,9 +694,11 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
             <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
               <div className="mb-1 flex items-center justify-between gap-1">
                 <span>
-                  {isBulk && priceMode === "total"
+                  {priceMode === "total"
                     ? `Total Price (${currencyCode})`
-                    : `Item Price (${currencyCode})`}
+                    : priceMode === "unit"
+                      ? `Unit Price (${currencyCode} / ${unitLabel})`
+                      : `Item Price (${currencyCode})`}
                 </span>
                 {(priceInput !== "" || mixedPriceUntouched) && (
                   <button
@@ -591,7 +718,13 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                 <input
                   type="text"
                   inputMode="text"
-                  aria-label={isBulk && priceMode === "total" ? "Edit total price" : "Edit item price"}
+                  aria-label={
+                    priceMode === "total"
+                      ? "Edit total price"
+                      : priceMode === "unit"
+                        ? "Edit unit price"
+                        : "Edit item price"
+                  }
                   value={priceInput}
                   onChange={(e) => {
                     markDirty("price_cents");
@@ -623,13 +756,16 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                   }
                   className="h-10 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 />
-                {isBulk && (
+                {(isBulk || unitPriceAvailable) && (
                   <div
                     role="radiogroup"
                     aria-label="Price entry mode"
                     className="inline-flex h-10 shrink-0 items-center rounded-lg border border-slate-300 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-900"
                   >
-                    {(["each", "total"] as const).map((mode) => {
+                    {(unitPriceAvailable
+                      ? (["each", "total", "unit"] as PriceEntryMode[])
+                      : (["each", "total"] as PriceEntryMode[])
+                    ).map((mode) => {
                       const selected = priceMode === mode;
                       return (
                         <button
@@ -644,14 +780,14 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                               : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                           }`}
                         >
-                          {mode === "each" ? "Each" : "Total"}
+                          {mode === "each" ? "Each" : mode === "total" ? "Total" : "Unit"}
                         </button>
                       );
                     })}
                   </div>
                 )}
               </div>
-              {derivedUnitMinor !== null && (
+              {derivedUnitMinor !== null && priceMode === "total" && (
                 <span
                   data-testid="edit-derived-unit-price"
                   className="mt-1 block text-[11px] text-slate-600 dark:text-slate-300"
@@ -659,6 +795,17 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                   {`= ${formatMinorUnits(derivedUnitMinor, currencyCode)} each (÷ ${items.length})`}
                 </span>
               )}
+              {derivedUnitMinor !== null &&
+                priceMode === "unit" &&
+                parsedPriceDraft !== null &&
+                parsedPriceDraft !== "invalid" && (
+                  <span
+                    data-testid="edit-derived-unit-price"
+                    className="mt-1 block text-[11px] text-slate-600 dark:text-slate-300"
+                  >
+                    {`= ${formatMinorUnits(derivedUnitMinor, currencyCode)} item (${itemMeasurement.value.trim()} ${unitLabel} @ ${formatMinorUnits(parsedPriceDraft, currencyCode)} / ${unitLabel})`}
+                  </span>
+                )}
               {dirtyFields.has("price_cents") && priceInput === "" && initial.priceC.mixed && (
                 <span className="mt-0.5 block text-[11px] text-amber-700 dark:text-amber-300">
                   Will be cleared

@@ -32,6 +32,14 @@ type Item struct {
 	StoreID            *int64         `json:"store_id"`
 	StoreName          string         `json:"store_name,omitempty"`
 	PriceCents         *int64         `json:"price_cents"`
+	VolumeValue        *float64       `json:"volume_value"`
+	VolumeUnit         *string        `json:"volume_unit"`
+	WeightValue        *float64       `json:"weight_value"`
+	WeightUnit         *string        `json:"weight_unit"`
+	LengthValue        *float64       `json:"length_value"`
+	LengthUnit         *string        `json:"length_unit"`
+	CountValue         *float64       `json:"count_value"`
+	CountUnit          *string        `json:"count_unit"`
 	PurchasedOnDate    *string        `json:"purchased_on_date"`
 	OpenedOnDate       *string        `json:"opened_on_date"`
 	DueOnDate          *string        `json:"due_on_date"`
@@ -49,6 +57,8 @@ func (s *Server) listItemsByProduct(ctx context.Context, productID int64, includ
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
+		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
+		       i.length_value, i.length_unit, i.count_value, i.count_unit,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
@@ -70,6 +80,8 @@ func (s *Server) listRecentConsumedByProduct(ctx context.Context, productID int6
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
+		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
+		       i.length_value, i.length_unit, i.count_value, i.count_unit,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
@@ -86,6 +98,8 @@ func (s *Server) listItemsByLocation(ctx context.Context, locationID int64) ([]I
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
+		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
+		       i.length_value, i.length_unit, i.count_value, i.count_unit,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
@@ -102,6 +116,8 @@ func (s *Server) getItemByID(ctx context.Context, id int64) (*Item, error) {
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
+		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
+		       i.length_value, i.length_unit, i.count_value, i.count_unit,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
@@ -173,10 +189,13 @@ func (s *Server) queryItemsWith(ctx context.Context, q sqlQuerier, query string,
 		var it Item
 		var lu, itemName, purch, opened, due, consumed, reason, notes sql.NullString
 		var vid, lid, sid, priceCents sql.NullInt64
+		var volV, wtV, lenV, cntV sql.NullFloat64
+		var volU, wtU, lenU, cntU sql.NullString
 		if err := rows.Scan(
 			&it.ID, &lu, &it.ProductID, &it.ProductName, &itemName, &vid, &it.VariantName,
 			&lid, &sid, &it.StoreName, &priceCents,
 			&purch, &opened, &due, &consumed, &reason, &notes,
+			&volV, &volU, &wtV, &wtU, &lenV, &lenU, &cntV, &cntU,
 			&it.CreatedAt, &it.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -187,6 +206,11 @@ func (s *Server) queryItemsWith(ctx context.Context, q sqlQuerier, query string,
 		it.LocationID = nullInt64Ptr(lid)
 		it.StoreID = nullInt64Ptr(sid)
 		it.PriceCents = nullInt64Ptr(priceCents)
+		meas := measurementFromSQL(volV, volU, wtV, wtU, lenV, lenU, cntV, cntU)
+		it.VolumeValue, it.VolumeUnit = meas.VolumeValue, meas.VolumeUnit
+		it.WeightValue, it.WeightUnit = meas.WeightValue, meas.WeightUnit
+		it.LengthValue, it.LengthUnit = meas.LengthValue, meas.LengthUnit
+		it.CountValue, it.CountUnit = meas.CountValue, meas.CountUnit
 		if it.LocationID != nil {
 			if name, ok := locNames[*it.LocationID]; ok {
 				it.LocationName = name
@@ -272,6 +296,14 @@ type integrationItem struct {
 	ConsumedOnDate *string        `json:"consumed_on_date"`
 	ConsumedReason *string        `json:"consumed_reason"`
 	Notes          *string        `json:"notes"`
+	VolumeValue    *float64       `json:"volume_value"`
+	VolumeUnit     *string        `json:"volume_unit"`
+	WeightValue    *float64       `json:"weight_value"`
+	WeightUnit     *string        `json:"weight_unit"`
+	LengthValue    *float64       `json:"length_value"`
+	LengthUnit     *string        `json:"length_unit"`
+	CountValue     *float64       `json:"count_value"`
+	CountUnit      *string        `json:"count_unit"`
 	CustomFields   map[string]any `json:"custom_fields"`
 	CreatedAt      string         `json:"created_at"`
 }
@@ -410,6 +442,8 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
+		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
+		       i.length_value, i.length_unit, i.count_value, i.count_unit,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
@@ -468,6 +502,14 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 			ConsumedOnDate: normalizeDatePtr(it.ConsumedOnDate),
 			ConsumedReason: it.ConsumedReason,
 			Notes:          it.Notes,
+			VolumeValue:    it.VolumeValue,
+			VolumeUnit:     it.VolumeUnit,
+			WeightValue:    it.WeightValue,
+			WeightUnit:     it.WeightUnit,
+			LengthValue:    it.LengthValue,
+			LengthUnit:     it.LengthUnit,
+			CountValue:     it.CountValue,
+			CountUnit:      it.CountUnit,
 			CustomFields:   cf,
 			CreatedAt:      it.CreatedAt,
 		})
@@ -488,6 +530,14 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 		PurchasedOnDate      *string        `json:"purchased_on_date"`
 		DueOnDate            *string        `json:"due_on_date"`
 		Notes                *string        `json:"notes"`
+		VolumeValue          *float64       `json:"volume_value"`
+		VolumeUnit           *string        `json:"volume_unit"`
+		WeightValue          *float64       `json:"weight_value"`
+		WeightUnit           *string        `json:"weight_unit"`
+		LengthValue          *float64       `json:"length_value"`
+		LengthUnit           *string        `json:"length_unit"`
+		CountValue           *float64       `json:"count_value"`
+		CountUnit            *string        `json:"count_unit"`
 		CustomFields         map[string]any `json:"custom_fields,omitempty"`
 		Quantity             int            `json:"quantity"`
 		LabelPrintMode       string         `json:"label_print_mode"`
@@ -497,6 +547,16 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ProductID <= 0 {
 		writeError(w, http.StatusUnprocessableEntity, "product_id is required")
+		return
+	}
+	itemMeas := domain.Measurement{
+		VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
+		WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
+		LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
+		CountValue: req.CountValue, CountUnit: req.CountUnit,
+	}
+	if err := domain.ValidateMeasurement(itemMeas); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	if req.Quantity <= 0 {
@@ -564,7 +624,7 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 
 	now := db.NowUTC()
 	itemName := trimOptionalString(req.Name)
-	createdIDs, err := s.insertItemsTx(r.Context(), tx, p.ID, itemName, req.VariantID, locID, req.StoreID, req.PriceCents, purchStr, dueStr, trimOptionalString(req.Notes), req.Quantity, now)
+	createdIDs, err := s.insertItemsTx(r.Context(), tx, p.ID, itemName, req.VariantID, locID, req.StoreID, req.PriceCents, purchStr, dueStr, trimOptionalString(req.Notes), itemMeas, req.Quantity, now)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to create item")
 		return
@@ -622,13 +682,17 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) insertItemsTx(ctx context.Context, tx *sql.Tx, productID int64, name *string, variantID *int64, locationID *int64, storeID *int64, priceCents *int64, purchasedOn string, dueOn *string, notes *string, quantity int, now string) ([]int64, error) {
+func (s *Server) insertItemsTx(ctx context.Context, tx *sql.Tx, productID int64, name *string, variantID *int64, locationID *int64, storeID *int64, priceCents *int64, purchasedOn string, dueOn *string, notes *string, meas domain.Measurement, quantity int, now string) ([]int64, error) {
 	ids := make([]int64, 0, quantity)
 	for i := 0; i < quantity; i++ {
+		args := append([]any{productID, name, variantID, locationID, storeID, priceCents, purchasedOn, dueOn, notes}, measurementArgs(meas)...)
+		args = append(args, now, now)
 		res, err := tx.ExecContext(ctx, `
-			INSERT INTO items (product_id, name, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, productID, name, variantID, locationID, storeID, priceCents, purchasedOn, dueOn, notes, now, now)
+			INSERT INTO items (product_id, name, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes,
+				volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit,
+				created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -715,6 +779,17 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 	}
 	name := patchTrimmedNullableString(req, "name", existing.Name)
 	notes := patchTrimmedNullableString(req, "notes", existing.Notes)
+	currentMeas := domain.Measurement{
+		VolumeValue: existing.VolumeValue, VolumeUnit: existing.VolumeUnit,
+		WeightValue: existing.WeightValue, WeightUnit: existing.WeightUnit,
+		LengthValue: existing.LengthValue, LengthUnit: existing.LengthUnit,
+		CountValue: existing.CountValue, CountUnit: existing.CountUnit,
+	}
+	nextMeas, _, err := applyMeasurementPatch(req, currentMeas)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 
 	var cfOps []customFieldOp
 	var prodCatID int64
@@ -755,10 +830,15 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 
 	now := db.NowUTC()
+	updateArgs := []any{name, varID, locID, storeID, priceCents, purch, opened, due, consumed, reason, notes}
+	updateArgs = append(updateArgs, measurementArgs(nextMeas)...)
+	updateArgs = append(updateArgs, now, id)
 	_, err = tx.ExecContext(r.Context(), `
-		UPDATE items SET name = ?, variant_id = ?, location_id = ?, store_id = ?, price_cents = ?, purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, consumed_on_date = ?, consumed_reason = ?, notes = ?, updated_at = ?
+		UPDATE items SET name = ?, variant_id = ?, location_id = ?, store_id = ?, price_cents = ?, purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, consumed_on_date = ?, consumed_reason = ?, notes = ?,
+			volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?, count_value = ?, count_unit = ?,
+			updated_at = ?
 		WHERE id = ?
-	`, name, varID, locID, storeID, priceCents, purch, opened, due, consumed, reason, notes, now, id)
+	`, updateArgs...)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to update item")
 		return
@@ -1013,6 +1093,8 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
+		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
+		       i.length_value, i.length_unit, i.count_value, i.count_unit,
 		       i.created_at, i.updated_at
 		FROM items i
 		JOIN products p ON p.id = i.product_id
@@ -1419,6 +1501,14 @@ var allowedBulkUpdateKeys = map[string]bool{
 	"opened_on_date":    true,
 	"due_on_date":       true,
 	"notes":             true,
+	"volume_value":      true,
+	"volume_unit":       true,
+	"weight_value":      true,
+	"weight_unit":       true,
+	"length_value":      true,
+	"length_unit":       true,
+	"count_value":       true,
+	"count_unit":        true,
 }
 
 func parsePositiveJSONInt64(val any, fieldName string) (int64, error) {
@@ -1642,12 +1732,28 @@ func (s *Server) handleBulkUpdateItems(w http.ResponseWriter, r *http.Request, r
 			))
 		}
 
+		currentMeas := domain.Measurement{
+			VolumeValue: prev.VolumeValue, VolumeUnit: prev.VolumeUnit,
+			WeightValue: prev.WeightValue, WeightUnit: prev.WeightUnit,
+			LengthValue: prev.LengthValue, LengthUnit: prev.LengthUnit,
+			CountValue: prev.CountValue, CountUnit: prev.CountUnit,
+		}
+		nextMeas, _, err := applyMeasurementPatch(fields, currentMeas)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		updateArgs := []any{name, varID, locID, storeID, priceCents, purch, opened, due, notes}
+		updateArgs = append(updateArgs, measurementArgs(nextMeas)...)
+		updateArgs = append(updateArgs, now, prev.ID)
 		if _, err := tx.ExecContext(r.Context(), `
 			UPDATE items
 			SET name = ?, variant_id = ?, location_id = ?, store_id = ?, price_cents = ?,
-			    purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, notes = ?, updated_at = ?
+			    purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, notes = ?,
+			    volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?,
+			    length_value = ?, length_unit = ?, count_value = ?, count_unit = ?, updated_at = ?
 			WHERE id = ?
-		`, name, varID, locID, storeID, priceCents, purch, opened, due, notes, now, prev.ID); err != nil {
+		`, updateArgs...); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "unable to update item")
 			return
 		}

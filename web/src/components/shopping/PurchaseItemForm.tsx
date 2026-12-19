@@ -5,13 +5,14 @@ import { CustomFieldDraftMap, CustomFieldInputs } from "../CustomFieldsInputs";
 import {
   computeItemPriceMinorUnits,
   formatMinorUnits,
+  formatUnitLabel,
   getCurrencyMinorUnits,
   parsePriceInputToMinorUnits,
   PriceEntryMode,
   resolvePriceDraftOnBlur,
 } from "../../utils/currency";
 import { HierarchyCreateInput, HierarchySelect } from "../HierarchySelect";
-import { MeasurementDraft, MeasurementFields } from "../MeasurementFields";
+import { EMPTY_MEASUREMENT, MeasurementDraft, MeasurementFields } from "../MeasurementFields";
 import { NumberInput, OptionalNumberInput } from "../NumberInput";
 import { StoreSelect } from "./StoreSelect";
 
@@ -44,6 +45,13 @@ export interface PurchaseItemFormProps {
   onNewProdUseAvgChange: (useAvg: boolean) => void;
   newProdMeasurement: MeasurementDraft;
   onNewProdMeasurementChange: (next: MeasurementDraft) => void;
+  newProdUseItemMeasurements?: boolean;
+  onNewProdUseItemMeasurementsChange?: (checked: boolean) => void;
+
+  // Per-item variable measurement (optional)
+  useItemMeasurements?: boolean;
+  itemMeasurement?: MeasurementDraft;
+  onItemMeasurementChange?: (next: MeasurementDraft) => void;
 
   // Core shared fields
   quantity: number;
@@ -155,6 +163,11 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   onNewProdUseAvgChange,
   newProdMeasurement,
   onNewProdMeasurementChange,
+  newProdUseItemMeasurements,
+  onNewProdUseItemMeasurementsChange,
+  useItemMeasurements = false,
+  itemMeasurement,
+  onItemMeasurementChange,
   quantity,
   onQuantityChange,
   purchasedOn,
@@ -178,7 +191,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   onStoreCreated,
   itemPriceInput = "",
   onItemPriceInputChange,
-  priceMode = "each",
+  priceMode: priceModeProp,
   onPriceModeChange,
   currencyCode = "USD",
   priceError,
@@ -224,6 +237,46 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   submitTone = "indigo",
   footer,
 }) => {
+  const [localNewProdUseItemMeasurements, setLocalNewProdUseItemMeasurements] = React.useState(false);
+  const useNewProdItemMeasurements =
+    newProdUseItemMeasurements ?? localNewProdUseItemMeasurements;
+  const effectiveItemMeasurement = itemMeasurement ?? EMPTY_MEASUREMENT;
+  const hasItemMeasurement = Boolean(
+    effectiveItemMeasurement.type &&
+      effectiveItemMeasurement.unit &&
+      effectiveItemMeasurement.value.trim() !== ""
+  );
+  const priceMode: PriceEntryMode =
+    priceModeProp ?? (useItemMeasurements ? "unit" : "each");
+  const showItemMeasurementFields = Boolean(
+    onItemMeasurementChange &&
+      (useItemMeasurements ||
+        (effectiveItemMeasurement.type && effectiveItemMeasurement.unit))
+  );
+  const unitPriceAvailable =
+    useItemMeasurements || hasItemMeasurement || priceMode === "unit";
+  const measurementNumericValue = (() => {
+    if (!effectiveItemMeasurement.type || !effectiveItemMeasurement.unit) return null;
+    if (effectiveItemMeasurement.value.trim() === "") return null;
+    const n = Number(effectiveItemMeasurement.value);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  })();
+  const [localPriceError, setLocalPriceError] = React.useState<string | null>(null);
+
+  const handleFormSubmit = (e: React.FormEvent) => {
+    if (
+      priceMode === "unit" &&
+      itemPriceInput.trim() !== "" &&
+      measurementNumericValue == null
+    ) {
+      e.preventDefault();
+      setLocalPriceError("Enter a positive measurement value for Unit price.");
+      return;
+    }
+    setLocalPriceError(null);
+    onSubmit(e);
+  };
+
   const scopedProductFields = productCustomFields.filter((f) => f.scope === "product");
   const scopedItemFields = itemCustomFields.filter((f) => f.scope === "item");
   const isCreatingVariant =
@@ -247,7 +300,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
 
   return (
     <form
-      onSubmit={onSubmit}
+      onSubmit={handleFormSubmit}
       className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/60"
     >
       <div className="flex items-center justify-between gap-2">
@@ -333,12 +386,24 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
             />
             Use rolling average for due date
           </label>
+          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 sm:col-span-2">
+            <input
+              type="checkbox"
+              checked={useNewProdItemMeasurements}
+              onChange={(e) => {
+                setLocalNewProdUseItemMeasurements(e.target.checked);
+                onNewProdUseItemMeasurementsChange?.(e.target.checked);
+              }}
+            />
+            Variable measurement per item
+          </label>
           <div className="sm:col-span-2">
             <MeasurementFields
               value={newProdMeasurement}
               onChange={onNewProdMeasurementChange}
               label="Product Measurement (Optional)"
               ariaPrefix="Product measurement"
+              allowUnitOnly={useNewProdItemMeasurements}
             />
           </div>
           {scopedProductFields.length > 0 &&
@@ -519,6 +584,18 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         </label>
       )}
 
+      {showItemMeasurementFields && onItemMeasurementChange && (
+        <div>
+          <MeasurementFields
+            value={effectiveItemMeasurement}
+            onChange={onItemMeasurementChange}
+            label="Item Measurement"
+            ariaPrefix="Item measurement"
+            defaultOpen
+          />
+        </div>
+      )}
+
       {/* Optional Store & Item Price */}
       {(onStoreIdChange || onItemPriceInputChange) && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -539,26 +616,53 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
             const parsedDraft = itemPriceInput
               ? parsePriceInputToMinorUnits(itemPriceInput, currencyCode)
               : null;
+            const parsedValidMinor =
+              parsedDraft !== null && parsedDraft !== "invalid" ? parsedDraft : null;
             const derivedItemMinor =
               priceMode === "total" &&
               quantity > 1 &&
-              parsedDraft !== null &&
-              parsedDraft !== "invalid"
-                ? computeItemPriceMinorUnits(parsedDraft, "total", quantity)
-                : null;
+              parsedValidMinor !== null
+                ? computeItemPriceMinorUnits(parsedValidMinor, "total", quantity)
+                : priceMode === "unit" &&
+                    parsedValidMinor !== null &&
+                    measurementNumericValue !== null
+                  ? computeItemPriceMinorUnits(
+                      parsedValidMinor,
+                      "unit",
+                      quantity,
+                      measurementNumericValue
+                    )
+                  : null;
+            const unitLabel = effectiveItemMeasurement.unit
+              ? formatUnitLabel(effectiveItemMeasurement.unit)
+              : "unit";
+            const priceFieldLabel =
+              priceMode === "total"
+                ? `Total Price (${currencyCode}, optional)`
+                : priceMode === "unit"
+                  ? `Unit Price (${currencyCode} / ${unitLabel})`
+                  : `Item Price (${currencyCode}, optional)`;
+            const priceInputAria =
+              priceMode === "total"
+                ? "Total price"
+                : priceMode === "unit"
+                  ? "Unit price"
+                  : "Item price";
+            const availableModes: PriceEntryMode[] = unitPriceAvailable
+              ? ["each", "total", "unit"]
+              : ["each", "total"];
             return (
               <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-                <div className="mb-1">
-                  {priceMode === "total"
-                    ? `Total Price (${currencyCode}, optional)`
-                    : `Item Price (${currencyCode}, optional)`}
-                </div>
+                <div className="mb-1">{priceFieldLabel}</div>
                 <div className="flex items-stretch gap-1.5">
                   <input
                     type="text"
                     inputMode="text"
                     value={itemPriceInput}
-                    onChange={(e) => onItemPriceInputChange(e.target.value)}
+                    onChange={(e) => {
+                      setLocalPriceError(null);
+                      onItemPriceInputChange(e.target.value);
+                    }}
                     onBlur={() =>
                       onItemPriceInputChange(resolvePriceDraftOnBlur(itemPriceInput, currencyCode))
                     }
@@ -576,7 +680,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                         ? "e.g. 500 or 1000/2"
                         : "e.g. 4.99 or 9.99/3"
                     }
-                    aria-label={priceMode === "total" ? "Total price" : "Item price"}
+                    aria-label={priceInputAria}
                     className="h-10 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                   {onPriceModeChange && (
@@ -585,7 +689,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                       aria-label="Price entry mode"
                       className="inline-flex h-10 shrink-0 items-center rounded-lg border border-slate-300 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-900"
                     >
-                      {(["each", "total"] as const).map((mode) => {
+                      {availableModes.map((mode) => {
                         const selected = priceMode === mode;
                         return (
                           <button
@@ -600,14 +704,14 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                                 : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                             }`}
                           >
-                            {mode === "each" ? "Each" : "Total"}
+                            {mode === "each" ? "Each" : mode === "total" ? "Total" : "Unit"}
                           </button>
                         );
                       })}
                     </div>
                   )}
                 </div>
-                {derivedItemMinor !== null && (
+                {derivedItemMinor !== null && priceMode === "total" && (
                   <span
                     data-testid="derived-unit-price"
                     className="mt-1 block text-[11px] text-slate-600 dark:text-slate-300"
@@ -615,9 +719,17 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                     {`= ${formatMinorUnits(derivedItemMinor, currencyCode)} each (÷ ${quantity})`}
                   </span>
                 )}
-                {priceError && (
+                {derivedItemMinor !== null && priceMode === "unit" && parsedValidMinor !== null && (
+                  <span
+                    data-testid="derived-unit-price"
+                    className="mt-1 block text-[11px] text-slate-600 dark:text-slate-300"
+                  >
+                    {`= ${formatMinorUnits(derivedItemMinor, currencyCode)} item (${effectiveItemMeasurement.value.trim()} ${unitLabel} @ ${formatMinorUnits(parsedValidMinor, currencyCode)} / ${unitLabel})`}
+                  </span>
+                )}
+                {(priceError || localPriceError) && (
                   <span className="mt-1 block text-[11px] text-rose-600 dark:text-rose-400">
-                    {priceError}
+                    {priceError || localPriceError}
                   </span>
                 )}
                 {priceHint && (

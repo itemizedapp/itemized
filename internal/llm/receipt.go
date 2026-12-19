@@ -28,10 +28,14 @@ type ReceiptStore struct {
 
 // ReceiptCartItem is an active In Cart entry supplied as matching context.
 type ReceiptCartItem struct {
-	CartItemID  int64  `json:"cart_item_id"`
-	ProductName string `json:"product_name"`
-	VariantName string `json:"variant_name,omitempty"`
-	Quantity    int    `json:"quantity"`
+	CartItemID             int64    `json:"cart_item_id"`
+	ProductName            string   `json:"product_name"`
+	VariantName            string   `json:"variant_name,omitempty"`
+	Quantity               int      `json:"quantity"`
+	UseItemMeasurements    bool     `json:"use_item_measurements"`
+	DefaultMeasurementUnit string   `json:"default_measurement_unit,omitempty"`
+	MeasurementValue       *float64 `json:"measurement_value,omitempty"`
+	MeasurementUnit        *string  `json:"measurement_unit,omitempty"`
 }
 
 // ReceiptParseInput is the household context for a receipt parse.
@@ -43,13 +47,15 @@ type ReceiptParseInput struct {
 
 // ReceiptLineMatch is one extracted receipt line.
 type ReceiptLineMatch struct {
-	CartItemID      *int64   `json:"cart_item_id"`
-	Confidence      float64  `json:"confidence"`
-	Description     string   `json:"description"`
-	Quantity        *float64 `json:"quantity"`
-	TotalPriceCents *int64   `json:"total_price_cents"`
-	ItemPriceCents  *int64   `json:"item_price_cents"`
-	DiscountCents   *int64   `json:"discount_cents,omitempty"`
+	CartItemID       *int64   `json:"cart_item_id"`
+	Confidence       float64  `json:"confidence"`
+	Description      string   `json:"description"`
+	Quantity         *float64 `json:"quantity"`
+	MeasurementValue *float64 `json:"measurement_value"`
+	MeasurementUnit  *string  `json:"measurement_unit"`
+	TotalPriceCents  *int64   `json:"total_price_cents"`
+	ItemPriceCents   *int64   `json:"item_price_cents"`
+	DiscountCents    *int64   `json:"discount_cents,omitempty"`
 }
 
 // ReceiptParseResult is the sanitized preview returned to the client.
@@ -122,6 +128,23 @@ func (c *Classifier) ParseReceipt(ctx context.Context, cfg Config, images []Rece
 		if line.Quantity != nil && *line.Quantity <= 0 {
 			line.Quantity = nil
 		}
+		if line.MeasurementValue != nil || line.MeasurementUnit != nil {
+			normalizedUnit := ""
+			if line.MeasurementUnit != nil {
+				normalizedUnit = normalizeReceiptMeasurementUnit(*line.MeasurementUnit)
+			}
+			if line.MeasurementValue == nil || line.MeasurementUnit == nil ||
+				*line.MeasurementValue <= 0 || math.IsNaN(*line.MeasurementValue) || math.IsInf(*line.MeasurementValue, 0) ||
+				normalizedUnit == "" {
+				line.MeasurementValue = nil
+				line.MeasurementUnit = nil
+			} else {
+				line.MeasurementUnit = &normalizedUnit
+				if line.Quantity != nil && *line.Quantity != math.Trunc(*line.Quantity) {
+					line.Quantity = nil
+				}
+			}
+		}
 		if line.DiscountCents != nil && *line.DiscountCents <= 0 {
 			line.DiscountCents = nil
 		}
@@ -175,13 +198,61 @@ type rawReceipt struct {
 }
 
 type rawReceiptLine struct {
-	CartItemID      json.RawMessage `json:"cart_item_id"`
-	Confidence      json.RawMessage `json:"confidence"`
-	Description     string          `json:"description"`
-	Quantity        json.RawMessage `json:"quantity"`
-	TotalPriceCents json.RawMessage `json:"total_price_cents"`
-	ItemPriceCents  json.RawMessage `json:"item_price_cents"`
-	DiscountCents   json.RawMessage `json:"discount_cents"`
+	CartItemID       json.RawMessage `json:"cart_item_id"`
+	Confidence       json.RawMessage `json:"confidence"`
+	Description      string          `json:"description"`
+	Quantity         json.RawMessage `json:"quantity"`
+	MeasurementValue json.RawMessage `json:"measurement_value"`
+	MeasurementUnit  json.RawMessage `json:"measurement_unit"`
+	TotalPriceCents  json.RawMessage `json:"total_price_cents"`
+	ItemPriceCents   json.RawMessage `json:"item_price_cents"`
+	DiscountCents    json.RawMessage `json:"discount_cents"`
+}
+
+func parseFlexibleString(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", false
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", false
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", false
+	}
+	return s, true
+}
+
+var receiptMeasurementUnitAliases = map[string]string{
+	"mg": "mg", "milligram": "mg", "milligrams": "mg",
+	"g": "g", "gram": "g", "grams": "g", "gr": "g",
+	"kg": "kg", "kilogram": "kg", "kilograms": "kg",
+	"oz": "oz", "ounce": "oz", "ounces": "oz",
+	"lb": "lb", "lbs": "lb", "#": "lb", "pound": "lb", "pounds": "lb",
+	"t": "t", "ton": "short_ton", "tons": "short_ton", "short ton": "short_ton", "short_ton": "short_ton",
+	"ml": "ml", "milliliter": "ml", "milliliters": "ml",
+	"l": "l", "liter": "l", "liters": "l", "litre": "l", "litres": "l",
+	"fl oz": "fl_oz", "floz": "fl_oz", "fl_oz": "fl_oz", "fluid ounce": "fl_oz", "fluid ounces": "fl_oz",
+	"tsp": "tsp", "teaspoon": "tsp", "teaspoons": "tsp",
+	"tbsp": "tbsp", "tablespoon": "tbsp", "tablespoons": "tbsp",
+	"cup": "cup", "cups": "cup",
+	"pt": "pt", "pint": "pt", "pints": "pt",
+	"qt": "qt", "quart": "qt", "quarts": "qt",
+	"gal": "gal", "gallon": "gal", "gallons": "gal",
+	"mm": "mm", "cm": "cm", "m": "m", "meter": "m", "meters": "m",
+	"km": "km", "in": "in", "inch": "in", "inches": "in",
+	"ft": "ft", "foot": "ft", "feet": "ft", "yd": "yd", "yard": "yd", "yards": "yd", "mi": "mi",
+	"ct": "ct", "count": "ct", "counts": "ct", "ea": "ct", "each": "ct",
+}
+
+func normalizeReceiptMeasurementUnit(raw string) string {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	key = strings.Join(strings.Fields(key), " ")
+	if mapped, ok := receiptMeasurementUnitAliases[key]; ok {
+		return mapped
+	}
+	return ""
 }
 
 var costcoSKURebateRe = regexp.MustCompile(`(?i)^\s*(?:[A-Z]\s+)?\d{4,}\s*/\s*(\d{4,})\b`)
@@ -313,6 +384,12 @@ func parseReceiptJSON(raw string) (ReceiptParseResult, error) {
 		if f, ok := parseFlexibleFloat(rl.Quantity); ok {
 			line.Quantity = &f
 		}
+		if f, ok := parseFlexibleFloat(rl.MeasurementValue); ok {
+			line.MeasurementValue = &f
+		}
+		if s, ok := parseFlexibleString(rl.MeasurementUnit); ok {
+			line.MeasurementUnit = &s
+		}
 		if n, ok := parseFlexibleInt64(rl.TotalPriceCents); ok {
 			line.TotalPriceCents = &n
 		}
@@ -340,11 +417,15 @@ Return a single JSON object with keys:
   - "cart_item_id": exact integer ID from the provided cart items when this receipt line matches one, otherwise null
   - "confidence": number from 0 to 1 indicating match confidence
   - "description": the receipt line text as printed
-  - "quantity": numeric quantity ONLY when a quantity is printed on the receipt line; otherwise null. Never copy quantity from the provided cart items.
+  - "quantity": numeric discrete unit count ONLY when a quantity is printed on the receipt line; otherwise null. Never copy quantity from the provided cart items. Never put a decimal weight/volume/length measurement (such as 1.44 LB) in "quantity".
+  - "measurement_value": positive numeric weight/volume/length/count printed on the receipt line (e.g. 1.44), or null when none is printed
+  - "measurement_unit": normalized measurement unit for "measurement_value" (e.g. "lb", "oz", "kg", "g", "fl_oz", "gal", "ml", "l", "ft", "m", "ct"), or null
   - "total_price_cents": integer PRE-discount line total in minor units (e.g. cents for USD), or null
   - "item_price_cents": integer PRE-discount per-item price in minor units ONLY when the receipt explicitly prints a per-item price; otherwise null
   - "discount_cents": positive integer item-level discount, rebate, coupon, or instant savings in minor units applying to this line, or null when none
 - Copy quantity only from text printed on the receipt. Do not infer it from the matching cart item or from the line total.
+- For weighed or measured lines such as "ROMA TOMATOES 1.44 LB @ 1.99/LB 2.87", set "measurement_value": 1.44, "measurement_unit": "lb", "quantity": null, "total_price_cents": 287, and "item_price_cents": null. Never misclassify the decimal weight 1.44 as quantity.
+- Cart items include use_item_measurements, default_measurement_unit, and any staged measurement_value/measurement_unit to help identify which items may be sold by weight or volume.
 - When the receipt shows a single price with no printed quantity (for example "571542 LEMON JUICE 9.99"), treat that price as the line total: set "total_price_cents", leave "quantity" and "item_price_cents" null. Do NOT put it in item_price_cents.
 - When the receipt prints an explicit quantity and per-item price (for example "2x LEMON JUICE 4.99 9.98"), return the printed quantity, the explicit item price, and the line total.
 - Keep "total_price_cents" (and explicit "item_price_cents", if printed) as the PRE-discount printed price. Put any item-level rebate, coupon, or instant savings (including trailing-minus notation like "5.00-") in "discount_cents" as a positive integer. Do NOT subtract the discount yourself and do NOT emit item-level rebate or coupon lines as separate entries in "lines".

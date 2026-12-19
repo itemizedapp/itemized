@@ -609,7 +609,7 @@ func TestSeedPriceHistoryAndVariants(t *testing.T) {
 				vm = varMeas[vid.Int64]
 			}
 			p := price.Int64
-			if up := domain.CalculateUnitPrice(&p, vm, prodMeas[pid]); up == nil {
+			if up := domain.CalculateUnitPrice(&p, domain.Measurement{}, vm, prodMeas[pid]); up == nil {
 				iRows.Close()
 				t.Fatalf("expected non-nil unit price for %q (variant=%v, price=%d)", pname, vid, p)
 			}

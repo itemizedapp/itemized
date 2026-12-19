@@ -1444,3 +1444,126 @@ func TestMigration022ImageCustomFields(t *testing.T) {
 		t.Fatalf("foreign_key_check rows: %v", err)
 	}
 }
+
+func TestMigration023VariableItemMeasurements(t *testing.T) {
+	fresh, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open fresh DB: %v", err)
+	}
+	defer fresh.Close()
+
+	now := NowUTC()
+	res, err := fresh.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Produce', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+	res, err = fresh.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Pantry', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+	res, err = fresh.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Tomatoes', ?, ?, ?, ?)`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert product: %v", err)
+	}
+	prodID, _ := res.LastInsertId()
+
+	var useMeasurements int
+	if err := fresh.QueryRow(`SELECT use_item_measurements FROM products WHERE id = ?`, prodID).Scan(&useMeasurements); err != nil {
+		t.Fatalf("query use_item_measurements: %v", err)
+	}
+	if useMeasurements != 0 {
+		t.Fatalf("expected default use_item_measurements=0, got %d", useMeasurements)
+	}
+	if _, err := fresh.Exec(`UPDATE products SET use_item_measurements = 1 WHERE id = ?`, prodID); err != nil {
+		t.Fatalf("set use_item_measurements: %v", err)
+	}
+
+	res, err = fresh.Exec(`INSERT INTO items (product_id, location_id, weight_value, weight_unit, created_at, updated_at) VALUES (?, ?, 1.44, 'lb', ?, ?)`, prodID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert item with measurement: %v", err)
+	}
+	itemID, _ := res.LastInsertId()
+	var itemWt sql.NullFloat64
+	var itemUnit sql.NullString
+	if err := fresh.QueryRow(`SELECT weight_value, weight_unit FROM items WHERE id = ?`, itemID).Scan(&itemWt, &itemUnit); err != nil {
+		t.Fatalf("query item measurement: %v", err)
+	}
+	if !itemWt.Valid || itemWt.Float64 != 1.44 || !itemUnit.Valid || itemUnit.String != "lb" {
+		t.Fatalf("unexpected item measurement: %+v %+v", itemWt, itemUnit)
+	}
+
+	if _, err := fresh.Exec(`INSERT INTO shopping_cart_items (product_id, quantity, count_value, count_unit, created_at, updated_at) VALUES (?, 1, 3, 'ct', ?, ?)`, prodID, now, now); err != nil {
+		t.Fatalf("insert cart item with measurement: %v", err)
+	}
+
+	// Upgraded database: applying 023 non-destructively preserves existing rows.
+	dbPath := filepath.Join(t.TempDir(), "variable-item-measurements.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	preMigration := []string{
+		"001_initial.sql", "002_product_merges.sql", "003_user_theme.sql",
+		"004_user_quick_actions.sql", "005_api_tokens.sql", "006_notifications.sql",
+		"007_universal_label_printing.sql", "008_shopping_mode.sql", "009_shopping_list_pending.sql",
+		"010_unify_shopping.sql", "011_store_and_price_tracking.sql", "012_clean_ingress_base_url.sql",
+		"013_home_assistant_identities.sql", "014_shopping_list_quantity.sql", "015_consumed_reason.sql",
+		"016_location_last_audited.sql", "017_named_items.sql", "018_count_measurement.sql",
+		"019_rename_item_price_cents.sql", "020_category_custom_fields.sql",
+		"021_category_custom_field_required.sql", "022_image_custom_fields.sql",
+	}
+	for _, m := range preMigration {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+	res, err = rawDB.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Produce', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("seed category: %v", err)
+	}
+	legacyCatID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Pantry', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("seed location: %v", err)
+	}
+	legacyLocID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Legacy Produce', ?, ?, ?, ?)`, legacyCatID, legacyLocID, now, now)
+	if err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
+	legacyProdID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO items (product_id, location_id, created_at, updated_at) VALUES (?, ?, ?, ?)`, legacyProdID, legacyLocID, now, now)
+	if err != nil {
+		t.Fatalf("seed item: %v", err)
+	}
+	legacyItemID, _ := res.LastInsertId()
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 023 failed: %v", err)
+	}
+	if err := rawDB.QueryRow(`SELECT use_item_measurements FROM products WHERE id = ?`, legacyProdID).Scan(&useMeasurements); err != nil || useMeasurements != 0 {
+		t.Fatalf("expected migrated product use_item_measurements=0, got %d err=%v", useMeasurements, err)
+	}
+	if err := rawDB.QueryRow(`SELECT volume_value, weight_value, length_value, count_value FROM items WHERE id = ?`, legacyItemID).Scan(&itemWt, &itemWt, &itemWt, &itemWt); err != nil {
+		t.Fatalf("query migrated item measurement columns: %v", err)
+	}
+	if itemWt.Valid {
+		t.Fatalf("expected migrated item measurements NULL, got %+v", itemWt)
+	}
+	if err := rawDB.QueryRow(`SELECT volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit FROM shopping_cart_items LIMIT 1`).Scan(&itemWt, &itemUnit, &itemWt, &itemUnit, &itemWt, &itemUnit, &itemWt, &itemUnit); err != nil && err != sql.ErrNoRows {
+		t.Fatalf("expected migrated cart measurement columns to exist: %v", err)
+	}
+}

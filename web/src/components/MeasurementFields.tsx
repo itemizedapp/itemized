@@ -43,6 +43,11 @@ export function measurementFromEntity(entity: HasMeasurement): MeasurementDraft 
   if (entity.count_value != null && entity.count_unit) {
     return { type: "count", value: String(entity.count_value), unit: entity.count_unit };
   }
+  // Unit-only defaults (value == null with a unit) used by variable-measurement products.
+  if (entity.volume_unit) return { type: "volume", value: "", unit: entity.volume_unit };
+  if (entity.weight_unit) return { type: "weight", value: "", unit: entity.weight_unit };
+  if (entity.length_unit) return { type: "length", value: "", unit: entity.length_unit };
+  if (entity.count_unit) return { type: "count", value: "", unit: entity.count_unit };
   return { ...EMPTY_MEASUREMENT };
 }
 
@@ -61,18 +66,29 @@ export function measurementFromLLM(
   return { type: unitType, value: String(value), unit };
 }
 
-export function measurementToPayload(draft: MeasurementDraft) {
+export interface MeasurementPayloadOptions {
+  allowUnitOnly?: boolean;
+}
+
+export function measurementToPayload(
+  draft: MeasurementDraft,
+  options?: boolean | MeasurementPayloadOptions
+) {
+  const allowUnitOnly =
+    typeof options === "boolean" ? options : Boolean(options?.allowUnitOnly);
   const num = draft.value.trim() !== "" ? Number(draft.value) : null;
   const validNum = num != null && !Number.isNaN(num) ? num : null;
+  const includeUnit = Boolean(draft.type && draft.unit) && (validNum != null || allowUnitOnly);
+  const includeValue = includeUnit && validNum != null;
   return {
-    volume_value: draft.type === "volume" && validNum != null && draft.unit ? validNum : null,
-    volume_unit: draft.type === "volume" && validNum != null && draft.unit ? draft.unit : null,
-    weight_value: draft.type === "weight" && validNum != null && draft.unit ? validNum : null,
-    weight_unit: draft.type === "weight" && validNum != null && draft.unit ? draft.unit : null,
-    length_value: draft.type === "length" && validNum != null && draft.unit ? validNum : null,
-    length_unit: draft.type === "length" && validNum != null && draft.unit ? draft.unit : null,
-    count_value: draft.type === "count" && validNum != null && draft.unit ? validNum : null,
-    count_unit: draft.type === "count" && validNum != null && draft.unit ? draft.unit : null,
+    volume_value: draft.type === "volume" && includeValue ? validNum : null,
+    volume_unit: draft.type === "volume" && includeUnit ? draft.unit : null,
+    weight_value: draft.type === "weight" && includeValue ? validNum : null,
+    weight_unit: draft.type === "weight" && includeUnit ? draft.unit : null,
+    length_value: draft.type === "length" && includeValue ? validNum : null,
+    length_unit: draft.type === "length" && includeUnit ? draft.unit : null,
+    count_value: draft.type === "count" && includeValue ? validNum : null,
+    count_unit: draft.type === "count" && includeUnit ? draft.unit : null,
   };
 }
 
@@ -108,6 +124,7 @@ interface MeasurementFieldsProps {
   label?: string;
   ariaPrefix?: string;
   defaultOpen?: boolean;
+  allowUnitOnly?: boolean;
 }
 
 export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
@@ -116,9 +133,16 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
   label = "Measurement (Optional)",
   ariaPrefix = "Measurement",
   defaultOpen = false,
+  allowUnitOnly = false,
 }) => {
   const [open, setOpen] = useState(defaultOpen);
-  const summary = formatMeasurement(value);
+  const summary = allowUnitOnly
+    ? value.type && value.unit
+      ? value.value.trim() !== ""
+        ? `${value.value.trim()} ${value.unit}`
+        : value.unit
+      : null
+    : formatMeasurement(value);
 
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800/80 dark:bg-slate-950/40">
@@ -140,7 +164,7 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
       </button>
 
       {open && (
-        <div className="mt-2.5 grid grid-cols-3 gap-2">
+        <div className={`mt-2.5 grid gap-2 ${allowUnitOnly ? "grid-cols-2" : "grid-cols-3"}`}>
           <select
             aria-label={`${ariaPrefix} type`}
             value={value.type}
@@ -151,7 +175,7 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
               } else {
                 const allowed = MEASUREMENT_UNITS[nextType];
                 const nextUnit = allowed.includes(value.unit) ? value.unit : allowed[0];
-                onChange({ type: nextType, value: value.value, unit: nextUnit });
+                onChange({ type: nextType, value: allowUnitOnly ? "" : value.value, unit: nextUnit });
               }
             }}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
@@ -163,15 +187,17 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
             <option value="count">Count</option>
           </select>
 
-          <OptionalNumberInput
-            allowDecimal
-            disabled={!value.type}
-            value={value.value}
-            onChange={(val) => onChange({ ...value, value: val })}
-            placeholder="Value"
-            aria-label={`${ariaPrefix} value`}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-          />
+          {!allowUnitOnly && (
+            <OptionalNumberInput
+              allowDecimal
+              disabled={!value.type}
+              value={value.value}
+              onChange={(val) => onChange({ ...value, value: val })}
+              placeholder="Value"
+              aria-label={`${ariaPrefix} value`}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            />
+          )}
 
           <select
             disabled={!value.type}
@@ -180,7 +206,7 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
             onChange={(e) => onChange({ ...value, unit: e.target.value })}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
           >
-            <option value="">Unit</option>
+            <option value="">{allowUnitOnly ? "Default Unit" : "Unit"}</option>
             {value.type &&
               MEASUREMENT_UNITS[value.type].map((u) => (
                 <option key={u} value={u}>

@@ -89,7 +89,7 @@ export function formatUnitPrice(
   return `${formatted} / ${formatUnitLabel(unit)}`;
 }
 
-export type PriceEntryMode = "each" | "total";
+export type PriceEntryMode = "each" | "total" | "unit";
 
 const MATH_OPERATOR_PATTERN = /[+\-*/×÷()]/;
 
@@ -132,10 +132,21 @@ export function parsePriceInputToMinorUnits(
 export function computeItemPriceMinorUnits(
   parsedMinorUnits: number | null,
   mode: PriceEntryMode,
-  quantity: number
+  quantity: number,
+  measurementValue?: number | null
 ): number | null {
   if (parsedMinorUnits === null) return null;
   if (mode === "each") return parsedMinorUnits;
+  if (mode === "unit") {
+    if (
+      measurementValue == null ||
+      !Number.isFinite(measurementValue) ||
+      measurementValue <= 0
+    ) {
+      return null;
+    }
+    return Math.round(parsedMinorUnits * measurementValue);
+  }
   const divisor = Number.isFinite(quantity) && quantity > 1 ? quantity : 1;
   return Math.round(parsedMinorUnits / divisor);
 }

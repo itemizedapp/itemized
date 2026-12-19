@@ -199,6 +199,7 @@ export interface Product {
   default_due_days_on_thaw: number | null;
   use_average_for_due_date: boolean;
   use_item_names?: boolean;
+  use_item_measurements?: boolean;
   label_print_mode: "none" | "single" | "per_item";
   minimum_value: number | null;
   manually_added_to_shopping_list: boolean;
@@ -236,6 +237,14 @@ export interface Item {
   store_id?: number | null;
   store_name?: string;
   price_cents?: number | null;
+  volume_value?: number | null;
+  volume_unit?: string | null;
+  weight_value?: number | null;
+  weight_unit?: string | null;
+  length_value?: number | null;
+  length_unit?: string | null;
+  count_value?: number | null;
+  count_unit?: string | null;
   purchased_on_date: string | null;
   opened_on_date: string | null;
   due_on_date: string | null;
@@ -666,6 +675,23 @@ export interface ShoppingCartItem {
   store_id?: number | null;
   store_name?: string;
   item_price_cents?: number | null;
+  volume_value?: number | null;
+  volume_unit?: string | null;
+  weight_value?: number | null;
+  weight_unit?: string | null;
+  length_value?: number | null;
+  length_unit?: string | null;
+  count_value?: number | null;
+  count_unit?: string | null;
+  use_item_measurements?: boolean;
+  product_volume_value?: number | null;
+  product_volume_unit?: string | null;
+  product_weight_value?: number | null;
+  product_weight_unit?: string | null;
+  product_length_value?: number | null;
+  product_length_unit?: string | null;
+  product_count_value?: number | null;
+  product_count_unit?: string | null;
   default_location_id: number;
   default_location_name: string;
   default_location_is_freezer: boolean;
@@ -701,6 +727,14 @@ export interface ShoppingPutAwayItem {
   due_on_date: string | null;
   going_to_freezer: boolean;
   notes: string | null;
+  volume_value?: number | null;
+  volume_unit?: string | null;
+  weight_value?: number | null;
+  weight_unit?: string | null;
+  length_value?: number | null;
+  length_unit?: string | null;
+  count_value?: number | null;
+  count_unit?: string | null;
 }
 
 export interface ShoppingCounts {
@@ -749,6 +783,8 @@ export interface ReceiptMatchLine {
   confidence: number;
   description: string;
   quantity: number | null;
+  measurement_value?: number | null;
+  measurement_unit?: string | null;
   total_price_cents: number | null;
   item_price_cents: number | null;
   discount_cents?: number | null;
@@ -765,6 +801,14 @@ export interface ReceiptMatchResult {
 export interface ReceiptApplyUpdate {
   cart_item_id: number;
   item_price_cents: number | null;
+  volume_value?: number | null;
+  volume_unit?: string | null;
+  weight_value?: number | null;
+  weight_unit?: string | null;
+  length_value?: number | null;
+  length_unit?: string | null;
+  count_value?: number | null;
+  count_unit?: string | null;
 }
 
 export interface ReceiptApplyInput {

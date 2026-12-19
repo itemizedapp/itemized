@@ -23,7 +23,13 @@ import {
 import { computeItemPriceMinorUnits, parsePriceInputToMinorUnits, PriceEntryMode } from "../../utils/currency";
 import { computeDefaultDueISO, localTodayISO } from "../../utils/dueDate";
 import { HierarchyCreateInput } from "../HierarchySelect";
-import { EMPTY_MEASUREMENT, MeasurementDraft, measurementToVariantWorkflowPayload } from "../MeasurementFields";
+import {
+  EMPTY_MEASUREMENT,
+  MeasurementDraft,
+  measurementFromEntity,
+  measurementToPayload,
+  measurementToVariantWorkflowPayload,
+} from "../MeasurementFields";
 import { ModalBackdrop } from "../ModalBackdrop";
 import { PurchaseItemForm } from "../shopping/PurchaseItemForm";
 
@@ -87,7 +93,12 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [labelPrintMode, setLabelPrintMode] = useState<"none" | "single" | "per_item">(product.label_print_mode);
   const [storeId, setStoreId] = useState<number | null>(null);
   const [itemPriceInput, setItemPriceInput] = useState("");
-  const [priceMode, setPriceMode] = useState<PriceEntryMode>("each");
+  const [priceMode, setPriceMode] = useState<PriceEntryMode>(
+    product.use_item_measurements ? "unit" : "each"
+  );
+  const [itemMeasurement, setItemMeasurement] = useState<MeasurementDraft>(() =>
+    product.use_item_measurements ? measurementFromEntity(product) : EMPTY_MEASUREMENT
+  );
   const [itemName, setItemName] = useState("");
   const [notes, setNotes] = useState("");
   const [customFieldDraft, setCustomFieldDraft] = useState<CustomFieldDraftMap>({});
@@ -155,11 +166,35 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       setErrorMsg(
         priceMode === "total"
           ? "Enter a valid non-negative total price."
-          : "Enter a valid non-negative item price."
+          : priceMode === "unit"
+            ? "Enter a valid non-negative unit price."
+            : "Enter a valid non-negative item price."
       );
       return;
     }
-    const parsedPrice = computeItemPriceMinorUnits(parsedPriceInput, priceMode, quantity);
+    const measurementValue = (() => {
+      if (!itemMeasurement.type || !itemMeasurement.unit) return null;
+      const n = Number(itemMeasurement.value);
+      return itemMeasurement.value.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null;
+    })();
+    if (
+      priceMode === "unit" &&
+      parsedPriceInput !== null &&
+      measurementValue == null
+    ) {
+      setErrorMsg("Enter a positive measurement value for Unit price.");
+      return;
+    }
+    const parsedPrice = computeItemPriceMinorUnits(
+      parsedPriceInput,
+      priceMode,
+      quantity,
+      measurementValue
+    );
+    const itemMeasurementPayload =
+      itemMeasurement.type && itemMeasurement.unit
+        ? measurementToPayload(itemMeasurement)
+        : measurementToPayload(EMPTY_MEASUREMENT);
 
     const itemReqErr = validateRequiredCustomFieldsDraft(itemCustomFields, customFieldDraft);
     if (itemReqErr) {
@@ -227,6 +262,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
         second_barcode_quantity: secondBarcodeQty,
         ...(storeId != null ? { store_id: storeId } : {}),
         ...(parsedPrice != null ? { price_cents: parsedPrice } : {}),
+        ...itemMeasurementPayload,
         location_id: purchaseLocId,
         ...(setAsDefaultLocation && purchaseLocId !== product.default_location_id
           ? { set_as_default_location: true }
@@ -353,6 +389,9 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             priceMode={priceMode}
             onPriceModeChange={setPriceMode}
             currencyCode={currencyCode}
+            useItemMeasurements={Boolean(product.use_item_measurements)}
+            itemMeasurement={itemMeasurement}
+            onItemMeasurementChange={setItemMeasurement}
             notes={notes}
             onNotesChange={setNotes}
             showItemName={Boolean(product.use_item_names)}

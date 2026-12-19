@@ -1,0 +1,17 @@
+ALTER TABLE products ADD COLUMN use_item_measurements INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE items ADD COLUMN volume_value REAL;
+ALTER TABLE items ADD COLUMN volume_unit TEXT;
+ALTER TABLE items ADD COLUMN weight_value REAL;
+ALTER TABLE items ADD COLUMN weight_unit TEXT;
+ALTER TABLE items ADD COLUMN length_value REAL;
+ALTER TABLE items ADD COLUMN length_unit TEXT;
+ALTER TABLE items ADD COLUMN count_value REAL;
+ALTER TABLE items ADD COLUMN count_unit TEXT;
+ALTER TABLE shopping_cart_items ADD COLUMN volume_value REAL;
+ALTER TABLE shopping_cart_items ADD COLUMN volume_unit TEXT;
+ALTER TABLE shopping_cart_items ADD COLUMN weight_value REAL;
+ALTER TABLE shopping_cart_items ADD COLUMN weight_unit TEXT;
+ALTER TABLE shopping_cart_items ADD COLUMN length_value REAL;
+ALTER TABLE shopping_cart_items ADD COLUMN length_unit TEXT;
+ALTER TABLE shopping_cart_items ADD COLUMN count_value REAL;
+ALTER TABLE shopping_cart_items ADD COLUMN count_unit TEXT;

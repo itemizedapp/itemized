@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PurchaseItemForm } from "./PurchaseItemForm";
 import { EMPTY_MEASUREMENT } from "../MeasurementFields";
+import type { PriceEntryMode } from "../../utils/currency";
 
 function baseProps(overrides: Partial<React.ComponentProps<typeof PurchaseItemForm>> = {}) {
   return {
@@ -114,7 +115,7 @@ describe("PurchaseItemForm", () => {
     const qc = new QueryClient();
     const Wrapper: React.FC = () => {
       const [price, setPrice] = React.useState("9.99 / 3");
-      const [priceMode, setPriceMode] = React.useState<"each" | "total">("each");
+      const [priceMode, setPriceMode] = React.useState<PriceEntryMode>("each");
       return (
         <QueryClientProvider client={qc}>
           <PurchaseItemForm

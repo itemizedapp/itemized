@@ -31,6 +31,7 @@ import { NumberInput } from "./NumberInput";
 import {
   EMPTY_MEASUREMENT,
   MeasurementDraft,
+  measurementFromEntity,
   measurementFromLLM,
   measurementToPayload,
   measurementToVariantWorkflowPayload,
@@ -278,12 +279,15 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [classifyWarning, setClassifyWarning] = useState<string | null>(null);
   const [lookupPhase, setLookupPhase] = useState<"idle" | "upc" | "classify">("idle");
   const [newProdMeasurement, setNewProdMeasurement] = useState<MeasurementDraft>(EMPTY_MEASUREMENT);
+  const [newProdUseItemMeasurements, setNewProdUseItemMeasurements] = useState(false);
+  const [itemMeasurement, setItemMeasurement] = useState<MeasurementDraft>(EMPTY_MEASUREMENT);
   const [variantMeasurement, setVariantMeasurement] = useState<MeasurementDraft>(EMPTY_MEASUREMENT);
   const [scanTarget, setScanTarget] = useState<null | "primary_barcode" | "second_barcode">(null);
   const lookupSeqRef = useRef(0);
   const userEditedNameRef = useRef(false);
   const userEditedCatRef = useRef(false);
   const userEditedProdMeasRef = useRef(false);
+  const userEditedItemMeasRef = useRef(false);
   const userEditedVarMeasRef = useRef(false);
   const itemNameInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingFocusItemName, setPendingFocusItemName] = useState(false);
@@ -536,6 +540,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     userEditedNameRef.current = false;
     userEditedCatRef.current = false;
     userEditedProdMeasRef.current = false;
+    userEditedItemMeasRef.current = false;
     userEditedVarMeasRef.current = false;
     setStatusMsg(null);
     setErrorMsg(null);
@@ -554,6 +559,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setPurchaseStoreId(defaultStoreId);
     setItemPriceInput("");
     setPriceMode("each");
+    setNewProdUseItemMeasurements(false);
+    setItemMeasurement(EMPTY_MEASUREMENT);
     setPurchaseItemName("");
     setPendingFocusItemName(false);
     setNotes("");
@@ -742,6 +749,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setGoingToFreezer(defaultFreezer);
     setPurchasedOn(today);
     setDueManuallyEdited(false);
+    userEditedItemMeasRef.current = false;
+    setNewProdUseItemMeasurements(false);
+    setItemMeasurement(p.use_item_measurements ? measurementFromEntity(p) : EMPTY_MEASUREMENT);
+    setPriceMode(p.use_item_measurements ? "unit" : "each");
     setPurchaseDueDate(
       computeDefaultDueISO(
         today,
@@ -944,6 +955,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     userEditedNameRef.current = false;
     userEditedCatRef.current = false;
     userEditedProdMeasRef.current = false;
+    userEditedItemMeasRef.current = false;
     userEditedVarMeasRef.current = false;
     setLookupPhase("idle");
     setUpcHint(null);
@@ -969,6 +981,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setPurchaseStoreId(defaultStoreId);
     setItemPriceInput("");
     setPriceMode("each");
+    setNewProdUseItemMeasurements(false);
+    setItemMeasurement(EMPTY_MEASUREMENT);
     setPurchaseItemName("");
     setPendingFocusItemName(false);
     setNotes("");
@@ -1022,11 +1036,29 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setErrorMsg(
         priceMode === "total"
           ? "Enter a valid non-negative total price."
-          : "Enter a valid non-negative item price."
+          : priceMode === "unit"
+            ? "Enter a valid non-negative unit price."
+            : "Enter a valid non-negative item price."
       );
       return;
     }
-    const parsedPrice = computeItemPriceMinorUnits(parsedPriceInput, priceMode, purchaseQty);
+    const measurementValue = (() => {
+      if (!itemMeasurement.type || !itemMeasurement.unit) return null;
+      if (itemMeasurement.value.trim() === "") return null;
+      const n = Number(itemMeasurement.value);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    })();
+    if (priceMode === "unit" && parsedPriceInput !== null && measurementValue == null) {
+      setErrorMsg("Enter a positive measurement value for Unit price.");
+      return;
+    }
+    const parsedPrice = computeItemPriceMinorUnits(
+      parsedPriceInput,
+      priceMode,
+      purchaseQty,
+      measurementValue
+    );
+    const itemMeasPayload = measurementToPayload(itemMeasurement);
     setSubmittingPurchase(true);
     try {
       let newProdCFPayload: Record<string, string | number | boolean> | undefined;
@@ -1108,6 +1140,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         quantity: purchaseQty,
         notes: notes.trim() || undefined,
         label_print_mode: purchasePrintMode,
+        ...itemMeasPayload,
       };
       if (purchaseProduct && !creatingNew) {
         commonPayload.product_id = purchaseProduct.id;
@@ -1118,8 +1151,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           default_location_id: effectiveNewLocId,
           default_due_days: newProdUseAvg ? null : newProdDueDays ? Number(newProdDueDays) : null,
           use_average_for_due_date: newProdUseAvg,
+          use_item_measurements: newProdUseItemMeasurements,
           label_print_mode: purchasePrintMode,
-          ...measurementToPayload(newProdMeasurement),
+          ...measurementToPayload(newProdMeasurement, {
+            allowUnitOnly: newProdUseItemMeasurements,
+          }),
           ...(newProdCFPayload ? { custom_fields: newProdCFPayload } : {}),
         };
       }
@@ -1959,6 +1995,40 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   onNewProdMeasurementChange={(next) => {
                     userEditedProdMeasRef.current = true;
                     setNewProdMeasurement(next);
+                    if (newProdUseItemMeasurements && !userEditedItemMeasRef.current) {
+                      setItemMeasurement((prev) => ({
+                        type: next.type,
+                        unit: next.unit,
+                        value: prev.value,
+                      }));
+                    }
+                  }}
+                  newProdUseItemMeasurements={newProdUseItemMeasurements}
+                  onNewProdUseItemMeasurementsChange={(checked) => {
+                    setNewProdUseItemMeasurements(checked);
+                    if (checked) {
+                      setPriceMode("unit");
+                      if (!userEditedItemMeasRef.current) {
+                        setItemMeasurement((prev) => ({
+                          type: newProdMeasurement.type || prev.type,
+                          unit: newProdMeasurement.unit || prev.unit,
+                          value: prev.value,
+                        }));
+                      }
+                    } else {
+                      setPriceMode("each");
+                      if (creatingNew) setItemMeasurement(EMPTY_MEASUREMENT);
+                    }
+                  }}
+                  useItemMeasurements={
+                    creatingNew
+                      ? newProdUseItemMeasurements
+                      : Boolean(purchaseProduct?.use_item_measurements)
+                  }
+                  itemMeasurement={itemMeasurement}
+                  onItemMeasurementChange={(next) => {
+                    userEditedItemMeasRef.current = true;
+                    setItemMeasurement(next);
                   }}
                   quantity={purchaseQty}
                   onQuantityChange={setPurchaseQty}

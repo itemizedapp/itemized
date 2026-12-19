@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,8 +23,41 @@ const (
 )
 
 type receiptApplyUpdate struct {
-	CartItemID     int64  `json:"cart_item_id"`
-	ItemPriceCents *int64 `json:"item_price_cents"`
+	CartItemID     int64           `json:"cart_item_id"`
+	ItemPriceCents *int64          `json:"item_price_cents"`
+	VolumeValue    json.RawMessage `json:"volume_value"`
+	VolumeUnit     json.RawMessage `json:"volume_unit"`
+	WeightValue    json.RawMessage `json:"weight_value"`
+	WeightUnit     json.RawMessage `json:"weight_unit"`
+	LengthValue    json.RawMessage `json:"length_value"`
+	LengthUnit     json.RawMessage `json:"length_unit"`
+	CountValue     json.RawMessage `json:"count_value"`
+	CountUnit      json.RawMessage `json:"count_unit"`
+}
+
+func (u receiptApplyUpdate) measurementPatch() (map[string]any, error) {
+	raws := map[string]json.RawMessage{
+		"volume_value": u.VolumeValue,
+		"volume_unit":  u.VolumeUnit,
+		"weight_value": u.WeightValue,
+		"weight_unit":  u.WeightUnit,
+		"length_value": u.LengthValue,
+		"length_unit":  u.LengthUnit,
+		"count_value":  u.CountValue,
+		"count_unit":   u.CountUnit,
+	}
+	patch := map[string]any{}
+	for key, raw := range raws {
+		if len(raw) == 0 {
+			continue
+		}
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, fmt.Errorf("invalid %s", key)
+		}
+		patch[key] = v
+	}
+	return patch, nil
 }
 
 type receiptApplyRequest struct {
@@ -202,20 +236,48 @@ func (s *Server) handleApplyReceipt(w http.ResponseWriter, r *http.Request) {
 
 	now := db.NowUTC()
 	for _, u := range req.Updates {
-		var res sql.Result
-		if hasStoreChange {
-			res, err = tx.ExecContext(r.Context(), `
-				UPDATE shopping_cart_items
-				SET store_id = ?, item_price_cents = ?, updated_at = ?
-				WHERE id = ?
-			`, storeID, u.ItemPriceCents, now, u.CartItemID)
-		} else {
-			res, err = tx.ExecContext(r.Context(), `
-				UPDATE shopping_cart_items
-				SET item_price_cents = ?, updated_at = ?
-				WHERE id = ?
-			`, u.ItemPriceCents, now, u.CartItemID)
+		var curStoreID sql.NullInt64
+		var curVolV, curWtV, curLenV, curCntV sql.NullFloat64
+		var curVolU, curWtU, curLenU, curCntU sql.NullString
+		err := tx.QueryRowContext(r.Context(), `
+			SELECT store_id, volume_value, volume_unit, weight_value, weight_unit,
+			       length_value, length_unit, count_value, count_unit
+			FROM shopping_cart_items WHERE id = ?
+		`, u.CartItemID).Scan(&curStoreID, &curVolV, &curVolU, &curWtV, &curWtU, &curLenV, &curLenU, &curCntV, &curCntU)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusUnprocessableEntity, "cart item not found")
+			return
 		}
+		if err != nil {
+			writeInternalError(w, "update cart item from receipt load", err)
+			return
+		}
+		patch, err := u.measurementPatch()
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		currentMeas := measurementFromSQL(curVolV, curVolU, curWtV, curWtU, curLenV, curLenU, curCntV, curCntU)
+		nextMeas, _, err := applyMeasurementPatch(patch, currentMeas)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		nextStoreID := nullInt64Ptr(curStoreID)
+		if hasStoreChange {
+			nextStoreID = storeID
+		}
+		updateArgs := []any{nextStoreID, u.ItemPriceCents}
+		updateArgs = append(updateArgs, measurementArgs(nextMeas)...)
+		updateArgs = append(updateArgs, now, u.CartItemID)
+		res, err := tx.ExecContext(r.Context(), `
+			UPDATE shopping_cart_items
+			SET store_id = ?, item_price_cents = ?,
+			    volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?,
+			    length_value = ?, length_unit = ?, count_value = ?, count_unit = ?,
+			    updated_at = ?
+			WHERE id = ?
+		`, updateArgs...)
 		if err != nil {
 			writeInternalError(w, "update cart item from receipt", err)
 			return
@@ -267,7 +329,11 @@ func (s *Server) loadReceiptInput(ctx context.Context) (llm.ReceiptParseInput, e
 	storeRows.Close()
 
 	cartRows, err := s.DB.QueryContext(ctx, `
-		SELECT c.id, p.name, COALESCE(v.name, ''), c.quantity
+		SELECT c.id, p.name, COALESCE(v.name, ''), c.quantity,
+		       p.use_item_measurements,
+		       COALESCE(NULLIF(p.volume_unit, ''), NULLIF(p.weight_unit, ''), NULLIF(p.length_unit, ''), NULLIF(p.count_unit, ''), ''),
+		       c.volume_value, c.volume_unit, c.weight_value, c.weight_unit,
+		       c.length_value, c.length_unit, c.count_value, c.count_unit
 		FROM shopping_cart_items c
 		JOIN products p ON p.id = c.product_id
 		LEFT JOIN variants v ON v.id = c.variant_id
@@ -279,8 +345,21 @@ func (s *Server) loadReceiptInput(ctx context.Context) (llm.ReceiptParseInput, e
 	defer cartRows.Close()
 	for cartRows.Next() {
 		var ci llm.ReceiptCartItem
-		if err := cartRows.Scan(&ci.CartItemID, &ci.ProductName, &ci.VariantName, &ci.Quantity); err != nil {
+		var useMeas int
+		var defaultUnit string
+		var volV, wtV, lenV, cntV sql.NullFloat64
+		var volU, wtU, lenU, cntU sql.NullString
+		if err := cartRows.Scan(&ci.CartItemID, &ci.ProductName, &ci.VariantName, &ci.Quantity,
+			&useMeas, &defaultUnit,
+			&volV, &volU, &wtV, &wtU, &lenV, &lenU, &cntV, &cntU); err != nil {
 			return out, err
+		}
+		ci.UseItemMeasurements = useMeas != 0
+		ci.DefaultMeasurementUnit = defaultUnit
+		staged := measurementFromSQL(volV, volU, wtV, wtU, lenV, lenU, cntV, cntU)
+		if val, unit := firstPositiveMeasurementValueAndUnit(staged); val != nil && unit != nil {
+			ci.MeasurementValue = val
+			ci.MeasurementUnit = unit
 		}
 		out.CartItems = append(out.CartItems, ci)
 	}

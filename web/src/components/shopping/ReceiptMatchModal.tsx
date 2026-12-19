@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Loader2, Plus, ReceiptText, Trash2, X } from "lucide-react";
 import {
   applyReceipt,
+  ReceiptApplyUpdate,
   ReceiptMatchLine,
   ReceiptMatchResult,
   matchReceipt,
@@ -13,12 +14,21 @@ import {
 import {
   computeItemPriceMinorUnits,
   formatMinorUnits,
+  formatUnitLabel,
   minorUnitsToInputString,
   parsePriceInputToMinorUnits,
   PriceEntryMode,
   resolvePriceDraftOnBlur,
 } from "../../utils/currency";
 import { downscaleImage } from "../../utils/imageResize";
+import {
+  EMPTY_MEASUREMENT,
+  MEASUREMENT_UNITS,
+  MeasurementDraft,
+  MeasurementFields,
+  measurementFromEntity,
+  measurementToPayload,
+} from "../MeasurementFields";
 import { ModalBackdrop } from "../ModalBackdrop";
 import { StoreSelect } from "./StoreSelect";
 
@@ -69,6 +79,83 @@ function draftForLine(line: ReceiptMatchLine, fallbackQuantity: number, currency
   return { input: "", mode: "each" };
 }
 
+function cartItemMeasurement(item: ShoppingCartItem): MeasurementDraft {
+  return measurementFromEntity({
+    volume_value: item.volume_value ?? null,
+    volume_unit: item.volume_unit ?? null,
+    weight_value: item.weight_value ?? null,
+    weight_unit: item.weight_unit ?? null,
+    length_value: item.length_value ?? null,
+    length_unit: item.length_unit ?? null,
+    count_value: item.count_value ?? null,
+    count_unit: item.count_unit ?? null,
+  });
+}
+
+function productDefaultMeasurement(item: ShoppingCartItem): MeasurementDraft {
+  return measurementFromEntity({
+    volume_value: item.product_volume_value ?? null,
+    volume_unit: item.product_volume_unit ?? null,
+    weight_value: item.product_weight_value ?? null,
+    weight_unit: item.product_weight_unit ?? null,
+    length_value: item.product_length_value ?? null,
+    length_unit: item.product_length_unit ?? null,
+    count_value: item.product_count_value ?? null,
+    count_unit: item.product_count_unit ?? null,
+  });
+}
+
+function measurementDraftForLine(
+  line: ReceiptMatchLine | null | undefined,
+  item: ShoppingCartItem
+): MeasurementDraft {
+  if (
+    line &&
+    line.measurement_value != null &&
+    line.measurement_value > 0 &&
+    line.measurement_unit
+  ) {
+    const unit = line.measurement_unit;
+    for (const [type, units] of Object.entries(MEASUREMENT_UNITS)) {
+      if ((units as string[]).includes(unit)) {
+        return { type: type as MeasurementDraft["type"], value: String(line.measurement_value), unit };
+      }
+    }
+  }
+  const existing = cartItemMeasurement(item);
+  if (existing.type && existing.unit) return existing;
+  if (item.use_item_measurements) {
+    const defaultMeas = productDefaultMeasurement(item);
+    if (defaultMeas.type && defaultMeas.unit) {
+      return { ...defaultMeas, value: "" };
+    }
+  }
+  return { ...EMPTY_MEASUREMENT };
+}
+
+function measurementNumericValue(draft: MeasurementDraft): number | null {
+  if (!draft.type || !draft.unit || draft.value.trim() === "") return null;
+  const n = Number(draft.value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function compactMeasurementPayload(draft: MeasurementDraft) {
+  const numeric = measurementNumericValue(draft);
+  if (draft.type && draft.unit && numeric != null) {
+    switch (draft.type) {
+      case "volume":
+        return { volume_value: numeric, volume_unit: draft.unit };
+      case "weight":
+        return { weight_value: numeric, weight_unit: draft.unit };
+      case "length":
+        return { length_value: numeric, length_unit: draft.unit };
+      case "count":
+        return { count_value: numeric, count_unit: draft.unit };
+    }
+  }
+  return measurementToPayload(draft);
+}
+
 export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
   stores,
   cartItems,
@@ -94,6 +181,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
   const [assignments, setAssignments] = useState<RecordMap<number>>({});
   const [included, setIncluded] = useState<RecordMap<boolean>>({});
   const [priceDrafts, setPriceDrafts] = useState<RecordMap<PriceDraft>>({});
+  const [measurementDrafts, setMeasurementDrafts] = useState<RecordMap<MeasurementDraft>>({});
   const [unmatchedOpen, setUnmatchedOpen] = useState(false);
 
   useEffect(() => {
@@ -114,6 +202,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
     const nextAssignments: RecordMap<number> = {};
     const nextIncluded: RecordMap<boolean> = {};
     const nextDrafts: RecordMap<PriceDraft> = {};
+    const nextMeasurements: RecordMap<MeasurementDraft> = {};
 
     parsed.lines.forEach((line, index) => {
       if (line.cart_item_id == null) return;
@@ -122,10 +211,17 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
       nextAssignments[cartItem.id] = index;
       nextIncluded[cartItem.id] = true;
       nextDrafts[cartItem.id] = draftForLine(line, cartItem.quantity, currencyCode);
+      nextMeasurements[cartItem.id] = measurementDraftForLine(line, cartItem);
     });
 
     for (const item of cartItems) {
       if (!nextDrafts[item.id]) nextDrafts[item.id] = { input: "", mode: "each" };
+      if (!nextMeasurements[item.id]) {
+        nextMeasurements[item.id] = measurementDraftForLine(
+          nextAssignments[item.id] != null ? parsed.lines[nextAssignments[item.id]] : null,
+          item
+        );
+      }
     }
 
     setSelectedStoreId(parsed.matched_store_id ?? null);
@@ -133,6 +229,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
     setAssignments(nextAssignments);
     setIncluded(nextIncluded);
     setPriceDrafts(nextDrafts);
+    setMeasurementDrafts(nextMeasurements);
     setUnmatchedOpen(false);
     setResult(parsed);
     setPhase("review");
@@ -193,6 +290,12 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
         ...prev,
         [cartItemId]: draftForLine(line, cartItem?.quantity ?? 1, currencyCode),
       }));
+      if (cartItem) {
+        setMeasurementDrafts((prev) => ({
+          ...prev,
+          [cartItemId]: measurementDraftForLine(line, cartItem),
+        }));
+      }
     }
   };
 
@@ -209,12 +312,16 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
     }));
   };
 
+  const updateMeasurementDraft = (cartItemId: number, next: MeasurementDraft) => {
+    setMeasurementDrafts((prev) => ({ ...prev, [cartItemId]: next }));
+  };
+
   const handleApply = async () => {
     if (!result || applying) return;
     setApplying(true);
     setError(null);
     try {
-      const updates: Array<{ cart_item_id: number; item_price_cents: number | null }> = [];
+      const updates: ReceiptApplyUpdate[] = [];
       for (const item of cartItems) {
         if (!included[item.id]) continue;
         const lineIndex = assignments[item.id];
@@ -223,13 +330,35 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
         const draft = priceDrafts[item.id] ?? { input: "", mode: "each" as PriceEntryMode };
         const parsed = parsePriceInputToMinorUnits(draft.input, currencyCode);
         if (parsed === "invalid") {
-          setError(`Enter a valid price for ${item.product_name}.`);
+          setError(
+            draft.mode === "unit"
+              ? `Enter a valid non-negative unit price for ${item.product_name}.`
+              : `Enter a valid price for ${item.product_name}.`
+          );
+          return;
+        }
+        const measurementDraft = measurementDrafts[item.id] ?? { ...EMPTY_MEASUREMENT };
+        const measurementValue = measurementNumericValue(measurementDraft);
+        if (draft.mode === "unit" && parsed !== null && measurementValue == null) {
+          setError(`Enter a positive measurement value for Unit price on ${item.product_name}.`);
           return;
         }
         const quantity = line.quantity != null && line.quantity > 0 ? line.quantity : item.quantity;
+        const itemHasMeasurement = Boolean(cartItemMeasurement(item).type);
+        const includeMeasurement =
+          Boolean(measurementDraft.type && measurementDraft.unit) &&
+          (Boolean(item.use_item_measurements) ||
+            line.measurement_value != null ||
+            itemHasMeasurement);
         updates.push({
           cart_item_id: item.id,
-          item_price_cents: computeItemPriceMinorUnits(parsed, draft.mode, quantity),
+          item_price_cents: computeItemPriceMinorUnits(
+            parsed,
+            draft.mode,
+            quantity,
+            measurementValue
+          ),
+          ...(includeMeasurement ? compactMeasurementPayload(measurementDraft) : {}),
         });
       }
       const res = await applyReceipt({
@@ -378,6 +507,21 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                     const lineIndex = assignments[item.id];
                     const line = lineIndex != null ? result.lines[lineIndex] : null;
                     const draft = priceDrafts[item.id] ?? { input: "", mode: "each" as PriceEntryMode };
+                    const measurementDraft =
+                      measurementDrafts[item.id] ?? measurementDraftForLine(line, item);
+                    const itemHasMeasurement = Boolean(cartItemMeasurement(item).type);
+                    const showMeasurement =
+                      Boolean(item.use_item_measurements) ||
+                      line?.measurement_value != null ||
+                      itemHasMeasurement;
+                    const showUnitMode =
+                      Boolean(item.use_item_measurements) ||
+                      itemHasMeasurement ||
+                      line?.measurement_value != null ||
+                      draft.mode === "unit";
+                    const unitLabel = measurementDraft.unit
+                      ? formatUnitLabel(measurementDraft.unit)
+                      : "unit";
                     return (
                       <div
                         key={item.id}
@@ -451,7 +595,10 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                             className="w-28 rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                           />
                           <div className="inline-flex overflow-hidden rounded-lg border border-slate-300 dark:border-slate-700">
-                            {(["each", "total"] as PriceEntryMode[]).map((mode) => (
+                            {(showUnitMode
+                              ? (["each", "total", "unit"] as PriceEntryMode[])
+                              : (["each", "total"] as PriceEntryMode[])
+                            ).map((mode) => (
                               <button
                                 key={mode}
                                 type="button"
@@ -463,10 +610,15 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                                     : "bg-white text-slate-600 hover:bg-slate-50 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-900"
                                 }`}
                               >
-                                {mode === "each" ? "Each" : "Total"}
+                                {mode === "each" ? "Each" : mode === "total" ? "Total" : "Unit"}
                               </button>
                             ))}
                           </div>
+                          {draft.mode === "unit" && (
+                            <span className="text-xs text-slate-500 dark:text-slate-400">
+                              {`Unit Price (${currencyCode} / ${unitLabel})`}
+                            </span>
+                          )}
                           <span className="text-xs text-slate-500 dark:text-slate-400">
                             Qty {item.quantity}
                           </span>
@@ -479,6 +631,17 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                             </span>
                           )}
                         </div>
+                        {showMeasurement && (
+                          <div className="mt-2">
+                            <MeasurementFields
+                              value={measurementDraft}
+                              onChange={(next) => updateMeasurementDraft(item.id, next)}
+                              label="Measurement"
+                              ariaPrefix={`Measurement for ${item.product_name}`}
+                              defaultOpen
+                            />
+                          </div>
+                        )}
                       </div>
                     );
                   })}

@@ -50,6 +50,7 @@ export const ProductFormPage: React.FC = () => {
   const [thawDays, setThawDays] = useState("");
   const [useAvg, setUseAvg] = useState(!isEdit);
   const [useItemNames, setUseItemNames] = useState(false);
+  const [useItemMeasurements, setUseItemMeasurements] = useState(false);
   const [minVal, setMinVal] = useState("");
   const [printMode, setPrintMode] = useState<"per_item" | "single" | "none">("per_item");
   const [measurement, setMeasurement] = useState<MeasurementDraft>(EMPTY_MEASUREMENT);
@@ -111,6 +112,7 @@ export const ProductFormPage: React.FC = () => {
       setThawDays(p.default_due_days_on_thaw != null ? String(p.default_due_days_on_thaw) : "");
       setUseAvg(p.use_average_for_due_date);
       setUseItemNames(Boolean(p.use_item_names));
+      setUseItemMeasurements(Boolean(p.use_item_measurements));
       setMinVal(p.minimum_value != null ? String(p.minimum_value) : "");
       setPrintMode(p.label_print_mode);
       setMeasurement(measurementFromEntity(p));
@@ -219,10 +221,11 @@ export const ProductFormPage: React.FC = () => {
       default_due_days_on_thaw: thawDays ? Number(thawDays) : null,
       use_average_for_due_date: useAvg,
       use_item_names: useItemNames,
+      use_item_measurements: useItemMeasurements,
       minimum_value: minVal ? Number(minVal) : null,
       manually_added_to_shopping_list: existing?.product?.manually_added_to_shopping_list ?? false,
       label_print_mode: printMode,
-      ...measurementToPayload(measurement),
+      ...measurementToPayload(measurement, { allowUnitOnly: useItemMeasurements }),
       ...(Object.keys(customFieldsPayload).length > 0 ? { custom_fields: customFieldsPayload } : {}),
     };
     try {
@@ -393,7 +396,24 @@ export const ProductFormPage: React.FC = () => {
         </span>
       </label>
 
-      <MeasurementFields value={measurement} onChange={setMeasurement} ariaPrefix="Product measurement" />
+      <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+        <input
+          type="checkbox"
+          checked={useItemMeasurements}
+          onChange={(e) => setUseItemMeasurements(e.target.checked)}
+        />
+        <span>
+          Variable measurement per item{" "}
+          <span className="text-xs text-slate-500">(for items sold by weight, volume, length, or bulk count)</span>
+        </span>
+      </label>
+
+      <MeasurementFields
+        value={measurement}
+        onChange={setMeasurement}
+        ariaPrefix="Product measurement"
+        allowUnitOnly={useItemMeasurements}
+      />
 
       {productFields.length > 0 && (
         <div

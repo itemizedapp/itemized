@@ -83,6 +83,7 @@ type Product struct {
 	DefaultDueDaysOnThaw        *int           `json:"default_due_days_on_thaw"`
 	UseAverageForDueDate        bool           `json:"use_average_for_due_date"`
 	UseItemNames                bool           `json:"use_item_names"`
+	UseItemMeasurements         bool           `json:"use_item_measurements"`
 	LabelPrintMode              string         `json:"label_print_mode"`
 	MinimumValue                *int           `json:"minimum_value"`
 	ManuallyAddedToShoppingList bool           `json:"manually_added_to_shopping_list"`
@@ -623,6 +624,7 @@ type productInput struct {
 	DefaultDueDaysOnThaw        *int           `json:"default_due_days_on_thaw"`
 	UseAverageForDueDate        bool           `json:"use_average_for_due_date"`
 	UseItemNames                bool           `json:"use_item_names"`
+	UseItemMeasurements         bool           `json:"use_item_measurements"`
 	LabelPrintMode              string         `json:"label_print_mode"`
 	MinimumValue                *int           `json:"minimum_value"`
 	ManuallyAddedToShoppingList bool           `json:"manually_added_to_shopping_list"`
@@ -654,12 +656,12 @@ func (p *productInput) validate() error {
 	if p.LabelPrintMode != "none" && p.LabelPrintMode != "single" && p.LabelPrintMode != "per_item" {
 		return errors.New("invalid label_print_mode")
 	}
-	return domain.ValidateMeasurement(domain.Measurement{
+	return domain.ValidateProductMeasurement(domain.Measurement{
 		VolumeValue: p.VolumeValue, VolumeUnit: p.VolumeUnit,
 		WeightValue: p.WeightValue, WeightUnit: p.WeightUnit,
 		LengthValue: p.LengthValue, LengthUnit: p.LengthUnit,
 		CountValue: p.CountValue, CountUnit: p.CountUnit,
-	})
+	}, p.UseItemMeasurements)
 }
 
 func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Product, error) {
@@ -675,7 +677,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	const selectProductCols = `
 			SELECT p.id, p.legacy_uuid, p.name, p.category_id, p.default_location_id,
 			       p.default_due_days, p.default_due_days_on_open, p.default_due_days_on_freeze, p.default_due_days_on_thaw,
-			       p.use_average_for_due_date, p.use_item_names, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
+			       p.use_average_for_due_date, p.use_item_names, p.use_item_measurements, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
 			       p.shopping_list_quantity,
 			       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit, p.length_value, p.length_unit,
 			       p.count_value, p.count_unit,
@@ -949,11 +951,11 @@ func scanProduct(r rowScanner) (Product, error) {
 	var lu, volU, wtU, lenU, cntU sql.NullString
 	var defDue, openDue, frzDue, thawDue, minVal, shopQty sql.NullInt64
 	var volV, wtV, lenV, cntV sql.NullFloat64
-	var useAvg, useItemNames, manShop int
+	var useAvg, useItemNames, useItemMeasurements, manShop int
 	err := r.Scan(
 		&p.ID, &lu, &p.Name, &p.CategoryID, &p.DefaultLocationID,
 		&defDue, &openDue, &frzDue, &thawDue,
-		&useAvg, &useItemNames, &p.LabelPrintMode, &minVal, &manShop,
+		&useAvg, &useItemNames, &useItemMeasurements, &p.LabelPrintMode, &minVal, &manShop,
 		&shopQty,
 		&volV, &volU, &wtV, &wtU, &lenV, &lenU,
 		&cntV, &cntU,
@@ -973,6 +975,7 @@ func scanProduct(r rowScanner) (Product, error) {
 	p.ShoppingListQuantity = nullIntPtr(shopQty)
 	p.UseAverageForDueDate = useAvg != 0
 	p.UseItemNames = useItemNames != 0
+	p.UseItemMeasurements = useItemMeasurements != 0
 	p.ManuallyAddedToShoppingList = manShop != 0
 	p.VolumeValue, p.VolumeUnit = nullFloatPtr(volV), nullStrPtr(volU)
 	p.WeightValue, p.WeightUnit = nullFloatPtr(wtV), nullStrPtr(wtU)
@@ -1389,14 +1392,14 @@ func (s *Server) insertProduct(ctx context.Context, exec sqlExecer, req productI
 		INSERT INTO products (
 			id, name, category_id, default_location_id,
 			default_due_days, default_due_days_on_open, default_due_days_on_freeze, default_due_days_on_thaw,
-			use_average_for_due_date, use_item_names, label_print_mode, minimum_value, manually_added_to_shopping_list,
+			use_average_for_due_date, use_item_names, use_item_measurements, label_print_mode, minimum_value, manually_added_to_shopping_list,
 			volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit,
 			count_value, count_unit,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, nextID, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
-		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
+		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
 		req.CountValue, req.CountUnit,
 		now, now)
@@ -2194,12 +2197,36 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var currentName string
-	if err := s.DB.QueryRowContext(r.Context(), `SELECT name FROM products WHERE id = ?`, id).Scan(&currentName); errors.Is(err, sql.ErrNoRows) {
+	var currentUseMeasurements int
+	var curVolV, curWtV, curLenV, curCntV sql.NullFloat64
+	var curVolU, curWtU, curLenU, curCntU sql.NullString
+	if err := s.DB.QueryRowContext(r.Context(), `
+		SELECT name, use_item_measurements,
+		       volume_value, volume_unit, weight_value, weight_unit,
+		       length_value, length_unit, count_value, count_unit
+		FROM products WHERE id = ?
+	`, id).Scan(&currentName, &currentUseMeasurements,
+		&curVolV, &curVolU, &curWtV, &curWtU, &curLenV, &curLenU, &curCntV, &curCntU); errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "product not found")
 		return
 	} else if err != nil {
 		writeInternalError(w, "update product load current", err)
 		return
+	}
+
+	var backfillPrior domain.Measurement
+	backfillEnabled := false
+	if currentUseMeasurements == 0 && req.UseItemMeasurements {
+		prior := measurementFromSQL(curVolV, curVolU, curWtV, curWtU, curLenV, curLenU, curCntV, curCntU)
+		if _, unit := firstPositiveMeasurementValueAndUnit(prior); unit != nil {
+			backfillPrior = prior
+			backfillEnabled = true
+			cleared := preserveUnitClearValue(prior)
+			req.VolumeValue, req.VolumeUnit = cleared.VolumeValue, cleared.VolumeUnit
+			req.WeightValue, req.WeightUnit = cleared.WeightValue, cleared.WeightUnit
+			req.LengthValue, req.LengthUnit = cleared.LengthValue, cleared.LengthUnit
+			req.CountValue, req.CountUnit = cleared.CountValue, cleared.CountUnit
+		}
 	}
 	if !strings.EqualFold(strings.TrimSpace(req.Name), strings.TrimSpace(currentName)) {
 		if existingID, existingName, found, err := s.findProductByNormalizedName(r.Context(), s.DB, req.Name, id); err != nil {
@@ -2232,14 +2259,14 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		UPDATE products SET
 			name = ?, category_id = ?, default_location_id = ?,
 			default_due_days = ?, default_due_days_on_open = ?, default_due_days_on_freeze = ?, default_due_days_on_thaw = ?,
-			use_average_for_due_date = ?, use_item_names = ?, label_print_mode = ?, minimum_value = ?, manually_added_to_shopping_list = ?,
+			use_average_for_due_date = ?, use_item_names = ?, use_item_measurements = ?, label_print_mode = ?, minimum_value = ?, manually_added_to_shopping_list = ?,
 			volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?,
 			count_value = ?, count_unit = ?,
 			updated_at = ?
 		WHERE id = ?
 	`, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
-		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
+		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
 		req.CountValue, req.CountUnit,
 		now, id)
@@ -2250,6 +2277,12 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 	if n, _ := res.RowsAffected(); n == 0 {
 		writeError(w, http.StatusNotFound, "product not found")
 		return
+	}
+	if backfillEnabled {
+		if err := backfillProductMeasurementTx(r.Context(), tx, id, backfillPrior, now); err != nil {
+			writeInternalError(w, "update product backfill item measurements", err)
+			return
+		}
 	}
 	if err := s.validateRequiredCustomFields(r.Context(), tx, req.CategoryID, "product_custom_field_values", "product_id", id, 0, customFieldScopeProduct, cfOps); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())

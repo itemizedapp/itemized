@@ -37,54 +37,54 @@ type Measurement struct {
 	CountUnit   *string  `json:"count_unit"`
 }
 
-func hasPair(val *float64, unit *string) (present bool, incomplete bool) {
-	v := val != nil
-	u := unit != nil && *unit != ""
-	if v && u {
-		return true, false
+type measurementDimension struct {
+	name  string
+	value *float64
+	unit  *string
+	valid map[string]bool
+}
+
+func measurementDimensions(m Measurement) []measurementDimension {
+	return []measurementDimension{
+		{name: "volume", value: m.VolumeValue, unit: m.VolumeUnit, valid: ValidVolumeUnits},
+		{name: "weight", value: m.WeightValue, unit: m.WeightUnit, valid: ValidWeightUnits},
+		{name: "length", value: m.LengthValue, unit: m.LengthUnit, valid: ValidLengthUnits},
+		{name: "count", value: m.CountValue, unit: m.CountUnit, valid: ValidCountUnits},
 	}
-	if v != u {
-		return true, true
-	}
-	return false, false
 }
 
 // ValidateMeasurement ensures at most one of volume, weight, length, or count is set,
-// and that any provided value has a valid matching unit.
+// and that any provided value is positive and paired with a valid matching unit.
 func ValidateMeasurement(m Measurement) error {
-	volPresent, volInc := hasPair(m.VolumeValue, m.VolumeUnit)
-	wtPresent, wtInc := hasPair(m.WeightValue, m.WeightUnit)
-	lenPresent, lenInc := hasPair(m.LengthValue, m.LengthUnit)
-	cntPresent, cntInc := hasPair(m.CountValue, m.CountUnit)
+	return validateMeasurement(m, false)
+}
 
-	if volInc || wtInc || lenInc || cntInc {
-		return errors.New("measurement value and unit must both be provided")
-	}
+// ValidateProductMeasurement validates a product's measurement. When
+// useItemMeasurements is true, a unit-only default (value == nil with a valid
+// unit) is permitted for a single dimension. Values must still be positive when
+// present, and unknown units or multiple dimensions are rejected.
+func ValidateProductMeasurement(m Measurement, useItemMeasurements bool) error {
+	return validateMeasurement(m, useItemMeasurements)
+}
 
+func validateMeasurement(m Measurement, allowUnitOnly bool) error {
 	count := 0
-	if volPresent {
-		count++
-		if !ValidVolumeUnits[*m.VolumeUnit] {
-			return errors.New("invalid volume unit")
+	for _, dim := range measurementDimensions(m) {
+		valSet := dim.value != nil
+		unitSet := dim.unit != nil && *dim.unit != ""
+		if !valSet && !unitSet {
+			continue
 		}
-	}
-	if wtPresent {
-		count++
-		if !ValidWeightUnits[*m.WeightUnit] {
-			return errors.New("invalid weight unit")
+		if !unitSet || (!valSet && !allowUnitOnly) {
+			return errors.New("measurement value and unit must both be provided")
 		}
-	}
-	if lenPresent {
-		count++
-		if !ValidLengthUnits[*m.LengthUnit] {
-			return errors.New("invalid length unit")
+		if valSet && *dim.value <= 0 {
+			return errors.New("measurement value must be positive")
 		}
-	}
-	if cntPresent {
-		count++
-		if !ValidCountUnits[*m.CountUnit] {
-			return errors.New("invalid count unit")
+		if !dim.valid[*dim.unit] {
+			return errors.New("invalid " + dim.name + " unit")
 		}
+		count++
 	}
 	if count > 1 {
 		return errors.New("only one measurement type (volume, weight, length, or count) may be set")

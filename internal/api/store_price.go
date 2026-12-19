@@ -175,6 +175,8 @@ func (s *Server) loadShoppingPriceHintRows(ctx context.Context, productIDs []int
 		SELECT i.product_id,
 		       COALESCE(NULLIF(i.purchased_on_date, ''), substr(i.created_at, 1, 10)) AS eff_date,
 		       i.store_id, COALESCE(sl.name, ''), i.price_cents,
+		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit, i.length_value, i.length_unit,
+		       i.count_value, i.count_unit,
 		       v.volume_value, v.volume_unit, v.weight_value, v.weight_unit, v.length_value, v.length_unit,
 		       v.count_value, v.count_unit,
 		       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit, p.length_value, p.length_unit,
@@ -195,10 +197,12 @@ func (s *Server) loadShoppingPriceHintRows(ctx context.Context, productIDs []int
 		var productID, priceCents int64
 		var effDate, storeName string
 		var storeID sql.NullInt64
-		var vVolVal, vWtVal, vLenVal, vCntVal, pVolVal, pWtVal, pLenVal, pCntVal sql.NullFloat64
-		var vVolUnit, vWtUnit, vLenUnit, vCntUnit, pVolUnit, pWtUnit, pLenUnit, pCntUnit sql.NullString
+		var iVolVal, iWtVal, iLenVal, iCntVal, vVolVal, vWtVal, vLenVal, vCntVal, pVolVal, pWtVal, pLenVal, pCntVal sql.NullFloat64
+		var iVolUnit, iWtUnit, iLenUnit, iCntUnit, vVolUnit, vWtUnit, vLenUnit, vCntUnit, pVolUnit, pWtUnit, pLenUnit, pCntUnit sql.NullString
 		if err := rows.Scan(
 			&productID, &effDate, &storeID, &storeName, &priceCents,
+			&iVolVal, &iVolUnit, &iWtVal, &iWtUnit, &iLenVal, &iLenUnit,
+			&iCntVal, &iCntUnit,
 			&vVolVal, &vVolUnit, &vWtVal, &vWtUnit, &vLenVal, &vLenUnit,
 			&vCntVal, &vCntUnit,
 			&pVolVal, &pVolUnit, &pWtVal, &pWtUnit, &pLenVal, &pLenUnit,
@@ -207,6 +211,16 @@ func (s *Server) loadShoppingPriceHintRows(ctx context.Context, productIDs []int
 			return err
 		}
 
+		itemMeas := domain.Measurement{
+			VolumeValue: nullFloat64Ptr(iVolVal),
+			VolumeUnit:  nullStringPtr(iVolUnit),
+			WeightValue: nullFloat64Ptr(iWtVal),
+			WeightUnit:  nullStringPtr(iWtUnit),
+			LengthValue: nullFloat64Ptr(iLenVal),
+			LengthUnit:  nullStringPtr(iLenUnit),
+			CountValue:  nullFloat64Ptr(iCntVal),
+			CountUnit:   nullStringPtr(iCntUnit),
+		}
 		varMeas := domain.Measurement{
 			VolumeValue: nullFloat64Ptr(vVolVal),
 			VolumeUnit:  nullStringPtr(vVolUnit),
@@ -230,7 +244,7 @@ func (s *Server) loadShoppingPriceHintRows(ctx context.Context, productIDs []int
 
 		var unitCents *float64
 		var unitName *string
-		if up := domain.CalculateUnitPrice(&priceCents, varMeas, prodMeas); up != nil {
+		if up := domain.CalculateUnitPrice(&priceCents, itemMeas, varMeas, prodMeas); up != nil {
 			c := up.Cents
 			u := up.Unit
 			unitCents = &c
@@ -523,7 +537,9 @@ func (s *Server) computeProductPriceHistory(ctx context.Context, p *Product, var
 		SELECT COALESCE(NULLIF(i.purchased_on_date, ''), substr(i.created_at, 1, 10)) AS eff_date,
 		       i.store_id, COALESCE(sl.name, ''),
 		       i.variant_id, COALESCE(v.name, ''),
-		       i.price_cents
+		       i.price_cents,
+		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
+		       i.length_value, i.length_unit, i.count_value, i.count_unit
 		FROM items i
 		LEFT JOIN store_layouts sl ON sl.id = i.store_id
 		LEFT JOIN variants v ON v.id = i.variant_id
@@ -543,6 +559,9 @@ func (s *Server) computeProductPriceHistory(ctx context.Context, p *Product, var
 		variantID  int64
 		hasPrice   bool
 		priceCents int64
+		hasMeas    bool
+		measValue  float64
+		measUnit   string
 	}
 
 	allGrouped := []PriceHistoryEntry{}
@@ -551,7 +570,10 @@ func (s *Server) computeProductPriceHistory(ctx context.Context, p *Product, var
 	for rows.Next() {
 		var effDate, storeName, varName string
 		var storeID, varID, priceCents sql.NullInt64
-		if err := rows.Scan(&effDate, &storeID, &storeName, &varID, &varName, &priceCents); err != nil {
+		var iVolV, iWtV, iLenV, iCntV sql.NullFloat64
+		var iVolU, iWtU, iLenU, iCntU sql.NullString
+		if err := rows.Scan(&effDate, &storeID, &storeName, &varID, &varName, &priceCents,
+			&iVolV, &iVolU, &iWtV, &iWtU, &iLenV, &iLenU, &iCntV, &iCntU); err != nil {
 			return ProductPriceHistoryResponse{}, err
 		}
 
@@ -559,11 +581,12 @@ func (s *Server) computeProductPriceHistory(ctx context.Context, p *Product, var
 		vidPtr := nullInt64Ptr(varID)
 		pricePtr := nullInt64Ptr(priceCents)
 
+		itemMeas := measurementFromSQL(iVolV, iVolU, iWtV, iWtU, iLenV, iLenU, iCntV, iCntU)
 		var varMeas domain.Measurement
 		if vidPtr != nil {
 			varMeas = varMeasMap[*vidPtr]
 		}
-		up := domain.CalculateUnitPrice(pricePtr, varMeas, prodMeas)
+		up := domain.CalculateUnitPrice(pricePtr, itemMeas, varMeas, prodMeas)
 		var upCents *float64
 		var upUnit *string
 		if up != nil {
@@ -572,7 +595,7 @@ func (s *Server) computeProductPriceHistory(ctx context.Context, p *Product, var
 			upCents = &c
 			upUnit = &u
 		}
-		measVal, measUnit := domain.EffectiveMeasurementValueAndUnit(varMeas, prodMeas)
+		measVal, measUnit := domain.EffectiveMeasurementValueAndUnit(itemMeas, varMeas, prodMeas)
 
 		key := groupKey{
 			date:       effDate,
@@ -582,6 +605,11 @@ func (s *Server) computeProductPriceHistory(ctx context.Context, p *Product, var
 			variantID:  varID.Int64,
 			hasPrice:   priceCents.Valid,
 			priceCents: priceCents.Int64,
+		}
+		if measVal != nil && measUnit != nil {
+			key.hasMeas = true
+			key.measValue = *measVal
+			key.measUnit = *measUnit
 		}
 		if idx, exists := groupIdx[key]; exists {
 			allGrouped[idx].Quantity++

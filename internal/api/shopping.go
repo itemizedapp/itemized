@@ -342,6 +342,23 @@ type ShoppingCartItem struct {
 	StoreID                  *int64             `json:"store_id"`
 	StoreName                string             `json:"store_name,omitempty"`
 	ItemPriceCents           *int64             `json:"item_price_cents"`
+	VolumeValue              *float64           `json:"volume_value"`
+	VolumeUnit               *string            `json:"volume_unit"`
+	WeightValue              *float64           `json:"weight_value"`
+	WeightUnit               *string            `json:"weight_unit"`
+	LengthValue              *float64           `json:"length_value"`
+	LengthUnit               *string            `json:"length_unit"`
+	CountValue               *float64           `json:"count_value"`
+	CountUnit                *string            `json:"count_unit"`
+	UseItemMeasurements      bool               `json:"use_item_measurements"`
+	ProductVolumeValue       *float64           `json:"product_volume_value"`
+	ProductVolumeUnit        *string            `json:"product_volume_unit"`
+	ProductWeightValue       *float64           `json:"product_weight_value"`
+	ProductWeightUnit        *string            `json:"product_weight_unit"`
+	ProductLengthValue       *float64           `json:"product_length_value"`
+	ProductLengthUnit        *string            `json:"product_length_unit"`
+	ProductCountValue        *float64           `json:"product_count_value"`
+	ProductCountUnit         *string            `json:"product_count_unit"`
 	Quantity                 int                `json:"quantity"`
 	PurchasedOnDate          *string            `json:"purchased_on_date"`
 	DueOnDate                *string            `json:"due_on_date"`
@@ -357,19 +374,27 @@ type ShoppingCartItem struct {
 }
 
 type ShoppingPutAwayItem struct {
-	ItemID                   int64   `json:"item_id"`
-	ProductID                int64   `json:"product_id"`
-	ProductName              string  `json:"product_name"`
-	VariantID                *int64  `json:"variant_id"`
-	VariantName              string  `json:"variant_name,omitempty"`
-	LocationID               *int64  `json:"location_id"`
-	LocationName             string  `json:"location_name,omitempty"`
-	DefaultLocationID        int64   `json:"default_location_id"`
-	DefaultLocationName      string  `json:"default_location_name"`
-	DefaultLocationIsFreezer bool    `json:"default_location_is_freezer"`
-	DueOnDate                *string `json:"due_on_date"`
-	GoingToFreezer           bool    `json:"going_to_freezer"`
-	Notes                    *string `json:"notes"`
+	ItemID                   int64    `json:"item_id"`
+	ProductID                int64    `json:"product_id"`
+	ProductName              string   `json:"product_name"`
+	VariantID                *int64   `json:"variant_id"`
+	VariantName              string   `json:"variant_name,omitempty"`
+	LocationID               *int64   `json:"location_id"`
+	LocationName             string   `json:"location_name,omitempty"`
+	DefaultLocationID        int64    `json:"default_location_id"`
+	DefaultLocationName      string   `json:"default_location_name"`
+	DefaultLocationIsFreezer bool     `json:"default_location_is_freezer"`
+	DueOnDate                *string  `json:"due_on_date"`
+	GoingToFreezer           bool     `json:"going_to_freezer"`
+	Notes                    *string  `json:"notes"`
+	VolumeValue              *float64 `json:"volume_value"`
+	VolumeUnit               *string  `json:"volume_unit"`
+	WeightValue              *float64 `json:"weight_value"`
+	WeightUnit               *string  `json:"weight_unit"`
+	LengthValue              *float64 `json:"length_value"`
+	LengthUnit               *string  `json:"length_unit"`
+	CountValue               *float64 `json:"count_value"`
+	CountUnit                *string  `json:"count_unit"`
 }
 
 type ShoppingCounts struct {
@@ -704,7 +729,12 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Cat
 		       c.variant_id, COALESCE(v.name, ''), c.store_id, COALESCE(sl.name, ''), c.item_price_cents,
 		       c.quantity, c.purchased_on_date, c.due_on_date,
 		       c.going_to_freezer, c.notes, c.label_print_mode, c.details_confirmed,
-		       c.added_by_user_id, c.created_at, c.updated_at
+		       c.added_by_user_id, c.created_at, c.updated_at,
+		       c.volume_value, c.volume_unit, c.weight_value, c.weight_unit,
+		       c.length_value, c.length_unit, c.count_value, c.count_unit,
+		       p.use_item_measurements,
+		       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit,
+		       p.length_value, p.length_unit, p.count_value, p.count_unit
 		FROM shopping_cart_items c
 		JOIN products p ON p.id = c.product_id
 		LEFT JOIN variants v ON v.id = c.variant_id
@@ -725,8 +755,10 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Cat
 		var ci ShoppingCartItem
 		var catID int64
 		var defDue, freezeDue, varID, storeID, itemPrice, addedBy sql.NullInt64
-		var useAvg, gtf, confirmed int
+		var useAvg, useItemMeas, gtf, confirmed int
 		var purch, due, notes sql.NullString
+		var cVolV, cWtV, cLenV, cCntV, pVolV, pWtV, pLenV, pCntV sql.NullFloat64
+		var cVolU, cWtU, cLenU, cCntU, pVolU, pWtU, pLenU, pCntU sql.NullString
 		if err := rows.Scan(
 			&ci.ID, &ci.ProductID, &ci.ProductName, &catID, &ci.DefaultLocationID,
 			&defDue, &freezeDue, &useAvg,
@@ -734,6 +766,9 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Cat
 			&ci.Quantity, &purch, &due,
 			&gtf, &notes, &ci.LabelPrintMode, &confirmed,
 			&addedBy, &ci.CreatedAt, &ci.UpdatedAt,
+			&cVolV, &cVolU, &cWtV, &cWtU, &cLenV, &cLenU, &cCntV, &cCntU,
+			&useItemMeas,
+			&pVolV, &pVolU, &pWtV, &pWtU, &pLenV, &pLenU, &pCntV, &pCntU,
 		); err != nil {
 			rows.Close()
 			return nil, err
@@ -741,6 +776,17 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Cat
 		ci.VariantID = nullInt64Ptr(varID)
 		ci.StoreID = nullInt64Ptr(storeID)
 		ci.ItemPriceCents = nullInt64Ptr(itemPrice)
+		cartMeas := measurementFromSQL(cVolV, cVolU, cWtV, cWtU, cLenV, cLenU, cCntV, cCntU)
+		ci.VolumeValue, ci.VolumeUnit = cartMeas.VolumeValue, cartMeas.VolumeUnit
+		ci.WeightValue, ci.WeightUnit = cartMeas.WeightValue, cartMeas.WeightUnit
+		ci.LengthValue, ci.LengthUnit = cartMeas.LengthValue, cartMeas.LengthUnit
+		ci.CountValue, ci.CountUnit = cartMeas.CountValue, cartMeas.CountUnit
+		ci.UseItemMeasurements = useItemMeas != 0
+		prodMeas := measurementFromSQL(pVolV, pVolU, pWtV, pWtU, pLenV, pLenU, pCntV, pCntU)
+		ci.ProductVolumeValue, ci.ProductVolumeUnit = prodMeas.VolumeValue, prodMeas.VolumeUnit
+		ci.ProductWeightValue, ci.ProductWeightUnit = prodMeas.WeightValue, prodMeas.WeightUnit
+		ci.ProductLengthValue, ci.ProductLengthUnit = prodMeas.LengthValue, prodMeas.LengthUnit
+		ci.ProductCountValue, ci.ProductCountUnit = prodMeas.CountValue, prodMeas.CountUnit
 		ci.DefaultDueDays = nullIntPtr(defDue)
 		ci.DefaultDueDaysOnFreeze = nullIntPtr(freezeDue)
 		ci.PurchasedOnDate = nullStrPtr(purch)
@@ -798,7 +844,9 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Cat
 func (s *Server) loadShoppingPutAwayItems(ctx context.Context, locMap map[int64]Location) ([]ShoppingPutAwayItem, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT pa.item_id, i.product_id, p.name, i.variant_id, COALESCE(v.name, ''),
-		       i.location_id, p.default_location_id, i.due_on_date, pa.going_to_freezer, i.notes
+		       i.location_id, p.default_location_id, i.due_on_date, pa.going_to_freezer, i.notes,
+		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
+		       i.length_value, i.length_unit, i.count_value, i.count_unit
 		FROM shopping_put_away_items pa
 		JOIN items i ON i.id = pa.item_id
 		JOIN products p ON p.id = i.product_id
@@ -817,9 +865,12 @@ func (s *Server) loadShoppingPutAwayItems(ctx context.Context, locMap map[int64]
 		var varID, locID sql.NullInt64
 		var due, notes sql.NullString
 		var gtf int
+		var volV, wtV, lenV, cntV sql.NullFloat64
+		var volU, wtU, lenU, cntU sql.NullString
 		if err := rows.Scan(
 			&ti.ItemID, &ti.ProductID, &ti.ProductName, &varID, &ti.VariantName,
 			&locID, &ti.DefaultLocationID, &due, &gtf, &notes,
+			&volV, &volU, &wtV, &wtU, &lenV, &lenU, &cntV, &cntU,
 		); err != nil {
 			return nil, err
 		}
@@ -828,6 +879,11 @@ func (s *Server) loadShoppingPutAwayItems(ctx context.Context, locMap map[int64]
 		ti.DueOnDate = nullStrPtr(due)
 		ti.GoingToFreezer = gtf != 0
 		ti.Notes = nullStrPtr(notes)
+		meas := measurementFromSQL(volV, volU, wtV, wtU, lenV, lenU, cntV, cntU)
+		ti.VolumeValue, ti.VolumeUnit = meas.VolumeValue, meas.VolumeUnit
+		ti.WeightValue, ti.WeightUnit = meas.WeightValue, meas.WeightUnit
+		ti.LengthValue, ti.LengthUnit = meas.LengthValue, meas.LengthUnit
+		ti.CountValue, ti.CountUnit = meas.CountValue, meas.CountUnit
 		if ti.LocationID != nil {
 			if l, ok := locMap[*ti.LocationID]; ok {
 				ti.LocationName = l.HierarchyName
@@ -1160,6 +1216,14 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		GoingToFreezer      *bool          `json:"going_to_freezer"`
 		Quantity            int            `json:"quantity"`
 		Notes               *string        `json:"notes"`
+		VolumeValue         *float64       `json:"volume_value"`
+		VolumeUnit          *string        `json:"volume_unit"`
+		WeightValue         *float64       `json:"weight_value"`
+		WeightUnit          *string        `json:"weight_unit"`
+		LengthValue         *float64       `json:"length_value"`
+		LengthUnit          *string        `json:"length_unit"`
+		CountValue          *float64       `json:"count_value"`
+		CountUnit           *string        `json:"count_unit"`
 		VariantCustomFields map[string]any `json:"variant_custom_fields,omitempty"`
 		LabelPrintMode      string         `json:"label_print_mode"`
 		DetailsConfirmed    *bool          `json:"details_confirmed"`
@@ -1176,6 +1240,20 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
+	}
+	itemMeasurement := domain.Measurement{
+		VolumeValue: req.VolumeValue,
+		VolumeUnit:  req.VolumeUnit,
+		WeightValue: req.WeightValue,
+		WeightUnit:  req.WeightUnit,
+		LengthValue: req.LengthValue,
+		LengthUnit:  req.LengthUnit,
+		CountValue:  req.CountValue,
+		CountUnit:   req.CountUnit,
+	}
+	if err := domain.ValidateMeasurement(itemMeasurement); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
 	}
 	variantMeasurement := domain.Measurement{
 		VolumeValue: req.VariantVolumeValue,
@@ -1386,15 +1464,17 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	cartInsertArgs := []any{productID, variantID, req.StoreID, req.ItemPriceCents, req.Quantity, purchStr, dueStr}
+	cartInsertArgs = append(cartInsertArgs, measurementArgs(itemMeasurement)...)
+	cartInsertArgs = append(cartInsertArgs, boolToInt(goingToFreezer), notes, printMode, boolToInt(detailsConfirmed), userID, now, now)
 	res, err := tx.ExecContext(r.Context(), `
 		INSERT INTO shopping_cart_items (
 			product_id, variant_id, store_id, item_price_cents, quantity, purchased_on_date, due_on_date,
+			volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit,
 			going_to_freezer, notes, label_print_mode, details_confirmed,
 			added_by_user_id, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, productID, variantID, req.StoreID, req.ItemPriceCents, req.Quantity, purchStr, dueStr,
-		boolToInt(goingToFreezer), notes, printMode, boolToInt(detailsConfirmed),
-		userID, now, now)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, cartInsertArgs...)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to stage cart item")
 		return
@@ -1429,13 +1509,18 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 	var curVarID, curStoreID, curItemPrice sql.NullInt64
 	var curQty, curGTF, curConfirmed int
 	var curPurch, curDue, curNotes sql.NullString
+	var curVolV, curWtV, curLenV, curCntV sql.NullFloat64
+	var curVolU, curWtU, curLenU, curCntU sql.NullString
 	var curMode string
 	err = s.DB.QueryRowContext(r.Context(), `
 		SELECT product_id, variant_id, store_id, item_price_cents, quantity, purchased_on_date, due_on_date,
-		       going_to_freezer, notes, label_print_mode, details_confirmed
+		       going_to_freezer, notes, label_print_mode, details_confirmed,
+		       volume_value, volume_unit, weight_value, weight_unit,
+		       length_value, length_unit, count_value, count_unit
 		FROM shopping_cart_items
 		WHERE id = ?
-	`, cartItemID).Scan(&productID, &curVarID, &curStoreID, &curItemPrice, &curQty, &curPurch, &curDue, &curGTF, &curNotes, &curMode, &curConfirmed)
+	`, cartItemID).Scan(&productID, &curVarID, &curStoreID, &curItemPrice, &curQty, &curPurch, &curDue, &curGTF, &curNotes, &curMode, &curConfirmed,
+		&curVolV, &curVolU, &curWtV, &curWtU, &curLenV, &curLenU, &curCntV, &curCntU)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "cart item not found")
 		return
@@ -1484,6 +1569,12 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 	purch := patchNullableString(req, "purchased_on_date", nullStrPtr(curPurch))
 	due := patchNullableString(req, "due_on_date", nullStrPtr(curDue))
 	notes := patchTrimmedNullableString(req, "notes", nullStrPtr(curNotes))
+	currentMeas := measurementFromSQL(curVolV, curVolU, curWtV, curWtU, curLenV, curLenU, curCntV, curCntU)
+	nextMeas, _, err := applyMeasurementPatch(req, currentMeas)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	gtf := curGTF != 0
 	if v, ok := req["going_to_freezer"]; ok {
 		if b, ok := v.(bool); ok {
@@ -1616,12 +1707,17 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 		detachedImages = append(detachedImages, detached...)
 	}
 
+	cartUpdateArgs := []any{resolvedVarID, storeID, itemPriceCents, qty, purch, due}
+	cartUpdateArgs = append(cartUpdateArgs, measurementArgs(nextMeas)...)
+	cartUpdateArgs = append(cartUpdateArgs, boolToInt(gtf), notes, mode, boolToInt(confirmed), now, cartItemID)
 	if _, err := tx.ExecContext(r.Context(), `
 		UPDATE shopping_cart_items
 		SET variant_id = ?, store_id = ?, item_price_cents = ?, quantity = ?, purchased_on_date = ?, due_on_date = ?,
+		    volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?,
+		    length_value = ?, length_unit = ?, count_value = ?, count_unit = ?,
 		    going_to_freezer = ?, notes = ?, label_print_mode = ?, details_confirmed = ?, updated_at = ?
 		WHERE id = ?
-	`, resolvedVarID, storeID, itemPriceCents, qty, purch, due, boolToInt(gtf), notes, mode, boolToInt(confirmed), now, cartItemID); err != nil {
+	`, cartUpdateArgs...); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to update cart item")
 		return
 	}
@@ -1776,11 +1872,21 @@ func (s *Server) handleCommitShoppingCart(w http.ResponseWriter, r *http.Request
 
 	for _, pl := range plans {
 		var ids []int64
+		cartMeas := domain.Measurement{
+			VolumeValue: pl.cart.VolumeValue, VolumeUnit: pl.cart.VolumeUnit,
+			WeightValue: pl.cart.WeightValue, WeightUnit: pl.cart.WeightUnit,
+			LengthValue: pl.cart.LengthValue, LengthUnit: pl.cart.LengthUnit,
+			CountValue: pl.cart.CountValue, CountUnit: pl.cart.CountUnit,
+		}
 		for i := 0; i < pl.cart.Quantity; i++ {
+			insertArgs := append([]any{pl.product.ID, pl.cart.VariantID, pl.product.DefaultLocationID, pl.cart.StoreID, pl.cart.ItemPriceCents, pl.purchasedOnStr, pl.effectiveDueStr, pl.cart.Notes}, measurementArgs(cartMeas)...)
+			insertArgs = append(insertArgs, now, now)
 			ires, err := tx.ExecContext(r.Context(), `
-				INSERT INTO items (product_id, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`, pl.product.ID, pl.cart.VariantID, pl.product.DefaultLocationID, pl.cart.StoreID, pl.cart.ItemPriceCents, pl.purchasedOnStr, pl.effectiveDueStr, pl.cart.Notes, now, now)
+				INSERT INTO items (product_id, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes,
+					volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit,
+					created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, insertArgs...)
 			if err != nil {
 				writeInternalError(w, "commit insert item", err)
 				return

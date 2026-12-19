@@ -47,6 +47,7 @@ import {
   useReceiptMatchEnabled,
 } from "../api";
 import { formatMinorUnits } from "../utils/currency";
+import { formatMeasurement } from "../components/MeasurementFields";
 import { BarcodeScanner, isMobileDevice } from "../components/BarcodeScanner";
 import { HierarchySelect } from "../components/HierarchySelect";
 import { useMobileDock, useScannerControl } from "../components/Layout";
@@ -58,6 +59,28 @@ import { ShoppingStreamEvent, useShoppingStream } from "../hooks/useShoppingSess
 type WorkspaceTab = "list" | "cart" | "put-away";
 
 const STORE_LAYOUT_STORAGE_KEY = "itemized.shoppingStoreLayoutId";
+
+function formatShoppingMeasurement(it: {
+  volume_value?: number | null;
+  volume_unit?: string | null;
+  weight_value?: number | null;
+  weight_unit?: string | null;
+  length_value?: number | null;
+  length_unit?: string | null;
+  count_value?: number | null;
+  count_unit?: string | null;
+}): string | null {
+  return formatMeasurement({
+    volume_value: it.volume_value ?? null,
+    volume_unit: it.volume_unit ?? null,
+    weight_value: it.weight_value ?? null,
+    weight_unit: it.weight_unit ?? null,
+    length_value: it.length_value ?? null,
+    length_unit: it.length_unit ?? null,
+    count_value: it.count_value ?? null,
+    count_unit: it.count_unit ?? null,
+  });
+}
 
 function parseTabParam(raw: string | null): WorkspaceTab {
   if (raw === "cart" || raw === "put-away") return raw;
@@ -1611,6 +1634,11 @@ export const ShoppingPage: React.FC = () => {
                             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
                               Qty {item.quantity}
                             </span>
+                            {formatShoppingMeasurement(item) && (
+                              <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                {formatShoppingMeasurement(item)}
+                              </span>
+                            )}
                             {item.store_name && (
                               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                                 {item.store_name}
@@ -1691,6 +1719,11 @@ export const ShoppingPage: React.FC = () => {
                             {item.variant_name && item.variant_name !== "Default" && (
                               <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
                                 {item.variant_name}
+                              </span>
+                            )}
+                            {formatShoppingMeasurement(item) && (
+                              <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                {formatShoppingMeasurement(item)}
                               </span>
                             )}
                             {item.store_name && (
@@ -1857,11 +1890,17 @@ export const ShoppingPage: React.FC = () => {
                       </div>
 
                       {(item.variant_name && item.variant_name !== "Default") ||
-                      item.going_to_freezer ? (
+                      item.going_to_freezer ||
+                      formatShoppingMeasurement(item) ? (
                         <div className="mt-3 flex flex-wrap items-center gap-1.5">
                           {item.variant_name && item.variant_name !== "Default" && (
                             <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
                               {item.variant_name}
+                            </span>
+                          )}
+                          {formatShoppingMeasurement(item) && (
+                            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                              {formatShoppingMeasurement(item)}
                             </span>
                           )}
                           {item.going_to_freezer && (
@@ -1976,6 +2015,11 @@ export const ShoppingPage: React.FC = () => {
                                     {item.variant_name && item.variant_name !== "Default" && (
                                       <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
                                         {item.variant_name}
+                                      </span>
+                                    )}
+                                    {formatShoppingMeasurement(item) && (
+                                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                        {formatShoppingMeasurement(item)}
                                       </span>
                                     )}
                                     {item.going_to_freezer && (

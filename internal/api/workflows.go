@@ -246,6 +246,14 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		DueOnDate            *string        `json:"due_on_date"`
 		Quantity             int            `json:"quantity"`
 		Notes                *string        `json:"notes"`
+		VolumeValue          *float64       `json:"volume_value"`
+		VolumeUnit           *string        `json:"volume_unit"`
+		WeightValue          *float64       `json:"weight_value"`
+		WeightUnit           *string        `json:"weight_unit"`
+		LengthValue          *float64       `json:"length_value"`
+		LengthUnit           *string        `json:"length_unit"`
+		CountValue           *float64       `json:"count_value"`
+		CountUnit            *string        `json:"count_unit"`
 		CustomFields         map[string]any `json:"custom_fields,omitempty"`
 		VariantCustomFields  map[string]any `json:"variant_custom_fields,omitempty"`
 		LabelPrintMode       string         `json:"label_print_mode"`
@@ -262,6 +270,20 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
+	}
+	itemMeasurement := domain.Measurement{
+		VolumeValue: req.VolumeValue,
+		VolumeUnit:  req.VolumeUnit,
+		WeightValue: req.WeightValue,
+		WeightUnit:  req.WeightUnit,
+		LengthValue: req.LengthValue,
+		LengthUnit:  req.LengthUnit,
+		CountValue:  req.CountValue,
+		CountUnit:   req.CountUnit,
+	}
+	if err := domain.ValidateMeasurement(itemMeasurement); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
 	}
 	variantMeasurement := domain.Measurement{
 		VolumeValue: req.VariantVolumeValue,
@@ -430,10 +452,14 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 	itemName := trimOptionalString(req.Name)
 	var createdIDs []int64
 	for i := 0; i < req.Quantity; i++ {
+		insertArgs := append([]any{productID, itemName, variantID, locID, req.StoreID, req.PriceCents, purchStr, req.DueOnDate, trimOptionalString(req.Notes)}, measurementArgs(itemMeasurement)...)
+		insertArgs = append(insertArgs, now, now)
 		res, err := tx.ExecContext(r.Context(), `
-			INSERT INTO items (product_id, name, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, productID, itemName, variantID, locID, req.StoreID, req.PriceCents, purchStr, req.DueOnDate, trimOptionalString(req.Notes), now, now)
+			INSERT INTO items (product_id, name, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes,
+				volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit,
+				created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, insertArgs...)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "unable to create item")
 			return

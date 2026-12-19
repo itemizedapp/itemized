@@ -44,6 +44,15 @@ Enable **Name individual items** on a product (such as `Leftovers`) to prompt fo
 
 Recording a store or price tracks **Last Price**, **Lowest Price**, and normalized unit prices (`lb`, `gal`, `oz`, `ct`; `100 g`/`100 ml` for metric). **Count** (`ct`) is a fourth mutually exclusive measurement for pieces. Edit or clear store and price inline in **Items in Stock** (supports math like `9.99 / 3`).
 
+## Variable measurements per item
+
+For products sold by weight, volume, length, or bulk count (such as tomatoes priced per `lb`), enable **Variable measurement per item** on `/products/new`, `/products/:id/edit`, or inline **Scan → Purchase** product creation. Enable **Measurement (Optional)** to pick an optional **Default Unit** without a fixed numeric value. When enabled:
+
+- New purchases, **Scan → Purchase**, **Add Item**, and **Add to Cart** show a per-item measurement input pre-filled with the product's default unit and default price entry to **Unit** (`Unit Price (USD / lb)`), computing the item price from the entered measurement and unit rate (for example `1.44 lb @ $1.99/lb = $2.87`). **Unit** requires a positive measurement value.
+- **Edit Item** and cart entry editing open existing priced items in **Each** mode so saved prices do not drift on reopen, offer **Unit** to recalculate, and support updating or clearing the per-item measurement. Bulk item editing preserves mixed measurements until you set or clear one for all selected items.
+- **Items in Stock** (mobile cards and desktop table), **Consumed History**, **In Cart**, and **Put Away** display each item's recorded measurement (such as `1.44 lb`), and price history keeps differently weighed purchases on the same day as separate comparable entries.
+- Toggling variable measurement on for an existing product with a fixed measurement (such as `1 lb`) keeps its unit as the default and backfills the old measurement onto existing unmeasured items.
+
 ## Custom fields
 
 When a product's category (or ancestor) defines fields on `/categories`, inputs appear automatically:
