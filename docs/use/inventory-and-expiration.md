@@ -8,6 +8,7 @@ capabilities:
   - inventory-catalog
   - product-detail-responsive-ui
   - store-and-price-tracking
+  - category-custom-fields
 screens:
   - inventory
   - product-detail

@@ -1,0 +1,1 @@
+- **Product custom fields layout.** Moved populated `product`-scoped custom fields inside the Product detail **Metadata Summary** card below a hairline divider, using the same responsive column grid and label-over-value typography as **Label Mode** and **Measurement** (with masked `••••` Reveal/Hide controls for sensitive fields and the divider row omitted when empty).

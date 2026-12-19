@@ -6,6 +6,7 @@ entry_point: use
 order: 2
 capabilities:
   - hierarchy-navigation
+  - category-custom-fields
 screens:
   - locations
   - location-detail

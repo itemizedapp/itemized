@@ -588,41 +588,83 @@ export const ProductDetailPage: React.FC = () => {
         const tileCount = 3 + (printersEnabled ? 1 : 0) + (productMeas ? 1 : 0);
         const gridCols =
           tileCount === 5 ? "sm:grid-cols-5" : tileCount === 4 ? "sm:grid-cols-4" : "sm:grid-cols-3";
+        const populatedProductFields = productCustomFields.filter((f) => {
+          if (f.sensitive) {
+            return (
+              Boolean(product.sensitive_fields_set?.includes(f.key)) ||
+              revealedProductCF?.[f.key] !== undefined
+            );
+          }
+          return product.custom_fields?.[f.key] !== undefined;
+        });
         return (
-          <div className={`grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 ${gridCols}`}>
-            <div><div className="text-xs text-slate-600 dark:text-slate-400">In Stock</div><div className="text-lg font-semibold text-slate-900 dark:text-white">{product.in_stock_count}</div></div>
-            <div><div className="text-xs text-slate-600 dark:text-slate-400">Min Stock</div><div className="text-lg font-semibold text-slate-900 dark:text-white">{product.minimum_value ?? "—"}</div></div>
-            <div>
-              <div className="text-xs text-slate-600 dark:text-slate-400">Default Due Days</div>
-              <div className="text-lg font-semibold text-slate-900 dark:text-white" data-testid="default-due-days-value">
-                {product.use_average_for_due_date
-                  ? product.calculated_due_days != null
-                    ? `~${product.calculated_due_days}`
-                    : "—"
-                  : (product.default_due_days ?? "—")}
-              </div>
-            </div>
-            {printersEnabled && (
+          <div
+            data-testid="product-metadata-card"
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4"
+          >
+            <div className={`grid grid-cols-2 gap-3 ${gridCols}`}>
+              <div><div className="text-xs text-slate-600 dark:text-slate-400">In Stock</div><div className="text-lg font-semibold text-slate-900 dark:text-white">{product.in_stock_count}</div></div>
+              <div><div className="text-xs text-slate-600 dark:text-slate-400">Min Stock</div><div className="text-lg font-semibold text-slate-900 dark:text-white">{product.minimum_value ?? "—"}</div></div>
               <div>
-                <div className="text-xs text-slate-600 dark:text-slate-400">Label Mode</div>
-                <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                  {LABEL_MODE_LABELS[product.label_print_mode] ?? product.label_print_mode}
+                <div className="text-xs text-slate-600 dark:text-slate-400">Default Due Days</div>
+                <div className="text-lg font-semibold text-slate-900 dark:text-white" data-testid="default-due-days-value">
+                  {product.use_average_for_due_date
+                    ? product.calculated_due_days != null
+                      ? `~${product.calculated_due_days}`
+                      : "—"
+                    : (product.default_due_days ?? "—")}
                 </div>
               </div>
-            )}
-            {productMeas && (
-              <div><div className="text-xs text-slate-600 dark:text-slate-400">Measurement</div><div className="text-sm font-semibold text-slate-900 dark:text-white">{productMeas}</div></div>
+              {printersEnabled && (
+                <div>
+                  <div className="text-xs text-slate-600 dark:text-slate-400">Label Mode</div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {LABEL_MODE_LABELS[product.label_print_mode] ?? product.label_print_mode}
+                  </div>
+                </div>
+              )}
+              {productMeas && (
+                <div><div className="text-xs text-slate-600 dark:text-slate-400">Measurement</div><div className="text-sm font-semibold text-slate-900 dark:text-white">{productMeas}</div></div>
+              )}
+            </div>
+            {populatedProductFields.length > 0 && (
+              <div
+                data-testid="product-custom-fields"
+                className={`mt-4 grid grid-cols-2 gap-3 border-t border-slate-200 pt-3 dark:border-slate-800 ${gridCols}`}
+              >
+                {populatedProductFields.map((f) => {
+                  const plainVal = f.sensitive
+                    ? revealedProductCF?.[f.key]
+                    : product.custom_fields?.[f.key];
+                  return (
+                    <div key={f.key} className="min-w-0">
+                      <div className="text-xs text-slate-600 dark:text-slate-400">{f.name}</div>
+                      {f.sensitive ? (
+                        <div className="mt-0.5">
+                          <SensitiveValueDisplay
+                            label={f.name}
+                            value={plainVal}
+                            fieldType={f.field_type}
+                            revealed={revealedProductCF !== undefined}
+                            revealing={revealingSensitive}
+                            onReveal={() => void handleRevealSensitive()}
+                            onHide={() => setRevealedDetail(null)}
+                            testIdPrefix={`product-custom-fields-${f.key}`}
+                          />
+                        </div>
+                      ) : (
+                        <div className="break-words text-sm font-semibold text-slate-900 dark:text-white">
+                          {formatCustomFieldValue(f, plainVal)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         );
       })()}
-      {renderFieldEntries(
-        productCustomFields,
-        product.custom_fields,
-        product.sensitive_fields_set,
-        revealedProductCF,
-        "product-custom-fields"
-      )}
 
       {/* Items in Stock: Cards on mobile (md:hidden), Table on desktop (hidden md:block) */}
       <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4">

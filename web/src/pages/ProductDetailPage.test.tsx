@@ -2806,4 +2806,123 @@ describe("ProductDetailPage count measurements", () => {
       variant_custom_fields: { calories: 0 },
     });
   });
+
+  it("renders populated product custom fields in a divided row inside the Metadata Summary card and supports sensitive Reveal/Hide", async () => {
+    const baseDetail = {
+      ...MOCK_PRODUCT_RESPONSE,
+      category_custom_fields: [
+        { id: 1, category_id: 1, key: "organic", name: "Organic", scope: "product", field_type: "boolean", required: false, sensitive: false, sort_order: 0, inherited: false },
+        { id: 2, category_id: 1, key: "serial", name: "Serial Number", scope: "product", field_type: "text", required: false, sensitive: true, sort_order: 1, inherited: false },
+      ],
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        custom_fields: { organic: false },
+        sensitive_fields_set: ["serial"],
+      },
+    };
+    const revealedDetail = {
+      ...baseDetail,
+      product: {
+        ...baseDetail.product,
+        custom_fields: { organic: false, serial: "SN-4200" },
+      },
+    };
+    let revealedRequested = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "admin" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1?include_sensitive=true") {
+          revealedRequested = true;
+          return new Response(JSON.stringify(revealedDetail), { status: 200 });
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(baseDetail), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const card = await screen.findByTestId("product-metadata-card");
+    const cfRow = within(card).getByTestId("product-custom-fields");
+    expect(cfRow).toBeInTheDocument();
+    expect(cfRow.className).toContain("border-t");
+    expect(within(cfRow).getByText("Organic")).toBeInTheDocument();
+    expect(within(cfRow).getByText("No")).toBeInTheDocument();
+
+    const serialTile = within(cfRow).getByTestId("product-custom-fields-serial");
+    expect(within(serialTile).getByText("••••")).toBeInTheDocument();
+    expect(revealedRequested).toBe(false);
+
+    fireEvent.click(within(serialTile).getByRole("button", { name: "Reveal Serial Number" }));
+    await waitFor(() => expect(within(serialTile).getByText("SN-4200")).toBeInTheDocument());
+    expect(revealedRequested).toBe(true);
+    expect(within(serialTile).queryByRole("button", { name: /Copy/i })).not.toBeInTheDocument();
+
+    fireEvent.click(within(serialTile).getByRole("button", { name: "Hide Serial Number" }));
+    await waitFor(() => expect(within(serialTile).getByText("••••")).toBeInTheDocument());
+  });
+
+  it("omits the custom-fields divider row inside the Metadata Summary card when no product custom fields are populated", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "admin" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(
+            JSON.stringify({
+              ...MOCK_PRODUCT_RESPONSE,
+              category_custom_fields: [
+                { id: 1, category_id: 1, key: "organic", name: "Organic", scope: "product", field_type: "boolean", required: false, sensitive: false, sort_order: 0, inherited: false },
+              ],
+              product: { ...MOCK_PRODUCT_RESPONSE.product, custom_fields: {} },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const card = await screen.findByTestId("product-metadata-card");
+    expect(within(card).queryByTestId("product-custom-fields")).not.toBeInTheDocument();
+  });
 });
