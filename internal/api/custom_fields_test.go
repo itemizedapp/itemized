@@ -1,13 +1,35 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"itemized/internal/db"
 )
+
+func doJSONReqWithCookie(t *testing.T, h http.Handler, method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatalf("encode body: %v", err)
+		}
+	}
+	req := httptest.NewRequest(method, path, &buf)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
 
 func setupCustomFieldsTestServer(t *testing.T) (*Server, http.Handler, *http.Cookie, string, string) {
 	t.Helper()
@@ -572,6 +594,192 @@ func TestSensitiveRevealHomeAssistantMode(t *testing.T) {
 	rec = haRequest(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", prodResp.Product.ID), nil, "10.0.0.5:1234", patHeaders)
 	if rec.Code != http.StatusOK || containsSubstr(rec.Body.String(), "0451") {
 		t.Fatalf("HA PAT default product detail should succeed without plaintext, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPATDeniedCategoryCustomFieldMutations(t *testing.T) {
+	_, h, cookie, tok, patTok := setupCustomFieldsTestServer(t)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Wallet"}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create category: %d %s", rec.Code, rec.Body.String())
+	}
+	var catResp struct{ Category Category }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+	catID := catResp.Category.ID
+
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Safe"}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create location: %d %s", rec.Code, rec.Body.String())
+	}
+	var locResp struct{ Location Location }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locResp)
+	locID := locResp.Location.ID
+
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/categories/%d/fields", catID), map[string]any{
+		"name": "PIN", "scope": "item", "field_type": "text", "sensitive": true,
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create sensitive field: %d %s", rec.Code, rec.Body.String())
+	}
+	var fieldResp struct{ Field CategoryCustomField }
+	_ = json.Unmarshal(rec.Body.Bytes(), &fieldResp)
+	fieldID := fieldResp.Field.ID
+
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name": "Visa Card", "category_id": catID, "default_location_id": locID, "label_print_mode": "none",
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create product: %d %s", rec.Code, rec.Body.String())
+	}
+	var prodResp struct{ Product Product }
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodResp)
+	prodID := prodResp.Product.ID
+
+	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+		"product_id": prodID, "location_id": locID, "label_print_mode": "none",
+		"custom_fields": map[string]any{"pin": "0042"},
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create item: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// PAT cannot create, update (including clearing sensitive), or delete definitions.
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/categories/%d/fields", catID), map[string]any{
+		"name": "Extra", "scope": "item", "field_type": "text",
+	}, patTok)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("PAT create field: got %d, want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/categories/%d/fields/%d", catID, fieldID), map[string]any{
+		"sensitive": false,
+	}, patTok)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("PAT clear sensitive: got %d, want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/categories/%d/fields/%d", catID, fieldID), nil, patTok)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("PAT delete field: got %d, want 403 (%s)", rec.Code, rec.Body.String())
+	}
+
+	// PAT can still list definitions and cannot read the sensitive value.
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/categories/%d/fields", catID), nil, patTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PAT list fields: %d %s", rec.Code, rec.Body.String())
+	}
+	var listResp struct{ Fields []CategoryCustomField }
+	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
+	if len(listResp.Fields) != 1 || listResp.Fields[0].ID != fieldID || !listResp.Fields[0].Sensitive {
+		t.Fatalf("PAT mutation changed field definitions: %+v", listResp.Fields)
+	}
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", prodID), nil, patTok)
+	if rec.Code != http.StatusOK || containsSubstr(rec.Body.String(), "0042") {
+		t.Fatalf("PAT GET product leaked sensitive value: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodGet, "/api/items", nil, patTok)
+	if rec.Code != http.StatusOK || containsSubstr(rec.Body.String(), "0042") {
+		t.Fatalf("PAT GET items leaked sensitive value: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Interactive cookie session can still create, update, and delete definitions.
+	rec = doJSONReqWithCookie(t, h, http.MethodPost, fmt.Sprintf("/api/categories/%d/fields", catID), map[string]any{
+		"name": "Expiry", "scope": "item", "field_type": "text",
+	}, cookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("cookie create field: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &fieldResp)
+	secondID := fieldResp.Field.ID
+	rec = doJSONReqWithCookie(t, h, http.MethodPatch, fmt.Sprintf("/api/categories/%d/fields/%d", catID, secondID), map[string]any{
+		"name": "Expiry Date",
+	}, cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cookie patch field: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSONReqWithCookie(t, h, http.MethodDelete, fmt.Sprintf("/api/categories/%d/fields/%d", catID, secondID), nil, cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cookie delete field: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPATDeniedCategoryCustomFieldMutationsHomeAssistantMode(t *testing.T) {
+	_, h := newHATestServer(t)
+	adminHeaders := map[string]string{
+		"X-Remote-User-Id":           "ha-admin",
+		"X-Remote-User-Name":         "admin",
+		"X-Remote-User-Display-Name": "HA Admin",
+		"X-Remote-User-Groups":       "system-admin",
+	}
+
+	rec := haRequest(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Wallet"}, "172.30.32.2:1234", adminHeaders)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("HA create category: %d %s", rec.Code, rec.Body.String())
+	}
+	var catResp struct{ Category Category }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+	catID := catResp.Category.ID
+
+	rec = haRequest(t, h, http.MethodPost, fmt.Sprintf("/api/categories/%d/fields", catID), map[string]any{
+		"name": "PIN", "scope": "product", "field_type": "text", "sensitive": true,
+	}, "172.30.32.2:1234", adminHeaders)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("HA create field: %d %s", rec.Code, rec.Body.String())
+	}
+	var fieldResp struct{ Field CategoryCustomField }
+	_ = json.Unmarshal(rec.Body.Bytes(), &fieldResp)
+	fieldID := fieldResp.Field.ID
+
+	rec = haRequest(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Safe"}, "172.30.32.2:1234", adminHeaders)
+	var locResp struct{ Location Location }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locResp)
+
+	rec = haRequest(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name": "Visa Card", "category_id": catID, "default_location_id": locResp.Location.ID,
+		"label_print_mode": "none", "custom_fields": map[string]any{"pin": "0451"},
+	}, "172.30.32.2:1234", adminHeaders)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("HA create product: %d %s", rec.Code, rec.Body.String())
+	}
+	var prodResp struct{ Product Product }
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodResp)
+	prodID := prodResp.Product.ID
+
+	rec = haRequest(t, h, http.MethodPost, "/api/auth/tokens", map[string]any{"name": "HASS"}, "172.30.32.2:1234", adminHeaders)
+	var patResp struct{ Token string }
+	_ = json.Unmarshal(rec.Body.Bytes(), &patResp)
+	patHeaders := map[string]string{"Authorization": "Bearer " + patResp.Token}
+
+	rec = haRequest(t, h, http.MethodPost, fmt.Sprintf("/api/categories/%d/fields", catID), map[string]any{
+		"name": "Extra", "scope": "product", "field_type": "text",
+	}, "10.0.0.5:1234", patHeaders)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("HA PAT create field: got %d, want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	rec = haRequest(t, h, http.MethodPatch, fmt.Sprintf("/api/categories/%d/fields/%d", catID, fieldID), map[string]any{
+		"sensitive": false,
+	}, "10.0.0.5:1234", patHeaders)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("HA PAT clear sensitive: got %d, want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	rec = haRequest(t, h, http.MethodDelete, fmt.Sprintf("/api/categories/%d/fields/%d", catID, fieldID), nil, "10.0.0.5:1234", patHeaders)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("HA PAT delete field: got %d, want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	rec = haRequest(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", prodID), nil, "10.0.0.5:1234", patHeaders)
+	if rec.Code != http.StatusOK || containsSubstr(rec.Body.String(), "0451") {
+		t.Fatalf("HA PAT GET product leaked sensitive value: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Trusted HA Ingress header can still update and delete definitions.
+	rec = haRequest(t, h, http.MethodPatch, fmt.Sprintf("/api/categories/%d/fields/%d", catID, fieldID), map[string]any{
+		"name": "Card PIN",
+	}, "172.30.32.2:1234", adminHeaders)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HA Ingress patch field: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = haRequest(t, h, http.MethodDelete, fmt.Sprintf("/api/categories/%d/fields/%d", catID, fieldID), nil, "172.30.32.2:1234", adminHeaders)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HA Ingress delete field: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

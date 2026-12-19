@@ -188,10 +188,19 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /api/categories/{id}", s.handleGetCategory)
 	authed.HandleFunc("PATCH /api/categories/{id}", s.handleUpdateCategory)
 	authed.HandleFunc("DELETE /api/categories/{id}", s.handleDeleteCategory)
+	interactiveOnly := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if auth.IsAPITokenAuth(r.Context()) {
+				writeError(w, http.StatusForbidden, "personal api tokens cannot modify custom field definitions")
+				return
+			}
+			h(w, r)
+		}
+	}
 	authed.HandleFunc("GET /api/categories/{id}/fields", s.handleListCategoryFields)
-	authed.HandleFunc("POST /api/categories/{id}/fields", s.handleCreateCategoryField)
-	authed.HandleFunc("PATCH /api/categories/{id}/fields/{fieldId}", s.handleUpdateCategoryField)
-	authed.HandleFunc("DELETE /api/categories/{id}/fields/{fieldId}", s.handleDeleteCategoryField)
+	authed.HandleFunc("POST /api/categories/{id}/fields", interactiveOnly(s.handleCreateCategoryField))
+	authed.HandleFunc("PATCH /api/categories/{id}/fields/{fieldId}", interactiveOnly(s.handleUpdateCategoryField))
+	authed.HandleFunc("DELETE /api/categories/{id}/fields/{fieldId}", interactiveOnly(s.handleDeleteCategoryField))
 
 	// Locations
 	authed.HandleFunc("GET /api/locations", s.handleListLocations)
