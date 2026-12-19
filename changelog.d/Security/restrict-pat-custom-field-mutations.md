@@ -1,1 +1,0 @@
-- **Personal API Tokens cannot modify custom-field definitions.** Creating, updating, or deleting category custom-field definitions now returns HTTP 403 for `itm_...` Personal API Tokens, closing a path that could disable `sensitive` masking and reveal protected values. Interactive sessions retain full definition management and Personal API Tokens can still list definitions.
