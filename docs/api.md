@@ -61,6 +61,9 @@ GET /api/auth/me
 | Capability | Meaning |
 | --- | --- |
 | `items.list` | `GET /api/items` is available. |
+| `items.custom_fields` | `GET /api/items` includes resolved non-sensitive `custom_fields`. |
+| `items.notes` | `GET /api/items` includes nullable `notes`. |
+| `items.consumed_filters` | `GET /api/items` supports inclusive `consumed_after` and `consumed_before` filters. |
 | `summary.read` | `GET /api/summary` is available. |
 | `summary.next_item_id` | Summary products include `next_item_id`. |
 | `shopping_list.read` | `GET /api/shopping-list` is available. |
@@ -102,6 +105,54 @@ Content-Type: application/json
 # expect-status: 201
 # expect-keys: category
 # capture: category_id=category.id
+```
+
+#### Category custom fields
+
+Categories can define inherited custom fields scoped to `product` (with optional variant overrides) or `item`. Each definition has a `name`, snake_case `key` (`^[a-z][a-z0-9_]{0,63}$`, derived from `name` when omitted), immutable `scope` (`"product"` or `"item"`), immutable `field_type` (`"text"`, `"number"`, or `"boolean"`, labeled **Yes/No** in the web UI), `required` flag (default `false`), `sensitive` flag, and `sort_order`. Duplicate keys anywhere along an ancestor-descendant branch are rejected with HTTP `409 Conflict` (including on category reparenting via `PATCH /api/categories/{id}`).
+
+- `GET /api/categories/{id}/fields` returns inherited (root-to-leaf) and direct definitions in `fields`.
+- `POST /api/categories/{id}/fields` creates a direct definition (HTTP `201`).
+- `PATCH /api/categories/{id}/fields/{fieldId}` updates `name`, `required`, `sensitive`, or `sort_order` (attempts to change `scope`, `field_type`, or `key` return HTTP `422`).
+- `DELETE /api/categories/{id}/fields/{fieldId}` deletes the definition and cascades all stored values.
+
+When `required: true`, missing or cleared values return HTTP `422`: `product`-scoped fields are required on product create and on edit when the product has no existing value, and on variant create/edit only when the parent product lacks a stored value; `item`-scoped fields are required on `POST /api/items`, `POST /api/workflows/purchase`, and `PATCH /api/items/{id}` when the item has no existing value (lifecycle-only patches containing only `consumed_on_date`, `consumed_reason`, or `opened_on_date` remain allowed on older items).
+
+Fields marked `sensitive: true` are never returned by `GET /api/items` or `GET /api/products`, and default `GET /api/products/{id}` responses omit sensitive plaintext while reporting `sensitive_fields_set`. Pass `?include_sensitive=true` on `GET /api/products/{id}` to retrieve sensitive plaintext from interactive sessions (browser cookies, trusted Home Assistant Ingress, or Demo Mode); `itm_...` Personal API Tokens receive HTTP `403 Forbidden`.
+
+```http run
+POST /api/categories/{{category_id}}/fields
+Content-Type: application/json
+
+{"name": "Calories", "scope": "product", "field_type": "number"}
+
+# expect-status: 201
+# expect-keys: field
+# capture: custom_field_id=field.id
+```
+
+```http run
+GET /api/categories/{{category_id}}/fields
+
+# expect-status: 200
+# expect-keys: fields
+```
+
+```http run
+PATCH /api/categories/{{category_id}}/fields/{{custom_field_id}}
+Content-Type: application/json
+
+{"name": "Calories (kcal)", "sort_order": 1}
+
+# expect-status: 200
+# expect-keys: field
+```
+
+```http run
+DELETE /api/categories/{{category_id}}/fields/{{custom_field_id}}
+
+# expect-status: 200
+# expect-keys: ok
 ```
 
 ### Locations
@@ -210,6 +261,8 @@ GET /api/resolve?q=milk
 | `product_id` | integer | Product ID. |
 | `product_name` | string | Product name (always the catalog product's name). |
 | `name` | string or null | Optional item-specific name (for example `"Chicken Tortilla Soup"`), or `null` when unset. |
+| `variant_id` | integer or null | Assigned variant ID, or `null` when unset. |
+| `variant_name` | string or null | Assigned variant name, or `null` when unset. |
 | `location_id` | integer or null | Current location ID, or `null` when the unit has no location. |
 | `location_name` | string or null | Hierarchy-aware location path (for example `Kitchen > Fridge`), or `null` when the unit has no location. |
 | `status` | string | `in_stock` (consumption state only, including opened units) or `consumed`. |
@@ -217,6 +270,8 @@ GET /api/resolve?q=milk
 | `opened_on_date` | `YYYY-MM-DD` or null | Date-only open date. Unset values are `null`. |
 | `consumed_on_date` | `YYYY-MM-DD` or null | Date-only consumption date, or `null` while the unit is in stock. |
 | `consumed_reason` | `used`, `spoiled`, `missing`, or null | Why the unit left stock. `null` while in stock; legacy consumed rows (no stored reason) report `used`. |
+| `notes` | string or null | Optional free-text item notes, or `null` when unset. |
+| `custom_fields` | object | Resolved non-sensitive custom field values (product defaults overlaid by variant overrides plus item-scoped values); always `{}` when empty. Sensitive fields are always omitted. |
 | `created_at` | string | RFC3339 timestamp recording when the unit was created. |
 
 Results are ordered by `due_on_date` ascending, with undated units last and remaining ties broken by `id` ascending. When no units match, the response is `{"items": []}` rather than `null`.
@@ -230,8 +285,10 @@ Query parameters are all optional and combine with `AND`:
 | `location_id` | positive integer | Restrict to one location. |
 | `due_after` | `YYYY-MM-DD` | Inclusive lower due-date bound. Excludes undated units. |
 | `due_before` | `YYYY-MM-DD` | Inclusive upper due-date bound. Excludes undated units. |
+| `consumed_after` | `YYYY-MM-DD` | Inclusive lower consumed-date bound. Excludes unconsumed units. |
+| `consumed_before` | `YYYY-MM-DD` | Inclusive upper consumed-date bound. Excludes unconsumed units. |
 
-Date bounds are exact calendar dates compared directly with the date-only `due_on_date` field; no client or server timezone is applied. For example, `due_after=2026-12-01&due_before=2026-12-07` includes units due on both `2026-12-01` and `2026-12-07`. This differs from `created_at`, which is an RFC3339 timestamp with a time component. A malformed filter, an unknown `status`, a non-positive ID, or a `due_after` later than `due_before` returns `400`; a request without valid authentication returns `401`.
+Date bounds are exact calendar dates compared directly with the date-only `due_on_date` or `consumed_on_date` field; no client or server timezone is applied. For example, `due_after=2026-12-01&due_before=2026-12-07` includes units due on both `2026-12-01` and `2026-12-07`. This differs from `created_at`, which is an RFC3339 timestamp with a time component. A malformed filter, an unknown `status`, a non-positive ID, a `due_after` later than `due_before`, or a `consumed_after` later than `consumed_before` returns `400`; a request without valid authentication returns `401`.
 
 ```http run
 POST /api/items
@@ -265,13 +322,20 @@ GET /api/items?due_after=2000-01-01&due_before=2999-12-31
 ```
 
 ```http run
+GET /api/items?status=all&consumed_after=2000-01-01&consumed_before=2999-12-31
+
+# expect-status: 200
+# expect-keys: items
+```
+
+```http run
 GET /api/items?status=bogus
 
 # expect-status: 400
 # expect-keys: error
 ```
 
-`POST /api/items`, `PATCH /api/items/{id}`, `POST /api/items/bulk` (`action: "update"`), and `POST /api/workflows/purchase` also accept an optional `name` string (trimmed on write; empty strings or `null` clear it to `null`), without requiring it even when `use_item_names` is `true`.
+`POST /api/items`, `PATCH /api/items/{id}`, `POST /api/items/bulk` (`action: "update"`), and `POST /api/workflows/purchase` also accept an optional `name` string (trimmed on write; empty strings or `null` clear it to `null`), without requiring it even when `use_item_names` is `true`. Purchase (`POST /api/workflows/purchase`) and shopping cart (`POST /api/shopping/cart`, `PATCH /api/shopping/cart/{cartItemId}`) payloads also accept optional `new_product.custom_fields` (on create) and `variant_custom_fields` for `product`-scoped custom fields (rejecting scope or type mismatches with HTTP `422`).
 
 `POST /api/items/{id}/consume`, `POST /api/products/{id}/consume-next`, `POST /api/products/{id}/consume-all`, and `POST /api/items/bulk` with `action: "consume"` accept an optional `reason` body of `used` or `spoiled` (an empty body or omitted `reason` defaults to `used`). Any other value, including the reserved `missing` disposition, returns HTTP `422` without changing item state. `PATCH /api/items/{id}` accepts `consumed_reason` of `used`, `spoiled`, or `missing` while `consumed_on_date` is set, and clears `consumed_reason` automatically whenever `consumed_on_date` is cleared to `null`. Inventory Audit reconciliation records `missing` for units it consumes.
 
@@ -552,7 +616,7 @@ Content-Type: application/json
 GET /api/products/{{product_id}}
 
 # expect-status: 200
-# expect-keys: product, variants, items, price_history, recent_consumed
+# expect-keys: product, variants, items, price_history, recent_consumed, category_custom_fields
 ```
 
 ```http run

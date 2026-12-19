@@ -208,4 +208,207 @@ describe("PurchaseItemForm", () => {
     );
     expect(screen.queryByRole("checkbox", { name: /default location/i })).not.toBeInTheDocument();
   });
+
+  it("renders only item-scoped custom fields and keeps them optional", () => {
+    const onItemCustomFieldChange = vi.fn();
+    render(
+      <PurchaseItemForm
+        {...baseProps({
+          destination: "immediate",
+          itemCustomFields: [
+            {
+              id: 1,
+              category_id: 1,
+              key: "calories",
+              name: "Calories",
+              scope: "product",
+              field_type: "number",
+              required: false,
+              sensitive: false,
+              sort_order: 0,
+              inherited: false,
+            },
+            {
+              id: 2,
+              category_id: 1,
+              key: "pin",
+              name: "PIN",
+              scope: "item",
+              field_type: "text",
+              required: false,
+              sensitive: true,
+              sort_order: 1,
+              inherited: false,
+            },
+          ],
+          itemCustomFieldValues: { pin: "" },
+          onItemCustomFieldChange,
+        })}
+      />
+    );
+
+    expect(screen.queryByLabelText("Item custom field Calories")).not.toBeInTheDocument();
+    const pinInput = screen.getByLabelText("Item custom field PIN") as HTMLInputElement;
+    expect(pinInput.required).toBe(false);
+    fireEvent.change(pinInput, { target: { value: "0042" } });
+    expect(onItemCustomFieldChange).toHaveBeenCalledWith("pin", "0042");
+  });
+
+  it("exposes product-scoped custom fields in New Product and new Variant sections with inherited placeholders", () => {
+    const onNewProdCustomFieldChange = vi.fn();
+    const onVariantCustomFieldChange = vi.fn();
+    const productFields = [
+      {
+        id: 1,
+        category_id: 1,
+        key: "calories",
+        name: "Calories",
+        scope: "product" as const,
+        field_type: "number" as const,
+        required: false,
+        sensitive: false,
+        sort_order: 0,
+        inherited: false,
+      },
+    ];
+    const itemFields = [
+      {
+        id: 2,
+        category_id: 1,
+        key: "pin",
+        name: "PIN",
+        scope: "item" as const,
+        field_type: "text" as const,
+        required: false,
+        sensitive: true,
+        sort_order: 1,
+        inherited: false,
+      },
+    ];
+
+    const { rerender } = render(
+      <PurchaseItemForm
+        {...baseProps({
+          creatingNew: true,
+          showVariantSection: true,
+          variantId: null,
+          productCustomFields: productFields,
+          itemCustomFields: itemFields,
+          newProdCustomFieldValues: { calories: "" },
+          onNewProdCustomFieldChange,
+          variantCustomFieldValues: { calories: "" },
+          onVariantCustomFieldChange,
+          inheritedProductCustomFields: { calories: 180 },
+        })}
+      />
+    );
+
+    const newProdInput = screen.getByLabelText("Product custom field Calories") as HTMLInputElement;
+    expect(newProdInput).toBeInTheDocument();
+    fireEvent.change(newProdInput, { target: { value: "200" } });
+    expect(onNewProdCustomFieldChange).toHaveBeenCalledWith("calories", "200");
+
+    const variantInput = screen.getByLabelText("Variant custom field Calories") as HTMLInputElement;
+    expect(variantInput.placeholder).toBe("Inherit (180)");
+    fireEvent.change(variantInput, { target: { value: "240" } });
+    expect(onVariantCustomFieldChange).toHaveBeenCalledWith("calories", "240");
+
+    // Existing product with existing variant selected hides both product-scoped sections.
+    rerender(
+      <PurchaseItemForm
+        {...baseProps({
+          creatingNew: false,
+          showVariantSection: true,
+          variantId: 42,
+          productCustomFields: productFields,
+          itemCustomFields: itemFields,
+          newProdCustomFieldValues: {},
+          onNewProdCustomFieldChange,
+          variantCustomFieldValues: {},
+          onVariantCustomFieldChange,
+          onItemCustomFieldChange: vi.fn(),
+        })}
+      />
+    );
+    expect(screen.queryByTestId("purchase-new-product-custom-fields")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("purchase-variant-custom-fields")).not.toBeInTheDocument();
+    expect(screen.getByTestId("purchase-item-custom-fields")).toBeInTheDocument();
+  });
+
+  it("enforces required flags on item fields and on new variants when product lacks a value", () => {
+    const productFields = [
+      {
+        id: 1,
+        category_id: 1,
+        key: "organic",
+        name: "Organic",
+        scope: "product" as const,
+        field_type: "boolean" as const,
+        required: true,
+        sensitive: false,
+        sort_order: 0,
+        inherited: false,
+      },
+    ];
+    const itemFields = [
+      {
+        id: 2,
+        category_id: 1,
+        key: "serial",
+        name: "Serial Number",
+        scope: "item" as const,
+        field_type: "text" as const,
+        required: true,
+        sensitive: false,
+        sort_order: 1,
+        inherited: false,
+      },
+    ];
+
+    const { rerender } = render(
+      <PurchaseItemForm
+        {...baseProps({
+          creatingNew: false,
+          showVariantSection: true,
+          variantId: null,
+          variantName: "New Pack",
+          productCustomFields: productFields,
+          itemCustomFields: itemFields,
+          variantCustomFieldValues: { organic: "" },
+          onVariantCustomFieldChange: vi.fn(),
+          itemCustomFieldValues: { serial: "" },
+          onItemCustomFieldChange: vi.fn(),
+          inheritedProductCustomFields: {},
+        })}
+      />
+    );
+
+    const varSelect = screen.getByLabelText("Variant custom field Organic") as HTMLSelectElement;
+    expect(varSelect.required).toBe(true);
+    expect(screen.getByRole("option", { name: "Select Yes or No" })).toHaveValue("");
+    const serialInput = screen.getByLabelText("Item custom field Serial Number") as HTMLInputElement;
+    expect(serialInput.required).toBe(true);
+
+    // When parent product already has a value, variant field is not required.
+    rerender(
+      <PurchaseItemForm
+        {...baseProps({
+          creatingNew: false,
+          showVariantSection: true,
+          variantId: null,
+          variantName: "New Pack",
+          productCustomFields: productFields,
+          itemCustomFields: itemFields,
+          variantCustomFieldValues: { organic: "" },
+          onVariantCustomFieldChange: vi.fn(),
+          itemCustomFieldValues: { serial: "SN-1" },
+          onItemCustomFieldChange: vi.fn(),
+          inheritedProductCustomFields: { organic: false },
+        })}
+      />
+    );
+    const inheritedSelect = screen.getByLabelText("Variant custom field Organic") as HTMLSelectElement;
+    expect(inheritedSelect.required).toBe(false);
+    expect(screen.getByRole("option", { name: "Inherit (No)" })).toHaveValue("");
+  });
 });

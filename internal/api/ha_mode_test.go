@@ -11,6 +11,7 @@ import (
 
 	"itemized/internal/auth"
 	"itemized/internal/db"
+	"itemized/internal/demo"
 
 	"testing/fstest"
 )
@@ -336,5 +337,61 @@ func TestHomeAssistantModeAuthStatusFields(t *testing.T) {
 	}
 	if _, exists := body["ha_app_slug"]; exists {
 		t.Fatalf("local status unexpectedly included ha_app_slug: %+v", body)
+	}
+}
+
+func TestRequireAuthMiddlewareTracksAPITokenContext(t *testing.T) {
+	srv, _ := newHATestServer(t)
+	ctx := context.Background()
+
+	// Create an HA-managed user and a Personal API Token.
+	memberHeaders := map[string]string{
+		"X-Remote-User-Id":           "user-pat-test",
+		"X-Remote-User-Name":         "pat",
+		"X-Remote-User-Display-Name": "PAT User",
+		"X-Remote-User-Groups":       "system-users",
+	}
+	u, err := srv.Auth.UpsertHomeAssistantUser(ctx, "user-pat-test", "pat", "PAT User", "system-users")
+	if err != nil {
+		t.Fatalf("upsert ha user: %v", err)
+	}
+	patTok, _, err := srv.Auth.CreateAPIToken(ctx, u.ID, "HA Token", nil)
+	if err != nil {
+		t.Fatalf("create api token: %v", err)
+	}
+
+	var gotAPIToken bool
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAPIToken = auth.IsAPITokenAuth(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+	mw := srv.requireAuthMiddleware(next)
+
+	// HA mode: trusted header -> false
+	gotAPIToken = true
+	rec := haRequest(t, mw, http.MethodGet, "/api/products/1", nil, "172.30.32.2:1234", memberHeaders)
+	if rec.Code != http.StatusOK || gotAPIToken {
+		t.Fatalf("HA trusted header: code=%d isAPIToken=%v, want 200 false", rec.Code, gotAPIToken)
+	}
+
+	// HA mode: PAT -> true
+	gotAPIToken = false
+	rec = haRequest(t, mw, http.MethodGet, "/api/products/1", nil, "10.0.0.5:1234", map[string]string{
+		"Authorization": "Bearer " + patTok,
+	})
+	if rec.Code != http.StatusOK || !gotAPIToken {
+		t.Fatalf("HA PAT: code=%d isAPIToken=%v, want 200 true", rec.Code, gotAPIToken)
+	}
+
+	// Demo mode -> false
+	srv.AuthMode = AuthModeLocal
+	srv.DemoMode = true
+	if _, err := srv.Auth.CreateUser(ctx, demo.DemoAdminEmail, "password123", auth.RoleAdmin); err != nil {
+		t.Fatalf("create demo user: %v", err)
+	}
+	gotAPIToken = true
+	rec = haRequest(t, mw, http.MethodGet, "/api/products/1", nil, "10.0.0.5:1234", nil)
+	if rec.Code != http.StatusOK || gotAPIToken {
+		t.Fatalf("Demo mode: code=%d isAPIToken=%v, want 200 false", rec.Code, gotAPIToken)
 	}
 }

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import {
   apiFetch,
+  CategoryCustomField,
+  fetchCategoryFields,
   invalidateInventoryQueries,
   Item,
   Location,
@@ -13,6 +15,11 @@ import {
   usePrintersEnabled,
   Variant,
 } from "../../api";
+import {
+  CustomFieldDraftMap,
+  serializeCustomFieldsDraft,
+  validateRequiredCustomFieldsDraft,
+} from "../CustomFieldsInputs";
 import { computeItemPriceMinorUnits, parsePriceInputToMinorUnits, PriceEntryMode } from "../../utils/currency";
 import { computeDefaultDueISO, localTodayISO } from "../../utils/dueDate";
 import { HierarchyCreateInput } from "../HierarchySelect";
@@ -25,6 +32,8 @@ interface AddItemModalProps {
   variants: Variant[];
   locations: Location[];
   stores: StoreLayout[];
+  itemCustomFields?: CategoryCustomField[];
+  productCustomFields?: CategoryCustomField[];
   onCreateLocation?: (input: HierarchyCreateInput) => Promise<Location>;
   onStoreCreated?: (store: StoreLayout) => void;
   onClose: () => void;
@@ -36,6 +45,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   variants,
   locations,
   stores,
+  itemCustomFields: propItemCustomFields,
+  productCustomFields: propProductCustomFields,
   onCreateLocation,
   onStoreCreated,
   onClose,
@@ -44,6 +55,19 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
   const currencyCode = useCurrencyCode();
+  const { data: fetchedCatFields } = useQuery({
+    queryKey: ["category-fields", product.category_id],
+    queryFn: () => fetchCategoryFields(product.category_id),
+    enabled:
+      (propItemCustomFields === undefined || propProductCustomFields === undefined) &&
+      product.category_id > 0,
+  });
+  const itemCustomFields = (propItemCustomFields ?? fetchedCatFields?.fields ?? []).filter(
+    (f) => f.scope === "item"
+  );
+  const productCustomFields = (propProductCustomFields ?? fetchedCatFields?.fields ?? []).filter(
+    (f) => f.scope === "product"
+  );
 
   const [quantity, setQuantity] = useState(1);
   const [purchasedOn, setPurchasedOn] = useState(() => localTodayISO());
@@ -66,6 +90,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [priceMode, setPriceMode] = useState<PriceEntryMode>("each");
   const [itemName, setItemName] = useState("");
   const [notes, setNotes] = useState("");
+  const [customFieldDraft, setCustomFieldDraft] = useState<CustomFieldDraftMap>({});
+  const [variantCustomFieldDraft, setVariantCustomFieldDraft] = useState<CustomFieldDraftMap>({});
 
   const [variantId, setVariantId] = useState<number | null>(null);
   const [showVariantSection, setShowVariantSection] = useState(false);
@@ -135,6 +161,56 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     }
     const parsedPrice = computeItemPriceMinorUnits(parsedPriceInput, priceMode, quantity);
 
+    const itemReqErr = validateRequiredCustomFieldsDraft(itemCustomFields, customFieldDraft);
+    if (itemReqErr) {
+      setErrorMsg(itemReqErr);
+      return;
+    }
+
+    const cfSerialized = serializeCustomFieldsDraft(itemCustomFields, customFieldDraft);
+    if (cfSerialized.error) {
+      setErrorMsg(cfSerialized.error);
+      return;
+    }
+    const cfPayload: Record<string, string | number | boolean> = {};
+    for (const [k, v] of Object.entries(cfSerialized.payload)) {
+      if (v !== null) cfPayload[k] = v;
+    }
+
+    const isCreatingVariant =
+      variantId == null &&
+      (Boolean(variantName.trim()) ||
+        Boolean(primaryBarcode.trim()) ||
+        Boolean(secondBarcode.trim()) ||
+        Boolean(variantMeasurement.type) ||
+        Object.values(variantCustomFieldDraft).some((v) => v !== ""));
+    if (isCreatingVariant && productCustomFields.length > 0) {
+      const varReqErr = validateRequiredCustomFieldsDraft(
+        productCustomFields,
+        variantCustomFieldDraft,
+        {
+          inheritedValues: product.custom_fields,
+          inheritedSensitiveSet: product.sensitive_fields_set,
+        }
+      );
+      if (varReqErr) {
+        setErrorMsg(varReqErr);
+        return;
+      }
+    }
+
+    const variantCFPayload: Record<string, string | number | boolean> = {};
+    if (variantId == null && productCustomFields.length > 0) {
+      const vcfSer = serializeCustomFieldsDraft(productCustomFields, variantCustomFieldDraft);
+      if (vcfSer.error) {
+        setErrorMsg(vcfSer.error);
+        return;
+      }
+      for (const [k, v] of Object.entries(vcfSer.payload)) {
+        if (v !== null) variantCFPayload[k] = v;
+      }
+    }
+
     setSubmitting(true);
     try {
       const payload: Record<string, unknown> = {
@@ -142,6 +218,9 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
         variant_id: variantId,
         variant_name: variantName.trim() || undefined,
         ...(variantId == null ? measurementToVariantWorkflowPayload(variantMeasurement) : {}),
+        ...(variantId == null && Object.keys(variantCFPayload).length > 0
+          ? { variant_custom_fields: variantCFPayload }
+          : {}),
         barcode: primaryBarcode.trim() || undefined,
         barcode_quantity: primaryBarcodeQty,
         second_barcode: secondBarcode.trim() || undefined,
@@ -157,6 +236,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
         quantity,
         name: itemName.trim() || undefined,
         notes: notes.trim() || undefined,
+        ...(Object.keys(cfPayload).length > 0 ? { custom_fields: cfPayload } : {}),
         label_print_mode: labelPrintMode,
       };
 
@@ -278,12 +358,25 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             showItemName={Boolean(product.use_item_names)}
             itemName={itemName}
             onItemNameChange={setItemName}
+            itemCustomFields={itemCustomFields}
+            itemCustomFieldValues={customFieldDraft}
+            onItemCustomFieldChange={(key, value) =>
+              setCustomFieldDraft((prev) => ({ ...prev, [key]: value }))
+            }
+            productCustomFields={productCustomFields}
+            variantCustomFieldValues={variantCustomFieldDraft}
+            onVariantCustomFieldChange={(key, value) =>
+              setVariantCustomFieldDraft((prev) => ({ ...prev, [key]: value }))
+            }
+            inheritedProductCustomFields={product.custom_fields}
+            inheritedProductSensitiveFieldsSet={product.sensitive_fields_set}
             variants={variants}
             variantId={variantId}
             onVariantIdChange={(id) => {
               setVariantId(id);
               if (id != null) {
                 setVariantName("");
+                setVariantCustomFieldDraft({});
               }
             }}
             showVariantSelectorInline={true}

@@ -298,4 +298,112 @@ describe("VariantModal count measurement", () => {
     });
     expect(onSaved).toHaveBeenCalledWith("Variant created.");
   });
+
+  it("shows inherited product default placeholder and clears variant override to null", async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/variants/10" && init?.method === "PATCH") {
+          patchBody = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const { onSaved } = renderVariantModal({
+      variant: {
+        id: 10,
+        product_id: 1,
+        name: "Family Size",
+        volume_value: null,
+        volume_unit: null,
+        weight_value: null,
+        weight_unit: null,
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+        barcodes: [],
+        custom_fields: { calories: 220 },
+      },
+      productFields: [
+        {
+          id: 1,
+          category_id: 1,
+          key: "calories",
+          name: "Calories",
+          scope: "product",
+          field_type: "number",
+          required: false,
+          sensitive: false,
+          sort_order: 0,
+          inherited: false,
+        },
+      ],
+      productCustomFields: { calories: 180 },
+    });
+
+    const input = screen.getByLabelText("Variant custom field Calories") as HTMLInputElement;
+    expect(input.placeholder).toBe("Inherit (180)");
+    expect(input.value).toBe("220");
+
+    // Clear override back to inherit product default.
+    fireEvent.click(screen.getByRole("button", { name: "Clear override for Calories" }));
+    expect(input.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(patchBody).not.toBeNull());
+    expect(patchBody).toMatchObject({
+      name: "Family Size",
+      custom_fields: { calories: null },
+    });
+    expect(onSaved).toHaveBeenCalledWith("Variant updated.");
+  });
+
+  it("requires a required product field on variant only when parent product lacks a value", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ variant: { id: 32 } }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const requiredField = {
+      id: 2,
+      category_id: 1,
+      key: "organic",
+      name: "Organic",
+      scope: "product" as const,
+      field_type: "boolean" as const,
+      required: true,
+      sensitive: false,
+      sort_order: 0,
+      inherited: false,
+    };
+
+    const { unmount } = renderVariantModal({
+      productFields: [requiredField],
+      productCustomFields: {},
+    });
+
+    const missingSelect = screen.getByLabelText("Variant custom field Organic") as HTMLSelectElement;
+    expect(missingSelect.required).toBe(true);
+    expect(screen.getByRole("option", { name: "Select Yes or No" })).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Variant name"), { target: { value: "Bag" } });
+    fireEvent.submit(document.getElementById("variant-modal-form")!);
+    expect(await screen.findByText("Organic is required.")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    unmount();
+
+    // When parent product already has a value, variant may leave it unset/inherited.
+    renderVariantModal({
+      productFields: [requiredField],
+      productCustomFields: { organic: true },
+    });
+    const inheritedSelect = screen.getByLabelText("Variant custom field Organic") as HTMLSelectElement;
+    expect(inheritedSelect.required).toBe(false);
+    expect(screen.getByRole("option", { name: "Inherit (Yes)" })).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Variant name"), { target: { value: "Bag" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Variant" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  });
 });

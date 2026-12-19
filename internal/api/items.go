@@ -36,10 +36,12 @@ type Item struct {
 	OpenedOnDate    *string `json:"opened_on_date"`
 	DueOnDate       *string `json:"due_on_date"`
 	ConsumedOnDate  *string `json:"consumed_on_date"`
-	ConsumedReason  *string `json:"consumed_reason"`
-	Notes           *string `json:"notes"`
-	CreatedAt       string  `json:"created_at"`
-	UpdatedAt       string  `json:"updated_at"`
+	ConsumedReason     *string        `json:"consumed_reason"`
+	Notes              *string        `json:"notes"`
+	CustomFields       map[string]any `json:"custom_fields"`
+	SensitiveFieldsSet []string       `json:"sensitive_fields_set,omitempty"`
+	CreatedAt          string         `json:"created_at"`
+	UpdatedAt          string         `json:"updated_at"`
 }
 
 func (s *Server) listItemsByProduct(ctx context.Context, productID int64, includeConsumed bool) ([]Item, error) {
@@ -201,6 +203,7 @@ func (s *Server) queryItemsWith(ctx context.Context, q sqlQuerier, query string,
 			it.ConsumedReason = &used
 		}
 		it.Notes = nullStrPtr(notes)
+		it.CustomFields = map[string]any{}
 		list = append(list, it)
 	}
 	if list == nil {
@@ -255,18 +258,22 @@ func (s *Server) computeProductDueDate(ctx context.Context, product *Product, pu
 // GET /api/items. It intentionally contains only the documented fields rather
 // than serializing the persistence-facing Item type.
 type integrationItem struct {
-	ID             int64   `json:"id"`
-	ProductID      int64   `json:"product_id"`
-	ProductName    string  `json:"product_name"`
-	Name           *string `json:"name"`
-	LocationID     *int64  `json:"location_id"`
-	LocationName   *string `json:"location_name"`
-	Status         string  `json:"status"`
-	DueOnDate      *string `json:"due_on_date"`
-	OpenedOnDate   *string `json:"opened_on_date"`
-	ConsumedOnDate *string `json:"consumed_on_date"`
-	ConsumedReason *string `json:"consumed_reason"`
-	CreatedAt      string  `json:"created_at"`
+	ID             int64          `json:"id"`
+	ProductID      int64          `json:"product_id"`
+	ProductName    string         `json:"product_name"`
+	Name           *string        `json:"name"`
+	VariantID      *int64         `json:"variant_id"`
+	VariantName    *string        `json:"variant_name"`
+	LocationID     *int64         `json:"location_id"`
+	LocationName   *string        `json:"location_name"`
+	Status         string         `json:"status"`
+	DueOnDate      *string        `json:"due_on_date"`
+	OpenedOnDate   *string        `json:"opened_on_date"`
+	ConsumedOnDate *string        `json:"consumed_on_date"`
+	ConsumedReason *string        `json:"consumed_reason"`
+	Notes          *string        `json:"notes"`
+	CustomFields   map[string]any `json:"custom_fields"`
+	CreatedAt      string         `json:"created_at"`
 }
 
 // trimOptionalString trims surrounding whitespace and returns nil when empty.
@@ -347,6 +354,25 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	consumedAfter := strings.TrimSpace(q.Get("consumed_after"))
+	if consumedAfter != "" {
+		if _, err := domain.ParseDate(consumedAfter); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid consumed_after")
+			return
+		}
+	}
+	consumedBefore := strings.TrimSpace(q.Get("consumed_before"))
+	if consumedBefore != "" {
+		if _, err := domain.ParseDate(consumedBefore); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid consumed_before")
+			return
+		}
+	}
+	if consumedAfter != "" && consumedBefore != "" && consumedAfter > consumedBefore {
+		writeError(w, http.StatusBadRequest, "consumed_after must not be after consumed_before")
+		return
+	}
+
 	var wheres []string
 	var args []any
 	switch status {
@@ -371,6 +397,14 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 		wheres = append(wheres, `i.due_on_date IS NOT NULL AND i.due_on_date != '' AND i.due_on_date <= ?`)
 		args = append(args, dueBefore)
 	}
+	if consumedAfter != "" {
+		wheres = append(wheres, `i.consumed_on_date IS NOT NULL AND i.consumed_on_date != '' AND i.consumed_on_date >= ?`)
+		args = append(args, consumedAfter)
+	}
+	if consumedBefore != "" {
+		wheres = append(wheres, `i.consumed_on_date IS NOT NULL AND i.consumed_on_date != '' AND i.consumed_on_date <= ?`)
+		args = append(args, consumedBefore)
+	}
 
 	query := `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
@@ -393,6 +427,12 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	resolvedCF, err := s.resolveIntegrationItemCustomFields(r.Context(), items)
+	if err != nil {
+		writeInternalError(w, "list items custom fields", err)
+		return
+	}
+
 	out := make([]integrationItem, 0, len(items))
 	for _, it := range items {
 		itemStatus := "in_stock"
@@ -404,11 +444,22 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 			name := it.LocationName
 			locationName = &name
 		}
+		var variantName *string
+		if it.VariantID != nil {
+			vname := it.VariantName
+			variantName = &vname
+		}
+		cf := resolvedCF[it.ID]
+		if cf == nil {
+			cf = map[string]any{}
+		}
 		out = append(out, integrationItem{
 			ID:             it.ID,
 			ProductID:      it.ProductID,
 			ProductName:    it.ProductName,
 			Name:           it.Name,
+			VariantID:      it.VariantID,
+			VariantName:    variantName,
 			LocationID:     it.LocationID,
 			LocationName:   locationName,
 			Status:         itemStatus,
@@ -416,6 +467,8 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 			OpenedOnDate:   normalizeDatePtr(it.OpenedOnDate),
 			ConsumedOnDate: normalizeDatePtr(it.ConsumedOnDate),
 			ConsumedReason: it.ConsumedReason,
+			Notes:          it.Notes,
+			CustomFields:   cf,
 			CreatedAt:      it.CreatedAt,
 		})
 	}
@@ -434,9 +487,10 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 		PriceCents      *int64  `json:"price_cents"`
 		PurchasedOnDate *string `json:"purchased_on_date"`
 		DueOnDate       *string `json:"due_on_date"`
-		Notes           *string `json:"notes"`
-		Quantity        int     `json:"quantity"`
-		LabelPrintMode  string  `json:"label_print_mode"`
+		Notes                *string        `json:"notes"`
+		CustomFields         map[string]any `json:"custom_fields,omitempty"`
+		Quantity             int            `json:"quantity"`
+		LabelPrintMode       string         `json:"label_print_mode"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -491,6 +545,16 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 		dueStr = s.computeProductDueDate(r.Context(), p, purchDate)
 	}
 
+	cfOps, err := s.prepareCustomFieldOps(r.Context(), s.DB, p.CategoryID, "item_custom_field_values", "item_id", 0, customFieldScopeItem, req.CustomFields)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := s.validateRequiredCustomFields(r.Context(), s.DB, p.CategoryID, "item_custom_field_values", "item_id", 0, 0, customFieldScopeItem, cfOps); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		writeInternalError(w, "create items begin tx", err)
@@ -504,6 +568,14 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to create item")
 		return
+	}
+	if len(cfOps) > 0 {
+		for _, itemID := range createdIDs {
+			if err := applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", itemID, cfOps, now); err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+		}
 	}
 	if req.SetAsDefaultLocation && req.LocationID != nil && *req.LocationID > 0 && *req.LocationID != p.DefaultLocationID {
 		if _, err := tx.ExecContext(r.Context(), `UPDATE products SET default_location_id = ?, updated_at = ? WHERE id = ? AND default_location_id != ?`, *req.LocationID, now, p.ID, *req.LocationID); err != nil {
@@ -531,6 +603,9 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 		if it, err := s.getItemByID(r.Context(), id); err == nil {
 			created = append(created, *it)
 		}
+	}
+	if len(created) > 0 {
+		_, _ = s.attachProductDetailCustomFields(r.Context(), p, nil, created, nil, false)
 	}
 
 	mode := req.LabelPrintMode
@@ -641,8 +716,46 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 	name := patchTrimmedNullableString(req, "name", existing.Name)
 	notes := patchTrimmedNullableString(req, "notes", existing.Notes)
 
+	var cfOps []customFieldOp
+	var prodCatID int64
+	if rawCF, ok := req["custom_fields"]; ok && rawCF != nil {
+		cfMap, isMap := rawCF.(map[string]any)
+		if !isMap {
+			writeError(w, http.StatusUnprocessableEntity, "custom_fields must be an object")
+			return
+		}
+		if err := s.DB.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, existing.ProductID).Scan(&prodCatID); err != nil {
+			writeInternalError(w, "update item load product category", err)
+			return
+		}
+		cfOps, err = s.prepareCustomFieldOps(r.Context(), s.DB, prodCatID, "item_custom_field_values", "item_id", id, customFieldScopeItem, cfMap)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if !isLifecycleOnlyItemPatch(req) {
+		if prodCatID == 0 {
+			if err := s.DB.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, existing.ProductID).Scan(&prodCatID); err != nil {
+				writeInternalError(w, "update item load product category", err)
+				return
+			}
+		}
+		if err := s.validateRequiredCustomFields(r.Context(), s.DB, prodCatID, "item_custom_field_values", "item_id", id, 0, customFieldScopeItem, cfOps); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "update item begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+
 	now := db.NowUTC()
-	_, err = s.DB.ExecContext(r.Context(), `
+	_, err = tx.ExecContext(r.Context(), `
 		UPDATE items SET name = ?, variant_id = ?, location_id = ?, store_id = ?, price_cents = ?, purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, consumed_on_date = ?, consumed_reason = ?, notes = ?, updated_at = ?
 		WHERE id = ?
 	`, name, varID, locID, storeID, priceCents, purch, opened, due, consumed, reason, notes, now, id)
@@ -650,7 +763,24 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "unable to update item")
 		return
 	}
+	if len(cfOps) > 0 {
+		if err := applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", id, cfOps, now); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "update item commit", err)
+		return
+	}
 	updated, _ := s.getItemByID(r.Context(), id)
+	if updated != nil {
+		if p, pErr := s.getProductByID(r.Context(), existing.ProductID); pErr == nil && p != nil {
+			tmp := []Item{*updated}
+			_, _ = s.attachProductDetailCustomFields(r.Context(), p, nil, tmp, nil, false)
+			updated = &tmp[0]
+		}
+	}
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"item": updated})
 }

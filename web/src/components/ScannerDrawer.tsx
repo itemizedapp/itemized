@@ -4,6 +4,7 @@ import { Check, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Sparkles, X }
 import {
   apiFetch,
   Category,
+  fetchCategoryFields,
   invalidateInventoryQueries,
   Item,
   Location,
@@ -18,6 +19,11 @@ import {
   Variant,
 } from "../api";
 import { BarcodeScanner, isMobileDevice, type ScanSource } from "./BarcodeScanner";
+import {
+  CustomFieldDraftMap,
+  serializeCustomFieldsDraft,
+  validateRequiredCustomFieldsDraft,
+} from "./CustomFieldsInputs";
 import { useHelp } from "./HelpContext";
 import { HierarchyCreateInput, HierarchySelect } from "./HierarchySelect";
 import { ModalBackdrop } from "./ModalBackdrop";
@@ -259,6 +265,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [createdStores, setCreatedStores] = useState<StoreLayout[]>([]);
   const [purchaseItemName, setPurchaseItemName] = useState("");
   const [notes, setNotes] = useState("");
+  const [purchaseCustomFields, setPurchaseCustomFields] = useState<CustomFieldDraftMap>({});
+  const [newProdCustomFields, setNewProdCustomFields] = useState<CustomFieldDraftMap>({});
+  const [variantCustomFields, setVariantCustomFields] = useState<CustomFieldDraftMap>({});
   const [purchasePrintMode, setPurchasePrintMode] = useState<"none" | "single" | "per_item">("per_item");
   const [submittingPurchase, setSubmittingPurchase] = useState(false);
   const [purchaseSearchHits, setPurchaseSearchHits] = useState<Product[]>([]);
@@ -278,6 +287,34 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const userEditedVarMeasRef = useRef(false);
   const itemNameInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingFocusItemName, setPendingFocusItemName] = useState(false);
+
+  const activePurchaseCategoryId = creatingNew
+    ? newProdCatId
+    : (purchaseProduct?.category_id ?? 0);
+  const { data: purchaseCatFieldsData } = useQuery({
+    queryKey: ["category-fields", activePurchaseCategoryId],
+    queryFn: () => fetchCategoryFields(activePurchaseCategoryId),
+    enabled: activePurchaseCategoryId > 0,
+  });
+  const purchaseItemCustomFields = useMemo(
+    () => (purchaseCatFieldsData?.fields ?? []).filter((f) => f.scope === "item"),
+    [purchaseCatFieldsData]
+  );
+  const purchaseProductCustomFields = useMemo(
+    () => (purchaseCatFieldsData?.fields ?? []).filter((f) => f.scope === "product"),
+    [purchaseCatFieldsData]
+  );
+  const inheritedForNewVariant = useMemo(() => {
+    if (!creatingNew) return purchaseProduct?.custom_fields;
+    if (purchaseProductCustomFields.length === 0) return undefined;
+    const ser = serializeCustomFieldsDraft(purchaseProductCustomFields, newProdCustomFields);
+    if (ser.error) return undefined;
+    const map: Record<string, string | number | boolean> = {};
+    for (const [k, v] of Object.entries(ser.payload)) {
+      if (v !== null) map[k] = v;
+    }
+    return map;
+  }, [creatingNew, purchaseProduct?.custom_fields, purchaseProductCustomFields, newProdCustomFields]);
 
   const PURCHASE_CAMERA_HOLD_MS = 220;
 
@@ -520,6 +557,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setPurchaseItemName("");
     setPendingFocusItemName(false);
     setNotes("");
+    setPurchaseCustomFields({});
+    setNewProdCustomFields({});
+    setVariantCustomFields({});
     setPurchaseBarcodeQty(1);
     setSecondBarcodeQty(1);
     setVariantId(null);
@@ -800,6 +840,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setGoingToFreezer(false);
       setPurchaseItemName("");
       setNotes("");
+      setPurchaseCustomFields({});
+      setNewProdCustomFields({});
+      setVariantCustomFields({});
       setVariantName("");
       setNewProdMeasurement(EMPTY_MEASUREMENT);
       setVariantMeasurement(EMPTY_MEASUREMENT);
@@ -929,6 +972,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setPurchaseItemName("");
     setPendingFocusItemName(false);
     setNotes("");
+    setPurchaseCustomFields({});
+    setNewProdCustomFields({});
+    setVariantCustomFields({});
     setPurchasePrintMode("per_item");
     setShowVariantSection(false);
     setNewProdName("");
@@ -983,10 +1029,75 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     const parsedPrice = computeItemPriceMinorUnits(parsedPriceInput, priceMode, purchaseQty);
     setSubmittingPurchase(true);
     try {
+      let newProdCFPayload: Record<string, string | number | boolean> | undefined;
+      if (creatingNew && purchaseProductCustomFields.length > 0) {
+        const reqErr = validateRequiredCustomFieldsDraft(
+          purchaseProductCustomFields,
+          newProdCustomFields
+        );
+        if (reqErr) {
+          setErrorMsg(reqErr);
+          setSubmittingPurchase(false);
+          return;
+        }
+        const cfSer = serializeCustomFieldsDraft(purchaseProductCustomFields, newProdCustomFields);
+        if (cfSer.error) {
+          setErrorMsg(cfSer.error);
+          setSubmittingPurchase(false);
+          return;
+        }
+        const cleaned: Record<string, string | number | boolean> = {};
+        for (const [k, v] of Object.entries(cfSer.payload)) {
+          if (v !== null) cleaned[k] = v;
+        }
+        if (Object.keys(cleaned).length > 0) {
+          newProdCFPayload = cleaned;
+        }
+      }
+      let variantCFPayload: Record<string, string | number | boolean> | undefined;
+      const isCreatingVariant =
+        variantId == null &&
+        (Boolean(variantName.trim()) ||
+          Boolean(purchaseBarcode.trim()) ||
+          Boolean(secondBarcode.trim()) ||
+          Boolean(variantMeasurement.type) ||
+          Object.values(variantCustomFields).some((v) => v !== ""));
+      if (!creatingNew && isCreatingVariant && purchaseProductCustomFields.length > 0) {
+        const reqErr = validateRequiredCustomFieldsDraft(
+          purchaseProductCustomFields,
+          variantCustomFields,
+          {
+            inheritedValues: purchaseProduct?.custom_fields,
+            inheritedSensitiveSet: purchaseProduct?.sensitive_fields_set,
+          }
+        );
+        if (reqErr) {
+          setErrorMsg(reqErr);
+          setSubmittingPurchase(false);
+          return;
+        }
+      }
+      if (variantId == null && purchaseProductCustomFields.length > 0) {
+        const cfSer = serializeCustomFieldsDraft(purchaseProductCustomFields, variantCustomFields);
+        if (cfSer.error) {
+          setErrorMsg(cfSer.error);
+          setSubmittingPurchase(false);
+          return;
+        }
+        const cleaned: Record<string, string | number | boolean> = {};
+        for (const [k, v] of Object.entries(cfSer.payload)) {
+          if (v !== null) cleaned[k] = v;
+        }
+        if (Object.keys(cleaned).length > 0) {
+          variantCFPayload = cleaned;
+        }
+      }
+
       const commonPayload: Record<string, unknown> = {
         variant_id: variantId,
         variant_name: variantName || undefined,
         ...(variantId == null ? measurementToVariantWorkflowPayload(variantMeasurement) : {}),
+        ...(variantCFPayload ? { variant_custom_fields: variantCFPayload } : {}),
         barcode: purchaseBarcode || undefined,
         barcode_quantity: purchaseBarcodeQty,
         second_barcode: secondBarcode || undefined,
@@ -1009,6 +1120,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           use_average_for_due_date: newProdUseAvg,
           label_print_mode: purchasePrintMode,
           ...measurementToPayload(newProdMeasurement),
+          ...(newProdCFPayload ? { custom_fields: newProdCFPayload } : {}),
         };
       }
 
@@ -1031,6 +1143,31 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         invalidateInventory();
       } else {
         const enteredItemName = purchaseItemName.trim();
+        let immediateCFPayload: Record<string, string | number | boolean> | undefined;
+        if (purchaseItemCustomFields.length > 0) {
+          const reqErr = validateRequiredCustomFieldsDraft(
+            purchaseItemCustomFields,
+            purchaseCustomFields
+          );
+          if (reqErr) {
+            setErrorMsg(reqErr);
+            setSubmittingPurchase(false);
+            return;
+          }
+          const cfSer = serializeCustomFieldsDraft(purchaseItemCustomFields, purchaseCustomFields);
+          if (cfSer.error) {
+            setErrorMsg(cfSer.error);
+            setSubmittingPurchase(false);
+            return;
+          }
+          const cleaned: Record<string, string | number | boolean> = {};
+          for (const [k, v] of Object.entries(cfSer.payload)) {
+            if (v !== null) cleaned[k] = v;
+          }
+          if (Object.keys(cleaned).length > 0) {
+            immediateCFPayload = cleaned;
+          }
+        }
         const shouldSetAsDefault =
           setAsDefaultLocation &&
           !creatingNew &&
@@ -1042,6 +1179,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           body: JSON.stringify({
             ...commonPayload,
             ...(enteredItemName ? { name: enteredItemName } : {}),
+            ...(immediateCFPayload ? { custom_fields: immediateCFPayload } : {}),
             ...(parsedPrice != null ? { price_cents: parsedPrice } : {}),
             location_id: purchaseLocId || undefined,
             ...(shouldSetAsDefault ? { set_as_default_location: true } : {}),
@@ -1799,6 +1937,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   newProdCatId={newProdCatId}
                   onNewProdCatIdChange={(id) => {
                     userEditedCatRef.current = true;
+                    if (id !== newProdCatId) {
+                      setNewProdCustomFields({});
+                      setVariantCustomFields({});
+                      setPurchaseCustomFields({});
+                    }
                     setNewProdCatId(id);
                   }}
                   newProdLocId={newProdLocId}
@@ -1860,9 +2003,32 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   itemName={purchaseItemName}
                   onItemNameChange={setPurchaseItemName}
                   itemNameInputRef={itemNameInputRef}
+                  itemCustomFields={purchaseDestination === "immediate" ? purchaseItemCustomFields : []}
+                  itemCustomFieldValues={purchaseCustomFields}
+                  onItemCustomFieldChange={(key, value) =>
+                    setPurchaseCustomFields((prev) => ({ ...prev, [key]: value }))
+                  }
+                  productCustomFields={purchaseProductCustomFields}
+                  newProdCustomFieldValues={newProdCustomFields}
+                  onNewProdCustomFieldChange={(key, value) =>
+                    setNewProdCustomFields((prev) => ({ ...prev, [key]: value }))
+                  }
+                  variantCustomFieldValues={variantCustomFields}
+                  onVariantCustomFieldChange={(key, value) =>
+                    setVariantCustomFields((prev) => ({ ...prev, [key]: value }))
+                  }
+                  inheritedProductCustomFields={inheritedForNewVariant}
+                  inheritedProductSensitiveFieldsSet={
+                    creatingNew ? undefined : purchaseProduct?.sensitive_fields_set
+                  }
                   variants={purchaseProductVariants}
                   variantId={variantId}
-                  onVariantIdChange={setVariantId}
+                  onVariantIdChange={(id) => {
+                    setVariantId(id);
+                    if (id != null) {
+                      setVariantCustomFields({});
+                    }
+                  }}
                   showVariantSection={showVariantSection}
                   onToggleVariantSection={() => setShowVariantSection((v) => !v)}
                   variantName={variantName}

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"itemized/internal/auth"
 	"itemized/internal/db"
 	"itemized/internal/domain"
 	"itemized/internal/llm"
@@ -58,11 +59,13 @@ type Variant struct {
 	WeightUnit  *string   `json:"weight_unit"`
 	LengthValue *float64  `json:"length_value"`
 	LengthUnit  *string   `json:"length_unit"`
-	CountValue  *float64  `json:"count_value"`
-	CountUnit   *string   `json:"count_unit"`
-	Barcodes    []Barcode `json:"barcodes"`
-	CreatedAt   string    `json:"created_at"`
-	UpdatedAt   string    `json:"updated_at"`
+	CountValue         *float64       `json:"count_value"`
+	CountUnit          *string        `json:"count_unit"`
+	Barcodes           []Barcode      `json:"barcodes"`
+	CustomFields       map[string]any `json:"custom_fields"`
+	SensitiveFieldsSet []string       `json:"sensitive_fields_set,omitempty"`
+	CreatedAt          string         `json:"created_at"`
+	UpdatedAt          string         `json:"updated_at"`
 }
 
 type Product struct {
@@ -100,16 +103,22 @@ type Product struct {
 	OnShoppingList              bool     `json:"on_shopping_list"`
 	LowStock                    bool     `json:"low_stock"`
 	LowStockAmount              *int     `json:"low_stock_amount"`
-	DueSoon                     bool     `json:"due_soon"`
-	Overdue                     bool     `json:"overdue"`
-	CreatedAt                   string   `json:"created_at"`
-	UpdatedAt                   string   `json:"updated_at"`
+	DueSoon                     bool           `json:"due_soon"`
+	Overdue                     bool           `json:"overdue"`
+	CustomFields                map[string]any `json:"custom_fields"`
+	SensitiveFieldsSet          []string       `json:"sensitive_fields_set,omitempty"`
+	CreatedAt                   string         `json:"created_at"`
+	UpdatedAt                   string         `json:"updated_at"`
 }
 
 // --- Categories ---
 
 func (s *Server) listAllCategories(ctx context.Context) ([]Category, map[int64]Category, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, parent_id, created_at, updated_at FROM categories ORDER BY name COLLATE NOCASE ASC`)
+	return listAllCategoriesWith(ctx, s.DB)
+}
+
+func listAllCategoriesWith(ctx context.Context, q sqlQuerier) ([]Category, map[int64]Category, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, name, parent_id, created_at, updated_at FROM categories ORDER BY name COLLATE NOCASE ASC`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -252,13 +261,20 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, "category cannot be its own parent")
 			return
 		}
-		cats, _, err := s.listAllCategories(r.Context())
+		cats, catByID, err := s.listAllCategories(r.Context())
 		if err != nil {
 			writeInternalError(w, "catalog internal error", err)
 			return
 		}
 		if collectDescendantCategoryIDs(id, cats)[*req.ParentID] {
 			writeError(w, http.StatusUnprocessableEntity, "category cannot be moved under its own descendant")
+			return
+		}
+		if collisionKey, err := findReparentFieldKeyCollision(r.Context(), s.DB, id, *req.ParentID, cats, catByID); err != nil {
+			writeInternalError(w, "category reparent field collision check", err)
+			return
+		} else if collisionKey != "" {
+			writeError(w, http.StatusConflict, fmt.Sprintf("moving this category would create a duplicate custom field key %q", collisionKey))
 			return
 		}
 	}
@@ -610,8 +626,9 @@ type productInput struct {
 	WeightUnit                  *string  `json:"weight_unit"`
 	LengthValue                 *float64 `json:"length_value"`
 	LengthUnit                  *string  `json:"length_unit"`
-	CountValue                  *float64 `json:"count_value"`
-	CountUnit                   *string  `json:"count_unit"`
+	CountValue                  *float64       `json:"count_value"`
+	CountUnit                   *string        `json:"count_unit"`
+	CustomFields                map[string]any `json:"custom_fields,omitempty"`
 }
 
 func (p *productInput) validate() error {
@@ -911,6 +928,9 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			p.CalculatedDueDays = s.productRollingAverageDueDays(ctx, p.ID)
 		}
 	}
+	if err := s.attachProductListCustomFields(ctx, products, catMap); err != nil {
+		return nil, err
+	}
 	return products, nil
 }
 
@@ -952,6 +972,7 @@ func scanProduct(r rowScanner) (Product, error) {
 	p.WeightValue, p.WeightUnit = nullFloatPtr(wtV), nullStrPtr(wtU)
 	p.LengthValue, p.LengthUnit = nullFloatPtr(lenV), nullStrPtr(lenU)
 	p.CountValue, p.CountUnit = nullFloatPtr(cntV), nullStrPtr(cntU)
+	p.CustomFields = map[string]any{}
 	return p, nil
 }
 
@@ -1169,6 +1190,7 @@ func (s *Server) listVariantsWithBarcodes(ctx context.Context, productID int64) 
 		v.LengthValue, v.LengthUnit = nullFloatPtr(lenV), nullStrPtr(lenU)
 		v.CountValue, v.CountUnit = nullFloatPtr(cntV), nullStrPtr(cntU)
 		v.Barcodes = []Barcode{}
+		v.CustomFields = map[string]any{}
 		list = append(list, v)
 	}
 	if err := rows.Err(); err != nil {
@@ -1209,6 +1231,11 @@ func (s *Server) handleGetProduct(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
+	includeSensitive := r.URL.Query().Get("include_sensitive") == "true"
+	if includeSensitive && auth.IsAPITokenAuth(r.Context()) {
+		writeError(w, http.StatusForbidden, "personal api tokens cannot reveal sensitive custom fields")
+		return
+	}
 	p, err := s.getProductByID(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "product not found")
@@ -1238,12 +1265,18 @@ func (s *Server) handleGetProduct(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "catalog internal error", err)
 		return
 	}
+	categoryCustomFields, err := s.attachProductDetailCustomFields(r.Context(), p, variants, items, recentConsumed, includeSensitive)
+	if err != nil {
+		writeInternalError(w, "catalog custom fields error", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"product":         p,
-		"variants":        variants,
-		"items":           items,
-		"price_history":   priceHistory,
-		"recent_consumed": recentConsumed,
+		"product":                p,
+		"variants":               variants,
+		"items":                  items,
+		"price_history":          priceHistory,
+		"recent_consumed":        recentConsumed,
+		"category_custom_fields": categoryCustomFields,
 	})
 }
 
@@ -1291,12 +1324,40 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	id, err := s.insertProduct(r.Context(), s.DB, req)
+	cfOps, err := s.prepareCustomFieldOps(r.Context(), s.DB, req.CategoryID, "product_custom_field_values", "product_id", 0, customFieldScopeProduct, req.CustomFields)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	if err := s.validateRequiredCustomFields(r.Context(), s.DB, req.CategoryID, "product_custom_field_values", "product_id", 0, 0, customFieldScopeProduct, cfOps); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "create product begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+	id, err := s.insertProduct(r.Context(), tx, req)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if len(cfOps) > 0 {
+		if err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", id, cfOps, db.NowUTC()); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "create product commit", err)
+		return
+	}
 	p, _ := s.getProductByID(r.Context(), id)
+	if p != nil {
+		_, _ = s.attachProductDetailCustomFields(r.Context(), p, nil, nil, nil, false)
+	}
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusCreated, map[string]any{"product": p})
 }
@@ -2143,8 +2204,19 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	cfOps, err := s.prepareCustomFieldOps(r.Context(), s.DB, req.CategoryID, "product_custom_field_values", "product_id", id, customFieldScopeProduct, req.CustomFields)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "update product begin tx", err)
+		return
+	}
+	defer tx.Rollback()
 	now := db.NowUTC()
-	res, err := s.DB.ExecContext(r.Context(), `
+	res, err := tx.ExecContext(r.Context(), `
 		UPDATE products SET
 			name = ?, category_id = ?, default_location_id = ?,
 			default_due_days = ?, default_due_days_on_open = ?, default_due_days_on_freeze = ?, default_due_days_on_thaw = ?,
@@ -2167,7 +2239,24 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "product not found")
 		return
 	}
+	if err := s.validateRequiredCustomFields(r.Context(), tx, req.CategoryID, "product_custom_field_values", "product_id", id, 0, customFieldScopeProduct, cfOps); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if len(cfOps) > 0 {
+		if err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", id, cfOps, now); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "update product commit", err)
+		return
+	}
 	p, _ := s.getProductByID(r.Context(), id)
+	if p != nil {
+		_, _ = s.attachProductDetailCustomFields(r.Context(), p, nil, nil, nil, false)
+	}
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"product": p})
 }
@@ -2266,6 +2355,7 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 			Barcode         string `json:"barcode"`
 			DefaultQuantity int    `json:"default_quantity"`
 		} `json:"barcodes"`
+		CustomFields map[string]any `json:"custom_fields,omitempty"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -2281,6 +2371,23 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 		LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
 		CountValue: req.CountValue, CountUnit: req.CountUnit,
 	}); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	var prodCatID int64
+	if err := s.DB.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, productID).Scan(&prodCatID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	} else if err != nil {
+		writeInternalError(w, "create variant load product", err)
+		return
+	}
+	cfOps, err := s.prepareCustomFieldOps(r.Context(), s.DB, prodCatID, "variant_custom_field_values", "variant_id", 0, customFieldScopeProduct, req.CustomFields)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := s.validateRequiredCustomFields(r.Context(), s.DB, prodCatID, "variant_custom_field_values", "variant_id", 0, productID, customFieldScopeProduct, cfOps); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -2312,6 +2419,12 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vid, _ := res.LastInsertId()
+	if len(cfOps) > 0 {
+		if err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", vid, cfOps, now); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
 
 	createdBarcodes := make([]Barcode, 0, len(req.Barcodes))
 	for _, b := range req.Barcodes {
@@ -2342,16 +2455,30 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "create variant commit", err)
 		return
 	}
+	createdVariant := Variant{
+		ID: vid, ProductID: productID, Name: req.Name,
+		VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
+		WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
+		LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
+		CountValue: req.CountValue, CountUnit: req.CountUnit,
+		Barcodes: createdBarcodes, CustomFields: map[string]any{},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if _, catByID, err := s.listAllCategories(r.Context()); err == nil {
+		if eff, err := effectiveCategoryFields(r.Context(), s.DB, prodCatID, catByID); err == nil {
+			if loaded, err := loadEntityCustomFieldsForFields(r.Context(), s.DB, "variant_custom_field_values", "variant_id", []int64{vid}, eff, customFieldScopeProduct, false); err == nil {
+				if entry, ok := loaded[vid]; ok {
+					if entry.values != nil {
+						createdVariant.CustomFields = entry.values
+					}
+					createdVariant.SensitiveFieldsSet = entry.sensitiveSet
+				}
+			}
+		}
+	}
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"variant": Variant{
-			ID: vid, ProductID: productID, Name: req.Name,
-			VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
-			WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
-			LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
-			CountValue: req.CountValue, CountUnit: req.CountUnit,
-			Barcodes: createdBarcodes, CreatedAt: now, UpdatedAt: now,
-		},
+		"variant": createdVariant,
 	})
 }
 
@@ -2362,15 +2489,16 @@ func (s *Server) handleUpdateVariant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name        string   `json:"name"`
-		VolumeValue *float64 `json:"volume_value"`
-		VolumeUnit  *string  `json:"volume_unit"`
-		WeightValue *float64 `json:"weight_value"`
-		WeightUnit  *string  `json:"weight_unit"`
-		LengthValue *float64 `json:"length_value"`
-		LengthUnit  *string  `json:"length_unit"`
-		CountValue  *float64 `json:"count_value"`
-		CountUnit   *string  `json:"count_unit"`
+		Name         string         `json:"name"`
+		VolumeValue  *float64       `json:"volume_value"`
+		VolumeUnit   *string        `json:"volume_unit"`
+		WeightValue  *float64       `json:"weight_value"`
+		WeightUnit   *string        `json:"weight_unit"`
+		LengthValue  *float64       `json:"length_value"`
+		LengthUnit   *string        `json:"length_unit"`
+		CountValue   *float64       `json:"count_value"`
+		CountUnit    *string        `json:"count_unit"`
+		CustomFields map[string]any `json:"custom_fields,omitempty"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -2384,8 +2512,36 @@ func (s *Server) handleUpdateVariant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	var prodID, prodCatID int64
+	if err := s.DB.QueryRowContext(r.Context(), `
+		SELECT v.product_id, p.category_id
+		FROM variants v
+		JOIN products p ON p.id = v.product_id
+		WHERE v.id = ?
+	`, id).Scan(&prodID, &prodCatID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "variant not found")
+		return
+	} else if err != nil {
+		writeInternalError(w, "update variant load product", err)
+		return
+	}
+	cfOps, err := s.prepareCustomFieldOps(r.Context(), s.DB, prodCatID, "variant_custom_field_values", "variant_id", id, customFieldScopeProduct, req.CustomFields)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := s.validateRequiredCustomFields(r.Context(), s.DB, prodCatID, "variant_custom_field_values", "variant_id", id, prodID, customFieldScopeProduct, cfOps); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "update variant begin tx", err)
+		return
+	}
+	defer tx.Rollback()
 	now := db.NowUTC()
-	res, err := s.DB.ExecContext(r.Context(), `
+	res, err := tx.ExecContext(r.Context(), `
 		UPDATE variants SET name = ?, volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?, count_value = ?, count_unit = ?, updated_at = ?
 		WHERE id = ?
 	`, strings.TrimSpace(req.Name), req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit, req.CountValue, req.CountUnit, now, id)
@@ -2395,6 +2551,16 @@ func (s *Server) handleUpdateVariant(w http.ResponseWriter, r *http.Request) {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		writeError(w, http.StatusNotFound, "variant not found")
+		return
+	}
+	if len(cfOps) > 0 {
+		if err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", id, cfOps, now); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "update variant commit", err)
 		return
 	}
 	s.publishInventoryChanged()

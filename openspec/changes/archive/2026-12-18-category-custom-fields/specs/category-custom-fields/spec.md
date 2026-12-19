@@ -2,16 +2,16 @@
 
 ## Purpose
 
-Lets households define optional, category-inherited custom metadata fields scoped to products (with variant overrides) or individual items, with masking and interactive-only reveal controls for sensitive fields.
+Lets households define category-inherited custom metadata fields (optional or required) scoped to products (with variant overrides) or individual items, with masking and interactive-only reveal controls for sensitive fields.
 
 ## ADDED Requirements
 
 ### Requirement: Category custom field definitions and inheritance
-Users SHALL be able to list, create, update, reorder, and delete custom field definitions on categories via `/api/categories/{id}/fields`. Each field SHALL define `name`, stable snake_case `key` (`^[a-z][a-z0-9_]{0,63}$`), immutable `scope` (`"product"` or `"item"`), immutable `field_type` (`"text"`, `"number"`, or `"boolean"`), `sensitive` flag, and `sort_order`. Definitions SHALL inherit down descendant categories, ordered root-to-leaf then by `sort_order ASC, id ASC`.
+Users SHALL be able to list, create, update, reorder, and delete custom field definitions on categories via `/api/categories/{id}/fields`. Each field SHALL define `name`, stable snake_case `key` (`^[a-z][a-z0-9_]{0,63}$`), immutable `scope` (`"product"` or `"item"`), immutable `field_type` (`"text"`, `"number"`, or `"boolean"`), `required` flag (default `false`), `sensitive` flag, and `sort_order`. Definitions SHALL inherit down descendant categories, ordered root-to-leaf then by `sort_order ASC, id ASC`.
 
 #### Scenario: Creating a category custom field derives key when omitted
 - **WHEN** an authenticated household user sends `POST /api/categories/{id}/fields` with `name: "Card Number"`, `scope: "item"`, and `field_type: "text"` (omitting `key`)
-- **THEN** the system persists the field with `key: "card_number"`, `sensitive: false`, and returns HTTP 201
+- **THEN** the system persists the field with `key: "card_number"`, `required: false`, `sensitive: false`, and returns HTTP 201
 
 #### Scenario: Child categories inherit parent fields
 - **WHEN** category `Food` defines `calories` and child category `Food > Pantry` defines `allergens`
@@ -23,14 +23,30 @@ Users SHALL be able to list, create, update, reorder, and delete custom field de
 
 #### Scenario: Scope and field_type are immutable after creation
 - **WHEN** a user sends `PATCH /api/categories/{id}/fields/{fieldId}` attempting to change `scope` or `field_type`
-- **THEN** the system rejects the request with HTTP 422 Unprocessable Entity while permitting updates to `name`, `sensitive`, and `sort_order`
+- **THEN** the system rejects the request with HTTP 422 Unprocessable Entity while permitting updates to `name`, `required`, `sensitive`, and `sort_order`
 
 #### Scenario: Deleting a category custom field cascades its stored values
 - **WHEN** an authenticated user sends `DELETE /api/categories/{id}/fields/{fieldId}`
 - **THEN** the system deletes the field definition and all associated product, variant, and item values and returns HTTP 200
 
 ### Requirement: Scoped custom field persistence and product-variant resolution
-`product`-scoped fields SHALL be stored on `Product` and optionally overridden on `Variant` via `custom_fields` on product, variant, and purchase endpoints. `item`-scoped fields SHALL be stored on `Item` only via item and purchase endpoints. All custom fields SHALL remain optional, SHALL reject type or scope mismatches with HTTP 422, and SHALL preserve stored values across category changes and product merges.
+`product`-scoped fields SHALL be stored on `Product` and optionally overridden on `Variant` via `custom_fields` on product and variant endpoints, and via `new_product.custom_fields` and `variant_custom_fields` on `POST /api/workflows/purchase`, `POST /api/shopping/cart`, and `PATCH /api/shopping/cart/{cartItemId}`. `item`-scoped fields SHALL be stored on `Item` only via item and purchase endpoints. When `required: true`, writes SHALL reject missing or cleared values with HTTP 422 according to scope (`Product`: required on create and on edit when no value exists; `Variant`: required on create/edit only when the parent `Product` lacks a stored value; `Item`: required on create/purchase and on edit when no value exists, while permitting lifecycle-only `consumed_on_date`/`consumed_reason`/`opened_on_date` patches on legacy items). All custom fields SHALL reject type or scope mismatches with HTTP 422 and preserve stored values across category changes and product merges.
+
+#### Scenario: Required product field enforced on product create and edit
+- **WHEN** a category defines a `product`-scoped field with `required: true`
+- **THEN** creating a product without that field (or editing an existing product without a value, or clearing its value) fails with HTTP 422 Unprocessable Entity, while editing an existing product that already has a stored value (including a populated sensitive value) succeeds without re-submitting it
+
+#### Scenario: Required product field on variant falls back to product value
+- **WHEN** a category defines a `product`-scoped field with `required: true`
+- **THEN** creating or editing a variant without supplying that field succeeds when the parent product has a stored value (and clearing a variant override restores inheritance), whereas creating a variant when the parent product lacks a value fails with HTTP 422 Unprocessable Entity
+
+#### Scenario: Required item field enforced on item create, purchase, and edit
+- **WHEN** a category defines an `item`-scoped field with `required: true`
+- **THEN** creating an item via `POST /api/items`, purchasing via `POST /api/workflows/purchase`, or editing an existing item without a value (or clearing its value) fails with HTTP 422 Unprocessable Entity, while lifecycle-only patches (`consumed_on_date`, `consumed_reason`, `opened_on_date`) on legacy items continue to succeed
+
+#### Scenario: Creating a product or attaching a new variant during purchase or cart workflows persists product-scoped custom fields
+- **WHEN** a client submits `new_product.custom_fields` and/or `variant_custom_fields` to `POST /api/workflows/purchase`, `POST /api/shopping/cart`, or `PATCH /api/shopping/cart/{cartItemId}`
+- **THEN** the system persists valid `product`-scoped values on the created `Product` and/or `Variant`, and rejects scope or type mismatches with HTTP 422 Unprocessable Entity without creating or mutating records
 
 #### Scenario: Variant override overlays product default while omitting clears override
 - **WHEN** a `product`-scoped number field `calories` is set to `180` on a product, `220` on Variant A, and omitted on Variant B

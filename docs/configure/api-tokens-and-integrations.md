@@ -110,12 +110,14 @@ automation:
 Use the **Get Contents of URL** action in Apple Shortcuts with header `Authorization: Bearer itm_...` to:
 
 - Check what is expiring today via `GET /api/summary`.
-- List individual units with filters such as `GET /api/items?status=in_stock&due_after=2026-12-01&due_before=2026-12-07`.
+- List individual units with filters such as `GET /api/items?status=in_stock&due_after=2026-12-01&due_before=2026-12-07`, or recently consumed items via `GET /api/items?status=consumed&consumed_after=2026-12-01&consumed_before=2026-12-07`. Each item includes `variant_id`, `variant_name`, `notes`, and resolved non-sensitive `custom_fields`.
 - Search your pantry by name or barcode via `GET /api/products?status=all&q=milk`.
 - Resolve a spoken or typed product name to ranked candidates via `GET /api/resolve?q=milk`.
 - Quick-consume the next-due unit of a product via `POST /api/products/{id}/consume-next`.
 - Pin a product to your shopping list via `POST /api/products/{id}/toggle-shopping-list`.
 
-`GET /api/integrations` reports `api_version`, `app_version`, and a `capabilities` object such as `items.list` and `summary.next_item_id`. Check those booleans instead of parsing versions; a missing or `false` capability means the feature is unavailable, so your automation can degrade gracefully. Summary products also include `next_item_id`, which points at the same soonest-due unit used for `next_due_on_date`, letting an action target one unit without a second lookup.
+`GET /api/integrations` reports `api_version`, `app_version`, and a `capabilities` object including `items.list`, `items.custom_fields`, `items.notes`, `items.consumed_filters`, and `summary.next_item_id`. Check those booleans instead of parsing versions; a missing or `false` capability means the feature is unavailable, so your automation can degrade gracefully. Summary products also include `next_item_id`, which points at the same soonest-due unit used for `next_due_on_date`, letting an action target one unit without a second lookup.
+
+For safety, fields marked **Sensitive** on a category are always omitted from `GET /api/items` and `GET /api/products`, and `itm_...` Personal API Tokens receive HTTP `403 Forbidden` if they request `GET /api/products/{id}?include_sensitive=true`. Sensitive values are intended as display and API hygiene rather than encrypted-at-rest storage.
 
 See the [HTTP API reference](../api.md) for the complete list of verified endpoints.

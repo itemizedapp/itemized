@@ -211,6 +211,16 @@ func TestListItemsEndpoint(t *testing.T) {
 	if first["opened_on_date"] != nil {
 		t.Fatalf("opened_on_date should be null, got %v", first["opened_on_date"])
 	}
+	if first["variant_id"] != nil || first["variant_name"] != nil {
+		t.Fatalf("variant_id/variant_name should be null when unset, got %v / %v", first["variant_id"], first["variant_name"])
+	}
+	if first["notes"] != nil {
+		t.Fatalf("notes should be null when unset, got %v", first["notes"])
+	}
+	cf, ok := first["custom_fields"].(map[string]any)
+	if !ok || len(cf) != 0 {
+		t.Fatalf("custom_fields should be empty object {}, got %T (%v)", first["custom_fields"], first["custom_fields"])
+	}
 	createdAt, ok := first["created_at"].(string)
 	if !ok {
 		t.Fatalf("created_at must be a string, got %T", first["created_at"])
@@ -287,6 +297,11 @@ func TestListItemsEndpoint(t *testing.T) {
 		{name: "due_before excludes undated", query: "due_before=2026-12-01", wantStatus: 200, wantIDs: []int64{item2}},
 		{name: "range with all includes consumed", query: "status=all&due_after=2026-12-07&due_before=2026-12-07", wantStatus: 200, wantIDs: []int64{item5}},
 		{name: "range excludes undated empty", query: "due_after=2026-01-01&due_before=2026-12-31", wantStatus: 200, wantIDs: []int64{item2, item1, item6}},
+		{name: "consumed inclusive range", query: "status=consumed&consumed_after=2026-12-01&consumed_before=2026-12-03", wantStatus: 200, wantIDs: []int64{item5}},
+		{name: "consumed equal boundary with all", query: "status=all&consumed_after=2026-12-02&consumed_before=2026-12-02", wantStatus: 200, wantIDs: []int64{item5}},
+		{name: "consumed_after single bound excludes unconsumed", query: "status=all&consumed_after=2026-12-01", wantStatus: 200, wantIDs: []int64{item5}},
+		{name: "consumed_before single bound excludes unconsumed", query: "status=all&consumed_before=2026-12-31", wantStatus: 200, wantIDs: []int64{item5}},
+		{name: "consumed range empty", query: "status=consumed&consumed_after=2026-12-10&consumed_before=2026-12-20", wantStatus: 200, wantEmpty: true},
 		{name: "invalid status", query: "status=bogus", wantStatus: 400},
 		{name: "invalid product id zero", query: "product_id=0", wantStatus: 400},
 		{name: "invalid product id text", query: "product_id=abc", wantStatus: 400},
@@ -294,6 +309,9 @@ func TestListItemsEndpoint(t *testing.T) {
 		{name: "invalid due_after calendar", query: "due_after=2026-13-01", wantStatus: 400},
 		{name: "invalid due_before format", query: "due_before=12/01/2026", wantStatus: 400},
 		{name: "reversed date range", query: "due_after=2026-12-10&due_before=2026-12-01", wantStatus: 400},
+		{name: "invalid consumed_after calendar", query: "consumed_after=2026-13-01", wantStatus: 400},
+		{name: "invalid consumed_before format", query: "consumed_before=12/01/2026", wantStatus: 400},
+		{name: "reversed consumed date range", query: "consumed_after=2026-12-10&consumed_before=2026-12-01", wantStatus: 400},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

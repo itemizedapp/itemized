@@ -848,12 +848,24 @@ type ctxKey int
 const (
 	userCtxKey ctxKey = iota
 	sessionCtxKey
+	apiTokenCtxKey
 )
 
 func WithAuth(ctx context.Context, u *User, s *Session) context.Context {
 	ctx = context.WithValue(ctx, userCtxKey, u)
 	ctx = context.WithValue(ctx, sessionCtxKey, s)
 	return ctx
+}
+
+// WithAPITokenAuth marks whether the request authenticated via a Personal API Token (itm_...).
+func WithAPITokenAuth(ctx context.Context, isAPIToken bool) context.Context {
+	return context.WithValue(ctx, apiTokenCtxKey, isAPIToken)
+}
+
+// IsAPITokenAuth reports whether the request authenticated via a Personal API Token (itm_...).
+func IsAPITokenAuth(ctx context.Context) bool {
+	v, _ := ctx.Value(apiTokenCtxKey).(bool)
+	return v
 }
 
 func UserFromContext(ctx context.Context) *User {
@@ -887,7 +899,11 @@ func RequireAuth(svc *Service, next http.Handler) http.Handler {
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(WithAuth(r.Context(), u, sess)))
+		ctx := WithAuth(r.Context(), u, sess)
+		if strings.HasPrefix(tok, APITokenPrefix) {
+			ctx = WithAPITokenAuth(ctx, true)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

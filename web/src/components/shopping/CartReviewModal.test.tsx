@@ -77,9 +77,10 @@ describe("CartReviewModal", () => {
     const onShoppingUpdated = vi.fn();
 
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === "/api/products/5/variants") {
+      if (url === "/api/products/5") {
         return new Response(
           JSON.stringify({
+            product: { id: 5, name: "Chicken Breast", category_id: 1, custom_fields: {} },
             variants: [
               {
                 id: 12,
@@ -96,6 +97,8 @@ describe("CartReviewModal", () => {
                 barcodes: [],
               },
             ],
+            items: [],
+            category_custom_fields: [],
           }),
           { status: 200 }
         );
@@ -167,8 +170,8 @@ describe("CartReviewModal", () => {
     const onClose = vi.fn();
 
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/variants")) {
-        return new Response(JSON.stringify({ variants: [] }), { status: 200 });
+      if (url.startsWith("/api/products/")) {
+        return new Response(JSON.stringify({ variants: [], items: [], category_custom_fields: [] }), { status: 200 });
       }
       if (url.startsWith("/api/shopping/cart/") && init?.method === "PATCH") {
         const id = Number(url.split("/").pop());
@@ -210,8 +213,8 @@ describe("CartReviewModal", () => {
     let postBody: Record<string, unknown> | null = null;
     const onClose = vi.fn();
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/variants")) {
-        return new Response(JSON.stringify({ variants: [] }), { status: 200 });
+      if (url.startsWith("/api/products/")) {
+        return new Response(JSON.stringify({ variants: [], items: [], category_custom_fields: [] }), { status: 200 });
       }
       if (url === "/api/shopping/cart" && init?.method === "POST") {
         postBody = JSON.parse(String(init.body));
@@ -266,8 +269,8 @@ describe("CartReviewModal", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
-        if (url.endsWith("/variants")) {
-          return new Response(JSON.stringify({ variants: [] }), { status: 200 });
+        if (url.startsWith("/api/products/")) {
+          return new Response(JSON.stringify({ variants: [], items: [], category_custom_fields: [] }), { status: 200 });
         }
         return new Response("{}", { status: 200 });
       })
@@ -325,8 +328,8 @@ describe("CartReviewModal", () => {
             { status: 201 }
           );
         }
-        if (url.endsWith("/variants")) {
-          return new Response(JSON.stringify({ variants: [] }), { status: 200 });
+        if (url.startsWith("/api/products/")) {
+          return new Response(JSON.stringify({ variants: [], items: [], category_custom_fields: [] }), { status: 200 });
         }
         if (url === "/api/shopping/cart/55" && init?.method === "PATCH") {
           patchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -395,8 +398,8 @@ describe("CartReviewModal", () => {
         if (url === "/api/store-layouts") {
           return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
         }
-        if (url.endsWith("/variants")) {
-          return new Response(JSON.stringify({ variants: [] }), { status: 200 });
+        if (url.startsWith("/api/products/")) {
+          return new Response(JSON.stringify({ variants: [], items: [], category_custom_fields: [] }), { status: 200 });
         }
         if (url === "/api/shopping/cart/56" && init?.method === "PATCH") {
           patchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -446,6 +449,222 @@ describe("CartReviewModal", () => {
     expect(patchBody).toMatchObject({
       quantity: 3,
       item_price_cents: 333,
+    });
+  });
+
+  it("exposes product-scoped custom fields with inherited placeholder when attaching a new variant", async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, currency_code: "USD" }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(
+            JSON.stringify({
+              product: { id: 1, name: "Filter", category_id: 1, custom_fields: { merv_rating: 11 } },
+              variants: [],
+              items: [],
+              category_custom_fields: [
+                {
+                  id: 1,
+                  category_id: 1,
+                  key: "merv_rating",
+                  name: "MERV Rating",
+                  scope: "product",
+                  field_type: "number",
+                  required: false,
+                  sensitive: false,
+                  sort_order: 0,
+                  inherited: false,
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/shopping/cart/50" && init?.method === "PATCH") {
+          patchBody = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ shopping: EMPTY_SHOPPING }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+      })
+    );
+
+    renderModal(
+      {
+        kind: "single",
+        cartItem: {
+          id: 50,
+          product_id: 1,
+          product_name: "Filter",
+          category_name: "Filters",
+          variant_id: null,
+          default_location_id: 1,
+          default_location_name: "Basement",
+          default_location_is_freezer: false,
+          default_due_days: 90,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: "2026-12-04",
+          due_on_date: "2027-03-04",
+          effective_due_on_date: "2027-03-04",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: false,
+          added_by_user_id: 1,
+          created_at: "",
+          updated_at: "",
+        },
+      },
+      { onClose: vi.fn() }
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Variant & Barcode Details/i }));
+    const mervInput = (await screen.findByLabelText("Variant custom field MERV Rating")) as HTMLInputElement;
+    expect(mervInput.placeholder).toBe("Inherit (11)");
+    fireEvent.change(mervInput, { target: { value: "13" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+
+    await waitFor(() => expect(patchBody).not.toBeNull());
+    expect(patchBody).toMatchObject({
+      variant_custom_fields: { merv_rating: 13 },
+    });
+  });
+
+  it("loads existing variants from product detail, resets variantId on unknown barcode scan, and requires missing product custom fields in add_from_list mode", async () => {
+    let postBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, currency_code: "USD" }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/12") {
+          return new Response(
+            JSON.stringify({
+              product: { id: 12, name: "Water, Sparkling", category_id: 4, custom_fields: {} },
+              variants: [
+                {
+                  id: 21,
+                  product_id: 12,
+                  name: "Lime 12-Pack",
+                  volume_value: 12,
+                  volume_unit: "fl_oz",
+                  weight_value: null,
+                  weight_unit: null,
+                  length_value: null,
+                  length_unit: null,
+                  count_value: null,
+                  count_unit: null,
+                  barcodes: [],
+                },
+              ],
+              items: [],
+              category_custom_fields: [
+                {
+                  id: 3,
+                  category_id: 4,
+                  key: "organic",
+                  name: "Organic",
+                  scope: "product",
+                  field_type: "boolean",
+                  required: true,
+                  sensitive: false,
+                  sort_order: 0,
+                  inherited: false,
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/scan/resolve") {
+          return new Response(JSON.stringify({ kind: "unknown" }), { status: 200 });
+        }
+        if (url === "/api/upc/lookup") {
+          return new Response(JSON.stringify({ found: false }), { status: 200 });
+        }
+        if (url === "/api/shopping/cart" && init?.method === "POST") {
+          postBody = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ cart_item_id: 77, shopping: EMPTY_SHOPPING }), {
+            status: 201,
+          });
+        }
+        return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+      })
+    );
+
+    renderModal(
+      {
+        kind: "add_from_list",
+        item: {
+          product_id: 12,
+          name: "Water, Sparkling",
+          category_id: 4,
+          category_name: "Beverages",
+          default_location_id: 1,
+          default_location_name: "Pantry",
+          default_location_is_freezer: false,
+          in_stock_count: 2,
+          minimum_value: 4,
+          manually_added_to_shopping_list: false,
+          reason: "low_stock",
+          needed_quantity: 2,
+          min_needed_quantity: 2,
+          in_cart_quantity: 0,
+          captured: false,
+          default_due_days: 180,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          label_print_mode: "per_item",
+        },
+      },
+      { onClose: vi.fn() }
+    );
+
+    // Wait for productDetail to load, expand variant section, and verify Existing Variant dropdown renders.
+    fireEvent.click(screen.getByRole("button", { name: /Variant & Barcode Details/i }));
+    const existingSelect = (await screen.findByLabelText("Existing variant")) as HTMLSelectElement;
+    expect(existingSelect).toBeInTheDocument();
+
+    // Pick an existing variant first, then scan an unknown barcode — variantId must reset to null.
+    fireEvent.change(existingSelect, { target: { value: "21" } });
+    expect(existingSelect.value).toBe("21");
+
+    const scanInput = screen.getByPlaceholderText(/Scan package barcode/i);
+    fireEvent.change(scanInput, { target: { value: "070960000112" } });
+    fireEvent.submit(screen.getByTestId("scanner-bar"));
+
+    await waitFor(() => expect(existingSelect.value).toBe(""));
+    const organicSelect = (await screen.findByLabelText("Variant custom field Organic")) as HTMLSelectElement;
+    expect(organicSelect.required).toBe(true);
+    expect(screen.getByRole("option", { name: "Select Yes or No" })).toHaveValue("");
+
+    // Submitting without answering the required field is blocked.
+    fireEvent.submit(organicSelect.closest("form")!);
+    expect(await screen.findByText("Organic is required.")).toBeInTheDocument();
+    expect(postBody).toBeNull();
+
+    // Selecting a value submits variant_custom_fields to POST /api/shopping/cart.
+    fireEvent.change(organicSelect, { target: { value: "false" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add to Cart (2)" }));
+
+    await waitFor(() => expect(postBody).not.toBeNull());
+    expect(postBody).toMatchObject({
+      product_id: 12,
+      variant_id: null,
+      barcode: "070960000112",
+      variant_custom_fields: { organic: false },
     });
   });
 });

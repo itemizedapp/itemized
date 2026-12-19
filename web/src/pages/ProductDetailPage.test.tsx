@@ -2655,4 +2655,155 @@ describe("ProductDetailPage count measurements", () => {
     expect(screen.getByText("18 Count")).toBeInTheDocument();
     expect(screen.getByText("18 ct")).toBeInTheDocument();
   });
+
+  it("masks sensitive custom fields, toggles Reveal/Hide via ?include_sensitive=true, and omits Copy button", async () => {
+    const baseDetail = {
+      ...MOCK_PRODUCT_RESPONSE,
+      category_custom_fields: [
+        { id: 1, category_id: 1, key: "issuer", name: "Issuer", scope: "product", field_type: "text", required: false, sensitive: false, sort_order: 0, inherited: false },
+        { id: 2, category_id: 1, key: "pin", name: "PIN", scope: "item", field_type: "text", required: false, sensitive: true, sort_order: 1, inherited: false },
+      ],
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        custom_fields: { issuer: "Target" },
+      },
+      items: [
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          custom_fields: {},
+          sensitive_fields_set: ["pin"],
+        },
+      ],
+    };
+
+    const revealedDetail = {
+      ...baseDetail,
+      items: [
+        {
+          ...baseDetail.items[0],
+          custom_fields: { pin: "0451" },
+        },
+      ],
+    };
+
+    let revealedRequested = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "admin" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1?include_sensitive=true") {
+          revealedRequested = true;
+          return new Response(JSON.stringify(revealedDetail), { status: 200 });
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(baseDetail), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(screen.getByTestId("product-custom-fields")).toBeInTheDocument());
+    expect(screen.getByText("Target")).toBeInTheDocument();
+
+    const desktopCF = screen.getByTestId("item-desktop-cf-5-pin");
+    expect(within(desktopCF).getByText("••••")).toBeInTheDocument();
+    expect(revealedRequested).toBe(false);
+
+    // Reveal sensitive value — no Copy button should render.
+    fireEvent.click(within(desktopCF).getByRole("button", { name: "Reveal PIN" }));
+    await waitFor(() => expect(within(desktopCF).getByText("0451")).toBeInTheDocument());
+    expect(revealedRequested).toBe(true);
+    expect(within(desktopCF).queryByRole("button", { name: /Copy/i })).not.toBeInTheDocument();
+
+    // Hide returns display to masked bullets.
+    fireEvent.click(within(desktopCF).getByRole("button", { name: "Hide PIN" }));
+    await waitFor(() => expect(within(desktopCF).getByText("••••")).toBeInTheDocument());
+  });
+
+  it("exposes product-scoped custom fields in AddItemModal when attaching a new variant and submits variant_custom_fields", async () => {
+    let purchaseBody: Record<string, unknown> | null = null;
+    const detail = {
+      ...MOCK_PRODUCT_RESPONSE,
+      category_custom_fields: [
+        { id: 1, category_id: 1, key: "calories", name: "Calories", scope: "product", field_type: "number", required: false, sensitive: false, sort_order: 0, inherited: false },
+        { id: 2, category_id: 1, key: "lot", name: "Lot", scope: "item", field_type: "text", required: false, sensitive: false, sort_order: 1, inherited: false },
+      ],
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        custom_fields: { calories: 140 },
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "admin" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(detail), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 2, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }] }), { status: 200 });
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        if (url === "/api/workflows/purchase" && init?.method === "POST") {
+          purchaseBody = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ product: detail.product, items: [{ id: 99 }] }), { status: 201 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add Item" }));
+    const modal = await screen.findByTestId("add-item-modal");
+    fireEvent.click(within(modal).getByRole("button", { name: /Variant & Barcode Details/i }));
+
+    const variantCal = within(modal).getByLabelText("Variant custom field Calories") as HTMLInputElement;
+    expect(variantCal.placeholder).toBe("Inherit (140)");
+    fireEvent.change(within(modal).getByLabelText("Variant name"), { target: { value: "Zero Sugar" } });
+    fireEvent.change(variantCal, { target: { value: "0" } });
+    fireEvent.click(within(modal).getByRole("button", { name: "Add Item" }));
+
+    await waitFor(() => expect(purchaseBody).not.toBeNull());
+    expect(purchaseBody).toMatchObject({
+      product_id: 1,
+      variant_name: "Zero Sugar",
+      variant_custom_fields: { calories: 0 },
+    });
+  });
 });

@@ -188,6 +188,10 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /api/categories/{id}", s.handleGetCategory)
 	authed.HandleFunc("PATCH /api/categories/{id}", s.handleUpdateCategory)
 	authed.HandleFunc("DELETE /api/categories/{id}", s.handleDeleteCategory)
+	authed.HandleFunc("GET /api/categories/{id}/fields", s.handleListCategoryFields)
+	authed.HandleFunc("POST /api/categories/{id}/fields", s.handleCreateCategoryField)
+	authed.HandleFunc("PATCH /api/categories/{id}/fields/{fieldId}", s.handleUpdateCategoryField)
+	authed.HandleFunc("DELETE /api/categories/{id}/fields/{fieldId}", s.handleDeleteCategoryField)
 
 	// Locations
 	authed.HandleFunc("GET /api/locations", s.handleListLocations)
@@ -326,7 +330,7 @@ func (s *Server) requireAuthMiddleware(next http.Handler) http.Handler {
 					writeError(w, http.StatusUnauthorized, "unauthorized")
 					return
 				}
-				next.ServeHTTP(w, r.WithContext(auth.WithAuth(r.Context(), u, nil)))
+				next.ServeHTTP(w, r.WithContext(auth.WithAPITokenAuth(auth.WithAuth(r.Context(), u, nil), true)))
 				return
 			}
 			if !s.peerTrustedByHA(r) {

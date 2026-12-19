@@ -1,7 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Plus, ScanBarcode, Sparkles, Trash2, X } from "lucide-react";
-import { apiFetch, invalidateInventoryQueries, ScanResolution, Variant } from "../../api";
+import { apiFetch, CategoryCustomField, CustomFieldsMap, invalidateInventoryQueries, ScanResolution, Variant } from "../../api";
+import {
+  CustomFieldDraftMap,
+  CustomFieldInputs,
+  customFieldsToDraft,
+  serializeCustomFieldsDraft,
+  validateRequiredCustomFieldsDraft,
+} from "../CustomFieldsInputs";
 import { classifyUpcProduct, formatUpcHint, lookupUpcBarcode } from "../../utils/upcLookup";
 import { BarcodeScanner, isMobileDevice } from "../BarcodeScanner";
 import {
@@ -24,6 +31,12 @@ interface BarcodeRowDraft {
 interface VariantModalProps {
   productId: number;
   variant: Variant | null;
+  productFields?: CategoryCustomField[];
+  productCustomFields?: CustomFieldsMap;
+  productSensitiveFieldsSet?: string[];
+  revealedVariantCustomFields?: CustomFieldsMap;
+  onRevealSensitive?: () => Promise<void> | void;
+  revealingSensitive?: boolean;
   onClose: () => void;
   onSaved: (message: string) => void;
 }
@@ -31,6 +44,12 @@ interface VariantModalProps {
 export const VariantModal: React.FC<VariantModalProps> = ({
   productId,
   variant,
+  productFields = [],
+  productCustomFields,
+  productSensitiveFieldsSet,
+  revealedVariantCustomFields,
+  onRevealSensitive,
+  revealingSensitive = false,
   onClose,
   onSaved,
 }) => {
@@ -42,6 +61,25 @@ export const VariantModal: React.FC<VariantModalProps> = ({
   const [measurement, setMeasurement] = useState<MeasurementDraft>(initialMeasurement);
   const [measurementDefaultOpen, setMeasurementDefaultOpen] = useState(Boolean(initialMeasurement.type));
   const [measurementKey, setMeasurementKey] = useState(0);
+  const [cfDraft, setCfDraft] = useState<CustomFieldDraftMap>(() =>
+    customFieldsToDraft(productFields, variant?.custom_fields)
+  );
+  const [cfDirtyKeys, setCfDirtyKeys] = useState<Set<string>>(() => new Set());
+  const sensitiveRevealed = revealedVariantCustomFields !== undefined;
+
+  useEffect(() => {
+    if (!revealedVariantCustomFields) return;
+    setCfDraft((prev) => {
+      const next = { ...prev };
+      for (const f of productFields) {
+        if (!cfDirtyKeys.has(f.key) && revealedVariantCustomFields[f.key] !== undefined) {
+          const val = revealedVariantCustomFields[f.key];
+          next[f.key] = f.field_type === "boolean" ? (val ? "true" : "false") : String(val);
+        }
+      }
+      return next;
+    });
+  }, [revealedVariantCustomFields, productFields, cfDirtyKeys]);
 
   // Add-mode scanner, UPC/LLM lookup, and multi-barcode row state
   const [cameraEnabled, setCameraEnabled] = useState(() => !isEdit && isMobileDevice());
@@ -249,6 +287,27 @@ export const VariantModal: React.FC<VariantModalProps> = ({
       }
     }
 
+    const reqErr = validateRequiredCustomFieldsDraft(productFields, cfDraft, {
+      dirtyKeys: isEdit ? cfDirtyKeys : undefined,
+      existingSensitiveSet: isEdit ? variant?.sensitive_fields_set : undefined,
+      inheritedValues: productCustomFields,
+      inheritedSensitiveSet: productSensitiveFieldsSet,
+    });
+    if (reqErr) {
+      setErrorMsg(reqErr);
+      return;
+    }
+
+    const cfSerialized = serializeCustomFieldsDraft(
+      productFields,
+      cfDraft,
+      isEdit ? cfDirtyKeys : undefined
+    );
+    if (cfSerialized.error) {
+      setErrorMsg(cfSerialized.error);
+      return;
+    }
+
     setSaving(true);
     setErrorMsg(null);
     try {
@@ -256,6 +315,9 @@ export const VariantModal: React.FC<VariantModalProps> = ({
         name: trimmed,
         ...measurementToPayload(measurement),
       };
+      if (Object.keys(cfSerialized.payload).length > 0) {
+        payload.custom_fields = cfSerialized.payload;
+      }
       if (!isEdit && normalizedBarcodes.length > 0) {
         payload.barcodes = normalizedBarcodes;
       }
@@ -404,6 +466,52 @@ export const VariantModal: React.FC<VariantModalProps> = ({
               ariaPrefix="Variant measurement"
               defaultOpen={measurementDefaultOpen}
             />
+
+            {productFields.length > 0 && (
+              <div
+                data-testid="variant-custom-fields"
+                className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800"
+              >
+                <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {productFields.some(
+                    (f) =>
+                      f.required &&
+                      productCustomFields?.[f.key] === undefined &&
+                      !productSensitiveFieldsSet?.includes(f.key)
+                  )
+                    ? "Custom Field Overrides"
+                    : "Custom Field Overrides (Optional)"}
+                </div>
+                <CustomFieldInputs
+                  fields={productFields}
+                  draft={cfDraft}
+                  dirtyKeys={cfDirtyKeys}
+                  onChange={(key, val) => {
+                    setCfDirtyKeys((prev) => {
+                      const next = new Set(prev);
+                      next.add(key);
+                      return next;
+                    });
+                    setCfDraft((prev) => ({ ...prev, [key]: val }));
+                  }}
+                  onClear={(key) => {
+                    setCfDirtyKeys((prev) => {
+                      const next = new Set(prev);
+                      next.add(key);
+                      return next;
+                    });
+                    setCfDraft((prev) => ({ ...prev, [key]: "" }));
+                  }}
+                  inheritedValues={productCustomFields}
+                  inheritedSensitiveSet={productSensitiveFieldsSet}
+                  sensitiveSet={variant?.sensitive_fields_set}
+                  sensitiveRevealed={sensitiveRevealed}
+                  revealingSensitive={revealingSensitive}
+                  onRevealSensitive={isEdit && onRevealSensitive ? () => void onRevealSensitive() : undefined}
+                  ariaPrefix="Variant custom field"
+                />
+              </div>
+            )}
 
             {!isEdit && (
               <div className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">

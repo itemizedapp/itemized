@@ -541,3 +541,185 @@ describe("Location audit freshness", () => {
     expect(screen.getByText("— Chicken Tortilla Soup")).toBeInTheDocument();
   });
 });
+
+describe("CategoriesPage custom field management", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("displays inherited fields read-only and supports add, edit, reorder, and delete with confirmation", async () => {
+    let directFields = [
+      {
+        id: 10,
+        category_id: 2,
+        category_name: "Food > Gift Cards",
+        key: "card_number",
+        name: "Card Number",
+        scope: "item" as const,
+        field_type: "text" as const,
+        required: false,
+        sensitive: true,
+        sort_order: 0,
+        inherited: false,
+      },
+      {
+        id: 11,
+        category_id: 2,
+        category_name: "Food > Gift Cards",
+        key: "issuer",
+        name: "Issuer",
+        scope: "product" as const,
+        field_type: "text" as const,
+        required: false,
+        sensitive: false,
+        sort_order: 1,
+        inherited: false,
+      },
+    ];
+    const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method || "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ method, url, body });
+
+        if (url === "/api/categories") {
+          return new Response(
+            JSON.stringify({
+              categories: [
+                { id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" },
+                { id: 2, name: "Gift Cards", parent_id: 1, hierarchy_name: "Food > Gift Cards" },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories/2/fields" && method === "GET") {
+          return new Response(
+            JSON.stringify({
+              fields: [
+                {
+                  id: 1,
+                  category_id: 1,
+                  category_name: "Food",
+                  key: "calories",
+                  name: "Calories",
+                  scope: "product",
+                  field_type: "number",
+                  required: false,
+                  sensitive: false,
+                  sort_order: 0,
+                  inherited: true,
+                },
+                ...directFields,
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories/2/fields" && method === "POST") {
+          const created = {
+            id: 12,
+            category_id: 2,
+            category_name: "Food > Gift Cards",
+            key: "pin",
+            name: body.name,
+            scope: body.scope,
+            field_type: body.field_type,
+            required: Boolean(body.required),
+            sensitive: body.sensitive,
+            sort_order: 2,
+            inherited: false,
+          };
+          directFields = [...directFields, created];
+          return new Response(JSON.stringify({ field: created }), { status: 201 });
+        }
+        if (url.startsWith("/api/categories/2/fields/") && method === "PATCH") {
+          const fid = Number(url.split("/").pop());
+          directFields = directFields.map((f) => (f.id === fid ? { ...f, ...body } : f));
+          return new Response(JSON.stringify({ field: directFields.find((f) => f.id === fid) }), { status: 200 });
+        }
+        if (url.startsWith("/api/categories/2/fields/") && method === "DELETE") {
+          const fid = Number(url.split("/").pop());
+          directFields = directFields.filter((f) => f.id !== fid);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<CategoriesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage custom fields for Gift Cards" }));
+
+    // Inherited field is rendered read-only (no edit/delete buttons for it).
+    expect(await screen.findByTestId("inherited-field-calories")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete field Calories" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("direct-field-card_number")).toBeInTheDocument();
+
+    // Default placeholder uses Serial Number and boolean option is labeled Yes/No.
+    const nameInput = screen.getByLabelText("New custom field name") as HTMLInputElement;
+    expect(nameInput.placeholder).toBe("Field name (e.g. Serial Number)");
+    const typeSelect = screen.getByLabelText("New custom field type") as HTMLSelectElement;
+    expect(screen.getByRole("option", { name: "Yes/No" })).toHaveValue("boolean");
+    expect(typeSelect).toBeInTheDocument();
+    const reqCheckbox = screen.getByLabelText("New custom field required") as HTMLInputElement;
+    expect(reqCheckbox.checked).toBe(false);
+
+    // Add PIN field (Item, Text, Required, Sensitive).
+    fireEvent.change(nameInput, { target: { value: "PIN" } });
+    fireEvent.change(screen.getByLabelText("New custom field scope"), { target: { value: "item" } });
+    fireEvent.change(typeSelect, { target: { value: "text" } });
+    fireEvent.click(reqCheckbox);
+    fireEvent.click(screen.getByLabelText("New custom field sensitive"));
+    fireEvent.click(screen.getByRole("button", { name: "Add Field" }));
+
+    const pinRow = await screen.findByTestId("direct-field-pin");
+    expect(pinRow).toBeInTheDocument();
+    expect(pinRow).toHaveTextContent("Required");
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "POST" &&
+          c.url === "/api/categories/2/fields" &&
+          (c.body as { required?: boolean })?.required === true
+      )
+    ).toBe(true);
+
+    // Edit field name and toggle required.
+    fireEvent.click(screen.getByRole("button", { name: "Edit field Issuer" }));
+    fireEvent.change(screen.getByLabelText("Edit field name Issuer"), { target: { value: "Merchant" } });
+    fireEvent.click(screen.getByLabelText("Edit required for Issuer"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "PATCH" &&
+            c.url === "/api/categories/2/fields/11" &&
+            (c.body as { required?: boolean })?.required === true
+        )
+      ).toBe(true)
+    );
+
+    // Reorder field up.
+    fireEvent.click(await screen.findByRole("button", { name: "Move PIN up" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "PATCH" && c.url === "/api/categories/2/fields/12")).toBe(true)
+    );
+
+    // Delete cancel does NOT send DELETE; confirm DOES send DELETE.
+    fireEvent.click(screen.getByRole("button", { name: "Delete field PIN" }));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete field PIN" }));
+    expect(confirmSpy).toHaveBeenCalledTimes(2);
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/categories/2/fields/12")).toBe(true)
+    );
+    await waitFor(() => expect(screen.queryByTestId("direct-field-pin")).not.toBeInTheDocument());
+  });
+});

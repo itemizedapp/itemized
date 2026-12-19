@@ -83,6 +83,9 @@ func TestIntegrationsDiscovery(t *testing.T) {
 		}
 		wantCaps := map[string]bool{
 			"items.list":             true,
+			"items.custom_fields":    true,
+			"items.notes":            true,
+			"items.consumed_filters": true,
 			"summary.read":           true,
 			"summary.next_item_id":   true,
 			"shopping_list.read":     true,

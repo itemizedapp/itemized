@@ -6,6 +6,7 @@ import {
   Category,
   invalidateInventoryQueries,
   Location,
+  ProductDetailResponse,
   ScanResolution,
   ShoppingCartItem,
   ShoppingListItemView,
@@ -15,6 +16,11 @@ import {
   usePrintersEnabled,
   Variant,
 } from "../../api";
+import {
+  CustomFieldDraftMap,
+  serializeCustomFieldsDraft,
+  validateRequiredCustomFieldsDraft,
+} from "../CustomFieldsInputs";
 import {
   computeItemPriceMinorUnits,
   minorUnitsToInputString,
@@ -159,6 +165,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
   const [secondBarcode, setSecondBarcode] = useState<string>("");
   const [secondBarcodeQty, setSecondBarcodeQty] = useState<number>(1);
   const [variantMeasurement, setVariantMeasurement] = useState<MeasurementDraft>(EMPTY_MEASUREMENT);
+  const [variantCustomFields, setVariantCustomFields] = useState<CustomFieldDraftMap>({});
   const [showVariantSection, setShowVariantSection] = useState<boolean>(false);
   const [scanTarget, setScanTarget] = useState<null | "primary_barcode" | "second_barcode">(null);
 
@@ -178,13 +185,16 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     };
   }, []);
 
-  const { data: variantsData } = useQuery({
-    queryKey: ["product-variants", activeProductId],
-    queryFn: () =>
-      apiFetch<{ variants: Variant[] }>(`/api/products/${activeProductId}/variants`),
+  const { data: productDetail } = useQuery({
+    queryKey: ["product", String(activeProductId)],
+    queryFn: () => apiFetch<ProductDetailResponse>(`/api/products/${activeProductId}`),
     enabled: activeProductId > 0,
   });
-  const variants = variantsData?.variants || [];
+  const variants = productDetail?.variants || [];
+  const productCustomFields = useMemo(
+    () => (productDetail?.category_custom_fields ?? []).filter((f) => f.scope === "product"),
+    [productDetail?.category_custom_fields]
+  );
 
   // Re-initialize form whenever the active item or queue step changes.
   const activeKey = activeCartItem
@@ -240,6 +250,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       setSecondBarcode("");
       setSecondBarcodeQty(1);
       setVariantMeasurement(EMPTY_MEASUREMENT);
+      setVariantCustomFields({});
       setShowVariantSection(
         Boolean(activeCartItem.variant_id) ||
           Boolean(
@@ -273,6 +284,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       setSecondBarcode("");
       setSecondBarcodeQty(1);
       setVariantMeasurement(EMPTY_MEASUREMENT);
+      setVariantCustomFields({});
       setShowVariantSection(false);
     }
   }, [activeKey]);
@@ -377,6 +389,8 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       }
 
       if (/^\d{6,14}$/.test(trimmed)) {
+        setVariantId(null);
+        setVariantCustomFields({});
         setPrimaryBarcode(trimmed);
         setShowVariantSection(true);
         setLookupPhase("upc");
@@ -454,6 +468,40 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     }
     const parsedItemPrice = computeItemPriceMinorUnits(parsedPriceInput, priceMode, quantity);
 
+    const isCreatingVariant =
+      variantId == null &&
+      (Boolean(variantName.trim()) ||
+        Boolean(primaryBarcode.trim()) ||
+        Boolean(secondBarcode.trim()) ||
+        Boolean(variantMeasurement.type) ||
+        Object.values(variantCustomFields).some((v) => v !== ""));
+    if (isCreatingVariant && productCustomFields.length > 0) {
+      const reqErr = validateRequiredCustomFieldsDraft(
+        productCustomFields,
+        variantCustomFields,
+        {
+          inheritedValues: productDetail?.product?.custom_fields,
+          inheritedSensitiveSet: productDetail?.product?.sensitive_fields_set,
+        }
+      );
+      if (reqErr) {
+        setErrorMsg(reqErr);
+        return;
+      }
+    }
+
+    const variantCFPayload: Record<string, string | number | boolean> = {};
+    if (variantId == null && productCustomFields.length > 0) {
+      const cfSer = serializeCustomFieldsDraft(productCustomFields, variantCustomFields);
+      if (cfSer.error) {
+        setErrorMsg(cfSer.error);
+        return;
+      }
+      for (const [k, v] of Object.entries(cfSer.payload)) {
+        if (v !== null) variantCFPayload[k] = v;
+      }
+    }
+
     setSubmitting(true);
     setErrorMsg(null);
     const variantMeasPayload = measurementToVariantWorkflowPayload(variantMeasurement);
@@ -487,13 +535,15 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
                     second_barcode_quantity: secondBarcodeQty,
                   }
                 : {}),
+              ...(variantId == null && Object.keys(variantCFPayload).length > 0
+                ? { variant_custom_fields: variantCFPayload }
+                : {}),
               ...variantMeasPayload,
             }),
           }
         );
         onShoppingUpdated(res.shopping);
         invalidateInventoryQueries(qc);
-        void qc.invalidateQueries({ queryKey: ["product-variants", activeProductId] });
 
         if (target.kind === "queue") {
           if (queueIndex < queueItems.length - 1) {
@@ -535,13 +585,15 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
                     second_barcode_quantity: secondBarcodeQty,
                   }
                 : {}),
+              ...(variantId == null && Object.keys(variantCFPayload).length > 0
+                ? { variant_custom_fields: variantCFPayload }
+                : {}),
               ...variantMeasPayload,
             }),
           }
         );
         onShoppingUpdated(res.shopping);
         invalidateInventoryQueries(qc);
-        void qc.invalidateQueries({ queryKey: ["product-variants", activeProductId] });
         onClose();
       }
     } catch (err) {
@@ -718,10 +770,20 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
             priceHint={activePriceHint}
             notes={notes}
             onNotesChange={setNotes}
+            productCustomFields={productCustomFields}
+            variantCustomFieldValues={variantCustomFields}
+            onVariantCustomFieldChange={(key, value) =>
+              setVariantCustomFields((prev) => ({ ...prev, [key]: value }))
+            }
+            inheritedProductCustomFields={productDetail?.product?.custom_fields}
+            inheritedProductSensitiveFieldsSet={productDetail?.product?.sensitive_fields_set}
             variants={variants}
             variantId={variantId}
             onVariantIdChange={(id) => {
               setVariantId(id);
+              if (id != null) {
+                setVariantCustomFields({});
+              }
               const match = variants.find((v) => v.id === id);
               if (match) {
                 setVariantName(match.name === "Default" ? "" : match.name);

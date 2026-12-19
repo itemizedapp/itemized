@@ -645,4 +645,191 @@ describe("ProductFormPage count measurement editing", () => {
     expect(await screen.findByText("Product Updated")).toBeInTheDocument();
     expect(savedBodies[0]).toMatchObject({ name: "Eggs", count_value: 18, count_unit: "ct" });
   });
+
+  it("renders only product-scoped custom fields and submits custom_fields payload", async () => {
+    const savedBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [{ id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" }] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }] }), { status: 200 });
+        }
+        if (url === "/api/categories/1/fields") {
+          return new Response(
+            JSON.stringify({
+              fields: [
+                { id: 1, category_id: 1, key: "calories", name: "Calories", scope: "product", field_type: "number", required: false, sensitive: false, sort_order: 0, inherited: false },
+                { id: 2, category_id: 1, key: "pin", name: "PIN", scope: "item", field_type: "text", required: false, sensitive: true, sort_order: 1, inherited: false },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          savedBodies.push(body);
+          return new Response(JSON.stringify({ product: { id: 99, ...body } }), { status: 201 });
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/new"]}>
+          <Routes>
+            <Route path="/products/new" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Product Created</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const calInput = await screen.findByLabelText("Custom field Calories");
+    expect(screen.queryByLabelText("Custom field PIN")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Product Name"), { target: { value: "Oats" } });
+    fireEvent.change(calInput, { target: { value: "150" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Product Created")).toBeInTheDocument();
+    expect(savedBodies[0]).toMatchObject({
+      name: "Oats",
+      custom_fields: { calories: 150 },
+    });
+  });
+
+  it("blocks submit when a required product custom field is empty and allows saving once populated", async () => {
+    const savedBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [{ id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" }] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }] }), { status: 200 });
+        }
+        if (url === "/api/categories/1/fields") {
+          return new Response(
+            JSON.stringify({
+              fields: [
+                { id: 1, category_id: 1, key: "organic", name: "Organic", scope: "product", field_type: "boolean", required: true, sensitive: false, sort_order: 0, inherited: false },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          savedBodies.push(body);
+          return new Response(JSON.stringify({ product: { id: 100, ...body } }), { status: 201 });
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/new"]}>
+          <Routes>
+            <Route path="/products/new" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Required Product Created</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const select = (await screen.findByLabelText("Custom field Organic")) as HTMLSelectElement;
+    expect(select.required).toBe(true);
+    expect(screen.getByRole("option", { name: "Select Yes or No" })).toHaveValue("");
+
+    fireEvent.change(screen.getByLabelText("Product Name"), { target: { value: "Berries" } });
+    fireEvent.submit(container.querySelector("form")!);
+    expect(await screen.findByText("Organic is required.")).toBeInTheDocument();
+    expect(savedBodies).toHaveLength(0);
+
+    fireEvent.change(select, { target: { value: "true" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Required Product Created")).toBeInTheDocument();
+    expect(savedBodies[0]).toMatchObject({
+      name: "Berries",
+      custom_fields: { organic: true },
+    });
+  });
+
+  it("allows editing a product with an untouched populated sensitive required field", async () => {
+    const patchBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [{ id: 1, name: "Electronics", parent_id: null, hierarchy_name: "Electronics" }] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Office", parent_id: null, is_freezer: false, hierarchy_name: "Office" }] }), { status: 200 });
+        }
+        if (url === "/api/categories/1/fields") {
+          return new Response(
+            JSON.stringify({
+              fields: [
+                { id: 1, category_id: 1, key: "serial_number", name: "Serial Number", scope: "product", field_type: "text", required: true, sensitive: true, sort_order: 0, inherited: false },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/7" && (!init?.method || init.method === "GET")) {
+          return new Response(
+            JSON.stringify({
+              product: {
+                id: 7,
+                name: "Router",
+                category_id: 1,
+                default_location_id: 1,
+                use_average_for_due_date: false,
+                use_item_names: false,
+                label_print_mode: "none",
+                manually_added_to_shopping_list: false,
+                custom_fields: {},
+                sensitive_fields_set: ["serial_number"],
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/7" && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body));
+          patchBodies.push(body);
+          return new Response(JSON.stringify({ product: { id: 7, ...body } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/7/edit"]}>
+          <Routes>
+            <Route path="/products/:id/edit" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Product Updated</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("••••")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear Serial Number" })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Product Name"), { target: { value: "Router Pro" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Product Updated")).toBeInTheDocument();
+    expect(patchBodies[0]).toMatchObject({ name: "Router Pro" });
+  });
 });

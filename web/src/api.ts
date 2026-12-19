@@ -45,11 +45,71 @@ export interface AuthStatus {
   user: User | null;
 }
 
+export type CustomFieldScope = "product" | "item";
+export type CustomFieldType = "text" | "number" | "boolean";
+export type CustomFieldValue = string | number | boolean | null;
+export type CustomFieldsMap = Record<string, string | number | boolean>;
+
+export interface CategoryCustomField {
+  id: number;
+  category_id: number;
+  category_name?: string;
+  key: string;
+  name: string;
+  scope: CustomFieldScope;
+  field_type: CustomFieldType;
+  required: boolean;
+  sensitive: boolean;
+  sort_order: number;
+  inherited: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface Category {
   id: number;
   name: string;
   parent_id: number | null;
   hierarchy_name: string;
+}
+
+export function fetchCategoryFields(categoryId: number): Promise<{ fields: CategoryCustomField[] }> {
+  return apiFetch<{ fields: CategoryCustomField[] }>(`/api/categories/${categoryId}/fields`);
+}
+
+export function createCategoryField(
+  categoryId: number,
+  input: {
+    name: string;
+    key?: string;
+    scope: CustomFieldScope;
+    field_type: CustomFieldType;
+    required?: boolean;
+    sensitive: boolean;
+    sort_order?: number;
+  }
+): Promise<{ field: CategoryCustomField }> {
+  return apiFetch<{ field: CategoryCustomField }>(`/api/categories/${categoryId}/fields`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateCategoryField(
+  categoryId: number,
+  fieldId: number,
+  input: { name?: string; required?: boolean; sensitive?: boolean; sort_order?: number }
+): Promise<{ field: CategoryCustomField }> {
+  return apiFetch<{ field: CategoryCustomField }>(`/api/categories/${categoryId}/fields/${fieldId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteCategoryField(categoryId: number, fieldId: number): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/api/categories/${categoryId}/fields/${fieldId}`, {
+    method: "DELETE",
+  });
 }
 
 export interface Location {
@@ -83,6 +143,8 @@ export interface Variant {
   count_value: number | null;
   count_unit: string | null;
   barcodes: Barcode[];
+  custom_fields?: CustomFieldsMap;
+  sensitive_fields_set?: string[];
 }
 
 export interface Product {
@@ -120,6 +182,8 @@ export interface Product {
   low_stock_amount: number | null;
   due_soon: boolean;
   overdue: boolean;
+  custom_fields?: CustomFieldsMap;
+  sensitive_fields_set?: string[];
 }
 
 export interface Item {
@@ -141,6 +205,8 @@ export interface Item {
   consumed_on_date: string | null;
   consumed_reason?: ConsumedReason | null;
   notes: string | null;
+  custom_fields?: CustomFieldsMap;
+  sensitive_fields_set?: string[];
 }
 
 /** How a consumed unit left stock. `missing` is only set by audit reconciliation. */
@@ -152,6 +218,7 @@ export interface ProductDetailResponse {
   items: Item[];
   price_history?: PriceHistory;
   recent_consumed?: Item[];
+  category_custom_fields?: CategoryCustomField[];
 }
 
 export interface ConsumeItemResponse {

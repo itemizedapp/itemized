@@ -17,48 +17,37 @@ screens:
 
 ![Due Soon inventory view highlighting upcoming expiration dates](../assets/due-soon.png)
 
-Itemized tracks individual physical **Items** under each **Product** so you always know what expires next and where it is stored.
+Itemized tracks individual **Items** under each **Product** so you always know what expires next and where it sits.
 
 ## Inventory views and sorting
 
-Use the sidebar filters to switch between:
-
-- **In Stock**: Products with at least one unconsumed item.
-- **Shopping List**: Low-stock or manually pinned products.
-- **Due Soon**: Items approaching their due date.
-- **Overdue**: Items past their due date.
-- **All Items**: Every product in your catalog, including out-of-stock products.
-
-Filter any view by **Location** or **Category** from the sidebar tree, or sort by **Name**, **Soonest Due**, or **Stock Count**.
+Use the sidebar filters to switch between **In Stock**, **Shopping List**, **Due Soon**, **Overdue**, and **All Items**. Filter by **Location** or **Category**, or sort by **Name**, **Soonest Due**, or **Stock Count**.
 
 ## Smart expiration and due-date rules
 
-Itemized calculates due dates automatically when you add, open, freeze, or thaw items:
-
-- **Rolling-average due days**: Enabled by default on new products (`~X` days on the Product detail page), computed from the average shelf life of your recent purchases. Configure how many recent purchases are averaged under **Settings → General** (**Due Date Rolling Average Count**).
-- **Fixed due days**: Uncheck the rolling-average option on a product to enter a manual **Default Due Days** value.
-- **Open, freeze, and thaw rules**: Set optional days-after-opening, days-after-freezing, and days-after-thawing on a product. Marking an item **Open** or transferring it into or out of a **Freezer** location recalculates its due date automatically.
+- **Rolling-average due days**: Default on new products (`~X` days), averaged from recent purchases (configure count under **Settings → General**).
+- **Fixed due days**: Uncheck rolling average to enter manual **Default Due Days**.
+- **Open, freeze, and thaw rules**: Optional day offsets automatically recalculate due dates when opening or transferring to/from a **Freezer**.
 
 ## Managing individual and bulk items
 
-On inventory lists, products show a **Consume** quick-action button on mobile cards and desktop rows to log one unit with **Undo**. Disable **Quick Actions** under **Settings → Account & Preferences** to scan printed QR labels.
+List rows offer one-tap **Consume** with **Undo** (toggle **Quick Actions** under **Settings → Account & Preferences** to scan QR labels instead). Select products for bulk **Consume**, **Add to List**, or **More** (**Consume All**, **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, **Delete Product**).
 
-Select products in any list view to open the bulk action bar (**Consume**, **Add to List**, and **More** for **Consume All**, **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, and **Delete Product**). Checked selections persist when drilling into products.
-
-Open any product to inspect metadata, **Measurement**, variants, barcodes, **Items in Stock**, **Price History**, and collapsible **Consumed History** (with **Spoiled** / **Missing** badges and **Restore**). Select items to **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, **Reprint Labels**, or bulk **Mark Spoiled**.
+Open a product to view metadata, **Measurement**, variants, barcodes, **Items in Stock**, **Price History**, and collapsible **Consumed History** (**Spoiled** / **Missing** badges and **Restore**). Select items for **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, **Reprint Labels**, or bulk **Mark Spoiled**.
 
 ## Naming individual items
 
-For varied leftovers or homemade batches stored under one product (such as `Leftovers`), enable **Name individual items** on **New Product** or **Edit Product**:
-
-- **Optional Item Name**: **Add Item**, **Edit Item**, and **Scan → Purchase (Put Away Immediately)** prompt for an optional **Item Name** (e.g., `Chicken Tortilla Soup`) without cluttering Inventory list rows.
-- **Search, labels, & digests**: Inventory search matches active item names; item QR labels print `Item Name` between `Product Name` and `Due Date` (skipped when blank); push digests format named items as `Product Name (Item Name)`.
+Enable **Name individual items** on a product (such as `Leftovers`) to prompt for an optional **Item Name** on **Add Item**, **Edit Item**, and **Scan → Purchase (Put Away Immediately)**. Search matches active item names; QR labels print `Item Name` under `Product Name`; push digests format `Product Name (Item Name)`.
 
 ## Price History and unit pricing
 
-When you record a store or price on purchases (**Shopping**, **Scan / Action**, or inline in **Items in Stock**), the product page tracks:
+Recording a store or price tracks **Last Price**, **Lowest Price**, and normalized unit prices (`lb`, `gal`, `oz`, `ct`; `100 g`/`100 ml` for metric). **Count** (`ct`) is a fourth mutually exclusive measurement for pieces. Edit or clear store and price inline in **Items in Stock** (supports math like `9.99 / 3`).
 
-- **Last Price** and **Lowest Price** across all recorded purchases, including consumed stock.
-- **Normalized unit prices** using the product's default unit (e.g., `lb`, `gal`, `oz`, `ct`; `g`/`ml` as `100 g`/`100 ml`, or latest purchase).
-- **Count packages**: **Count** (`ct`) is a fourth mutually exclusive measurement for pieces (`12 ct` equals a dozen), with unit prices normalized per `ct`.
-- **Inline editing**: Update or clear an item's store and price in **Items in Stock** (price fields evaluate math like `9.99 / 3`).
+## Custom fields
+
+When a product's category (or ancestor) defines fields on `/categories`, inputs appear automatically:
+
+- **Product-scoped fields** appear on Product forms/detail, plus New Product and new-Variant sections in **Purchase**, **Add Item**, and **Cart Review**. Variant inputs show inherited defaults (`Inherit (...)`), save overrides, and offer **Inherit** to clear back.
+- **Item-scoped fields** appear on **Add Item**, **Edit Item**, **Scan → Purchase (Put Away Immediately)**, and **Items in Stock**.
+- **Required fields** (`*`) are enforced on new/empty Products, on Variants only when the parent Product has no value, and on new/empty Items (undo/restore still works on older items).
+- **Sensitive fields** render masked as `••••` with a **Reveal**/**Hide** toggle (interactive sessions only); editing unrelated fields preserves unrevealed sensitive values.

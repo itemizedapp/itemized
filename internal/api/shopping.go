@@ -1012,29 +1012,31 @@ type variantBarcodeInput struct {
 	VariantCountUnit   *string
 	Barcode            string
 	BarcodeQuantity    int
-	SecondBarcode      string
-	SecondBarcodeQty   int
+	SecondBarcode          string
+	SecondBarcodeQty       int
+	HasVariantCustomFields bool
 }
 
-func resolveOrCreateVariantAndBarcodesTx(ctx context.Context, tx *sql.Tx, productID int64, in variantBarcodeInput, now string) (*int64, error) {
+func resolveOrCreateVariantAndBarcodesTx(ctx context.Context, tx *sql.Tx, productID int64, in variantBarcodeInput, now string) (*int64, bool, error) {
 	variantID := in.VariantID
+	variantCreated := false
 	if variantID != nil {
 		var variantProductID int64
 		err := tx.QueryRowContext(ctx, `SELECT product_id FROM variants WHERE id = ?`, *variantID).Scan(&variantProductID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, errors.New("variant not found")
+			return nil, false, errors.New("variant not found")
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if variantProductID != productID {
-			return nil, errors.New("variant does not belong to product")
+			return nil, false, errors.New("variant does not belong to product")
 		}
 	}
 	primaryBarcode := strings.TrimSpace(in.Barcode)
 	secondBarcode := strings.TrimSpace(in.SecondBarcode)
 	hasVariantMeasurement := in.VariantVolumeValue != nil || in.VariantWeightValue != nil || in.VariantLengthValue != nil || in.VariantCountValue != nil
-	if variantID == nil && (primaryBarcode != "" || secondBarcode != "" || strings.TrimSpace(in.VariantName) != "" || hasVariantMeasurement) {
+	if variantID == nil && (primaryBarcode != "" || secondBarcode != "" || strings.TrimSpace(in.VariantName) != "" || hasVariantMeasurement || in.HasVariantCustomFields) {
 		vName := strings.TrimSpace(in.VariantName)
 		if vName == "" {
 			vName = "Default"
@@ -1044,10 +1046,11 @@ func resolveOrCreateVariantAndBarcodesTx(ctx context.Context, tx *sql.Tx, produc
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, productID, vName, in.VariantVolumeValue, in.VariantVolumeUnit, in.VariantWeightValue, in.VariantWeightUnit, in.VariantLengthValue, in.VariantLengthUnit, in.VariantCountValue, in.VariantCountUnit, now, now)
 		if err != nil {
-			return nil, errors.New("unable to create variant")
+			return nil, false, errors.New("unable to create variant")
 		}
 		vid, _ := res.LastInsertId()
 		variantID = &vid
+		variantCreated = true
 	}
 
 	if variantID != nil && primaryBarcode != "" {
@@ -1059,7 +1062,7 @@ func resolveOrCreateVariantAndBarcodesTx(ctx context.Context, tx *sql.Tx, produc
 			INSERT OR IGNORE INTO barcodes (variant_id, barcode, default_quantity, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?)
 		`, *variantID, primaryBarcode, qty, now, now); err != nil {
-			return nil, errors.New("unable to save barcode")
+			return nil, false, errors.New("unable to save barcode")
 		}
 	}
 	if variantID != nil && secondBarcode != "" {
@@ -1071,10 +1074,10 @@ func resolveOrCreateVariantAndBarcodesTx(ctx context.Context, tx *sql.Tx, produc
 			INSERT OR IGNORE INTO barcodes (variant_id, barcode, default_quantity, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?)
 		`, *variantID, secondBarcode, qty, now, now); err != nil {
-			return nil, errors.New("unable to save barcode")
+			return nil, false, errors.New("unable to save barcode")
 		}
 	}
-	return variantID, nil
+	return variantID, variantCreated, nil
 }
 
 // consumeUnreviewedCartRowsTx subtracts qty from existing details_confirmed=0 rows
@@ -1156,9 +1159,10 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		DueOnDate          *string       `json:"due_on_date"`
 		GoingToFreezer     *bool         `json:"going_to_freezer"`
 		Quantity           int           `json:"quantity"`
-		Notes              *string       `json:"notes"`
-		LabelPrintMode     string        `json:"label_print_mode"`
-		DetailsConfirmed   *bool         `json:"details_confirmed"`
+		Notes               *string        `json:"notes"`
+		VariantCustomFields map[string]any `json:"variant_custom_fields,omitempty"`
+		LabelPrintMode      string         `json:"label_print_mode"`
+		DetailsConfirmed    *bool          `json:"details_confirmed"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -1217,9 +1221,25 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 
 	now := db.NowUTC()
 	var productID int64
+	var prodCatID int64
+	var prodCFOps []customFieldOp
 	if req.ProductID != nil && *req.ProductID > 0 {
 		productID = *req.ProductID
+		if err := tx.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, productID).Scan(&prodCatID); err != nil {
+			writeError(w, http.StatusNotFound, "product not found")
+			return
+		}
 	} else {
+		prodCatID = req.NewProduct.CategoryID
+		prodCFOps, err = s.prepareCustomFieldOps(r.Context(), tx, prodCatID, "product_custom_field_values", "product_id", 0, customFieldScopeProduct, req.NewProduct.CustomFields)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		if err := s.validateRequiredCustomFields(r.Context(), tx, prodCatID, "product_custom_field_values", "product_id", 0, 0, customFieldScopeProduct, prodCFOps); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
 		if existingID, existingName, found, err := s.findProductByNormalizedName(r.Context(), tx, req.NewProduct.Name, 0); err != nil {
 			writeInternalError(w, "cart duplicate product check", err)
 			return
@@ -1238,27 +1258,64 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusUnprocessableEntity, "unable to create product")
 			return
 		}
+		if len(prodCFOps) > 0 {
+			if err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", productID, prodCFOps, now); err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+		}
 	}
 
-	variantID, err := resolveOrCreateVariantAndBarcodesTx(r.Context(), tx, productID, variantBarcodeInput{
-		VariantID:          req.VariantID,
-		VariantName:        req.VariantName,
-		VariantVolumeValue: req.VariantVolumeValue,
-		VariantVolumeUnit:  req.VariantVolumeUnit,
-		VariantWeightValue: req.VariantWeightValue,
-		VariantWeightUnit:  req.VariantWeightUnit,
-		VariantLengthValue: req.VariantLengthValue,
-		VariantLengthUnit:  req.VariantLengthUnit,
-		VariantCountValue:  req.VariantCountValue,
-		VariantCountUnit:   req.VariantCountUnit,
-		Barcode:            req.Barcode,
-		BarcodeQuantity:    req.BarcodeQuantity,
-		SecondBarcode:      req.SecondBarcode,
-		SecondBarcodeQty:   req.SecondBarcodeQty,
+	var varCFOps []customFieldOp
+	if len(req.VariantCustomFields) > 0 {
+		var targetVarID int64
+		if req.VariantID != nil {
+			targetVarID = *req.VariantID
+		}
+		varCFOps, err = s.prepareCustomFieldOps(r.Context(), tx, prodCatID, "variant_custom_field_values", "variant_id", targetVarID, customFieldScopeProduct, req.VariantCustomFields)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+
+	variantID, variantCreated, err := resolveOrCreateVariantAndBarcodesTx(r.Context(), tx, productID, variantBarcodeInput{
+		VariantID:              req.VariantID,
+		VariantName:            req.VariantName,
+		VariantVolumeValue:     req.VariantVolumeValue,
+		VariantVolumeUnit:      req.VariantVolumeUnit,
+		VariantWeightValue:     req.VariantWeightValue,
+		VariantWeightUnit:      req.VariantWeightUnit,
+		VariantLengthValue:     req.VariantLengthValue,
+		VariantLengthUnit:      req.VariantLengthUnit,
+		VariantCountValue:      req.VariantCountValue,
+		VariantCountUnit:       req.VariantCountUnit,
+		Barcode:                req.Barcode,
+		BarcodeQuantity:        req.BarcodeQuantity,
+		SecondBarcode:          req.SecondBarcode,
+		SecondBarcodeQty:       req.SecondBarcodeQty,
+		HasVariantCustomFields: len(varCFOps) > 0,
 	}, now)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
+	}
+	if variantCreated {
+		if err := s.validateRequiredCustomFields(r.Context(), tx, prodCatID, "variant_custom_field_values", "variant_id", 0, productID, customFieldScopeProduct, varCFOps); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	} else if len(varCFOps) > 0 && variantID != nil && *variantID > 0 {
+		if err := s.validateRequiredCustomFields(r.Context(), tx, prodCatID, "variant_custom_field_values", "variant_id", *variantID, productID, customFieldScopeProduct, varCFOps); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if len(varCFOps) > 0 && variantID != nil && *variantID > 0 {
+		if err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", *variantID, varCFOps, now); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
 	}
 
 	var defaultLocID int64
@@ -1484,6 +1541,16 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	var varCFMap map[string]any
+	if rawVCF, ok := req["variant_custom_fields"]; ok && rawVCF != nil {
+		m, isMap := rawVCF.(map[string]any)
+		if !isMap {
+			writeError(w, http.StatusUnprocessableEntity, "variant_custom_fields must be an object")
+			return
+		}
+		varCFMap = m
+	}
+
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		writeInternalError(w, "update cart item tx", err)
@@ -1491,11 +1558,55 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 	}
 	defer tx.Rollback()
 
+	var varCFOps []customFieldOp
+	var prodCatID int64
+	if len(varCFMap) > 0 {
+		if err := tx.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, productID).Scan(&prodCatID); err != nil {
+			writeError(w, http.StatusNotFound, "product not found")
+			return
+		}
+		var targetVarID int64
+		if varID != nil {
+			targetVarID = *varID
+		}
+		varCFOps, err = s.prepareCustomFieldOps(r.Context(), tx, prodCatID, "variant_custom_field_values", "variant_id", targetVarID, customFieldScopeProduct, varCFMap)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		vbIn.HasVariantCustomFields = len(varCFOps) > 0
+	}
+
 	now := db.NowUTC()
-	resolvedVarID, err := resolveOrCreateVariantAndBarcodesTx(r.Context(), tx, productID, vbIn, now)
+	resolvedVarID, variantCreated, err := resolveOrCreateVariantAndBarcodesTx(r.Context(), tx, productID, vbIn, now)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
+	}
+	if variantCreated || len(varCFOps) > 0 {
+		if prodCatID == 0 {
+			if err := tx.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, productID).Scan(&prodCatID); err != nil {
+				writeError(w, http.StatusNotFound, "product not found")
+				return
+			}
+		}
+		if variantCreated {
+			if err := s.validateRequiredCustomFields(r.Context(), tx, prodCatID, "variant_custom_field_values", "variant_id", 0, productID, customFieldScopeProduct, varCFOps); err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+		} else if resolvedVarID != nil && *resolvedVarID > 0 {
+			if err := s.validateRequiredCustomFields(r.Context(), tx, prodCatID, "variant_custom_field_values", "variant_id", *resolvedVarID, productID, customFieldScopeProduct, varCFOps); err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+		}
+	}
+	if len(varCFOps) > 0 && resolvedVarID != nil && *resolvedVarID > 0 {
+		if err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", *resolvedVarID, varCFOps, now); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
 	}
 
 	if _, err := tx.ExecContext(r.Context(), `

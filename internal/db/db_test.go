@@ -1024,3 +1024,261 @@ func TestMigration019RenameItemPriceCents(t *testing.T) {
 		t.Fatalf("expected CHECK constraint failure for negative item_price_cents after migration")
 	}
 }
+
+func TestMigration020CategoryCustomFields(t *testing.T) {
+	conn, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer conn.Close()
+
+	// Verify all 4 tables exist.
+	for _, tbl := range []string{
+		"category_custom_fields",
+		"product_custom_field_values",
+		"variant_custom_field_values",
+		"item_custom_field_values",
+	} {
+		var name string
+		if err := conn.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&name); err != nil {
+			t.Fatalf("expected table %q: %v", tbl, err)
+		}
+	}
+
+	now := NowUTC()
+	res, err := conn.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Gift Cards', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Wallet', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Target Gift Card', ?, ?, ?, ?)`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert product: %v", err)
+	}
+	prodID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`INSERT INTO variants (product_id, name, created_at, updated_at) VALUES (?, 'Digital', ?, ?)`, prodID, now, now)
+	if err != nil {
+		t.Fatalf("insert variant: %v", err)
+	}
+	varID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`INSERT INTO items (product_id, variant_id, location_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, prodID, varID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert item: %v", err)
+	}
+	itemID, _ := res.LastInsertId()
+
+	// CHECK constraints on category_custom_fields.
+	if _, err := conn.Exec(`
+		INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, created_at, updated_at)
+		VALUES (?, 'bad_scope', 'Bad Scope', 'variant', 'text', ?, ?)
+	`, catID, now, now); err == nil {
+		t.Fatalf("expected CHECK violation for invalid scope")
+	}
+	if _, err := conn.Exec(`
+		INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, created_at, updated_at)
+		VALUES (?, 'bad_type', 'Bad Type', 'item', 'date', ?, ?)
+	`, catID, now, now); err == nil {
+		t.Fatalf("expected CHECK violation for invalid field_type")
+	}
+	if _, err := conn.Exec(`
+		INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, sensitive, created_at, updated_at)
+		VALUES (?, 'bad_sens', 'Bad Sens', 'item', 'text', 2, ?, ?)
+	`, catID, now, now); err == nil {
+		t.Fatalf("expected CHECK violation for invalid sensitive flag")
+	}
+
+	// Valid fields + UNIQUE(category_id, key).
+	res, err = conn.Exec(`
+		INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, sensitive, sort_order, created_at, updated_at)
+		VALUES (?, 'card_number', 'Card Number', 'item', 'text', 1, 0, ?, ?)
+	`, catID, now, now)
+	if err != nil {
+		t.Fatalf("insert card_number field: %v", err)
+	}
+	cardFieldID, _ := res.LastInsertId()
+
+	if _, err := conn.Exec(`
+		INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, created_at, updated_at)
+		VALUES (?, 'card_number', 'Dup', 'item', 'text', ?, ?)
+	`, catID, now, now); err == nil {
+		t.Fatalf("expected UNIQUE violation for duplicate (category_id, key)")
+	}
+
+	res, err = conn.Exec(`
+		INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, sensitive, sort_order, created_at, updated_at)
+		VALUES (?, 'pin', 'PIN', 'item', 'text', 1, 1, ?, ?)
+	`, catID, now, now)
+	if err != nil {
+		t.Fatalf("insert pin field: %v", err)
+	}
+	pinFieldID, _ := res.LastInsertId()
+
+	res, err = conn.Exec(`
+		INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, sensitive, sort_order, created_at, updated_at)
+		VALUES (?, 'reloadable', 'Reloadable', 'product', 'boolean', 0, 0, ?, ?)
+	`, catID, now, now)
+	if err != nil {
+		t.Fatalf("insert reloadable field: %v", err)
+	}
+	reloadFieldID, _ := res.LastInsertId()
+
+	// Preserve leading zeros and long digit strings verbatim.
+	if _, err := conn.Exec(`
+		INSERT INTO item_custom_field_values (item_id, field_id, value_text, updated_at)
+		VALUES (?, ?, '6006491234567890', ?), (?, ?, '0042', ?)
+	`, itemID, cardFieldID, now, itemID, pinFieldID, now); err != nil {
+		t.Fatalf("insert item custom field values: %v", err)
+	}
+	var gotCard, gotPin string
+	if err := conn.QueryRow(`SELECT value_text FROM item_custom_field_values WHERE item_id = ? AND field_id = ?`, itemID, cardFieldID).Scan(&gotCard); err != nil || gotCard != "6006491234567890" {
+		t.Fatalf("card_number = %q (err=%v), want 6006491234567890", gotCard, err)
+	}
+	if err := conn.QueryRow(`SELECT value_text FROM item_custom_field_values WHERE item_id = ? AND field_id = ?`, itemID, pinFieldID).Scan(&gotPin); err != nil || gotPin != "0042" {
+		t.Fatalf("pin = %q (err=%v), want 0042", gotPin, err)
+	}
+
+	// CHECK constraint on value_bool.
+	if _, err := conn.Exec(`
+		INSERT INTO product_custom_field_values (product_id, field_id, value_bool, updated_at)
+		VALUES (?, ?, 2, ?)
+	`, prodID, reloadFieldID, now); err == nil {
+		t.Fatalf("expected CHECK violation for invalid value_bool")
+	}
+
+	// Valid product & variant values.
+	if _, err := conn.Exec(`
+		INSERT INTO product_custom_field_values (product_id, field_id, value_bool, updated_at)
+		VALUES (?, ?, 1, ?)
+	`, prodID, reloadFieldID, now); err != nil {
+		t.Fatalf("insert product value: %v", err)
+	}
+	if _, err := conn.Exec(`
+		INSERT INTO variant_custom_field_values (variant_id, field_id, value_bool, updated_at)
+		VALUES (?, ?, 0, ?)
+	`, varID, reloadFieldID, now); err != nil {
+		t.Fatalf("insert variant value: %v", err)
+	}
+
+	// ON DELETE CASCADE when deleting field definition.
+	if _, err := conn.Exec(`DELETE FROM category_custom_fields WHERE id = ?`, pinFieldID); err != nil {
+		t.Fatalf("delete pin field: %v", err)
+	}
+	var cnt int
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM item_custom_field_values WHERE field_id = ?`, pinFieldID).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("expected pin item value cascaded, got %d", cnt)
+	}
+
+	// ON DELETE CASCADE when deleting item, variant, product.
+	if _, err := conn.Exec(`DELETE FROM items WHERE id = ?`, itemID); err != nil {
+		t.Fatalf("delete item: %v", err)
+	}
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM item_custom_field_values WHERE item_id = ?`, itemID).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("expected item values cascaded, got %d", cnt)
+	}
+
+	if _, err := conn.Exec(`DELETE FROM variants WHERE id = ?`, varID); err != nil {
+		t.Fatalf("delete variant: %v", err)
+	}
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM variant_custom_field_values WHERE variant_id = ?`, varID).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("expected variant values cascaded, got %d", cnt)
+	}
+
+	if _, err := conn.Exec(`DELETE FROM products WHERE id = ?`, prodID); err != nil {
+		t.Fatalf("delete product: %v", err)
+	}
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM product_custom_field_values WHERE product_id = ?`, prodID).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("expected product values cascaded, got %d", cnt)
+	}
+
+	// ON DELETE CASCADE when deleting category removes its field definitions.
+	if _, err := conn.Exec(`DELETE FROM categories WHERE id = ?`, catID); err != nil {
+		t.Fatalf("delete category: %v", err)
+	}
+	_ = conn.QueryRow(`SELECT COUNT(1) FROM category_custom_fields WHERE category_id = ?`, catID).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("expected category custom fields cascaded, got %d", cnt)
+	}
+
+	// Upgrade from 001..019 succeeds non-destructively and is idempotent.
+	dbPath := filepath.Join(t.TempDir(), "upgrade_019.db")
+	rawDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	preMigration := []string{
+		"001_initial.sql", "002_product_merges.sql", "003_user_theme.sql",
+		"004_user_quick_actions.sql", "005_api_tokens.sql", "006_notifications.sql",
+		"007_universal_label_printing.sql", "008_shopping_mode.sql", "009_shopping_list_pending.sql",
+		"010_unify_shopping.sql", "011_store_and_price_tracking.sql", "012_clean_ingress_base_url.sql",
+		"013_home_assistant_identities.sql", "014_shopping_list_quantity.sql", "015_consumed_reason.sql",
+		"016_location_last_audited.sql", "017_named_items.sql", "018_count_measurement.sql",
+		"019_rename_item_price_cents.sql",
+	}
+	for _, m := range preMigration {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+	if _, err := rawDB.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Food', ?, ?)`, now, now); err != nil {
+		t.Fatalf("seed category: %v", err)
+	}
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 020 failed: %v", err)
+	}
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("idempotent re-Migrate 020 failed: %v", err)
+	}
+	var existingCat string
+	if err := rawDB.QueryRow(`SELECT name FROM categories WHERE name = 'Food'`).Scan(&existingCat); err != nil || existingCat != "Food" {
+		t.Fatalf("existing category not preserved: %v", err)
+	}
+
+	// Verify category_custom_fields.required defaults to 0, accepts 1, and enforces CHECK (0, 1).
+	var foodCatID int64
+	if err := rawDB.QueryRow(`SELECT id FROM categories WHERE name = 'Food'`).Scan(&foodCatID); err != nil {
+		t.Fatalf("lookup food category: %v", err)
+	}
+	res, err = rawDB.Exec(`
+		INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, sensitive, sort_order, created_at, updated_at)
+		VALUES (?, 'organic', 'Organic', 'product', 'boolean', 0, 0, ?, ?)
+	`, foodCatID, now, now)
+	if err != nil {
+		t.Fatalf("insert default required field: %v", err)
+	}
+	orgFieldID, _ := res.LastInsertId()
+	var reqDefault int
+	if err := rawDB.QueryRow(`SELECT required FROM category_custom_fields WHERE id = ?`, orgFieldID).Scan(&reqDefault); err != nil || reqDefault != 0 {
+		t.Fatalf("expected required default 0, got %d err=%v", reqDefault, err)
+	}
+	if _, err := rawDB.Exec(`UPDATE category_custom_fields SET required = 1 WHERE id = ?`, orgFieldID); err != nil {
+		t.Fatalf("expected required=1 to succeed: %v", err)
+	}
+	if _, err := rawDB.Exec(`UPDATE category_custom_fields SET required = 2 WHERE id = ?`, orgFieldID); err == nil {
+		t.Fatalf("expected CHECK violation for required=2")
+	}
+}

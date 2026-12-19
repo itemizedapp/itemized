@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import {
   apiFetch,
+  CategoryCustomField,
+  CustomFieldsMap,
   invalidateInventoryQueries,
   Item,
   Location,
@@ -11,6 +13,13 @@ import {
   StoreLayout,
   Variant,
 } from "../../api";
+import {
+  CustomFieldDraftMap,
+  CustomFieldInputs,
+  customFieldsToDraft,
+  serializeCustomFieldsDraft,
+  validateRequiredCustomFieldsDraft,
+} from "../CustomFieldsInputs";
 import {
   computeItemPriceMinorUnits,
   formatMinorUnits,
@@ -57,6 +66,10 @@ interface ItemEditModalProps {
   locations: Location[];
   stores: StoreLayout[];
   currencyCode: string;
+  itemCustomFields?: CategoryCustomField[];
+  revealedItemCustomFields?: CustomFieldsMap;
+  onRevealSensitive?: () => Promise<void> | void;
+  revealingSensitive?: boolean;
   onCreateLocation?: (input: HierarchyCreateInput) => Promise<Location>;
   onStoreCreated?: (store: StoreLayout) => void;
   onClose: () => void;
@@ -70,6 +83,10 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   locations,
   stores,
   currencyCode,
+  itemCustomFields = [],
+  revealedItemCustomFields,
+  onRevealSensitive,
+  revealingSensitive = false,
   onCreateLocation,
   onStoreCreated,
   onClose,
@@ -122,6 +139,30 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   );
 
   const [dirtyFields, setDirtyFields] = useState<Set<EditFieldKey>>(() => new Set());
+  const scopedItemFields = useMemo(
+    () => itemCustomFields.filter((f) => f.scope === "item"),
+    [itemCustomFields]
+  );
+  const [cfDraft, setCfDraft] = useState<CustomFieldDraftMap>(() =>
+    !isBulk ? customFieldsToDraft(scopedItemFields, items[0]?.custom_fields) : {}
+  );
+  const [cfDirtyKeys, setCfDirtyKeys] = useState<Set<string>>(() => new Set());
+  const sensitiveRevealed = revealedItemCustomFields !== undefined;
+
+  useEffect(() => {
+    if (isBulk || !revealedItemCustomFields) return;
+    setCfDraft((prev) => {
+      const next = { ...prev };
+      for (const f of scopedItemFields) {
+        if (!cfDirtyKeys.has(f.key) && revealedItemCustomFields[f.key] !== undefined) {
+          const val = revealedItemCustomFields[f.key];
+          next[f.key] = f.field_type === "boolean" ? (val ? "true" : "false") : String(val);
+        }
+      }
+      return next;
+    });
+  }, [isBulk, revealedItemCustomFields, scopedItemFields, cfDirtyKeys]);
+
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -161,7 +202,19 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
     if (saving) return;
     setErrorMsg(null);
 
-    if (dirtyFields.size === 0) {
+    if (!isBulk) {
+      const reqErr = validateRequiredCustomFieldsDraft(scopedItemFields, cfDraft, {
+        dirtyKeys: cfDirtyKeys,
+        existingSensitiveSet: items[0]?.sensitive_fields_set,
+      });
+      if (reqErr) {
+        setErrorMsg(reqErr);
+        return;
+      }
+    }
+
+    const hasCFChanges = !isBulk && cfDirtyKeys.size > 0;
+    if (dirtyFields.size === 0 && !hasCFChanges) {
       onClose();
       return;
     }
@@ -214,6 +267,16 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
     if (dirtyFields.has("notes")) {
       const trimmed = notes.trim();
       fields.notes = trimmed || null;
+    }
+    if (hasCFChanges) {
+      const cfSerialized = serializeCustomFieldsDraft(scopedItemFields, cfDraft, cfDirtyKeys);
+      if (cfSerialized.error) {
+        setErrorMsg(cfSerialized.error);
+        return;
+      }
+      if (Object.keys(cfSerialized.payload).length > 0) {
+        fields.custom_fields = cfSerialized.payload;
+      }
     }
 
     setSaving(true);
@@ -642,6 +705,45 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
               </span>
             )}
           </div>
+
+          {!isBulk && scopedItemFields.length > 0 && (
+            <div
+              data-testid="item-edit-custom-fields"
+              className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800"
+            >
+              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {scopedItemFields.some((f) => f.required)
+                  ? "Custom Fields"
+                  : "Custom Fields (Optional)"}
+              </div>
+              <CustomFieldInputs
+                fields={scopedItemFields}
+                draft={cfDraft}
+                dirtyKeys={cfDirtyKeys}
+                onChange={(key, val) => {
+                  setCfDirtyKeys((prev) => {
+                    const next = new Set(prev);
+                    next.add(key);
+                    return next;
+                  });
+                  setCfDraft((prev) => ({ ...prev, [key]: val }));
+                }}
+                onClear={(key) => {
+                  setCfDirtyKeys((prev) => {
+                    const next = new Set(prev);
+                    next.add(key);
+                    return next;
+                  });
+                  setCfDraft((prev) => ({ ...prev, [key]: "" }));
+                }}
+                sensitiveSet={items[0]?.sensitive_fields_set}
+                sensitiveRevealed={sensitiveRevealed}
+                revealingSensitive={revealingSensitive}
+                onRevealSensitive={onRevealSensitive ? () => void onRevealSensitive() : undefined}
+                ariaPrefix="Edit custom field"
+              />
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-4 py-3 dark:border-slate-800">
@@ -655,7 +757,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
           </button>
           <button
             type="submit"
-            disabled={saving || dirtyFields.size === 0}
+            disabled={saving || (dirtyFields.size === 0 && (isBulk || cfDirtyKeys.size === 0))}
             className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
           >
             {saving ? "Saving..." : isBulk ? `Save Changes (${items.length})` : "Save Changes"}

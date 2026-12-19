@@ -4,6 +4,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Pencil, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, Trash2, X } from "lucide-react";
 import {
   apiFetch,
+  CategoryCustomField,
+  CustomFieldsMap,
+  fetchCategoryFields,
   invalidateInventoryQueries,
   Item,
   Location,
@@ -18,6 +21,7 @@ import {
   Variant,
 } from "../api";
 import { BarcodeScanModal } from "../components/BarcodeScanModal";
+import { formatCustomFieldValue, SensitiveValueDisplay } from "../components/CustomFieldsInputs";
 import { HierarchyCreateInput } from "../components/HierarchySelect";
 import { ItemBulkBusyAction, ItemsBulkBar } from "../components/ItemsBulkBar";
 import { formatMeasurement } from "../components/MeasurementFields";
@@ -55,6 +59,8 @@ export const ProductDetailPage: React.FC = () => {
   const [addItemModalOpen, setAddItemModalOpen] = useState(false);
   const [editingItems, setEditingItems] = useState<Item[] | null>(null);
   const [variantModalTarget, setVariantModalTarget] = useState<null | { variant: Variant | null }>(null);
+  const [revealedDetail, setRevealedDetail] = useState<ProductDetailResponse | null>(null);
+  const [revealingSensitive, setRevealingSensitive] = useState(false);
 
   const [createdLocations, setCreatedLocations] = useState<Location[]>([]);
   const [createdStores, setCreatedStores] = useState<StoreLayout[]>([]);
@@ -86,6 +92,18 @@ export const ProductDetailPage: React.FC = () => {
     queryKey: ["store-layouts"],
     queryFn: () => apiFetch<{ store_layouts: StoreLayout[] }>("/api/store-layouts"),
   });
+  const needsCategoryFieldsFallback = Boolean(
+    data?.product?.category_id && data.category_custom_fields === undefined
+  );
+  const { data: fallbackCatFields } = useQuery({
+    queryKey: ["category-fields", data?.product?.category_id],
+    queryFn: () => fetchCategoryFields(data!.product.category_id),
+    enabled: needsCategoryFieldsFallback,
+  });
+
+  useEffect(() => {
+    setRevealedDetail(null);
+  }, [id]);
 
   const locations = useMemo(() => {
     const map = new Map<number, Location>();
@@ -176,7 +194,22 @@ export const ProductDetailPage: React.FC = () => {
   };
 
   const refresh = () => {
+    setRevealedDetail(null);
     invalidateInventoryQueries(qc);
+  };
+
+  const handleRevealSensitive = async () => {
+    if (!id || revealingSensitive) return;
+    setRevealingSensitive(true);
+    setErrorMsg(null);
+    try {
+      const res = await apiFetch<ProductDetailResponse>(`/api/products/${id}?include_sensitive=true`);
+      setRevealedDetail(res);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to reveal sensitive values");
+    } finally {
+      setRevealingSensitive(false);
+    }
   };
 
   const handleCreateLocation = async (input: HierarchyCreateInput): Promise<Location> => {
@@ -204,6 +237,65 @@ export const ProductDetailPage: React.FC = () => {
     entries: [],
   };
   const recentConsumed = data.recent_consumed ?? [];
+  const allCategoryFields: CategoryCustomField[] =
+    data.category_custom_fields ?? fallbackCatFields?.fields ?? [];
+  const productCustomFields = allCategoryFields.filter((f) => f.scope === "product");
+  const itemCustomFields = allCategoryFields.filter((f) => f.scope === "item");
+  const revealedProductCF: CustomFieldsMap | undefined = revealedDetail?.product?.custom_fields;
+  const revealedVariantCFById = new Map<number, CustomFieldsMap>(
+    (revealedDetail?.variants ?? []).map((v) => [v.id, v.custom_fields ?? {}])
+  );
+  const revealedItemCFById = new Map<number, CustomFieldsMap>(
+    [...(revealedDetail?.items ?? []), ...(revealedDetail?.recent_consumed ?? [])].map((it) => [
+      it.id,
+      it.custom_fields ?? {},
+    ])
+  );
+
+  const renderFieldEntries = (
+    fields: CategoryCustomField[],
+    values: CustomFieldsMap | undefined,
+    sensitiveSet: string[] | undefined,
+    revealedValues: CustomFieldsMap | undefined,
+    testPrefix: string
+  ) => {
+    const entries = fields.filter((f) => {
+      if (f.sensitive) {
+        return Boolean(sensitiveSet?.includes(f.key)) || revealedValues?.[f.key] !== undefined;
+      }
+      return values?.[f.key] !== undefined;
+    });
+    if (entries.length === 0) return null;
+    return (
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs" data-testid={testPrefix}>
+        {entries.map((f) => {
+          const isSens = f.sensitive;
+          const plainVal = isSens ? revealedValues?.[f.key] : values?.[f.key];
+          return (
+            <span key={f.key} className="inline-flex flex-wrap items-center gap-1">
+              <span className="text-slate-500 dark:text-slate-400">{f.name}:</span>
+              {isSens ? (
+                <SensitiveValueDisplay
+                  label={f.name}
+                  value={plainVal}
+                  fieldType={f.field_type}
+                  revealed={revealedValues !== undefined}
+                  revealing={revealingSensitive}
+                  onReveal={() => void handleRevealSensitive()}
+                  onHide={() => setRevealedDetail(null)}
+                  testIdPrefix={`${testPrefix}-${f.key}`}
+                />
+              ) : (
+                <span className="font-medium text-slate-800 dark:text-slate-100">
+                  {formatCustomFieldValue(f, plainVal)}
+                </span>
+              )}
+            </span>
+          );
+        })}
+      </div>
+    );
+  };
 
   const getDraft = (vid: number) => barcodeDrafts[vid] || { barcode: "", qty: 1 };
   const setDraft = (vid: number, patch: Partial<{ barcode: string; qty: number }>) => {
@@ -524,6 +616,13 @@ export const ProductDetailPage: React.FC = () => {
           </div>
         );
       })()}
+      {renderFieldEntries(
+        productCustomFields,
+        product.custom_fields,
+        product.sensitive_fields_set,
+        revealedProductCF,
+        "product-custom-fields"
+      )}
 
       {/* Items in Stock: Cards on mobile (md:hidden), Table on desktop (hidden md:block) */}
       <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4">
@@ -627,6 +726,13 @@ export const ProductDetailPage: React.FC = () => {
                       <div className="rounded-lg bg-slate-50 dark:bg-slate-900/80 px-2.5 py-2 text-xs text-slate-700 dark:text-slate-300">
                         <p className="whitespace-pre-wrap break-words">{it.notes}</p>
                       </div>
+                    )}
+                    {renderFieldEntries(
+                      itemCustomFields,
+                      it.custom_fields,
+                      it.sensitive_fields_set,
+                      revealedItemCFById.get(it.id),
+                      `item-mobile-cf-${it.id}`
                     )}
 
                     <div className={`grid ${gridColsClass} gap-2 pt-1`}>
@@ -754,11 +860,26 @@ export const ProductDetailPage: React.FC = () => {
                         <td className="py-2.5 pr-3 text-xs text-slate-600 dark:text-slate-400">{it.opened_on_date || "—"}</td>
                         <td className="py-2.5 pr-3 text-xs text-slate-800 dark:text-slate-200">{it.due_on_date || "—"}</td>
                         <td className="max-w-xs py-2.5 pr-3 text-xs text-slate-700 dark:text-slate-300">
-                          {it.notes ? (
-                            <span className="whitespace-pre-wrap break-words">{it.notes}</span>
-                          ) : (
-                            <span className="text-slate-500">—</span>
-                          )}
+                          <div className="space-y-1">
+                            {it.notes ? (
+                              <span className="whitespace-pre-wrap break-words">{it.notes}</span>
+                            ) : (
+                              !(
+                                itemCustomFields.some((f) =>
+                                  f.sensitive
+                                    ? Boolean(it.sensitive_fields_set?.includes(f.key))
+                                    : it.custom_fields?.[f.key] !== undefined
+                                )
+                              ) && <span className="text-slate-500">—</span>
+                            )}
+                            {renderFieldEntries(
+                              itemCustomFields,
+                              it.custom_fields,
+                              it.sensitive_fields_set,
+                              revealedItemCFById.get(it.id),
+                              `item-desktop-cf-${it.id}`
+                            )}
+                          </div>
                         </td>
                         <td className="whitespace-nowrap py-2.5 text-right space-x-1.5">
                           {!it.opened_on_date && (
@@ -878,6 +999,13 @@ export const ProductDetailPage: React.FC = () => {
                   </div>
 
                   {/* Existing Barcodes */}
+                  {renderFieldEntries(
+                    productCustomFields,
+                    v.custom_fields,
+                    v.sensitive_fields_set,
+                    revealedVariantCFById.get(v.id),
+                    `variant-cf-${v.id}`
+                  )}
                   <div className="flex flex-wrap gap-1.5">
                     {(v.barcodes ?? []).map((b) => (
                       <span key={b.id} className="inline-flex items-center gap-1.5 rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-mono text-xs text-slate-700 dark:text-slate-300">
@@ -1030,6 +1158,8 @@ export const ProductDetailPage: React.FC = () => {
           variants={variants}
           locations={locations}
           stores={stores}
+          itemCustomFields={itemCustomFields}
+          productCustomFields={productCustomFields}
           onCreateLocation={handleCreateLocation}
           onStoreCreated={(s) => setCreatedStores((prev) => [...prev, s])}
           onClose={() => setAddItemModalOpen(false)}
@@ -1053,6 +1183,12 @@ export const ProductDetailPage: React.FC = () => {
           locations={locations}
           stores={stores}
           currencyCode={currencyCode}
+          itemCustomFields={itemCustomFields}
+          revealedItemCustomFields={
+            editingItems.length === 1 ? revealedItemCFById.get(editingItems[0].id) : undefined
+          }
+          onRevealSensitive={() => handleRevealSensitive()}
+          revealingSensitive={revealingSensitive}
           onCreateLocation={handleCreateLocation}
           onStoreCreated={(s) => setCreatedStores((prev) => [...prev, s])}
           onClose={() => setEditingItems(null)}
@@ -1075,6 +1211,16 @@ export const ProductDetailPage: React.FC = () => {
         <VariantModal
           productId={product.id}
           variant={variantModalTarget.variant}
+          productFields={productCustomFields}
+          productCustomFields={revealedProductCF ?? product.custom_fields}
+          productSensitiveFieldsSet={product.sensitive_fields_set}
+          revealedVariantCustomFields={
+            variantModalTarget.variant
+              ? revealedVariantCFById.get(variantModalTarget.variant.id)
+              : undefined
+          }
+          onRevealSensitive={() => handleRevealSensitive()}
+          revealingSensitive={revealingSensitive}
           onClose={() => setVariantModalTarget(null)}
           onSaved={(msg) => showStatusToast(msg)}
         />

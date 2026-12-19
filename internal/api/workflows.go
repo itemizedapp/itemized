@@ -245,8 +245,10 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		PurchasedOnDate    *string       `json:"purchased_on_date"`
 		DueOnDate          *string       `json:"due_on_date"`
 		Quantity           int           `json:"quantity"`
-		Notes              *string       `json:"notes"`
-		LabelPrintMode     string        `json:"label_print_mode"`
+		Notes                *string        `json:"notes"`
+		CustomFields         map[string]any `json:"custom_fields,omitempty"`
+		VariantCustomFields  map[string]any `json:"variant_custom_fields,omitempty"`
+		LabelPrintMode       string         `json:"label_print_mode"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -296,9 +298,25 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 
 	now := db.NowUTC()
 	var productID int64
+	var prodCatID int64
+	var prodCFOps []customFieldOp
 	if req.ProductID != nil && *req.ProductID > 0 {
 		productID = *req.ProductID
+		if err := tx.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, productID).Scan(&prodCatID); err != nil {
+			writeError(w, http.StatusNotFound, "product not found")
+			return
+		}
 	} else {
+		prodCatID = req.NewProduct.CategoryID
+		prodCFOps, err = s.prepareCustomFieldOps(r.Context(), tx, prodCatID, "product_custom_field_values", "product_id", 0, customFieldScopeProduct, req.NewProduct.CustomFields)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		if err := s.validateRequiredCustomFields(r.Context(), tx, prodCatID, "product_custom_field_values", "product_id", 0, 0, customFieldScopeProduct, prodCFOps); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
 		if existingID, existingName, found, err := s.findProductByNormalizedName(r.Context(), tx, req.NewProduct.Name, 0); err != nil {
 			writeInternalError(w, "purchase duplicate product check", err)
 			return
@@ -317,27 +335,73 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusUnprocessableEntity, "unable to create product")
 			return
 		}
+		if len(prodCFOps) > 0 {
+			if err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", productID, prodCFOps, now); err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+		}
 	}
 
-	variantID, err := resolveOrCreateVariantAndBarcodesTx(r.Context(), tx, productID, variantBarcodeInput{
-		VariantID:          req.VariantID,
-		VariantName:        req.VariantName,
-		VariantVolumeValue: req.VariantVolumeValue,
-		VariantVolumeUnit:  req.VariantVolumeUnit,
-		VariantWeightValue: req.VariantWeightValue,
-		VariantWeightUnit:  req.VariantWeightUnit,
-		VariantLengthValue: req.VariantLengthValue,
-		VariantLengthUnit:  req.VariantLengthUnit,
-		VariantCountValue:  req.VariantCountValue,
-		VariantCountUnit:   req.VariantCountUnit,
-		Barcode:            req.Barcode,
-		BarcodeQuantity:    req.BarcodeQuantity,
-		SecondBarcode:      req.SecondBarcode,
-		SecondBarcodeQty:   req.SecondBarcodeQty,
+	itemCFOps, err := s.prepareCustomFieldOps(r.Context(), tx, prodCatID, "item_custom_field_values", "item_id", 0, customFieldScopeItem, req.CustomFields)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := s.validateRequiredCustomFields(r.Context(), tx, prodCatID, "item_custom_field_values", "item_id", 0, 0, customFieldScopeItem, itemCFOps); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	var varCFOps []customFieldOp
+	if len(req.VariantCustomFields) > 0 {
+		var targetVarID int64
+		if req.VariantID != nil {
+			targetVarID = *req.VariantID
+		}
+		varCFOps, err = s.prepareCustomFieldOps(r.Context(), tx, prodCatID, "variant_custom_field_values", "variant_id", targetVarID, customFieldScopeProduct, req.VariantCustomFields)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+
+	variantID, variantCreated, err := resolveOrCreateVariantAndBarcodesTx(r.Context(), tx, productID, variantBarcodeInput{
+		VariantID:              req.VariantID,
+		VariantName:            req.VariantName,
+		VariantVolumeValue:     req.VariantVolumeValue,
+		VariantVolumeUnit:      req.VariantVolumeUnit,
+		VariantWeightValue:     req.VariantWeightValue,
+		VariantWeightUnit:      req.VariantWeightUnit,
+		VariantLengthValue:     req.VariantLengthValue,
+		VariantLengthUnit:      req.VariantLengthUnit,
+		VariantCountValue:      req.VariantCountValue,
+		VariantCountUnit:       req.VariantCountUnit,
+		Barcode:                req.Barcode,
+		BarcodeQuantity:        req.BarcodeQuantity,
+		SecondBarcode:          req.SecondBarcode,
+		SecondBarcodeQty:       req.SecondBarcodeQty,
+		HasVariantCustomFields: len(varCFOps) > 0,
 	}, now)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
+	}
+	if variantCreated {
+		if err := s.validateRequiredCustomFields(r.Context(), tx, prodCatID, "variant_custom_field_values", "variant_id", 0, productID, customFieldScopeProduct, varCFOps); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	} else if len(varCFOps) > 0 && variantID != nil && *variantID > 0 {
+		if err := s.validateRequiredCustomFields(r.Context(), tx, prodCatID, "variant_custom_field_values", "variant_id", *variantID, productID, customFieldScopeProduct, varCFOps); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if len(varCFOps) > 0 && variantID != nil && *variantID > 0 {
+		if err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", *variantID, varCFOps, now); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
 	}
 
 	// Determine location and dates
@@ -372,6 +436,12 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		id, _ := res.LastInsertId()
+		if len(itemCFOps) > 0 {
+			if err := applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", id, itemCFOps, now); err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+		}
 		createdIDs = append(createdIDs, id)
 	}
 
@@ -413,6 +483,9 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		if it, err := s.getItemByID(r.Context(), id); err == nil {
 			created = append(created, *it)
 		}
+	}
+	if p != nil {
+		_, _ = s.attachProductDetailCustomFields(r.Context(), p, nil, created, nil, false)
 	}
 
 	mode := req.LabelPrintMode

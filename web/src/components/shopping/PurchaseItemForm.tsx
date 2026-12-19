@@ -1,6 +1,7 @@
 import React from "react";
 import { ChevronDown, ChevronRight, Plus, ScanBarcode, Snowflake } from "lucide-react";
-import { Category, Location, Product, ShoppingPriceHint, StoreLayout, Variant } from "../../api";
+import { Category, CategoryCustomField, CustomFieldsMap, Location, Product, ShoppingPriceHint, StoreLayout, Variant } from "../../api";
+import { CustomFieldDraftMap, CustomFieldInputs } from "../CustomFieldsInputs";
 import {
   computeItemPriceMinorUnits,
   formatMinorUnits,
@@ -85,6 +86,20 @@ export interface PurchaseItemFormProps {
   itemName?: string;
   onItemNameChange?: (name: string) => void;
   itemNameInputRef?: React.RefObject<HTMLInputElement | null>;
+
+  // Item-scoped custom fields (optional)
+  itemCustomFields?: CategoryCustomField[];
+  itemCustomFieldValues?: CustomFieldDraftMap;
+  onItemCustomFieldChange?: (key: string, value: string) => void;
+
+  // Product-scoped custom fields (optional; shown when creating a new product or attaching a new variant)
+  productCustomFields?: CategoryCustomField[];
+  newProdCustomFieldValues?: CustomFieldDraftMap;
+  onNewProdCustomFieldChange?: (key: string, value: string) => void;
+  variantCustomFieldValues?: CustomFieldDraftMap;
+  onVariantCustomFieldChange?: (key: string, value: string) => void;
+  inheritedProductCustomFields?: CustomFieldsMap;
+  inheritedProductSensitiveFieldsSet?: string[];
 
   // Variant & Barcode Details
   variants?: Variant[];
@@ -174,6 +189,16 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   itemName = "",
   onItemNameChange,
   itemNameInputRef,
+  itemCustomFields = [],
+  itemCustomFieldValues = {},
+  onItemCustomFieldChange,
+  productCustomFields = [],
+  newProdCustomFieldValues = {},
+  onNewProdCustomFieldChange,
+  variantCustomFieldValues = {},
+  onVariantCustomFieldChange,
+  inheritedProductCustomFields,
+  inheritedProductSensitiveFieldsSet,
   variants = [],
   variantId,
   onVariantIdChange,
@@ -199,6 +224,27 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   submitTone = "indigo",
   footer,
 }) => {
+  const scopedProductFields = productCustomFields.filter((f) => f.scope === "product");
+  const scopedItemFields = itemCustomFields.filter((f) => f.scope === "item");
+  const isCreatingVariant =
+    variantId == null &&
+    (Boolean(variantName.trim()) ||
+      Boolean(primaryBarcode.trim()) ||
+      Boolean(secondBarcode.trim()) ||
+      Boolean(variantMeasurement.type) ||
+      Object.values(variantCustomFieldValues).some((v) => v !== ""));
+  const hasRequiredProductField = scopedProductFields.some((f) => f.required);
+  const hasRequiredVariantField =
+    !creatingNew &&
+    isCreatingVariant &&
+    scopedProductFields.some(
+      (f) =>
+        f.required &&
+        inheritedProductCustomFields?.[f.key] === undefined &&
+        !inheritedProductSensitiveFieldsSet?.includes(f.key)
+    );
+  const hasRequiredItemField = scopedItemFields.some((f) => f.required);
+
   return (
     <form
       onSubmit={onSubmit}
@@ -295,6 +341,27 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
               ariaPrefix="Product measurement"
             />
           </div>
+          {scopedProductFields.length > 0 &&
+            onNewProdCustomFieldChange && (
+              <div
+                data-testid="purchase-new-product-custom-fields"
+                className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800 sm:col-span-2"
+              >
+                <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {hasRequiredProductField
+                    ? "Product Custom Fields"
+                    : "Product Custom Fields (Optional)"}
+                </div>
+                <CustomFieldInputs
+                  fields={scopedProductFields}
+                  draft={newProdCustomFieldValues}
+                  onChange={onNewProdCustomFieldChange}
+                  onClear={(key) => onNewProdCustomFieldChange(key, "")}
+                  ariaPrefix="Product custom field"
+                  enforceRequired={true}
+                />
+              </div>
+            )}
         </div>
       )}
 
@@ -738,9 +805,52 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 ariaPrefix="Variant measurement"
               />
             )}
+            {variantId == null &&
+              scopedProductFields.length > 0 &&
+              onVariantCustomFieldChange && (
+                <div
+                  data-testid="purchase-variant-custom-fields"
+                  className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800"
+                >
+                  <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {hasRequiredVariantField
+                      ? "Variant Custom Fields"
+                      : "Variant Custom Field Overrides (Optional)"}
+                  </div>
+                  <CustomFieldInputs
+                    fields={scopedProductFields}
+                    draft={variantCustomFieldValues}
+                    onChange={onVariantCustomFieldChange}
+                    onClear={(key) => onVariantCustomFieldChange(key, "")}
+                    inheritedValues={inheritedProductCustomFields}
+                    inheritedSensitiveSet={inheritedProductSensitiveFieldsSet}
+                    ariaPrefix="Variant custom field"
+                    enforceRequired={!creatingNew && isCreatingVariant}
+                  />
+                </div>
+              )}
           </div>
         )}
       </div>
+
+      {scopedItemFields.length > 0 && onItemCustomFieldChange && (
+        <div
+          data-testid="purchase-item-custom-fields"
+          className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800"
+        >
+          <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            {hasRequiredItemField ? "Item Details" : "Item Details (Optional)"}
+          </div>
+          <CustomFieldInputs
+            fields={scopedItemFields}
+            draft={itemCustomFieldValues}
+            onChange={onItemCustomFieldChange}
+            onClear={(key) => onItemCustomFieldChange(key, "")}
+            ariaPrefix="Item custom field"
+            enforceRequired={true}
+          />
+        </div>
+      )}
 
       {footer ? (
         footer

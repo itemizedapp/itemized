@@ -1,7 +1,14 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, apiFetch, Category, invalidateInventoryQueries, Location, Product, usePrintersEnabled } from "../api";
+import { ApiError, apiFetch, Category, fetchCategoryFields, invalidateInventoryQueries, Location, Product, ProductDetailResponse, usePrintersEnabled } from "../api";
+import {
+  CustomFieldDraftMap,
+  CustomFieldInputs,
+  customFieldsToDraft,
+  serializeCustomFieldsDraft,
+  validateRequiredCustomFieldsDraft,
+} from "../components/CustomFieldsInputs";
 import { HierarchyCreateInput, HierarchySelect } from "../components/HierarchySelect";
 import { OptionalNumberInput } from "../components/NumberInput";
 import {
@@ -46,7 +53,21 @@ export const ProductFormPage: React.FC = () => {
   const [minVal, setMinVal] = useState("");
   const [printMode, setPrintMode] = useState<"per_item" | "single" | "none">("per_item");
   const [measurement, setMeasurement] = useState<MeasurementDraft>(EMPTY_MEASUREMENT);
+  const [cfDraft, setCfDraft] = useState<CustomFieldDraftMap>({});
+  const [cfDirtyKeys, setCfDirtyKeys] = useState<Set<string>>(() => new Set());
+  const [cfSensitiveRevealed, setCfSensitiveRevealed] = useState(false);
+  const [cfRevealing, setCfRevealing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const { data: catFieldsData } = useQuery({
+    queryKey: ["category-fields", categoryId],
+    queryFn: () => fetchCategoryFields(categoryId),
+    enabled: categoryId > 0,
+  });
+  const productFields = useMemo(
+    () => (catFieldsData?.fields ?? []).filter((f) => f.scope === "product"),
+    [catFieldsData]
+  );
   const [conflictProduct, setConflictProduct] = useState<{ id: number; name: string } | null>(null);
   const [similarProducts, setSimilarProducts] = useState<Product[]>([]);
 
@@ -97,6 +118,37 @@ export const ProductFormPage: React.FC = () => {
   }, [existing]);
 
   useEffect(() => {
+    const p = existing?.product;
+    if (!p?.custom_fields || productFields.length === 0) return;
+    if (cfDirtyKeys.size > 0 || cfSensitiveRevealed) return;
+    setCfDraft(customFieldsToDraft(productFields, p.custom_fields));
+  }, [existing?.product, productFields, cfDirtyKeys.size, cfSensitiveRevealed]);
+
+  const handleRevealSensitive = async () => {
+    if (!id || cfRevealing) return;
+    setCfRevealing(true);
+    setError(null);
+    try {
+      const res = await apiFetch<ProductDetailResponse>(`/api/products/${id}?include_sensitive=true`);
+      setCfSensitiveRevealed(true);
+      setCfDraft((prev) => {
+        const next = { ...prev };
+        for (const f of productFields) {
+          if (!cfDirtyKeys.has(f.key) && res.product.custom_fields?.[f.key] !== undefined) {
+            const val = res.product.custom_fields[f.key];
+            next[f.key] = f.field_type === "boolean" ? (val ? "true" : "false") : String(val);
+          }
+        }
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reveal sensitive values");
+    } finally {
+      setCfRevealing(false);
+    }
+  };
+
+  useEffect(() => {
     if (!isEdit) {
       if (!categoryId && catData?.categories?.[0]) setCategoryId(catData.categories[0].id);
       if (!locationId && locData?.locations?.[0]) setLocationId(locData.locations[0].id);
@@ -135,6 +187,28 @@ export const ProductFormPage: React.FC = () => {
     e.preventDefault();
     setError(null);
     setConflictProduct(null);
+    const reqErr = validateRequiredCustomFieldsDraft(productFields, cfDraft, {
+      dirtyKeys: isEdit ? cfDirtyKeys : undefined,
+      existingSensitiveSet: isEdit ? existing?.product?.sensitive_fields_set : undefined,
+    });
+    if (reqErr) {
+      setError(reqErr);
+      return;
+    }
+    const cfSerialized = serializeCustomFieldsDraft(
+      productFields,
+      cfDraft,
+      isEdit ? cfDirtyKeys : undefined
+    );
+    if (cfSerialized.error) {
+      setError(cfSerialized.error);
+      return;
+    }
+    const customFieldsPayload = isEdit
+      ? cfSerialized.payload
+      : Object.fromEntries(
+          Object.entries(cfSerialized.payload).filter(([, v]) => v !== null)
+        );
     const body = {
       name,
       category_id: categoryId,
@@ -149,6 +223,7 @@ export const ProductFormPage: React.FC = () => {
       manually_added_to_shopping_list: existing?.product?.manually_added_to_shopping_list ?? false,
       label_print_mode: printMode,
       ...measurementToPayload(measurement),
+      ...(Object.keys(customFieldsPayload).length > 0 ? { custom_fields: customFieldsPayload } : {}),
     };
     try {
       const res = await apiFetch<{ product: Product }>(isEdit ? `/api/products/${id}` : "/api/products", {
@@ -319,6 +394,43 @@ export const ProductFormPage: React.FC = () => {
       </label>
 
       <MeasurementFields value={measurement} onChange={setMeasurement} ariaPrefix="Product measurement" />
+
+      {productFields.length > 0 && (
+        <div
+          data-testid="product-form-custom-fields"
+          className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800"
+        >
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+            {productFields.some((f) => f.required) ? "Custom Fields" : "Custom Fields (Optional)"}
+          </div>
+          <CustomFieldInputs
+            fields={productFields}
+            draft={cfDraft}
+            dirtyKeys={cfDirtyKeys}
+            onChange={(key, val) => {
+              setCfDirtyKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              });
+              setCfDraft((prev) => ({ ...prev, [key]: val }));
+            }}
+            onClear={(key) => {
+              setCfDirtyKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              });
+              setCfDraft((prev) => ({ ...prev, [key]: "" }));
+            }}
+            sensitiveSet={existing?.product?.sensitive_fields_set}
+            sensitiveRevealed={cfSensitiveRevealed}
+            revealingSensitive={cfRevealing}
+            onRevealSensitive={isEdit ? () => void handleRevealSensitive() : undefined}
+            ariaPrefix="Custom field"
+          />
+        </div>
+      )}
 
       <div className="flex justify-end gap-2">
         <button type="button" onClick={() => navigate(-1)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">Cancel</button>

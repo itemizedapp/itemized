@@ -10,30 +10,34 @@ See `proposal.md` for motivation and scope. Currently:
 ## Goals / Non-Goals
 
 **Goals:**
-- Support category-inherited custom field definitions (`text`, `number`, `boolean`) with explicit Model 1 scoping (`product` vs `item`).
+- Support category-inherited custom field definitions (`text`, `number`, `boolean` — displayed as **Yes/No** in the UI) with explicit Model 1 scoping (`product` vs `item`) and an editable `required` flag (default `false`).
 - Persist typed values cleanly in SQLite so leading zeros and long digit strings (e.g., gift card numbers and PINs) are never mangled, labels can be renamed without losing values, and recategorizing a product preserves existing values without silent data loss.
-- Enforce display/API hygiene for `sensitive` fields: UI masking with click-to-reveal/copy, total omission from list endpoints, and interactive-session-only plaintext retrieval on `GET /api/products/{id}?include_sensitive=true`.
+- Enforce display/API hygiene for `sensitive` fields: UI masking with click-to-reveal/hide toggle (no Copy button), total omission from list endpoints, and interactive-session-only plaintext retrieval on `GET /api/products/{id}?include_sensitive=true`.
 - Expose `variant_id`, `variant_name`, `notes`, resolved non-sensitive `custom_fields`, and inclusive `consumed_after` / `consumed_before` filters on `GET /api/items` alongside `GET /api/integrations` capability flags.
 
 **Non-Goals (v1):**
 - Filtering, searching, or sorting products/items by custom field values.
-- Required custom fields that block barcode scanning, quick-add, or purchase workflows.
 - Bulk-editing custom field values across multiple items or products.
 - Exposing custom field values as label-template variables.
 - Application-level at-rest encryption for `sensitive` fields (they remain stored in SQLite alongside `notes`).
 
 ## Decisions
 
-### 1. Narrow Typed Relational Tables (`019_category_custom_fields.sql`)
-- **Decision**: Add `category_custom_fields` plus three narrow value tables (`product_custom_field_values`, `variant_custom_field_values`, `item_custom_field_values`) keyed by `(entity_id, field_id)` with `ON DELETE CASCADE` on both entity and `field_id`, and separate nullable `value_text`, `value_number`, and `value_bool` columns.
+### 1. Narrow Typed Relational Tables (`020_category_custom_fields.sql` & `021_category_custom_field_required.sql`)
+- **Decision**: Add `category_custom_fields` plus three narrow value tables (`product_custom_field_values`, `variant_custom_field_values`, `item_custom_field_values`) keyed by `(entity_id, field_id)` with `ON DELETE CASCADE` on both entity and `field_id`, and separate nullable `value_text`, `value_number`, and `value_bool` columns. Add `required INTEGER NOT NULL DEFAULT 0 CHECK (required IN (0, 1))` via additive migration `021_category_custom_field_required.sql` so already-migrated databases upgrade cleanly.
 - **Rationale**: Foreign keys automatically clean up values when a field, product, variant, or item is deleted; keying by `field_id` lets users rename a field's display label without breaking stored data; keeping `value_text` separate from `value_number` preserves leading zeros and 16+ digit strings on card numbers/PINs; and keeping rows keyed by `field_id` preserves stored data if a product is temporarily moved to another category.
 - **Alternatives considered**: A JSON blob column on `products`, `variants`, and `items` (harder to clean up on field deletion, couples stored data to mutable keys or labels).
 
 ### 2. Explicit Scope (`product` vs `item`, Model 1) & Category Inheritance
-- **Decision**: Every field definition declares an immutable `scope` (`"product"` or `"item"`) and immutable `field_type` (`"text"`, `"number"`, or `"boolean"`), plus editable `name`, `sensitive`, and `sort_order`.
+- **Decision**: Every field definition declares an immutable `scope` (`"product"` or `"item"`) and immutable `field_type` (`"text"`, `"number"`, or `"boolean"` — labeled `"Yes/No"` in the Web UI), plus editable `name`, `required` (default `false`), `sensitive`, and `sort_order`.
   - Fields defined on a category inherit down all descendant categories, ordered root-to-leaf by ancestor depth and then `sort_order ASC, id ASC`.
   - Creating/updating a field or reparenting a category rejects duplicate `key` collisions anywhere along an ancestor-descendant branch (HTTP `422` / `409`).
-  - `product`-scoped fields live on `Product` with optional overrides on `Variant` and are never shown on Item forms; `item`-scoped fields live on `Item` only and are never shown on Product/Variant forms.
+  - `product`-scoped fields live on `Product` with optional overrides on `Variant` and are omitted from Item-only forms (`ItemEditModal` and plain additions to an existing product/variant). However, Purchase, Add Item, and Shopping Cart forms (`PurchaseItemForm`) expose `product`-scoped inputs inside the **New Product** block (`creatingNew`) and inside the **Variant & Barcode Details** block when attaching a new variant (`variantId == null`), submitted via `new_product.custom_fields` and `variant_custom_fields` on `POST /api/workflows/purchase`, `POST /api/shopping/cart`, and `PATCH /api/shopping/cart/{cartItemId}`. `item`-scoped fields live on `Item` only and are never shown on Product/Variant forms.
+  - **Required enforcement (`required: true`)**:
+    - **Product**: required when creating a product (`POST /api/products`, purchase/cart `new_product`) or editing an existing product (`PATCH /api/products/{id}`) that does not already have a stored value (and clearing to empty/`null` is rejected).
+    - **Variant**: required when creating or editing a variant only if the parent `Product` does **not** already have a stored value; if the parent `Product` has a value, the variant may omit it or clear an override back to inherit.
+    - **Item**: required for any new item/purchase (`POST /api/items`, `POST /api/workflows/purchase`) and when editing an existing item (`PATCH /api/items/{id}`) that does not already have a stored value (and clearing is rejected). Lifecycle-only `PATCH /api/items/{id}` payloads containing only `consumed_on_date`, `consumed_reason`, and/or `opened_on_date` remain allowed on legacy items so Undo Consume, Restore, and Undo Open keep working.
+    - Populated `sensitive` fields count as present on both server (DB row existence check) and client (`sensitive_fields_set` when untouched / `inheritedSensitiveSet` for variant inheritance).
   - Key derivation generates a snake_case slug matching `^[a-z][a-z0-9_]{0,63}$` from `name` when `key` is omitted on create.
 - **Rationale**: Avoids noisy forms (card numbers/PINs never appear on Product/Variant; calories never slow down Add Item) while avoiding ambiguous 3-level cascade rules.
 - **Alternatives considered**: Full 3-level `Product -> Variant -> Item` cascade for all fields (clutters forms and complicates resolution/clear UX).
@@ -62,5 +66,5 @@ See `proposal.md` for motivation and scope. Currently:
 
 ## Migration Plan
 
-- Additive SQLite migration `internal/db/migrations/019_category_custom_fields.sql` creates new tables and indexes only; existing databases upgrade cleanly with zero backfill required.
+- Additive SQLite migration `internal/db/migrations/020_category_custom_fields.sql` creates new tables and indexes only, and `internal/db/migrations/021_category_custom_field_required.sql` adds the `required` column with default `0`; existing databases upgrade cleanly with zero backfill required.
 - Rollback if needed before data entry requires only reverting code and dropping the four new tables (no existing tables altered).

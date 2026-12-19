@@ -14,32 +14,38 @@ screens:
 
 ![Nested Locations management screen with freezer indicators](../assets/locations.png)
 
-Locations and categories let you mirror how your home is actually organized, from broad rooms down to specific shelves or drawers.
+Locations and categories mirror your home, from rooms down to shelves or drawers.
 
 ## Nesting locations and categories
 
-1. Open **Manage** next to **Locations** or **Categories** in the sidebar (or visit `/locations` or `/categories`).
-2. Enter a name and optionally pick a **Parent** using the hierarchical drill-down selector (for example, *Kitchen → Refrigerator → Crisper Drawer*).
-3. Select **Add** to create the node.
+1. Open **Manage** next to **Locations** or **Categories** (or visit `/locations` or `/categories`).
+2. Enter a name and optional **Parent** (for example, *Kitchen → Refrigerator → Crisper Drawer*).
+3. Select **Add**.
 
-To reorganize later, click **Edit** on any row to rename it or move it under a different parent (or choose **Top-level** to clear its parent). Itemized prevents moving a node under itself or one of its own descendants.
+Click **Edit** on any row to rename or move it under another parent (or **Top-level**). Nodes cannot move under themselves or their descendants.
 
 ## Marking freezer locations
 
-Check **Freezer** on any location that stores frozen food (such as a chest freezer or fridge freezer compartment). Freezer locations display a snowflake icon in the sidebar and automatically trigger your products' **Days After Freezing** and **Days After Thawing** rules whenever items are transferred in or out.
+Check **Freezer** on frozen-storage locations. Freezer nodes show a snowflake icon and trigger products' **Days After Freezing** and **Days After Thawing** rules on transfer.
 
 ## Filtering by location or category
 
-Switch between the **Locations** and **Categories** tabs in the sidebar and click any entry to filter the inventory list. Click the active entry again to clear the filter.
+Switch between **Locations** and **Categories** in the sidebar and click an entry to filter inventory. Click it again to clear.
 
 ## Printing location QR labels
 
-Open any location's detail page (`/locations/:id`) and select **Print Label** to print a scannable location QR code. Scanning that QR code in **Scan** sets the target location for **Transfer** or **Audit** workflows.
+Open `/locations/:id` and click **Print Label** for a scannable QR code that selects the location for **Transfer** or **Audit**.
 
 ## Location audit freshness
 
-Each location tracks when it was last audited so storage areas do not silently drift out of sync. Locations that have been audited show `Audited today` or `Audited Xd ago` on `/locations` and `/locations/:id`. A location that has never been audited shows `Never audited` only when it currently holds items—empty parent folders such as *Kitchen* stay quiet until they contain stock.
+Locations show `Audited today` or `Audited Xd ago` on `/locations` and `/locations/:id`; `Never audited` appears only on populated locations. When **Location Audit Interval (days)** under **Settings → General** (default `90`, `0` disables reminders) is exceeded, populated locations show **Overdue for audit** with a summary callout on `/locations`. Click **Audit** on a populated location to launch the Scanner there; finishing resets freshness to **Audited today**.
 
-When an administrator sets **Location Audit Interval (days)** under **Settings → General** (default `90`, `0` disables reminders), populated locations audited longer ago than that interval—or never audited—display a subtle **Overdue for audit** badge. When any populated locations are overdue, `/locations` shows a compact summary callout above the list.
+## Category custom fields
 
-Every populated location offers an **Audit** button. Selecting it opens the Scanner in **Audit** mode with that location already selected, so you can scan the shelf immediately. Finishing an audit—even one with zero discrepancies—resets the location's freshness to **Audited today**. To disable reminders entirely, set the audit interval to `0`; freshness labels still appear, but overdue badges and the callout are hidden.
+Categories define metadata (nutrition under *Food*, card numbers/PINs under *Gift Cards*, MERV ratings under *Filters*) inherited down child categories:
+
+1. On `/categories`, click **Fields** on any row.
+2. View **Inherited (read-only)** parent fields, then add direct fields with **Name**, optional snake_case **Key** (auto-derived if blank), **Scope** (`Product` with variant overrides, or `Item`), **Type** (`Text`, `Number`, `Yes/No`), and optional **Required** / **Sensitive**.
+3. Reorder with arrows, **Edit** to rename or toggle **Required**/**Sensitive**, or **Delete** (cascades stored values).
+
+Duplicate keys along a parent-child branch are blocked; **Scope**, **Type**, and **Key** lock after creation. **Sensitive** masks values as `••••` with a **Reveal**/**Hide** toggle, omits them from `GET /api/items` and `GET /api/products`, and blocks Personal API Tokens—it is display/API hygiene, not encrypted-at-rest storage.

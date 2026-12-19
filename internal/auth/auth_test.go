@@ -609,3 +609,64 @@ func TestPersonalAPITokensLifecycle(t *testing.T) {
 		t.Fatalf("expected ErrUnauthorized after revoke, got %v", err)
 	}
 }
+
+func TestRequireAuthTracksAPITokenContext(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	svc := NewService(conn)
+	ctx := context.Background()
+
+	admin, err := svc.SetupAdmin(ctx, "admin@example.com", "password123")
+	if err != nil {
+		t.Fatalf("SetupAdmin: %v", err)
+	}
+	cookieTok, _, err := svc.CreateSession(ctx, admin.ID, SessionKindCookie, "test", "127.0.0.1", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateSession cookie: %v", err)
+	}
+	bearerSessTok, _, err := svc.CreateSession(ctx, admin.ID, SessionKindBearer, "test", "127.0.0.1", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateSession bearer: %v", err)
+	}
+	patTok, _, err := svc.CreateAPIToken(ctx, admin.ID, "Home Assistant", nil)
+	if err != nil {
+		t.Fatalf("CreateAPIToken: %v", err)
+	}
+
+	var gotAPIToken bool
+	handler := RequireAuth(svc, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAPIToken = IsAPITokenAuth(r.Context())
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// Cookie session -> false
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: cookieTok})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || gotAPIToken {
+		t.Fatalf("cookie session: code=%d isAPIToken=%v, want 200 false", rec.Code, gotAPIToken)
+	}
+
+	// Non-PAT bearer session -> false
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer "+bearerSessTok)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || gotAPIToken {
+		t.Fatalf("bearer session: code=%d isAPIToken=%v, want 200 false", rec.Code, gotAPIToken)
+	}
+
+	// Personal API Token (itm_...) -> true
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer "+patTok)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !gotAPIToken {
+		t.Fatalf("PAT auth: code=%d isAPIToken=%v, want 200 true", rec.Code, gotAPIToken)
+	}
+}
