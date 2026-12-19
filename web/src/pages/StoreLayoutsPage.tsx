@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Pencil, Plus, Trash2 } from "lucide-react";
 import { apiFetch, Category, StoreLayout } from "../api";
+import { ActionMenu } from "../components/ActionMenu";
 import { ModalBackdrop } from "../components/ModalBackdrop";
 import { StoreLayoutEditorModal } from "../components/shopping/StoreLayoutEditorModal";
 
@@ -150,24 +151,37 @@ export const StoreLayoutsPage: React.FC = () => {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditorTarget({ layout })}
-                    aria-label={`Edit ${layout.name}`}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(layout)}
-                    aria-label={`Delete ${layout.name}`}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 dark:border-slate-700 dark:text-rose-300 dark:hover:bg-rose-500/10"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete
-                  </button>
+                  <ActionMenu
+                    triggerAriaLabel={`Actions for ${layout.name}`}
+                    sheetTitle="Store actions"
+                    menuAriaLabel={`Actions for ${layout.name}`}
+                    triggerClassName="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    groups={[
+                      {
+                        key: "manage",
+                        items: [
+                          {
+                            key: "edit",
+                            label: "Edit",
+                            icon: Pencil,
+                            onClick: () => setEditorTarget({ layout }),
+                          },
+                        ],
+                      },
+                      {
+                        key: "destructive",
+                        items: [
+                          {
+                            key: "delete",
+                            label: "Delete",
+                            icon: Trash2,
+                            destructive: true,
+                            onClick: () => setDeleteTarget(layout),
+                          },
+                        ],
+                      },
+                    ]}
+                  />
                 </div>
               </div>
             );

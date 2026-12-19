@@ -95,8 +95,17 @@ describe("StoreLayoutsPage", () => {
     expect(screen.getByText("1 aisle category · 1 excluded")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to Shopping" })).toHaveAttribute("href", "/shopping");
 
-    // Edit opens StoreLayoutEditorModal pre-populated
-    fireEvent.click(screen.getByRole("button", { name: "Edit Costco" }));
+    // Inline Edit/Delete buttons are not repeated on cards; actions live in the shared ActionMenu.
+    expect(screen.queryByRole("button", { name: "Edit Costco" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete Costco" })).not.toBeInTheDocument();
+
+    // Edit opens StoreLayoutEditorModal pre-populated from the card ActionMenu.
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Costco" }));
+    const cardMenu = screen.getByRole("menu", { name: "Actions for Costco" });
+    expect(within(cardMenu).getByRole("menuitem", { name: "Edit" })).toHaveClass("text-slate-800");
+    expect(within(cardMenu).getByRole("menuitem", { name: "Delete" })).toHaveClass("text-rose-700");
+    expect(cardMenu.querySelectorAll(".border-t")).toHaveLength(1);
+    fireEvent.click(within(cardMenu).getByRole("menuitem", { name: "Edit" }));
     const editDialog = (await screen.findAllByRole("dialog", { name: "Edit Store" }))[0];
     expect(within(editDialog).getByDisplayValue("Costco")).toBeInTheDocument();
     fireEvent.click(within(editDialog).getByRole("button", { name: "Close" }));
@@ -113,7 +122,8 @@ describe("StoreLayoutsPage", () => {
     expect(await screen.findByText("Trader Joe's")).toBeInTheDocument();
 
     // Delete Costco prompts for confirmation and clears localStorage selection
-    fireEvent.click(screen.getByRole("button", { name: "Delete Costco" }));
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Costco" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     const confirmDialog = await screen.findByRole("dialog", { name: "Delete Store" });
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Store" }));
 

@@ -20,6 +20,7 @@ import {
   useAuditIntervalDays,
   usePrintersEnabled,
 } from "../api";
+import { ActionMenu } from "../components/ActionMenu";
 import {
   buildHierarchyTree,
   collectDescendantIds,
@@ -625,25 +626,40 @@ export const CategoriesPage: React.FC = () => {
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                     <span>Fields</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => startEdit(c)}
-                    aria-label={`Edit ${c.name}`}
-                    className="rounded p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await apiFetch(`/api/categories/${c.id}`, { method: "DELETE" });
-                      void qc.invalidateQueries({ queryKey: ["categories"] });
-                    }}
-                    aria-label={`Delete ${c.name}`}
-                    className="rounded p-1.5 text-slate-600 dark:text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-500/20 hover:text-rose-700 dark:hover:text-rose-300"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  <ActionMenu
+                    triggerAriaLabel={`Actions for ${c.name}`}
+                    sheetTitle="Category actions"
+                    menuAriaLabel={`Actions for ${c.name}`}
+                    triggerClassName="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                    groups={[
+                      {
+                        key: "manage",
+                        items: [
+                          {
+                            key: "edit",
+                            label: "Edit",
+                            icon: Pencil,
+                            onClick: () => startEdit(c),
+                          },
+                        ],
+                      },
+                      {
+                        key: "destructive",
+                        items: [
+                          {
+                            key: "delete",
+                            label: "Delete",
+                            icon: Trash2,
+                            destructive: true,
+                            onClick: async () => {
+                              await apiFetch(`/api/categories/${c.id}`, { method: "DELETE" });
+                              void qc.invalidateQueries({ queryKey: ["categories"] });
+                            },
+                          },
+                        ],
+                      },
+                    ]}
+                  />
                 </div>
               </div>
               {fieldsOpen && <CategoryCustomFieldsPanel category={c} />}
@@ -890,40 +906,58 @@ export const LocationsPage: React.FC = () => {
                     Audit
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => startEdit(l)}
-                  aria-label={`Edit ${l.name}`}
-                  className="rounded p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
-                >
-                  <Pencil className="h-4 w-4" />
-                </button>
-                {printersEnabled && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const res = await apiFetch<PrintLabelResponse>(`/api/locations/${l.id}/print-label`, { method: "POST" });
-                      for (const pdfUrl of res.pdf_urls || []) {
-                        await openPDFForPrint(pdfUrl);
-                      }
-                    }}
-                    className="rounded p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
-                    aria-label="Print location label"
-                  >
-                    <Printer className="h-4 w-4" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiFetch(`/api/locations/${l.id}`, { method: "DELETE" });
-                    void qc.invalidateQueries({ queryKey: ["locations"] });
-                  }}
-                  aria-label={`Delete ${l.name}`}
-                  className="rounded p-1.5 text-slate-600 dark:text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-500/20 hover:text-rose-700 dark:hover:text-rose-300"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                <ActionMenu
+                  triggerAriaLabel={`Actions for ${l.name}`}
+                  sheetTitle="Location actions"
+                  menuAriaLabel={`Actions for ${l.name}`}
+                  triggerClassName="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                  groups={[
+                    {
+                      key: "manage",
+                      items: [
+                        {
+                          key: "edit",
+                          label: "Edit",
+                          icon: Pencil,
+                          onClick: () => startEdit(l),
+                        },
+                      ],
+                    },
+                    {
+                      key: "labels",
+                      items: printersEnabled
+                        ? [
+                            {
+                              key: "print_label",
+                              label: "Print Label",
+                              icon: Printer,
+                              onClick: async () => {
+                                const res = await apiFetch<PrintLabelResponse>(`/api/locations/${l.id}/print-label`, { method: "POST" });
+                                for (const pdfUrl of res.pdf_urls || []) {
+                                  await openPDFForPrint(pdfUrl);
+                                }
+                              },
+                            },
+                          ]
+                        : [],
+                    },
+                    {
+                      key: "destructive",
+                      items: [
+                        {
+                          key: "delete",
+                          label: "Delete",
+                          icon: Trash2,
+                          destructive: true,
+                          onClick: async () => {
+                            await apiFetch(`/api/locations/${l.id}`, { method: "DELETE" });
+                            void qc.invalidateQueries({ queryKey: ["locations"] });
+                          },
+                        },
+                      ],
+                    },
+                  ]}
+                />
               </div>
             </div>
           );
@@ -1031,7 +1065,7 @@ export const LocationDetailPage: React.FC = () => {
           <button
             type="button"
             onClick={() => openScanner("inventory", { defaultLocationId: data.location.id })}
-            className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500/40 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-500/15"
+            className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
           >
             Audit
           </button>
@@ -1052,7 +1086,7 @@ export const LocationDetailPage: React.FC = () => {
                 }
                 setNotice(res.print_warnings?.length ? `Warning: ${res.print_warnings.join("; ")}` : "Location label sent to printer.");
               }}
-              className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white"
+              className="flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Printer className="h-4 w-4" /> Print Location Label
             </button>

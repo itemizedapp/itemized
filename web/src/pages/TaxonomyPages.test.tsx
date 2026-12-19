@@ -15,6 +15,15 @@ function renderWithProviders(ui: React.ReactElement, initialEntries: string[] = 
   );
 }
 
+
+function openRowMenu(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: `Actions for ${name}` }));
+}
+
+function chooseMenuItem(label: string) {
+  fireEvent.click(screen.getByRole("menuitem", { name: label }));
+}
+
 describe("CategoriesPage inline editing", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -52,7 +61,8 @@ describe("CategoriesPage inline editing", () => {
     expect(await screen.findByText("Food")).toBeInTheDocument();
 
     // Open edit on Food -> parent picker must exclude Food, Dairy, and Cheese (only Top-level & Beverages available)
-    fireEvent.click(screen.getByRole("button", { name: "Edit Food" }));
+    openRowMenu("Food");
+    chooseMenuItem("Edit");
     fireEvent.click(screen.getByRole("button", { name: "Edit parent category" }));
     const menu = screen.getByTestId("hierarchy-portal-menu");
     expect(menu).toHaveTextContent("Top-level");
@@ -67,7 +77,8 @@ describe("CategoriesPage inline editing", () => {
     expect(screen.queryByLabelText("Edit category name")).not.toBeInTheDocument();
 
     // Edit Cheese: rename to "Soda" and move under Beverages
-    fireEvent.click(screen.getByRole("button", { name: "Edit Cheese" }));
+    openRowMenu("Cheese");
+    chooseMenuItem("Edit");
     fireEvent.change(screen.getByLabelText("Edit category name"), { target: { value: "Soda" } });
     fireEvent.click(screen.getByRole("button", { name: "Edit parent category" }));
     fireEvent.click(screen.getByTestId("hierarchy-portal-menu").querySelectorAll("button")[1]); // Beverages
@@ -98,7 +109,8 @@ describe("CategoriesPage inline editing", () => {
     renderWithProviders(<CategoriesPage />);
     expect(await screen.findByText("Food")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit Food" }));
+    openRowMenu("Food");
+    chooseMenuItem("Edit");
     fireEvent.change(screen.getByLabelText("Edit category name"), { target: { value: "   " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -150,7 +162,8 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
     expect(await screen.findByText("Kitchen")).toBeInTheDocument();
 
     // Edit Kitchen -> verify self and descendants (Fridge, Top Shelf) are excluded from parent picker
-    fireEvent.click(screen.getByRole("button", { name: "Edit Kitchen" }));
+    openRowMenu("Kitchen");
+    chooseMenuItem("Edit");
     fireEvent.click(screen.getByRole("button", { name: "Edit parent location" }));
     const menu = screen.getByTestId("hierarchy-portal-menu");
     expect(menu).toHaveTextContent("Top-level");
@@ -161,7 +174,8 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     // Edit Fridge -> rename to "Chest Freezer", promote to Top-level, and toggle Freezer on
-    fireEvent.click(screen.getByRole("button", { name: "Edit Fridge" }));
+    openRowMenu("Fridge");
+    chooseMenuItem("Edit");
     fireEvent.change(screen.getByLabelText("Edit location name"), { target: { value: "Chest Freezer" } });
     fireEvent.click(screen.getByRole("button", { name: "Edit parent location" }));
     fireEvent.click(screen.getByTestId("hierarchy-portal-menu").querySelectorAll("button")[0]); // Top-level
@@ -252,6 +266,71 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
     expect(screen.getByText("Freezer location")).toBeInTheDocument();
   });
 
+  it("renders Audit as the sole solid indigo primary CTA on LocationDetailPage with neutral Edit and Print buttons", async () => {
+    const locations: Location[] = [
+      { id: 1, name: "Kitchen", parent_id: null, is_freezer: false, hierarchy_name: "Kitchen" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations }), { status: 200 });
+        }
+        if (url === "/api/locations/1") {
+          return new Response(JSON.stringify({ location: locations[0], items: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/locations/:id" element={<LocationDetailPage />} />
+      </Routes>,
+      ["/locations/1"]
+    );
+    expect(await screen.findByRole("heading", { name: "Kitchen" })).toBeInTheDocument();
+    const auditBtn = screen.getByRole("button", { name: "Audit" });
+    expect(auditBtn).toHaveClass("bg-indigo-600", "text-white");
+    const editBtn = screen.getByRole("button", { name: /Edit/ });
+    expect(editBtn).not.toHaveClass("bg-indigo-600");
+    expect(editBtn).toHaveClass("border");
+    const printBtn = screen.getByRole("button", { name: /Print Location Label/i });
+    expect(printBtn).not.toHaveClass("bg-indigo-600");
+    expect(printBtn).toHaveClass("border");
+    // Categories rows keep Fields inline and group Edit/Delete in the row menu.
+  });
+
+  it("groups category row Edit and destructive Delete in the row ActionMenu while keeping Fields inline", async () => {
+    const categories: Category[] = [
+      { id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/categories" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ categories }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<CategoriesPage />);
+    expect(await screen.findByText("Food")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Manage custom fields for Food" })).toBeInTheDocument();
+    openRowMenu("Food");
+    expect(screen.getByRole("menuitem", { name: "Edit" })).toHaveClass("text-slate-800");
+    expect(screen.getByRole("menuitem", { name: "Delete" })).toHaveClass("text-rose-700");
+    // One divider separating Manage from Destructive.
+    expect(document.querySelectorAll('[role="menu"] .border-t')).toHaveLength(1);
+  });
+
   it("shows location print buttons only when printers are enabled", async () => {
     const locations: Location[] = [
       { id: 1, name: "Kitchen", parent_id: null, is_freezer: false, hierarchy_name: "Kitchen" },
@@ -280,7 +359,10 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
     // 1. Printers disabled -> omit print buttons on LocationsPage and LocationDetailPage
     const { unmount: unmountList1 } = renderWithProviders(<LocationsPage />);
     expect(await screen.findByText("Kitchen")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Print location label" })).not.toBeInTheDocument();
+    openRowMenu("Kitchen");
+    expect(screen.queryByRole("menuitem", { name: "Print Label" })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Delete" })).toBeInTheDocument();
     unmountList1();
 
     const { unmount: unmountDetail1 } = renderWithProviders(
@@ -296,7 +378,16 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
     // 2. Printers enabled -> show print buttons on both views
     printersEnabled = true;
     const { unmount: unmountList2 } = renderWithProviders(<LocationsPage />);
-    expect(await screen.findByRole("button", { name: "Print location label" })).toBeInTheDocument();
+    expect(await screen.findByText("Kitchen")).toBeInTheDocument();
+    openRowMenu("Kitchen");
+    expect(screen.getByRole("menuitem", { name: "Print Label" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Print Label" }));
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "/api/locations/1/print-label",
+        expect.objectContaining({ method: "POST" })
+      )
+    );
     unmountList2();
 
     renderWithProviders(

@@ -1,5 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CheckSquare, Loader2, MoreHorizontal, X } from "lucide-react";
+import {
+  ActionMenuGroup,
+  ActionMenuGroups,
+  ActionMenuItem,
+  ActionMenuSheet,
+} from "./ActionMenu";
 import { useMobileDock } from "./Layout";
 
 export interface BulkPrimaryAction {
@@ -15,20 +21,8 @@ export interface BulkPrimaryAction {
   onClick: () => void;
 }
 
-export interface BulkOverflowItem {
-  key: string;
-  label: string;
-  busyLabel?: string;
-  icon: React.ComponentType<{ className?: string }>;
-  destructive?: boolean;
-  isBusy?: boolean;
-  onClick: () => void;
-}
-
-export interface BulkOverflowGroup {
-  key: string;
-  items: BulkOverflowItem[];
-}
+export type BulkOverflowItem = ActionMenuItem;
+export type BulkOverflowGroup = ActionMenuGroup;
 
 export interface BulkActionBarTestIds {
   desktopBar: string;
@@ -245,14 +239,6 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
   if (selectedCount === 0) return null;
 
   const entityText = selectedCount === 1 ? entityLabel.singular : entityLabel.plural;
-  const menuItemClass =
-    "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-800";
-  const destructiveMenuItemClass =
-    "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-500/15";
-  const sheetItemClass =
-    "flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-800";
-  const destructiveSheetItemClass =
-    "flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-500/15";
 
   return (
     <>
@@ -322,37 +308,12 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
                   desktopMorePlacement === "up" ? "bottom-full mb-2" : "top-full mt-2"
                 }`}
               >
-                {visibleGroups.map((group, groupIdx) => (
-                  <React.Fragment key={group.key}>
-                    {groupIdx > 0 && (
-                      <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
-                    )}
-                    {group.items.map((item) => {
-                      const Icon = item.icon;
-                      const label = item.isBusy ? item.busyLabel ?? item.label : item.label;
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          role="menuitem"
-                          disabled={busy}
-                          onClick={() => {
-                            setDesktopMoreOpen(false);
-                            item.onClick();
-                          }}
-                          className={item.destructive ? destructiveMenuItemClass : menuItemClass}
-                        >
-                          <Icon
-                            className={`h-3.5 w-3.5 shrink-0 ${
-                              item.destructive ? "" : "text-slate-500 dark:text-slate-400"
-                            }`}
-                          />
-                          <span>{label}</span>
-                        </button>
-                      );
-                    })}
-                  </React.Fragment>
-                ))}
+                <ActionMenuGroups
+                  groups={overflowGroups}
+                  variant="desktop"
+                  busy={busy}
+                  onItemClick={() => setDesktopMoreOpen(false)}
+                />
               </div>
             )}
           </div>
@@ -361,74 +322,26 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
 
       {/* Mobile & tablet upward More action sheet (< 1024px) */}
       {mobileSheetOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs lg:hidden"
-          onClick={() => setMobileSheetOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={mobileSheetAriaLabel}
-            data-testid={testIds.mobileSheet}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-t-2xl border-t border-slate-200 bg-white pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-800 dark:bg-slate-900"
-          >
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-              <span className="text-sm font-semibold text-slate-900 dark:text-white">
-                Actions for {selectedCount} selected {entityText}
-              </span>
-              <button
-                type="button"
-                aria-label="Close bulk actions"
-                onClick={() => setMobileSheetOpen(false)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-1 p-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onToggleSelectAll}
-                className={sheetItemClass}
-              >
-                <CheckSquare className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
-                <span>{allSelected ? "Deselect all" : `Select all (${totalCount})`}</span>
-              </button>
-
-              {visibleGroups.map((group) => (
-                <React.Fragment key={group.key}>
-                  <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
-                  {group.items.map((item) => {
-                    const Icon = item.icon;
-                    const label = item.isBusy ? item.busyLabel ?? item.label : item.label;
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          setMobileSheetOpen(false);
-                          item.onClick();
-                        }}
-                        className={item.destructive ? destructiveSheetItemClass : sheetItemClass}
-                      >
-                        <Icon
-                          className={`h-4 w-4 shrink-0 ${
-                            item.destructive ? "" : "text-slate-500 dark:text-slate-400"
-                          }`}
-                        />
-                        <span>{label}</span>
-                      </button>
-                    );
-                  })}
-                </React.Fragment>
-              ))}
-            </div>
-          </div>
-        </div>
+        <ActionMenuSheet
+          title={`Actions for ${selectedCount} selected ${entityText}`}
+          ariaLabel={mobileSheetAriaLabel}
+          closeAriaLabel="Close bulk actions"
+          testId={testIds.mobileSheet}
+          busy={busy}
+          groups={overflowGroups}
+          onClose={() => setMobileSheetOpen(false)}
+          leadingItem={
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onToggleSelectAll}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <CheckSquare className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
+              <span>{allSelected ? "Deselect all" : `Select all (${totalCount})`}</span>
+            </button>
+          }
+        />
       )}
     </>
   );

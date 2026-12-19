@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   fetchProductPriceHistory,
@@ -137,6 +137,11 @@ export const PriceHistorySection: React.FC<PriceHistorySectionProps> = ({
 }) => {
   const [range, setRange] = useState<PriceHistoryRange>("all");
   const [modeOverride, setModeOverride] = useState<PriceHistoryComparisonBasis | null>(null);
+  const [showAllEntries, setShowAllEntries] = useState(false);
+
+  useEffect(() => {
+    setShowAllEntries(false);
+  }, [productId, range]);
 
   const historyQuery = useQuery({
     queryKey: ["product-price-history", String(productId), range],
@@ -155,6 +160,10 @@ export const PriceHistorySection: React.FC<PriceHistorySectionProps> = ({
     () => effectiveData.entries.filter((e) => e.price_cents != null).length,
     [effectiveData.entries]
   );
+
+  const visibleEntries = showAllEntries
+    ? effectiveData.entries
+    : effectiveData.entries.slice(0, 5);
 
   const canShowUnitChart = effectiveData.comparison_basis === "unit_price";
   const activeMode: PriceHistoryComparisonBasis = canShowUnitChart
@@ -433,7 +442,7 @@ export const PriceHistorySection: React.FC<PriceHistorySectionProps> = ({
           {effectiveData.store_summaries.length > 0 && (
             <div
               data-testid="price-history-store-summaries"
-              className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3"
             >
               {effectiveData.store_summaries.map((store, idx) => {
                 const color =
@@ -532,7 +541,7 @@ export const PriceHistorySection: React.FC<PriceHistorySectionProps> = ({
 
           {/* Mobile stacked purchase rows */}
           <div className="space-y-2 md:hidden">
-            {effectiveData.entries.map((entry, idx) => (
+            {visibleEntries.map((entry, idx) => (
               <div
                 key={`${entry.purchased_on_date}-${entry.store_id ?? "none"}-${entry.variant_id ?? "none"}-${entry.price_cents ?? "none"}-${idx}`}
                 className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-xs"
@@ -583,7 +592,7 @@ export const PriceHistorySection: React.FC<PriceHistorySectionProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
-                {effectiveData.entries.map((entry, idx) => (
+                {visibleEntries.map((entry, idx) => (
                   <tr
                     key={`${entry.purchased_on_date}-${entry.store_id ?? "none"}-${entry.variant_id ?? "none"}-${entry.price_cents ?? "none"}-${idx}`}
                   >
@@ -618,6 +627,21 @@ export const PriceHistorySection: React.FC<PriceHistorySectionProps> = ({
               </tbody>
             </table>
           </div>
+
+          {effectiveData.entries.length > 5 && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                aria-expanded={showAllEntries}
+                onClick={() => setShowAllEntries((prev) => !prev)}
+                className="rounded-lg px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 hover:text-indigo-800 dark:text-indigo-300 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-200"
+              >
+                {showAllEntries
+                  ? "Show fewer"
+                  : `Show all ${effectiveData.entries.length} purchases`}
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>

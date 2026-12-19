@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Pencil, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, PackageOpen, PackageX, Pencil, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, Trash2, X } from "lucide-react";
 import {
   apiFetch,
   CategoryCustomField,
@@ -20,6 +20,7 @@ import {
   usePrintersEnabled,
   Variant,
 } from "../api";
+import { ActionMenu, ActionMenuGroup } from "../components/ActionMenu";
 import { BarcodeScanModal } from "../components/BarcodeScanModal";
 import { formatCustomFieldValue, SensitiveValueDisplay } from "../components/CustomFieldsInputs";
 import { CustomFieldImageValue } from "../components/CustomFieldImageDisplay";
@@ -32,6 +33,7 @@ import { ItemEditModal } from "../components/products/ItemEditModal";
 import { PriceHistorySection } from "../components/products/PriceHistorySection";
 import { VariantModal } from "../components/products/VariantModal";
 import { formatMinorUnits } from "../utils/currency";
+import { localTodayISO } from "../utils/dueDate";
 
 const LABEL_MODE_LABELS: Record<string, string> = {
   per_item: "One label per item",
@@ -101,6 +103,7 @@ export const ProductDetailPage: React.FC = () => {
 
   // Per-variant Add Barcode draft state
   const [barcodeDrafts, setBarcodeDrafts] = useState<Record<number, { barcode: string; qty: number }>>({});
+  const [expandedBarcodeVariantIds, setExpandedBarcodeVariantIds] = useState<Record<number, boolean>>({});
   const [scanModalVariantId, setScanModalVariantId] = useState<number | null>(null);
 
   const { data, isLoading } = useQuery({
@@ -397,6 +400,68 @@ export const ProductDetailPage: React.FC = () => {
     }
   };
 
+  const handleOpenItem = async (itemId: number) => {
+    setErrorMsg(null);
+    try {
+      const res = await apiFetch<{ pdf_urls?: string[] }>(`/api/items/${itemId}/open`, { method: "POST" });
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
+      refresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to open item");
+    }
+  };
+
+  const handlePrintItemLabel = async (it: Item) => {
+    setErrorMsg(null);
+    try {
+      const res = await apiFetch<PrintLabelResponse>(`/api/items/${it.id}/print-label`, { method: "POST" });
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
+      showStatusToast(
+        res.print_warnings?.length
+          ? `Print warning: ${res.print_warnings.join("; ")}`
+          : `Printed label for item #${it.id}`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to print item label");
+    }
+  };
+
+  const handleSingleMarkSpoiled = async (itemId: number) => {
+    setErrorMsg(null);
+    try {
+      await apiFetch("/api/items/bulk", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "consume",
+          item_ids: [itemId],
+          reason: "spoiled",
+        }),
+      });
+      setSelectedIds((prev) => prev.filter((x) => x !== itemId));
+      refresh();
+      showUndoToast([itemId], `Marked spoiled: ${product.name}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to mark item spoiled");
+    }
+  };
+
+  const handleSingleDelete = async (itemId: number) => {
+    if (!window.confirm("Delete this item?")) return;
+    setErrorMsg(null);
+    try {
+      await apiFetch(`/api/items/${itemId}`, { method: "DELETE" });
+      setSelectedIds((prev) => prev.filter((x) => x !== itemId));
+      refresh();
+      showStatusToast("Deleted 1 item.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to delete item");
+    }
+  };
+
   const handleRestoreConsumed = async (item: Item) => {
     setErrorMsg(null);
     try {
@@ -530,6 +595,70 @@ export const ProductDetailPage: React.FC = () => {
     }
   };
 
+  const buildItemActionGroups = (it: Item): ActionMenuGroup[] => [
+    {
+      key: "stock",
+      items: [
+        ...(!it.opened_on_date
+          ? [
+              {
+                key: "open",
+                label: "Open",
+                icon: PackageOpen,
+                onClick: () => void handleOpenItem(it.id),
+              },
+            ]
+          : []),
+        {
+          key: "edit",
+          label: "Edit",
+          icon: Pencil,
+          onClick: () => setEditingItems([it]),
+        },
+        {
+          key: "mark_spoiled",
+          label: "Mark Spoiled",
+          icon: PackageX,
+          onClick: () => void handleSingleMarkSpoiled(it.id),
+        },
+      ],
+    },
+    {
+      key: "labels",
+      items: printersEnabled
+        ? [
+            {
+              key: "print_label",
+              label: "Print Label",
+              icon: Printer,
+              onClick: () => void handlePrintItemLabel(it),
+            },
+          ]
+        : [],
+    },
+    {
+      key: "destructive",
+      items: [
+        {
+          key: "delete",
+          label: "Delete Item",
+          icon: Trash2,
+          destructive: true,
+          onClick: () => void handleSingleDelete(it.id),
+        },
+      ],
+    },
+  ];
+
+  const quietConsumeButtonClass =
+    "inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200";
+  const dueStatusClass = (overdue: boolean) =>
+    overdue
+      ? "inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
+      : "text-xs font-medium text-slate-900 dark:text-slate-100";
+  const openedBadgeClass =
+    "inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-200";
+
   return (
     <div className="space-y-5">
       {/* Responsive Header: right-aligned actions stay on the same line when space permits, wrapping right-aligned when constrained */}
@@ -569,50 +698,61 @@ export const ProductDetailPage: React.FC = () => {
             <ShoppingCart className="h-4 w-4 shrink-0" />
             <span className="hidden sm:inline">{product.manually_added_to_shopping_list ? "On List" : "Add to List"}</span>
           </button>
-          {printersEnabled && (
-            <button
-              type="button"
-              aria-label="Print Product Label"
-              title="Print Product Label"
-              onClick={async () => {
-                const res = await apiFetch<PrintLabelResponse>(`/api/products/${product.id}/print-label`, { method: "POST" });
-                for (const pdfUrl of res.pdf_urls || []) {
-                  await openPDFForPrint(pdfUrl);
-                }
-                showStatusToast(res.print_warnings?.length ? `Print warning: ${res.print_warnings.join("; ")}` : "Product label sent to printer.");
-              }}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 sm:px-3 sm:py-2"
-            >
-              <Printer className="h-4 w-4 shrink-0" />
-              <span className="hidden sm:inline">Print Label</span>
-            </button>
-          )}
           <Link
             to={`/products/${product.id}/edit`}
             state={{ from: backTo }}
             aria-label="Edit Product"
             title="Edit Product"
-            className="flex items-center gap-1.5 rounded-lg bg-indigo-600 p-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 sm:px-3 sm:py-2"
+            className="flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 sm:px-3 sm:py-2"
           >
             <Pencil className="h-4 w-4 shrink-0" />
             <span className="hidden sm:inline">Edit</span>
           </Link>
-          <button
-            type="button"
-            aria-label="Delete Product"
-            title="Delete Product"
-            onClick={async () => {
-              if (!window.confirm("Delete this product and all its items?")) return;
-              await apiFetch(`/api/products/${product.id}`, { method: "DELETE" });
-              qc.removeQueries({ queryKey: ["product", id] });
-              invalidateInventoryQueries(qc);
-              navigate("/");
-            }}
-            className="flex items-center gap-1.5 rounded-lg border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 p-2 text-xs font-medium text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/25 sm:px-3 sm:py-2"
-          >
-            <Trash2 className="h-4 w-4 shrink-0" />
-            <span className="hidden sm:inline">Delete</span>
-          </button>
+          <ActionMenu
+            triggerAriaLabel="Product actions"
+            sheetTitle="Product actions"
+            menuAriaLabel="Product actions"
+            triggerClassName="inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-2 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+            groups={[
+              {
+                key: "labels",
+                items: printersEnabled
+                  ? [
+                      {
+                        key: "print_label",
+                        label: "Print Label",
+                        icon: Printer,
+                        onClick: async () => {
+                          const res = await apiFetch<PrintLabelResponse>(`/api/products/${product.id}/print-label`, { method: "POST" });
+                          for (const pdfUrl of res.pdf_urls || []) {
+                            await openPDFForPrint(pdfUrl);
+                          }
+                          showStatusToast(res.print_warnings?.length ? `Print warning: ${res.print_warnings.join("; ")}` : "Product label sent to printer.");
+                        },
+                      },
+                    ]
+                  : [],
+              },
+              {
+                key: "destructive",
+                items: [
+                  {
+                    key: "delete_product",
+                    label: "Delete Product",
+                    icon: Trash2,
+                    destructive: true,
+                    onClick: async () => {
+                      if (!window.confirm("Delete this product and all its items?")) return;
+                      await apiFetch(`/api/products/${product.id}`, { method: "DELETE" });
+                      qc.removeQueries({ queryKey: ["product", id] });
+                      invalidateInventoryQueries(qc);
+                      navigate("/");
+                    },
+                  },
+                ],
+              },
+            ]}
+          />
         </div>
       </div>
 
@@ -733,22 +873,33 @@ export const ProductDetailPage: React.FC = () => {
             <div className="space-y-2.5 md:hidden" data-testid="items-mobile-list">
               {items.map((it) => {
                 const checked = activeSelectedIds.includes(it.id);
-                const canOpen = !it.opened_on_date;
-                const actionCols = (canOpen ? 1 : 0) + 2 + (printersEnabled ? 1 : 0);
-                const gridColsClass =
-                  actionCols === 4 ? "grid-cols-4" : actionCols === 3 ? "grid-cols-3" : "grid-cols-2";
+                const measText = formatItemMeasurement(it);
+                const overdue = Boolean(it.due_on_date && it.due_on_date < localTodayISO());
+                const purchaseParts: string[] = [];
+                if (it.price_cents != null) {
+                  purchaseParts.push(formatMinorUnits(it.price_cents, currencyCode));
+                }
+                if (it.store_name) purchaseParts.push(it.store_name);
+                if (it.purchased_on_date) purchaseParts.push(`Purchased ${it.purchased_on_date}`);
+                const customFieldsNode = renderFieldEntries(
+                  itemCustomFields,
+                  it.custom_fields,
+                  it.sensitive_fields_set,
+                  revealedItemCFById.get(it.id),
+                  `item-mobile-cf-${it.id}`
+                );
                 return (
                   <div
                     key={it.id}
                     data-testid={`item-mobile-card-${it.id}`}
-                    className={`space-y-2.5 rounded-xl border p-3 transition ${
+                    className={`rounded-xl border p-3 transition ${
                       checked
                         ? "border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-500/10"
                         : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950"
                     }`}
                   >
-                    <label className="flex items-start gap-2.5">
-                      <span className="-m-2 inline-flex shrink-0 cursor-pointer items-center justify-center p-2">
+                    <div className="flex items-start gap-2.5">
+                      <label className="-m-2 inline-flex shrink-0 cursor-pointer items-center justify-center p-2">
                         <input
                           type="checkbox"
                           checked={checked}
@@ -756,128 +907,83 @@ export const ProductDetailPage: React.FC = () => {
                           onChange={() => toggleItemSelection(it.id)}
                           className="h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
                         />
-                      </span>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        {it.name && (
-                          <div className="break-words text-sm font-semibold text-slate-900 dark:text-white" data-testid={`item-name-${it.id}`}>
-                            {it.name}
-                          </div>
-                        )}
-                        {it.variant_name ? (
-                          <>
-                            <div className={`break-words ${it.name ? "text-xs text-slate-700 dark:text-slate-300" : "text-sm font-medium text-slate-900 dark:text-slate-100"}`} data-testid={`item-variant-${it.id}`}>
-                              {it.variant_name}
-                            </div>
+                      </label>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            {it.name && (
+                              <div className="break-words text-sm font-semibold text-slate-900 dark:text-white" data-testid={`item-name-${it.id}`}>
+                                {it.name}
+                              </div>
+                            )}
+                            {it.variant_name && (
+                              <div
+                                className={`break-words ${it.name ? "text-xs text-slate-700 dark:text-slate-300" : "text-sm font-medium text-slate-900 dark:text-slate-100"}`}
+                                data-testid={`item-variant-${it.id}`}
+                              >
+                                {it.variant_name}
+                              </div>
+                            )}
+                            {measText && (
+                              <span className="inline-flex rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                {measText}
+                              </span>
+                            )}
                             <div className="break-words text-xs text-slate-600 dark:text-slate-400">
                               {it.location_name || "No location"}
                             </div>
-                          </>
-                        ) : (
-                          <div className={`break-words ${it.name ? "text-xs text-slate-600 dark:text-slate-400" : "text-sm font-medium text-slate-900 dark:text-slate-100"}`}>
-                            {it.location_name || "No location"}
+                          </div>
+                          <div className="shrink-0 space-y-1 text-right">
+                            {it.due_on_date ? (
+                              <span className={dueStatusClass(overdue)}>
+                                {it.due_on_date}
+                                {overdue ? " · Overdue" : ""}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-slate-500 dark:text-slate-400">—</span>
+                            )}
+                            {it.opened_on_date && (
+                              <div>
+                                <span className={openedBadgeClass}>Opened {it.opened_on_date}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {purchaseParts.length > 0 && (
+                          <div
+                            data-testid={`item-mobile-purchase-${it.id}`}
+                            className="mt-2 text-xs text-slate-600 dark:text-slate-400"
+                          >
+                            {purchaseParts.join(" · ")}
                           </div>
                         )}
-                      </div>
-                    </label>
 
-                    <div className="grid grid-cols-3 gap-2 text-xs">
-                      <div>
-                        <div className="text-[10px] uppercase text-slate-500">Purchased</div>
-                        <div className="text-slate-700 dark:text-slate-300">{it.purchased_on_date || "—"}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] uppercase text-slate-500">Opened</div>
-                        <div className="text-slate-700 dark:text-slate-300">{it.opened_on_date || "—"}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] uppercase text-slate-500">Due</div>
-                        <div className="font-medium text-slate-900 dark:text-slate-100">{it.due_on_date || "—"}</div>
-                      </div>
-                    </div>
-
-                    {(it.store_name || it.price_cents != null || formatItemMeasurement(it)) && (
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300">
-                        {formatItemMeasurement(it) && (
-                          <span className="rounded bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 font-medium text-indigo-700 dark:text-indigo-300">
-                            {formatItemMeasurement(it)}
-                          </span>
+                        {it.notes && (
+                          <div className="mt-2 rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-700 dark:bg-slate-900/80 dark:text-slate-300">
+                            <p className="whitespace-pre-wrap break-words">{it.notes}</p>
+                          </div>
                         )}
-                        {it.store_name && (
-                          <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-medium">
-                            {it.store_name}
-                          </span>
-                        )}
-                        {it.price_cents != null && (
-                          <span className="rounded bg-emerald-50 dark:bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
-                            {formatMinorUnits(it.price_cents, currencyCode)}
-                          </span>
-                        )}
-                      </div>
-                    )}
+                        {customFieldsNode && <div className="mt-2">{customFieldsNode}</div>}
 
-                    {it.notes && (
-                      <div className="rounded-lg bg-slate-50 dark:bg-slate-900/80 px-2.5 py-2 text-xs text-slate-700 dark:text-slate-300">
-                        <p className="whitespace-pre-wrap break-words">{it.notes}</p>
+                        <div className="mt-2.5 flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleSingleConsume(it.id)}
+                            className={quietConsumeButtonClass}
+                          >
+                            <Check className="h-3 w-3" />
+                            <span>Consume</span>
+                          </button>
+                          <ActionMenu
+                            triggerAriaLabel={`Mobile actions for item #${it.id}`}
+                            sheetTitle="Item actions"
+                            menuAriaLabel={`Actions for item #${it.id}`}
+                            triggerClassName="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                            groups={buildItemActionGroups(it)}
+                          />
+                        </div>
                       </div>
-                    )}
-                    {renderFieldEntries(
-                      itemCustomFields,
-                      it.custom_fields,
-                      it.sensitive_fields_set,
-                      revealedItemCFById.get(it.id),
-                      `item-mobile-cf-${it.id}`
-                    )}
-
-                    <div className={`grid ${gridColsClass} gap-2 pt-1`}>
-                      {canOpen && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const res = await apiFetch<{ pdf_urls?: string[] }>(`/api/items/${it.id}/open`, { method: "POST" });
-                            for (const pdfUrl of res.pdf_urls || []) {
-                              await openPDFForPrint(pdfUrl);
-                            }
-                            refresh();
-                          }}
-                          className="rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 py-1.5 text-xs font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25"
-                        >
-                          Open
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void handleSingleConsume(it.id)}
-                        className="rounded-lg bg-amber-600 py-1.5 text-xs font-medium text-white hover:bg-amber-700"
-                      >
-                        Consume
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Edit item #${it.id}`}
-                        onClick={() => setEditingItems([it])}
-                        className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        Edit
-                      </button>
-                      {printersEnabled && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const res = await apiFetch<PrintLabelResponse>(`/api/items/${it.id}/print-label`, { method: "POST" });
-                            for (const pdfUrl of res.pdf_urls || []) {
-                              await openPDFForPrint(pdfUrl);
-                            }
-                            showStatusToast(
-                              res.print_warnings?.length
-                                ? `Print warning: ${res.print_warnings.join("; ")}`
-                                : `Printed label for item #${it.id}`
-                            );
-                          }}
-                          className="rounded-lg bg-slate-100 dark:bg-slate-800 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
-                        >
-                          Print
-                        </button>
-                      )}
                     </div>
                   </div>
                 );
@@ -889,7 +995,7 @@ export const ProductDetailPage: React.FC = () => {
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold uppercase text-slate-600 dark:text-slate-400">
                   <tr>
-                    <th className="py-2 pr-2 font-semibold">
+                    <th className="w-10 py-2 pr-2 font-semibold">
                       <input
                         ref={selectAllRef}
                         type="checkbox"
@@ -899,29 +1005,33 @@ export const ProductDetailPage: React.FC = () => {
                         className="cursor-pointer rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950"
                       />
                     </th>
-                    {(Boolean(product.use_item_names) || items.some((x) => Boolean(x.name))) && (
-                      <th className="py-2 pr-3 font-semibold">Item</th>
-                    )}
-                    <th className="py-2 pr-3 font-semibold">Variant</th>
+                    <th className="py-2 pr-3 font-semibold">Item / Variant</th>
                     <th className="py-2 pr-3 font-semibold">Location</th>
-                    <th className="py-2 pr-3 font-semibold">Purchased</th>
-                    <th className="py-2 pr-3 font-semibold">Store / Price</th>
-                    <th className="py-2 pr-3 font-semibold">Opened</th>
+                    <th className="py-2 pr-3 font-semibold">Purchase</th>
                     <th className="py-2 pr-3 font-semibold">Due</th>
-                    <th className="py-2 pr-3 font-semibold">Notes</th>
                     <th className="py-2 text-right font-semibold">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
                   {items.map((it) => {
                     const checked = activeSelectedIds.includes(it.id);
+                    const measText = formatItemMeasurement(it);
+                    const overdue = Boolean(it.due_on_date && it.due_on_date < localTodayISO());
+                    const hasPurchaseFields = Boolean(it.store_name) || it.price_cents != null;
+                    const customFieldsNode = renderFieldEntries(
+                      itemCustomFields,
+                      it.custom_fields,
+                      it.sensitive_fields_set,
+                      revealedItemCFById.get(it.id),
+                      `item-desktop-cf-${it.id}`
+                    );
                     return (
                       <tr
                         key={it.id}
                         data-testid={`item-desktop-row-${it.id}`}
                         className={checked ? "bg-indigo-50/70 dark:bg-indigo-500/10" : ""}
                       >
-                        <td className="py-2.5 pr-2">
+                        <td className="py-2.5 pr-2 align-top">
                           <input
                             type="checkbox"
                             checked={checked}
@@ -930,107 +1040,110 @@ export const ProductDetailPage: React.FC = () => {
                             className="cursor-pointer rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950"
                           />
                         </td>
-                        {(Boolean(product.use_item_names) || items.some((x) => Boolean(x.name))) && (
-                          <td className="py-2.5 pr-3 text-sm font-medium text-slate-900 dark:text-white">
-                            {it.name || <span className="text-slate-500">—</span>}
-                          </td>
-                        )}
-                        <td className="py-2.5 pr-3 text-sm font-medium text-slate-900 dark:text-slate-100">
-                          {it.variant_name || <span className="text-slate-500">—</span>}
-                        </td>
-                        <td className="py-2.5 pr-3 text-xs text-slate-600 dark:text-slate-400">{it.location_name || "—"}</td>
-                        <td className="py-2.5 pr-3 text-xs text-slate-600 dark:text-slate-400">{it.purchased_on_date || "—"}</td>
-                        <td className="py-2.5 pr-3 text-xs text-slate-700 dark:text-slate-300">
-                          {(it.store_name || it.price_cents != null || formatItemMeasurement(it)) ? (
-                            <span className="flex flex-wrap items-center gap-1">
-                              <span>
-                                {it.store_name || "—"}
-                                {it.price_cents != null ? ` · ${formatMinorUnits(it.price_cents, currencyCode)}` : ""}
+                        <td className="py-2.5 pr-3 align-top">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {it.name && (
+                              <span
+                                className="break-words text-sm font-semibold text-slate-900 dark:text-white"
+                                data-testid={`item-name-${it.id}`}
+                              >
+                                {it.name}
                               </span>
-                              {formatItemMeasurement(it) && (
-                                <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                                  {formatItemMeasurement(it)}
-                                </span>
+                            )}
+                            {it.variant_name && (
+                              <span
+                                className={`break-words ${
+                                  it.name
+                                    ? "text-xs text-slate-700 dark:text-slate-300"
+                                    : "text-sm font-medium text-slate-900 dark:text-slate-100"
+                                }`}
+                                data-testid={`item-variant-${it.id}`}
+                              >
+                                {it.variant_name}
+                              </span>
+                            )}
+                            {measText && (
+                              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                {measText}
+                              </span>
+                            )}
+                            {!it.name && !it.variant_name && !measText && (
+                              <span className="text-slate-500">—</span>
+                            )}
+                          </div>
+                          {it.notes && (
+                            <p className="mt-1 max-w-xs whitespace-pre-wrap break-words text-xs text-slate-600 dark:text-slate-400">
+                              {it.notes}
+                            </p>
+                          )}
+                          {customFieldsNode && <div className="mt-1">{customFieldsNode}</div>}
+                        </td>
+                        <td className="py-2.5 pr-3 align-top text-xs text-slate-600 dark:text-slate-400">
+                          {it.location_name || "—"}
+                        </td>
+                        <td className="py-2.5 pr-3 align-top text-xs">
+                          {hasPurchaseFields || it.purchased_on_date ? (
+                            <div className="space-y-0.5">
+                              {hasPurchaseFields && (
+                                <div className="text-slate-700 dark:text-slate-300">
+                                  {it.price_cents != null && (
+                                    <span className="font-medium text-slate-900 dark:text-slate-100">
+                                      {formatMinorUnits(it.price_cents, currencyCode)}
+                                    </span>
+                                  )}
+                                  {it.price_cents != null && it.store_name && (
+                                    <span className="text-slate-400"> · </span>
+                                  )}
+                                  {it.store_name && (
+                                    <span className="text-slate-600 dark:text-slate-400">
+                                      {it.store_name}
+                                    </span>
+                                  )}
+                                </div>
                               )}
-                            </span>
+                              {it.purchased_on_date && (
+                                <div className="text-slate-500 dark:text-slate-400">
+                                  Purchased {it.purchased_on_date}
+                                </div>
+                              )}
+                            </div>
                           ) : (
                             <span className="text-slate-500">—</span>
                           )}
                         </td>
-                        <td className="py-2.5 pr-3 text-xs text-slate-600 dark:text-slate-400">{it.opened_on_date || "—"}</td>
-                        <td className="py-2.5 pr-3 text-xs text-slate-800 dark:text-slate-200">{it.due_on_date || "—"}</td>
-                        <td className="max-w-xs py-2.5 pr-3 text-xs text-slate-700 dark:text-slate-300">
-                          <div className="space-y-1">
-                            {it.notes ? (
-                              <span className="whitespace-pre-wrap break-words">{it.notes}</span>
+                        <td className="py-2.5 pr-3 align-top">
+                          <div className="flex flex-col items-start gap-1">
+                            {it.due_on_date ? (
+                              <span className={dueStatusClass(overdue)}>
+                                {it.due_on_date}
+                                {overdue ? " · Overdue" : ""}
+                              </span>
                             ) : (
-                              !(
-                                itemCustomFields.some((f) =>
-                                  f.sensitive
-                                    ? Boolean(it.sensitive_fields_set?.includes(f.key))
-                                    : it.custom_fields?.[f.key] !== undefined
-                                )
-                              ) && <span className="text-slate-500">—</span>
+                              <span className="text-xs text-slate-500">—</span>
                             )}
-                            {renderFieldEntries(
-                              itemCustomFields,
-                              it.custom_fields,
-                              it.sensitive_fields_set,
-                              revealedItemCFById.get(it.id),
-                              `item-desktop-cf-${it.id}`
+                            {it.opened_on_date && (
+                              <span className={openedBadgeClass}>Opened {it.opened_on_date}</span>
                             )}
                           </div>
                         </td>
-                        <td className="whitespace-nowrap py-2.5 text-right space-x-1.5">
-                          {!it.opened_on_date && (
+                        <td className="whitespace-nowrap py-2.5 align-top text-right">
+                          <div className="flex items-center justify-end gap-1.5">
                             <button
                               type="button"
-                              onClick={async () => {
-                                const res = await apiFetch<{ pdf_urls?: string[] }>(`/api/items/${it.id}/open`, { method: "POST" });
-                                for (const pdfUrl of res.pdf_urls || []) {
-                                  await openPDFForPrint(pdfUrl);
-                                }
-                                refresh();
-                              }}
-                              className="rounded border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 px-2 py-1 text-xs font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25"
+                              onClick={() => void handleSingleConsume(it.id)}
+                              className={quietConsumeButtonClass}
                             >
-                              Open
+                              <Check className="h-3 w-3" />
+                              <span>Consume</span>
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void handleSingleConsume(it.id)}
-                            className="rounded bg-amber-600 px-2 py-1 text-xs font-medium text-white hover:bg-amber-700"
-                          >
-                            Consume
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Desktop edit item #${it.id}`}
-                            onClick={() => setEditingItems([it])}
-                            className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                          >
-                            Edit
-                          </button>
-                          {printersEnabled && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const res = await apiFetch<PrintLabelResponse>(`/api/items/${it.id}/print-label`, { method: "POST" });
-                                for (const pdfUrl of res.pdf_urls || []) {
-                                  await openPDFForPrint(pdfUrl);
-                                }
-                                showStatusToast(
-                                  res.print_warnings?.length
-                                    ? `Print warning: ${res.print_warnings.join("; ")}`
-                                    : `Printed label for item #${it.id}`
-                                );
-                              }}
-                              className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-1 text-xs hover:bg-slate-200 dark:hover:bg-slate-700"
-                            >
-                              Print
-                            </button>
-                          )}
+                            <ActionMenu
+                              triggerAriaLabel={`Actions for item #${it.id}`}
+                              sheetTitle="Item actions"
+                              menuAriaLabel={`Actions for item #${it.id}`}
+                              triggerClassName="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                              groups={buildItemActionGroups(it)}
+                            />
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1070,7 +1183,7 @@ export const ProductDetailPage: React.FC = () => {
               const measText = formatMeasurement(v);
               const draft = getDraft(v.id);
               return (
-                <div key={v.id} className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3">
+                <div key={v.id} data-testid={`variant-card-${v.id}`} className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <span className="font-medium text-slate-900 dark:text-white">{v.name}</span>
@@ -1078,24 +1191,37 @@ export const ProductDetailPage: React.FC = () => {
                         <span className="ml-2 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-xs text-slate-700 dark:text-slate-300">{measText}</span>
                       )}
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={`Edit variant ${v.name}`}
-                        onClick={() => setVariantModalTarget({ variant: v })}
-                        className="rounded p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete variant ${v.name}`}
-                        onClick={() => void handleDeleteVariant(v.id)}
-                        className="rounded p-1 text-slate-600 dark:text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-500/20 hover:text-rose-700 dark:hover:text-rose-300"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                    <ActionMenu
+                      triggerAriaLabel={`Actions for variant ${v.name}`}
+                      sheetTitle="Variant actions"
+                      menuAriaLabel={`Actions for variant ${v.name}`}
+                      triggerClassName="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                      groups={[
+                        {
+                          key: "manage",
+                          items: [
+                            {
+                              key: "edit",
+                              label: "Edit Variant",
+                              icon: Pencil,
+                              onClick: () => setVariantModalTarget({ variant: v }),
+                            },
+                          ],
+                        },
+                        {
+                          key: "destructive",
+                          items: [
+                            {
+                              key: "delete",
+                              label: "Delete Variant",
+                              icon: Trash2,
+                              destructive: true,
+                              onClick: () => void handleDeleteVariant(v.id),
+                            },
+                          ],
+                        },
+                      ]}
+                    />
                   </div>
 
                   {/* Existing Barcodes */}
@@ -1122,41 +1248,67 @@ export const ProductDetailPage: React.FC = () => {
                     ))}
                   </div>
 
-                  {/* Inline Add Barcode row: Barcode + Scan button + Qty on one line */}
-                  <form onSubmit={(e) => void handleAddBarcode(e, v.id)} className="flex items-center gap-1.5">
-                    <div className="relative flex flex-1 items-center">
-                      <input
-                        value={draft.barcode}
-                        onChange={(e) => setDraft(v.id, { barcode: e.target.value })}
-                        placeholder="Add barcode..."
-                        aria-label={`Barcode for ${v.name}`}
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 py-1.5 pl-2.5 pr-8 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
-                      />
+                  {/* Collapsible inline Add Barcode row */}
+                  {expandedBarcodeVariantIds[v.id] ? (
+                    <div className="flex items-center gap-1.5">
+                      <form onSubmit={(e) => void handleAddBarcode(e, v.id)} className="flex flex-1 items-center gap-1.5">
+                        <div className="relative flex flex-1 items-center">
+                          <input
+                            value={draft.barcode}
+                            onChange={(e) => setDraft(v.id, { barcode: e.target.value })}
+                            placeholder="Add barcode..."
+                            aria-label={`Barcode for ${v.name}`}
+                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 py-1.5 pl-2.5 pr-8 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Scan barcode for ${v.name}`}
+                            title="Scan barcode"
+                            onClick={() => setScanModalVariantId(v.id)}
+                            className="absolute right-1.5 rounded p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-300"
+                          >
+                            <ScanBarcode className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <NumberInput
+                          min={1}
+                          value={draft.qty}
+                          onChange={(qty) => setDraft(v.id, { qty })}
+                          aria-label={`Pack quantity for ${v.name}`}
+                          title="Pack quantity"
+                          className="w-16 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-center text-xs text-slate-900 dark:text-white"
+                        />
+                        <button
+                          type="submit"
+                          className="shrink-0 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-indigo-600 hover:text-white"
+                        >
+                          Add
+                        </button>
+                      </form>
                       <button
                         type="button"
-                        aria-label={`Scan barcode for ${v.name}`}
-                        title="Scan barcode"
-                        onClick={() => setScanModalVariantId(v.id)}
-                        className="absolute right-1.5 rounded p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-300"
+                        aria-label={`Hide add barcode for ${v.name}`}
+                        title="Cancel"
+                        onClick={() =>
+                          setExpandedBarcodeVariantIds((prev) => ({ ...prev, [v.id]: false }))
+                        }
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
                       >
-                        <ScanBarcode className="h-3.5 w-3.5" />
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                    <NumberInput
-                      min={1}
-                      value={draft.qty}
-                      onChange={(qty) => setDraft(v.id, { qty })}
-                      aria-label={`Pack quantity for ${v.name}`}
-                      title="Pack quantity"
-                      className="w-16 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-center text-xs text-slate-900 dark:text-white"
-                    />
+                  ) : (
                     <button
-                      type="submit"
-                      className="shrink-0 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-indigo-600 hover:text-white"
+                      type="button"
+                      aria-expanded={false}
+                      onClick={() =>
+                        setExpandedBarcodeVariantIds((prev) => ({ ...prev, [v.id]: true }))
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/15"
                     >
-                      Add
+                      <span>+ Add barcode</span>
                     </button>
-                  </form>
+                  )}
                 </div>
               );
             })}
