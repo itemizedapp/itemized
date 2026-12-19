@@ -1,6 +1,17 @@
-import React, { useState } from "react";
-import { Eye, EyeOff, Lock } from "lucide-react";
-import { CategoryCustomField, CustomFieldsMap, CustomFieldType, CustomFieldValue } from "../api";
+import React, { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Eye, EyeOff, Lock, Upload } from "lucide-react";
+import {
+  apiFetch,
+  AuthStatus,
+  CategoryCustomField,
+  customFieldImageUrl,
+  CustomFieldsMap,
+  CustomFieldType,
+  CustomFieldValue,
+  uploadCustomFieldImage,
+} from "../api";
+import { downscaleImage } from "../utils/imageResize";
 
 export type CustomFieldDraftMap = Record<string, string>;
 
@@ -10,6 +21,8 @@ export function formatCustomFieldTypeLabel(fieldType: CustomFieldType): string {
       return "Yes/No";
     case "number":
       return "Number";
+    case "image":
+      return "Image";
     default:
       return "Text";
   }
@@ -108,10 +121,205 @@ export function serializeCustomFieldsDraft(
       } else {
         payload[f.key] = raw === "true";
       }
+    } else if (f.field_type === "image") {
+      payload[f.key] = raw === "" ? null : raw;
     }
   }
   return { payload, error: null };
 }
+
+const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+function formatFileSizeLimit(bytes: number): string {
+  if (bytes >= 1_000_000) {
+    const mb = bytes / 1_000_000;
+    return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
+  }
+  if (bytes >= 1_000) {
+    const kb = bytes / 1_000;
+    return `${Number.isInteger(kb) ? kb : kb.toFixed(1)} KB`;
+  }
+  return `${bytes} bytes`;
+}
+
+interface CustomFieldImageInputProps {
+  field: CategoryCustomField;
+  label: string;
+  value: string;
+  onChange: (key: string, value: string) => void;
+  inheritedImageId?: string;
+  inheritedSensitive: boolean;
+  masked: boolean;
+  sensitiveRevealed: boolean;
+  revealingSensitive: boolean;
+  onRevealSensitive?: () => void;
+  isEffectivelyRequired: boolean;
+}
+
+const CustomFieldImageInput: React.FC<CustomFieldImageInputProps> = ({
+  field,
+  label,
+  value,
+  onChange,
+  inheritedImageId,
+  inheritedSensitive,
+  masked,
+  sensitiveRevealed,
+  revealingSensitive,
+  onRevealSensitive,
+  isEffectivelyRequired,
+}) => {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { data: status } = useQuery({
+    queryKey: ["auth-status"],
+    queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
+  });
+  const uploadsEnabled = status?.media_uploads_enabled !== false;
+  const maxFileSize = status?.media_max_file_size ?? 5_000_000;
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    setError(null);
+    if (!uploadsEnabled) {
+      setError("Image uploads are disabled in demo mode.");
+      return;
+    }
+    if (file.type && !ALLOWED_IMAGE_TYPES.has(file.type)) {
+      setError("Only JPEG, PNG, and WebP images are supported.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const resized = await downscaleImage(file, { fallbackName: "custom-field-image" });
+      if (resized.size > maxFileSize) {
+        setError(`Image is too large (maximum ${formatFileSizeLimit(maxFileSize)}).`);
+        return;
+      }
+      const res = await uploadCustomFieldImage(resized);
+      onChange(field.key, res.image.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to upload image");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const showValue = value !== "" && !masked;
+  const pickerLabel = uploading
+    ? "Uploading..."
+    : masked || value !== ""
+      ? "Replace photo"
+      : inheritedImageId || inheritedSensitive
+        ? "Override photo"
+        : "Upload photo";
+
+  return (
+    <div className="space-y-1.5" data-testid={`image-field-${field.key}`}>
+      {masked ? (
+        <div
+          data-testid={`sensitive-image-placeholder-${field.key}`}
+          className="relative flex h-24 w-40 items-center justify-center overflow-hidden rounded-lg border border-slate-300 bg-gradient-to-br from-slate-200 via-slate-300 to-slate-200 dark:border-slate-700 dark:from-slate-700 dark:via-slate-800 dark:to-slate-700"
+        >
+          <div className="absolute inset-0 backdrop-blur-md" aria-hidden="true" />
+          <div className="relative flex items-center gap-2 rounded-md bg-white/70 px-2 py-1 text-[11px] font-medium text-slate-700 dark:bg-slate-950/70 dark:text-slate-200">
+            <Lock className="h-3.5 w-3.5" aria-label="Sensitive" />
+            {onRevealSensitive ? (
+              <button
+                type="button"
+                disabled={revealingSensitive}
+                aria-label={`Reveal ${label}`}
+                onClick={onRevealSensitive}
+                className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline disabled:opacity-50 dark:text-indigo-300"
+              >
+                <Eye className="h-3 w-3" />
+                {revealingSensitive ? "Revealing..." : "Reveal"}
+              </button>
+            ) : (
+              <span>Sensitive image</span>
+            )}
+          </div>
+        </div>
+      ) : showValue ? (
+        <div className="inline-block">
+          <img
+            src={customFieldImageUrl(value)}
+            alt={`${field.name} preview`}
+            data-testid={`image-preview-${field.key}`}
+            className="h-24 max-w-[160px] rounded-lg border border-slate-200 object-cover dark:border-slate-700"
+          />
+        </div>
+      ) : null}
+
+      {inheritedImageId && !value && !masked && (
+        <div
+          data-testid={`inherited-image-${field.key}`}
+          className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400"
+        >
+          <img
+            src={customFieldImageUrl(inheritedImageId)}
+            alt={`Inherited ${field.name}`}
+            className="h-10 w-10 rounded border border-slate-200 object-cover dark:border-slate-700"
+          />
+          <span>Inherited from product</span>
+        </div>
+      )}
+      {inheritedSensitive && !value && !masked && (
+        <div
+          data-testid={`inherited-image-${field.key}`}
+          className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-slate-100 px-2 py-1 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+        >
+          <Lock className="h-3 w-3" />
+          Inherited sensitive image
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <label
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-900 ${
+            !uploadsEnabled || uploading ? "cursor-not-allowed opacity-50" : ""
+          }`}
+        >
+          <Upload className="h-3.5 w-3.5" />
+          {pickerLabel}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            aria-label={`${label} photo`}
+            disabled={!uploadsEnabled || uploading}
+            required={isEffectivelyRequired && value === ""}
+            onChange={(e) => void handleFileChange(e)}
+            className="sr-only"
+          />
+        </label>
+        {field.sensitive && showValue && sensitiveRevealed && (
+          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+            <Eye className="h-3 w-3" /> Revealed
+          </span>
+        )}
+      </div>
+
+      {!uploadsEnabled && (
+        <div
+          data-testid={`image-uploads-disabled-${field.key}`}
+          className="text-[11px] text-amber-700 dark:text-amber-300"
+        >
+          Image uploads are disabled in demo mode.
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="text-[11px] text-rose-600 dark:text-rose-400">
+          {error}
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface SensitiveValueDisplayProps {
   label: string;
@@ -295,7 +503,25 @@ export const CustomFieldInputs: React.FC<CustomFieldInputsProps> = ({
               </span>
             </div>
 
-            {maskLocked ? (
+            {f.field_type === "image" ? (
+              <CustomFieldImageInput
+                field={f}
+                label={label}
+                value={val}
+                onChange={onChange}
+                inheritedImageId={
+                  typeof inheritedValues?.[f.key] === "string"
+                    ? String(inheritedValues[f.key])
+                    : undefined
+                }
+                inheritedSensitive={inheritedIsSensitive}
+                masked={maskLocked}
+                sensitiveRevealed={sensitiveRevealed}
+                revealingSensitive={revealingSensitive}
+                onRevealSensitive={onRevealSensitive}
+                isEffectivelyRequired={isEffectivelyRequired}
+              />
+            ) : maskLocked ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
                 <span className="font-mono text-sm text-slate-700 dark:text-slate-300">••••</span>
                 <div className="flex items-center gap-2">

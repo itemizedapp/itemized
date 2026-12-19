@@ -50,15 +50,15 @@ type Barcode struct {
 }
 
 type Variant struct {
-	ID          int64     `json:"id"`
-	ProductID   int64     `json:"product_id"`
-	Name        string    `json:"name"`
-	VolumeValue *float64  `json:"volume_value"`
-	VolumeUnit  *string   `json:"volume_unit"`
-	WeightValue *float64  `json:"weight_value"`
-	WeightUnit  *string   `json:"weight_unit"`
-	LengthValue *float64  `json:"length_value"`
-	LengthUnit  *string   `json:"length_unit"`
+	ID                 int64          `json:"id"`
+	ProductID          int64          `json:"product_id"`
+	Name               string         `json:"name"`
+	VolumeValue        *float64       `json:"volume_value"`
+	VolumeUnit         *string        `json:"volume_unit"`
+	WeightValue        *float64       `json:"weight_value"`
+	WeightUnit         *string        `json:"weight_unit"`
+	LengthValue        *float64       `json:"length_value"`
+	LengthUnit         *string        `json:"length_unit"`
 	CountValue         *float64       `json:"count_value"`
 	CountUnit          *string        `json:"count_unit"`
 	Barcodes           []Barcode      `json:"barcodes"`
@@ -69,40 +69,40 @@ type Variant struct {
 }
 
 type Product struct {
-	ID                          int64    `json:"id"`
-	LegacyUUID                  *string  `json:"legacy_uuid,omitempty"`
-	Name                        string   `json:"name"`
-	CategoryID                  int64    `json:"category_id"`
-	CategoryName                string   `json:"category_name,omitempty"`
-	DefaultLocationID           int64    `json:"default_location_id"`
-	DefaultLocationName         string   `json:"default_location_name,omitempty"`
-	DefaultDueDays              *int     `json:"default_due_days"`
-	CalculatedDueDays           *int     `json:"calculated_due_days"`
-	DefaultDueDaysOnOpen        *int     `json:"default_due_days_on_open"`
-	DefaultDueDaysOnFreeze      *int     `json:"default_due_days_on_freeze"`
-	DefaultDueDaysOnThaw        *int     `json:"default_due_days_on_thaw"`
-	UseAverageForDueDate        bool     `json:"use_average_for_due_date"`
-	UseItemNames                bool     `json:"use_item_names"`
-	LabelPrintMode              string   `json:"label_print_mode"`
-	MinimumValue                *int     `json:"minimum_value"`
-	ManuallyAddedToShoppingList bool     `json:"manually_added_to_shopping_list"`
-	ShoppingListQuantity        *int     `json:"shopping_list_quantity"`
-	VolumeValue                 *float64 `json:"volume_value"`
-	VolumeUnit                  *string  `json:"volume_unit"`
-	WeightValue                 *float64 `json:"weight_value"`
-	WeightUnit                  *string  `json:"weight_unit"`
-	LengthValue                 *float64 `json:"length_value"`
-	LengthUnit                  *string  `json:"length_unit"`
-	CountValue                  *float64 `json:"count_value"`
-	CountUnit                   *string  `json:"count_unit"`
-	InStockCount                int      `json:"in_stock_count"`
-	NextDueOnDate               *string  `json:"next_due_on_date"`
-	NextLocationName            string   `json:"next_location_name,omitempty"`
-	NextItemID                  *int64   `json:"-"`
-	MatchedItemNames            []string `json:"matched_item_names,omitempty"`
-	OnShoppingList              bool     `json:"on_shopping_list"`
-	LowStock                    bool     `json:"low_stock"`
-	LowStockAmount              *int     `json:"low_stock_amount"`
+	ID                          int64          `json:"id"`
+	LegacyUUID                  *string        `json:"legacy_uuid,omitempty"`
+	Name                        string         `json:"name"`
+	CategoryID                  int64          `json:"category_id"`
+	CategoryName                string         `json:"category_name,omitempty"`
+	DefaultLocationID           int64          `json:"default_location_id"`
+	DefaultLocationName         string         `json:"default_location_name,omitempty"`
+	DefaultDueDays              *int           `json:"default_due_days"`
+	CalculatedDueDays           *int           `json:"calculated_due_days"`
+	DefaultDueDaysOnOpen        *int           `json:"default_due_days_on_open"`
+	DefaultDueDaysOnFreeze      *int           `json:"default_due_days_on_freeze"`
+	DefaultDueDaysOnThaw        *int           `json:"default_due_days_on_thaw"`
+	UseAverageForDueDate        bool           `json:"use_average_for_due_date"`
+	UseItemNames                bool           `json:"use_item_names"`
+	LabelPrintMode              string         `json:"label_print_mode"`
+	MinimumValue                *int           `json:"minimum_value"`
+	ManuallyAddedToShoppingList bool           `json:"manually_added_to_shopping_list"`
+	ShoppingListQuantity        *int           `json:"shopping_list_quantity"`
+	VolumeValue                 *float64       `json:"volume_value"`
+	VolumeUnit                  *string        `json:"volume_unit"`
+	WeightValue                 *float64       `json:"weight_value"`
+	WeightUnit                  *string        `json:"weight_unit"`
+	LengthValue                 *float64       `json:"length_value"`
+	LengthUnit                  *string        `json:"length_unit"`
+	CountValue                  *float64       `json:"count_value"`
+	CountUnit                   *string        `json:"count_unit"`
+	InStockCount                int            `json:"in_stock_count"`
+	NextDueOnDate               *string        `json:"next_due_on_date"`
+	NextLocationName            string         `json:"next_location_name,omitempty"`
+	NextItemID                  *int64         `json:"-"`
+	MatchedItemNames            []string       `json:"matched_item_names,omitempty"`
+	OnShoppingList              bool           `json:"on_shopping_list"`
+	LowStock                    bool           `json:"low_stock"`
+	LowStockAmount              *int           `json:"low_stock_amount"`
 	DueSoon                     bool           `json:"due_soon"`
 	Overdue                     bool           `json:"overdue"`
 	CustomFields                map[string]any `json:"custom_fields"`
@@ -301,6 +301,11 @@ func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
+	detached, err := s.imageIDCandidatesForCategoryDelete(r.Context(), id)
+	if err != nil {
+		writeInternalError(w, "delete category load image candidates", err)
+		return
+	}
 	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM categories WHERE id = ?`, id)
 	if err != nil {
 		writeError(w, http.StatusConflict, "category is in use by products")
@@ -310,6 +315,7 @@ func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "category not found")
 		return
 	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detached)
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -607,25 +613,25 @@ func (s *Server) handlePrintLocationLabel(w http.ResponseWriter, r *http.Request
 // --- Products, Variants, Barcodes ---
 
 type productInput struct {
-	Name                        string   `json:"name"`
-	CategoryID                  int64    `json:"category_id"`
-	DefaultLocationID           int64    `json:"default_location_id"`
-	DefaultDueDays              *int     `json:"default_due_days"`
-	CalculatedDueDays           *int     `json:"calculated_due_days"`
-	DefaultDueDaysOnOpen        *int     `json:"default_due_days_on_open"`
-	DefaultDueDaysOnFreeze      *int     `json:"default_due_days_on_freeze"`
-	DefaultDueDaysOnThaw        *int     `json:"default_due_days_on_thaw"`
-	UseAverageForDueDate        bool     `json:"use_average_for_due_date"`
-	UseItemNames                bool     `json:"use_item_names"`
-	LabelPrintMode              string   `json:"label_print_mode"`
-	MinimumValue                *int     `json:"minimum_value"`
-	ManuallyAddedToShoppingList bool     `json:"manually_added_to_shopping_list"`
-	VolumeValue                 *float64 `json:"volume_value"`
-	VolumeUnit                  *string  `json:"volume_unit"`
-	WeightValue                 *float64 `json:"weight_value"`
-	WeightUnit                  *string  `json:"weight_unit"`
-	LengthValue                 *float64 `json:"length_value"`
-	LengthUnit                  *string  `json:"length_unit"`
+	Name                        string         `json:"name"`
+	CategoryID                  int64          `json:"category_id"`
+	DefaultLocationID           int64          `json:"default_location_id"`
+	DefaultDueDays              *int           `json:"default_due_days"`
+	CalculatedDueDays           *int           `json:"calculated_due_days"`
+	DefaultDueDaysOnOpen        *int           `json:"default_due_days_on_open"`
+	DefaultDueDaysOnFreeze      *int           `json:"default_due_days_on_freeze"`
+	DefaultDueDaysOnThaw        *int           `json:"default_due_days_on_thaw"`
+	UseAverageForDueDate        bool           `json:"use_average_for_due_date"`
+	UseItemNames                bool           `json:"use_item_names"`
+	LabelPrintMode              string         `json:"label_print_mode"`
+	MinimumValue                *int           `json:"minimum_value"`
+	ManuallyAddedToShoppingList bool           `json:"manually_added_to_shopping_list"`
+	VolumeValue                 *float64       `json:"volume_value"`
+	VolumeUnit                  *string        `json:"volume_unit"`
+	WeightValue                 *float64       `json:"weight_value"`
+	WeightUnit                  *string        `json:"weight_unit"`
+	LengthValue                 *float64       `json:"length_value"`
+	LengthUnit                  *string        `json:"length_unit"`
 	CountValue                  *float64       `json:"count_value"`
 	CountUnit                   *string        `json:"count_unit"`
 	CustomFields                map[string]any `json:"custom_fields,omitempty"`
@@ -1345,7 +1351,7 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(cfOps) > 0 {
-		if err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", id, cfOps, db.NowUTC()); err != nil {
+		if _, err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", id, cfOps, db.NowUTC()); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
@@ -1568,6 +1574,11 @@ func (s *Server) handleMergeProducts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	detachedImages, err := s.imageIDsForDeleteCandidates(ctx, s.DB, "product_custom_field_values", "product_id", sourceIDs)
+	if err != nil {
+		writeInternalError(w, "merge products load image candidates", err)
+		return
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		writeInternalError(w, "merge products begin tx", err)
@@ -1593,6 +1604,7 @@ func (s *Server) handleMergeProducts(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "merge products commit", err)
 		return
 	}
+	s.cleanupUnreferencedImageIDs(ctx, detachedImages)
 
 	p, err := s.getProductByID(ctx, req.TargetProductID)
 	if err != nil {
@@ -2243,8 +2255,10 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	var detachedImages []string
 	if len(cfOps) > 0 {
-		if err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", id, cfOps, now); err != nil {
+		detachedImages, err = applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", id, cfOps, now)
+		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
@@ -2253,6 +2267,7 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "update product commit", err)
 		return
 	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detachedImages)
 	p, _ := s.getProductByID(r.Context(), id)
 	if p != nil {
 		_, _ = s.attachProductDetailCustomFields(r.Context(), p, nil, nil, nil, false)
@@ -2267,6 +2282,11 @@ func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
+	detached, err := s.imageIDCandidatesForProductDelete(r.Context(), id)
+	if err != nil {
+		writeInternalError(w, "delete product load image candidates", err)
+		return
+	}
 	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM products WHERE id = ?`, id)
 	if err != nil {
 		writeInternalError(w, "catalog internal error", err)
@@ -2276,6 +2296,7 @@ func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "product not found")
 		return
 	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detached)
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -2420,7 +2441,7 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 	}
 	vid, _ := res.LastInsertId()
 	if len(cfOps) > 0 {
-		if err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", vid, cfOps, now); err != nil {
+		if _, err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", vid, cfOps, now); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
@@ -2553,8 +2574,10 @@ func (s *Server) handleUpdateVariant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "variant not found")
 		return
 	}
+	var detachedImages []string
 	if len(cfOps) > 0 {
-		if err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", id, cfOps, now); err != nil {
+		detachedImages, err = applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", id, cfOps, now)
+		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
@@ -2563,6 +2586,7 @@ func (s *Server) handleUpdateVariant(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "update variant commit", err)
 		return
 	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detachedImages)
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -2571,6 +2595,11 @@ func (s *Server) handleDeleteVariant(w http.ResponseWriter, r *http.Request) {
 	id, err := parseIDParam(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid variant id")
+		return
+	}
+	detached, err := s.imageIDsForDeleteCandidates(r.Context(), s.DB, "variant_custom_field_values", "variant_id", []int64{id})
+	if err != nil {
+		writeInternalError(w, "delete variant load image candidates", err)
 		return
 	}
 	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM variants WHERE id = ?`, id)
@@ -2582,6 +2611,7 @@ func (s *Server) handleDeleteVariant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "variant not found")
 		return
 	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detached)
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

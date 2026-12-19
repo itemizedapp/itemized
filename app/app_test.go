@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"io/fs"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"itemized/internal/media"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -219,6 +224,122 @@ func TestEmbeddedIsolationAndPolicies(t *testing.T) {
 	}
 
 	inst.RunNotifications(context.Background(), time.Now())
+}
+
+func uploadImageMultipart(t *testing.T, h http.Handler, token string, data []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "photo.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/custom-field-images", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestMediaConfigIsolationAndEnvFallback(t *testing.T) {
+	hostMediaPath := filepath.Join(t.TempDir(), "host-media")
+	t.Setenv("MEDIA_PATH", hostMediaPath)
+	t.Setenv("MEDIA_MAX_FILE_SIZE", "1MB")
+
+	pngHeader := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}
+
+	conn, err := OpenDB(":memory:")
+	if err != nil {
+		t.Fatalf("OpenDB: %v", err)
+	}
+	defer conn.Close()
+
+	store := media.NewMemoryStore()
+	inst, err := New(Config{
+		DB:                 conn,
+		StaticFS:           testFS(),
+		DisableEnvFallback: true,
+		MediaStore:         store,
+		MediaMaxFileSize:   123456,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	h := inst.Handler()
+	tok := setupAdmin(t, h)
+
+	rec := doJSON(t, h, http.MethodGet, "/api/auth/status", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("auth status = %d: %s", rec.Code, rec.Body.String())
+	}
+	status := decode(t, rec)
+	if status["media_uploads_enabled"] != true {
+		t.Fatalf("media_uploads_enabled = %v, want true", status["media_uploads_enabled"])
+	}
+	if status["media_max_file_size"] != float64(123456) {
+		t.Fatalf("media_max_file_size = %v, want 123456", status["media_max_file_size"])
+	}
+
+	rec = uploadImageMultipart(t, h, tok, pngHeader)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("upload = %d: %s", rec.Code, rec.Body.String())
+	}
+	uploaded := decode(t, rec)
+	image := uploaded["image"].(map[string]any)
+	id := image["id"].(string)
+	if image["mime_type"] != "image/png" {
+		t.Fatalf("mime_type = %v", image["mime_type"])
+	}
+
+	rc, err := store.Open(context.Background(), id)
+	if err != nil {
+		t.Fatalf("custom MediaStore did not receive blob: %v", err)
+	}
+	stored, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if !bytes.Equal(stored, pngHeader) {
+		t.Fatalf("stored bytes mismatch")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/custom-field-images/"+id, nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, req)
+	if getRec.Code != http.StatusOK || !bytes.Equal(getRec.Body.Bytes(), pngHeader) {
+		t.Fatalf("GET image = %d body=%x", getRec.Code, getRec.Body.Bytes())
+	}
+	if _, err := os.Stat(hostMediaPath); !os.IsNotExist(err) {
+		t.Fatalf("DisableEnvFallback should ignore MEDIA_PATH; stat err=%v", err)
+	}
+
+	// Without DisableEnvFallback, MEDIA_PATH and MEDIA_MAX_FILE_SIZE apply.
+	conn2, err := OpenDB(":memory:")
+	if err != nil {
+		t.Fatalf("OpenDB 2: %v", err)
+	}
+	defer conn2.Close()
+	inst2, err := New(Config{DB: conn2, StaticFS: testFS()})
+	if err != nil {
+		t.Fatalf("New env fallback: %v", err)
+	}
+	rec = doJSON(t, inst2.Handler(), http.MethodGet, "/api/auth/status", nil, "")
+	status = decode(t, rec)
+	if status["media_uploads_enabled"] != true {
+		t.Fatalf("env MEDIA_PATH should enable uploads, got %v", status["media_uploads_enabled"])
+	}
+	if status["media_max_file_size"] != float64(1_000_000) {
+		t.Fatalf("env media_max_file_size = %v, want 1000000", status["media_max_file_size"])
+	}
+	if _, err := os.Stat(hostMediaPath); err != nil {
+		t.Fatalf("expected MEDIA_PATH directory to be created: %v", err)
+	}
 }
 
 func TestHTTPClientInjection(t *testing.T) {

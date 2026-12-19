@@ -34,6 +34,7 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 ENV PORT=8080 \
     DB_PATH=/data/itemized.db \
+    MEDIA_PATH=/data/media \
     PUID=1000 \
     PGID=1000
 

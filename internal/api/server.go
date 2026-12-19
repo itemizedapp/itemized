@@ -23,6 +23,7 @@ import (
 	"itemized/internal/demo"
 	"itemized/internal/domain"
 	"itemized/internal/llm"
+	"itemized/internal/media"
 	"itemized/internal/notify"
 	"itemized/internal/printer"
 	"itemized/internal/upc"
@@ -45,6 +46,8 @@ type Server struct {
 	Auth                   *auth.Service
 	OIDC                   *auth.OIDCManager
 	Printer                *printer.Service
+	MediaStore             media.BlobStore
+	MediaMaxFileSize       int64
 	UPC                    *upc.Client
 	LLM                    *llm.Classifier
 	LLMOverride            *llm.Config
@@ -90,6 +93,7 @@ func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
 		Auth:                auth.NewService(conn),
 		OIDC:                auth.NewOIDCManager(),
 		Printer:             printer.NewService(),
+		MediaMaxFileSize:    media.DefaultMaxFileSize,
 		UPC:                 upc.NewClient(),
 		LLM:                 llm.NewClassifier(),
 		NotifyStore:         notifyStore,
@@ -209,6 +213,10 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("PATCH /api/locations/{id}", s.handleUpdateLocation)
 	authed.HandleFunc("DELETE /api/locations/{id}", s.handleDeleteLocation)
 	authed.HandleFunc("POST /api/locations/{id}/print-label", s.handlePrintLocationLabel)
+
+	// Custom field images
+	authed.HandleFunc("POST /api/custom-field-images", s.handleUploadCustomFieldImage)
+	authed.HandleFunc("GET /api/custom-field-images/{id}", s.handleGetCustomFieldImage)
 
 	// Products, Variants, Barcodes
 	authed.HandleFunc("GET /api/products", s.handleListProducts)
@@ -736,6 +744,8 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			"audit_interval_days":      s.auditIntervalDays(r.Context()),
 			"pairing_enabled":          false,
 			"demo_mode":                true,
+			"media_uploads_enabled":    false,
+			"media_max_file_size":      s.mediaMaxFileSize(),
 			"user":                     u,
 		}
 		if s.DemoManager != nil {
@@ -780,6 +790,8 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"audit_interval_days":      s.auditIntervalDays(r.Context()),
 		"pairing_enabled":          true,
 		"demo_mode":                false,
+		"media_uploads_enabled":    s.MediaStore != nil,
+		"media_max_file_size":      s.mediaMaxFileSize(),
 		"user":                     currentUser,
 	}
 	if s.isHomeAssistantMode() && s.HAAppSlug != "" {

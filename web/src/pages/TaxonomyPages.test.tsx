@@ -722,4 +722,65 @@ describe("CategoriesPage custom field management", () => {
     );
     await waitFor(() => expect(screen.queryByTestId("direct-field-pin")).not.toBeInTheDocument());
   });
+
+  it("adds an Image custom field and displays the Image type label", async () => {
+    let postBody: Record<string, unknown> | null = null;
+    let fields: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method || "GET";
+        if (url === "/api/categories") {
+          return new Response(
+            JSON.stringify({
+              categories: [{ id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories/1/fields" && method === "GET") {
+          return new Response(JSON.stringify({ fields }), { status: 200 });
+        }
+        if (url === "/api/categories/1/fields" && method === "POST") {
+          postBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          const created = {
+            id: 20,
+            category_id: 1,
+            category_name: "Food",
+            key: "cooking_instructions",
+            name: postBody.name,
+            scope: postBody.scope,
+            field_type: postBody.field_type,
+            required: false,
+            sensitive: false,
+            sort_order: 0,
+            inherited: false,
+          };
+          fields = [created];
+          return new Response(JSON.stringify({ field: created }), { status: 201 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<CategoriesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage custom fields for Food" }));
+
+    const typeSelect = await screen.findByLabelText("New custom field type");
+    expect(screen.getByRole("option", { name: "Image" })).toHaveValue("image");
+    fireEvent.change(screen.getByLabelText("New custom field name"), {
+      target: { value: "Cooking Instructions" },
+    });
+    fireEvent.change(typeSelect, { target: { value: "image" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Field" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("direct-field-cooking_instructions")).toHaveTextContent("Image")
+    );
+    expect(postBody).toMatchObject({
+      name: "Cooking Instructions",
+      scope: "product",
+      field_type: "image",
+    });
+  });
 });

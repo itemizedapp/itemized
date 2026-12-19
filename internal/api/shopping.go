@@ -1000,18 +1000,18 @@ func (s *Server) handleUndismissShoppingProduct(w http.ResponseWriter, r *http.R
 }
 
 type variantBarcodeInput struct {
-	VariantID          *int64
-	VariantName        string
-	VariantVolumeValue *float64
-	VariantVolumeUnit  *string
-	VariantWeightValue *float64
-	VariantWeightUnit  *string
-	VariantLengthValue *float64
-	VariantLengthUnit  *string
-	VariantCountValue  *float64
-	VariantCountUnit   *string
-	Barcode            string
-	BarcodeQuantity    int
+	VariantID              *int64
+	VariantName            string
+	VariantVolumeValue     *float64
+	VariantVolumeUnit      *string
+	VariantWeightValue     *float64
+	VariantWeightUnit      *string
+	VariantLengthValue     *float64
+	VariantLengthUnit      *string
+	VariantCountValue      *float64
+	VariantCountUnit       *string
+	Barcode                string
+	BarcodeQuantity        int
 	SecondBarcode          string
 	SecondBarcodeQty       int
 	HasVariantCustomFields bool
@@ -1137,28 +1137,28 @@ func consumeUnreviewedCartRowsTx(ctx context.Context, tx *sql.Tx, productID int6
 
 func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ProductID          *int64        `json:"product_id"`
-		NewProduct         *productInput `json:"new_product"`
-		VariantID          *int64        `json:"variant_id"`
-		VariantName        string        `json:"variant_name"`
-		VariantVolumeValue *float64      `json:"variant_volume_value"`
-		VariantVolumeUnit  *string       `json:"variant_volume_unit"`
-		VariantWeightValue *float64      `json:"variant_weight_value"`
-		VariantWeightUnit  *string       `json:"variant_weight_unit"`
-		VariantLengthValue *float64      `json:"variant_length_value"`
-		VariantLengthUnit  *string       `json:"variant_length_unit"`
-		VariantCountValue  *float64      `json:"variant_count_value"`
-		VariantCountUnit   *string       `json:"variant_count_unit"`
-		Barcode            string        `json:"barcode"`
-		BarcodeQuantity    int           `json:"barcode_quantity"`
-		SecondBarcode      string        `json:"second_barcode"`
-		SecondBarcodeQty   int           `json:"second_barcode_quantity"`
-		StoreID            *int64        `json:"store_id"`
-		ItemPriceCents     *int64        `json:"item_price_cents"`
-		PurchasedOnDate    *string       `json:"purchased_on_date"`
-		DueOnDate          *string       `json:"due_on_date"`
-		GoingToFreezer     *bool         `json:"going_to_freezer"`
-		Quantity           int           `json:"quantity"`
+		ProductID           *int64         `json:"product_id"`
+		NewProduct          *productInput  `json:"new_product"`
+		VariantID           *int64         `json:"variant_id"`
+		VariantName         string         `json:"variant_name"`
+		VariantVolumeValue  *float64       `json:"variant_volume_value"`
+		VariantVolumeUnit   *string        `json:"variant_volume_unit"`
+		VariantWeightValue  *float64       `json:"variant_weight_value"`
+		VariantWeightUnit   *string        `json:"variant_weight_unit"`
+		VariantLengthValue  *float64       `json:"variant_length_value"`
+		VariantLengthUnit   *string        `json:"variant_length_unit"`
+		VariantCountValue   *float64       `json:"variant_count_value"`
+		VariantCountUnit    *string        `json:"variant_count_unit"`
+		Barcode             string         `json:"barcode"`
+		BarcodeQuantity     int            `json:"barcode_quantity"`
+		SecondBarcode       string         `json:"second_barcode"`
+		SecondBarcodeQty    int            `json:"second_barcode_quantity"`
+		StoreID             *int64         `json:"store_id"`
+		ItemPriceCents      *int64         `json:"item_price_cents"`
+		PurchasedOnDate     *string        `json:"purchased_on_date"`
+		DueOnDate           *string        `json:"due_on_date"`
+		GoingToFreezer      *bool          `json:"going_to_freezer"`
+		Quantity            int            `json:"quantity"`
 		Notes               *string        `json:"notes"`
 		VariantCustomFields map[string]any `json:"variant_custom_fields,omitempty"`
 		LabelPrintMode      string         `json:"label_print_mode"`
@@ -1223,6 +1223,7 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 	var productID int64
 	var prodCatID int64
 	var prodCFOps []customFieldOp
+	var detachedImages []string
 	if req.ProductID != nil && *req.ProductID > 0 {
 		productID = *req.ProductID
 		if err := tx.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, productID).Scan(&prodCatID); err != nil {
@@ -1259,7 +1260,7 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if len(prodCFOps) > 0 {
-			if err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", productID, prodCFOps, now); err != nil {
+			if _, err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", productID, prodCFOps, now); err != nil {
 				writeError(w, http.StatusUnprocessableEntity, err.Error())
 				return
 			}
@@ -1312,10 +1313,12 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if len(varCFOps) > 0 && variantID != nil && *variantID > 0 {
-		if err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", *variantID, varCFOps, now); err != nil {
+		detached, err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", *variantID, varCFOps, now)
+		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
+		detachedImages = append(detachedImages, detached...)
 	}
 
 	var defaultLocID int64
@@ -1405,6 +1408,7 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		writeInternalError(w, "add cart item commit", err)
 		return
 	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detachedImages)
 
 	s.publishShoppingChanged("cart_updated")
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))
@@ -1560,6 +1564,7 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 
 	var varCFOps []customFieldOp
 	var prodCatID int64
+	var detachedImages []string
 	if len(varCFMap) > 0 {
 		if err := tx.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, productID).Scan(&prodCatID); err != nil {
 			writeError(w, http.StatusNotFound, "product not found")
@@ -1603,10 +1608,12 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 		}
 	}
 	if len(varCFOps) > 0 && resolvedVarID != nil && *resolvedVarID > 0 {
-		if err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", *resolvedVarID, varCFOps, now); err != nil {
+		detached, err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", *resolvedVarID, varCFOps, now)
+		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
+		detachedImages = append(detachedImages, detached...)
 	}
 
 	if _, err := tx.ExecContext(r.Context(), `
@@ -1622,6 +1629,7 @@ func (s *Server) handleUpdateShoppingCartItem(w http.ResponseWriter, r *http.Req
 		writeInternalError(w, "update cart item commit", err)
 		return
 	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detachedImages)
 
 	s.publishShoppingChanged("cart_updated")
 	state, _ := s.loadShoppingState(r.Context(), parseOptionalStoreLayoutID(r))

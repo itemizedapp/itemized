@@ -1282,3 +1282,165 @@ func TestMigration020CategoryCustomFields(t *testing.T) {
 		t.Fatalf("expected CHECK violation for required=2")
 	}
 }
+
+func TestMigration022ImageCustomFields(t *testing.T) {
+	now := NowUTC()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_021.db")
+	rawDB, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	preMigration := []string{
+		"001_initial.sql", "002_product_merges.sql", "003_user_theme.sql",
+		"004_user_quick_actions.sql", "005_api_tokens.sql", "006_notifications.sql",
+		"007_universal_label_printing.sql", "008_shopping_mode.sql", "009_shopping_list_pending.sql",
+		"010_unify_shopping.sql", "011_store_and_price_tracking.sql", "012_clean_ingress_base_url.sql",
+		"013_home_assistant_identities.sql", "014_shopping_list_quantity.sql", "015_consumed_reason.sql",
+		"016_location_last_audited.sql", "017_named_items.sql", "018_count_measurement.sql",
+		"019_rename_item_price_cents.sql", "020_category_custom_fields.sql", "021_category_custom_field_required.sql",
+	}
+	for _, m := range preMigration {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+
+	res, err := rawDB.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Food', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("seed category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Pantry', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("seed location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Meal', ?, ?, ?, ?)`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
+	prodID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO variants (product_id, name, created_at, updated_at) VALUES (?, 'Large', ?, ?)`, prodID, now, now)
+	if err != nil {
+		t.Fatalf("seed variant: %v", err)
+	}
+	varID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO items (product_id, variant_id, location_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, prodID, varID, locID, now, now)
+	if err != nil {
+		t.Fatalf("seed item: %v", err)
+	}
+	itemID, _ := res.LastInsertId()
+
+	res, err = rawDB.Exec(`
+		INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, required, sensitive, sort_order, created_at, updated_at)
+		VALUES (?, 'brand', 'Brand', 'product', 'text', 1, 0, 0, ?, ?)
+	`, catID, now, now)
+	if err != nil {
+		t.Fatalf("seed product field: %v", err)
+	}
+	brandFieldID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`
+		INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, required, sensitive, sort_order, created_at, updated_at)
+		VALUES (?, 'pin', 'PIN', 'item', 'text', 0, 1, 1, ?, ?)
+	`, catID, now, now)
+	if err != nil {
+		t.Fatalf("seed item field: %v", err)
+	}
+	pinFieldID, _ := res.LastInsertId()
+
+	if _, err := rawDB.Exec(`INSERT INTO product_custom_field_values (product_id, field_id, value_text, updated_at) VALUES (?, ?, 'Acme', ?)`, prodID, brandFieldID, now); err != nil {
+		t.Fatalf("seed product value: %v", err)
+	}
+	if _, err := rawDB.Exec(`INSERT INTO variant_custom_field_values (variant_id, field_id, value_text, updated_at) VALUES (?, ?, 'Acme Large', ?)`, varID, brandFieldID, now); err != nil {
+		t.Fatalf("seed variant value: %v", err)
+	}
+	if _, err := rawDB.Exec(`INSERT INTO item_custom_field_values (item_id, field_id, value_text, updated_at) VALUES (?, ?, '0451', ?)`, itemID, pinFieldID, now); err != nil {
+		t.Fatalf("seed item value: %v", err)
+	}
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 022 failed: %v", err)
+	}
+
+	var fk int
+	if err := rawDB.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
+		t.Fatalf("expected foreign_keys restored to 1, got %d err=%v", fk, err)
+	}
+
+	var count int
+	for _, tc := range []struct {
+		table string
+		id    int64
+	}{
+		{"category_custom_fields", brandFieldID},
+		{"category_custom_fields", pinFieldID},
+		{"product_custom_field_values", prodID},
+		{"variant_custom_field_values", varID},
+		{"item_custom_field_values", itemID},
+	} {
+		if err := rawDB.QueryRow(`SELECT COUNT(1) FROM `+tc.table+` WHERE `+map[string]string{
+			"category_custom_fields":      "id",
+			"product_custom_field_values": "product_id",
+			"variant_custom_field_values": "variant_id",
+			"item_custom_field_values":    "item_id",
+		}[tc.table]+` = ?`, tc.id).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("expected row in %s id=%d to survive (count=%d err=%v)", tc.table, tc.id, count, err)
+		}
+	}
+	var brandVal, variantVal, pinVal string
+	_ = rawDB.QueryRow(`SELECT value_text FROM product_custom_field_values WHERE product_id = ?`, prodID).Scan(&brandVal)
+	_ = rawDB.QueryRow(`SELECT value_text FROM variant_custom_field_values WHERE variant_id = ?`, varID).Scan(&variantVal)
+	_ = rawDB.QueryRow(`SELECT value_text FROM item_custom_field_values WHERE item_id = ?`, itemID).Scan(&pinVal)
+	if brandVal != "Acme" || variantVal != "Acme Large" || pinVal != "0451" {
+		t.Fatalf("values not preserved: %q %q %q", brandVal, variantVal, pinVal)
+	}
+	var req int
+	if err := rawDB.QueryRow(`SELECT required FROM category_custom_fields WHERE id = ?`, brandFieldID).Scan(&req); err != nil || req != 1 {
+		t.Fatalf("required flag lost: %d err=%v", req, err)
+	}
+
+	res, err = rawDB.Exec(`
+		INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, required, sensitive, sort_order, created_at, updated_at)
+		VALUES (?, 'cooking_instructions', 'Cooking Instructions', 'product', 'image', 0, 0, 2, ?, ?)
+	`, catID, now, now)
+	if err != nil {
+		t.Fatalf("insert image field: %v", err)
+	}
+	imageFieldID, _ := res.LastInsertId()
+
+	imgID := "0123456789abcdef0123456789abcdef"
+	if _, err := rawDB.Exec(`INSERT INTO custom_field_images (id, mime_type, size_bytes, created_at) VALUES (?, 'image/png', 123, ?)`, imgID, now); err != nil {
+		t.Fatalf("insert image metadata: %v", err)
+	}
+	if _, err := rawDB.Exec(`INSERT INTO product_custom_field_values (product_id, field_id, value_image_id, updated_at) VALUES (?, ?, ?, ?)`, prodID, imageFieldID, imgID, now); err != nil {
+		t.Fatalf("insert product image value: %v", err)
+	}
+	var gotImg sql.NullString
+	if err := rawDB.QueryRow(`SELECT value_image_id FROM product_custom_field_values WHERE product_id = ? AND field_id = ?`, prodID, imageFieldID).Scan(&gotImg); err != nil || !gotImg.Valid || gotImg.String != imgID {
+		t.Fatalf("value_image_id = %+v err=%v", gotImg, err)
+	}
+
+	rows, err := rawDB.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		t.Fatalf("foreign_key_check: %v", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		t.Fatalf("foreign_key_check returned violations")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("foreign_key_check rows: %v", err)
+	}
+}

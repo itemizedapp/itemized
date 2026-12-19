@@ -221,30 +221,30 @@ func (s *Server) resolveLocationByToken(ctx context.Context, token string) (*Loc
 
 func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ProductID          *int64        `json:"product_id"`
-		NewProduct         *productInput `json:"new_product"`
-		Name               *string       `json:"name"`
-		VariantID          *int64        `json:"variant_id"`
-		VariantName        string        `json:"variant_name"`
-		VariantVolumeValue *float64      `json:"variant_volume_value"`
-		VariantVolumeUnit  *string       `json:"variant_volume_unit"`
-		VariantWeightValue *float64      `json:"variant_weight_value"`
-		VariantWeightUnit  *string       `json:"variant_weight_unit"`
-		VariantLengthValue *float64      `json:"variant_length_value"`
-		VariantLengthUnit  *string       `json:"variant_length_unit"`
-		VariantCountValue  *float64      `json:"variant_count_value"`
-		VariantCountUnit   *string       `json:"variant_count_unit"`
-		Barcode            string        `json:"barcode"`
-		BarcodeQuantity    int           `json:"barcode_quantity"`
-		SecondBarcode      string        `json:"second_barcode"`
-		SecondBarcodeQty   int           `json:"second_barcode_quantity"`
-		LocationID           *int64        `json:"location_id"`
-		SetAsDefaultLocation bool          `json:"set_as_default_location"`
-		StoreID              *int64        `json:"store_id"`
-		PriceCents         *int64        `json:"price_cents"`
-		PurchasedOnDate    *string       `json:"purchased_on_date"`
-		DueOnDate          *string       `json:"due_on_date"`
-		Quantity           int           `json:"quantity"`
+		ProductID            *int64         `json:"product_id"`
+		NewProduct           *productInput  `json:"new_product"`
+		Name                 *string        `json:"name"`
+		VariantID            *int64         `json:"variant_id"`
+		VariantName          string         `json:"variant_name"`
+		VariantVolumeValue   *float64       `json:"variant_volume_value"`
+		VariantVolumeUnit    *string        `json:"variant_volume_unit"`
+		VariantWeightValue   *float64       `json:"variant_weight_value"`
+		VariantWeightUnit    *string        `json:"variant_weight_unit"`
+		VariantLengthValue   *float64       `json:"variant_length_value"`
+		VariantLengthUnit    *string        `json:"variant_length_unit"`
+		VariantCountValue    *float64       `json:"variant_count_value"`
+		VariantCountUnit     *string        `json:"variant_count_unit"`
+		Barcode              string         `json:"barcode"`
+		BarcodeQuantity      int            `json:"barcode_quantity"`
+		SecondBarcode        string         `json:"second_barcode"`
+		SecondBarcodeQty     int            `json:"second_barcode_quantity"`
+		LocationID           *int64         `json:"location_id"`
+		SetAsDefaultLocation bool           `json:"set_as_default_location"`
+		StoreID              *int64         `json:"store_id"`
+		PriceCents           *int64         `json:"price_cents"`
+		PurchasedOnDate      *string        `json:"purchased_on_date"`
+		DueOnDate            *string        `json:"due_on_date"`
+		Quantity             int            `json:"quantity"`
 		Notes                *string        `json:"notes"`
 		CustomFields         map[string]any `json:"custom_fields,omitempty"`
 		VariantCustomFields  map[string]any `json:"variant_custom_fields,omitempty"`
@@ -300,6 +300,7 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 	var productID int64
 	var prodCatID int64
 	var prodCFOps []customFieldOp
+	var detachedImages []string
 	if req.ProductID != nil && *req.ProductID > 0 {
 		productID = *req.ProductID
 		if err := tx.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, productID).Scan(&prodCatID); err != nil {
@@ -336,7 +337,7 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if len(prodCFOps) > 0 {
-			if err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", productID, prodCFOps, now); err != nil {
+			if _, err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", productID, prodCFOps, now); err != nil {
 				writeError(w, http.StatusUnprocessableEntity, err.Error())
 				return
 			}
@@ -398,10 +399,12 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if len(varCFOps) > 0 && variantID != nil && *variantID > 0 {
-		if err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", *variantID, varCFOps, now); err != nil {
+		detached, err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", *variantID, varCFOps, now)
+		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
+		detachedImages = append(detachedImages, detached...)
 	}
 
 	// Determine location and dates
@@ -437,7 +440,7 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		}
 		id, _ := res.LastInsertId()
 		if len(itemCFOps) > 0 {
-			if err := applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", id, itemCFOps, now); err != nil {
+			if _, err := applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", id, itemCFOps, now); err != nil {
 				writeError(w, http.StatusUnprocessableEntity, err.Error())
 				return
 			}
@@ -465,6 +468,7 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		writeInternalError(w, "purchase commit", err)
 		return
 	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detachedImages)
 	s.publishShoppingChanged("shopping_updated")
 	s.publishInventoryChanged()
 

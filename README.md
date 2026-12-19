@@ -156,6 +156,8 @@ See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls)
 | --- | --- | --- | --- | --- |
 | `PORT` | `8080` | `8080` | No | [Self-hosting handbook](docs/self-hosting/README.md) |
 | `DB_PATH` | `/data/itemized.db` | `/data/itemized.db` | No | [Backups and restore drill](docs/self-hosting/README.md#4-backups-and-restore-drill) |
+| `MEDIA_PATH` | `<dirname(DB_PATH)>/media` | `/data/media` | No | [Backups and restore drill](docs/self-hosting/README.md#4-backups-and-restore-drill) |
+| `MEDIA_MAX_FILE_SIZE` | `5MB` | `10MB` | No | [Custom field images](docs/self-hosting/configuration.md#custom-field-images) |
 | `PUID` | `1000` | `99` | No | [Unraid Community Apps](docs/self-hosting/unraid.md) |
 | `PGID` | `1000` | `100` | No | [Unraid Community Apps](docs/self-hosting/unraid.md) |
 | `BASE_URL` | *(request host)* | `https://itemized.example.com` | Only when unset | [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls) |

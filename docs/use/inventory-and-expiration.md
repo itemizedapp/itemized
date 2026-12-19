@@ -51,4 +51,5 @@ When a product's category (or ancestor) defines fields on `/categories`, inputs 
 - **Product-scoped fields** appear on Product forms/detail, plus New Product and new-Variant sections in **Purchase**, **Add Item**, and **Cart Review**. Variant inputs show inherited defaults (`Inherit (...)`), save overrides, and offer **Inherit** to clear back.
 - **Item-scoped fields** appear on **Add Item**, **Edit Item**, **Scan → Purchase (Put Away Immediately)**, and **Items in Stock**.
 - **Required fields** (`*`) are enforced on new/empty Products, on Variants only when the parent Product has no value, and on new/empty Items (undo/restore still works on older items).
-- **Sensitive fields** render masked as `••••` with a **Reveal**/**Hide** toggle (interactive sessions only); editing unrelated fields preserves unrevealed sensitive values.
+- **Image fields** offer a photo picker that downscales photos to `1600px` before upload, shows a thumbnail preview, and supports variant **Override**/**Inherit** controls. Product detail shows thumbnails that open a zoom lightbox.
+- **Sensitive fields** render masked as `••••` with a **Reveal**/**Hide** toggle (interactive sessions only); sensitive images show a blurred placeholder until revealed. Editing unrelated fields preserves unrevealed sensitive values.

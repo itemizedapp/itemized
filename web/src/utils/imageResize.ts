@@ -4,6 +4,8 @@ export const RECEIPT_IMAGE_JPEG_QUALITY = 0.82;
 interface ResizeOptions {
   maxEdge?: number;
   quality?: number;
+  /** Base filename used when the source file has no usable name. */
+  fallbackName?: string;
 }
 
 interface ImageSource {
@@ -61,6 +63,7 @@ function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob 
 export async function downscaleImage(file: File, options: ResizeOptions = {}): Promise<File> {
   const maxEdge = options.maxEdge ?? RECEIPT_IMAGE_MAX_EDGE;
   const quality = options.quality ?? RECEIPT_IMAGE_JPEG_QUALITY;
+  const fallbackName = options.fallbackName ?? "image";
   if (!file.type.startsWith("image/")) return file;
 
   try {
@@ -81,7 +84,7 @@ export async function downscaleImage(file: File, options: ResizeOptions = {}): P
 
       const blob = await canvasToBlob(canvas, quality);
       if (!blob) return file;
-      const baseName = file.name.replace(/\.[^./\\]+$/, "") || "receipt";
+      const baseName = file.name.replace(/\.[^./\\]+$/, "") || fallbackName;
       return new File([blob], `${baseName}.jpg`, {
         type: "image/jpeg",
         lastModified: file.lastModified,

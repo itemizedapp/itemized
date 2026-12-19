@@ -20,6 +20,8 @@ Settings marked **Editable in UI** can be changed anytime under the **Admin** pa
 | --- | --- | --- | --- | --- |
 | `PORT` | `8080` | `8080` | No | [Self-hosting handbook](README.md) |
 | `DB_PATH` | `/data/itemized.db` | `/data/itemized.db` | No | [Backups and restore drill](README.md#4-backups-and-restore-drill) |
+| `MEDIA_PATH` | `<dirname(DB_PATH)>/media` | `/data/media` | No | [Backups and restore drill](README.md#4-backups-and-restore-drill) |
+| `MEDIA_MAX_FILE_SIZE` | `5MB` | `10MB` | No | [Custom field images](#custom-field-images) |
 | `PUID` | `1000` | `99` | No | [Unraid Community Apps](unraid.md) |
 | `PGID` | `1000` | `100` | No | [Unraid Community Apps](unraid.md) |
 | `BASE_URL` | *(request host)* | `https://itemized.example.com` | Only when unset | [Reverse proxy and TLS](README.md#3-reverse-proxy-and-tls) |
@@ -41,6 +43,12 @@ Settings marked **Editable in UI** can be changed anytime under the **Admin** pa
 | `LLM_API_KEY` | *(empty)* | `sk-...` | Yes | [UPC lookup and AI classification](../configure/upc-and-ai.md) |
 | `DEMO_MODE` | `false` | `true` | No | [Demo mode](../get-started/demo-mode.md) |
 | `DEMO_RESET_INTERVAL` | `1h` | `30m` | No | [Demo mode](../get-started/demo-mode.md) |
+
+### Custom field images
+
+`MEDIA_PATH` sets the local directory where custom field image files are stored. It defaults to `<dirname(DB_PATH)>/media`, which resolves to `/data/media` with the default `DB_PATH=/data/itemized.db`. When running the container as root, the entrypoint creates this directory and assigns it to `PUID:PGID`.
+
+`MEDIA_MAX_FILE_SIZE` caps uploaded custom field images in bytes and accepts human-readable values such as `500KB`, `5MB`, `10MiB`, or a bare integer (case-insensitive; `KB`/`MB`/`GB` are decimal and `KiB`/`MiB`/`GiB` are binary). It defaults to `5MB`. Invalid or non-positive values stop startup with an error. Image uploads are disabled in Demo Mode.
 
 When `DEMO_MODE=true`, LLM configuration is read exclusively from the `LLM_*` environment variables; any `llm_*` values stored in the database are ignored, and visitors cannot change these settings through the UI or `PATCH /api/settings`. `LLM_API_KEY` is never returned by the API, `LLM_BASE_URL` is redacted to an empty string in demo mode, and AI endpoints share a 5-requests-per-minute per-IP rate limit. Leaving `LLM_PROVIDER` unset keeps all LLM features disabled.
 

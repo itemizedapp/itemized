@@ -20,22 +20,22 @@ import (
 )
 
 type Item struct {
-	ID              int64   `json:"id"`
-	LegacyUUID      *string `json:"legacy_uuid,omitempty"`
-	ProductID       int64   `json:"product_id"`
-	ProductName     string  `json:"product_name,omitempty"`
-	Name            *string `json:"name"`
-	VariantID       *int64  `json:"variant_id"`
-	VariantName     string  `json:"variant_name,omitempty"`
-	LocationID      *int64  `json:"location_id"`
-	LocationName    string  `json:"location_name,omitempty"`
-	StoreID         *int64  `json:"store_id"`
-	StoreName       string  `json:"store_name,omitempty"`
-	PriceCents      *int64  `json:"price_cents"`
-	PurchasedOnDate *string `json:"purchased_on_date"`
-	OpenedOnDate    *string `json:"opened_on_date"`
-	DueOnDate       *string `json:"due_on_date"`
-	ConsumedOnDate  *string `json:"consumed_on_date"`
+	ID                 int64          `json:"id"`
+	LegacyUUID         *string        `json:"legacy_uuid,omitempty"`
+	ProductID          int64          `json:"product_id"`
+	ProductName        string         `json:"product_name,omitempty"`
+	Name               *string        `json:"name"`
+	VariantID          *int64         `json:"variant_id"`
+	VariantName        string         `json:"variant_name,omitempty"`
+	LocationID         *int64         `json:"location_id"`
+	LocationName       string         `json:"location_name,omitempty"`
+	StoreID            *int64         `json:"store_id"`
+	StoreName          string         `json:"store_name,omitempty"`
+	PriceCents         *int64         `json:"price_cents"`
+	PurchasedOnDate    *string        `json:"purchased_on_date"`
+	OpenedOnDate       *string        `json:"opened_on_date"`
+	DueOnDate          *string        `json:"due_on_date"`
+	ConsumedOnDate     *string        `json:"consumed_on_date"`
 	ConsumedReason     *string        `json:"consumed_reason"`
 	Notes              *string        `json:"notes"`
 	CustomFields       map[string]any `json:"custom_fields"`
@@ -478,15 +478,15 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ProductID       int64   `json:"product_id"`
-		Name            *string `json:"name"`
-		VariantID       *int64  `json:"variant_id"`
-		LocationID           *int64  `json:"location_id"`
-		SetAsDefaultLocation bool    `json:"set_as_default_location"`
-		StoreID              *int64  `json:"store_id"`
-		PriceCents      *int64  `json:"price_cents"`
-		PurchasedOnDate *string `json:"purchased_on_date"`
-		DueOnDate       *string `json:"due_on_date"`
+		ProductID            int64          `json:"product_id"`
+		Name                 *string        `json:"name"`
+		VariantID            *int64         `json:"variant_id"`
+		LocationID           *int64         `json:"location_id"`
+		SetAsDefaultLocation bool           `json:"set_as_default_location"`
+		StoreID              *int64         `json:"store_id"`
+		PriceCents           *int64         `json:"price_cents"`
+		PurchasedOnDate      *string        `json:"purchased_on_date"`
+		DueOnDate            *string        `json:"due_on_date"`
 		Notes                *string        `json:"notes"`
 		CustomFields         map[string]any `json:"custom_fields,omitempty"`
 		Quantity             int            `json:"quantity"`
@@ -571,7 +571,7 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(cfOps) > 0 {
 		for _, itemID := range createdIDs {
-			if err := applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", itemID, cfOps, now); err != nil {
+			if _, err := applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", itemID, cfOps, now); err != nil {
 				writeError(w, http.StatusUnprocessableEntity, err.Error())
 				return
 			}
@@ -763,8 +763,10 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "unable to update item")
 		return
 	}
+	var detachedImages []string
 	if len(cfOps) > 0 {
-		if err := applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", id, cfOps, now); err != nil {
+		detachedImages, err = applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", id, cfOps, now)
+		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
@@ -773,6 +775,7 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "update item commit", err)
 		return
 	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detachedImages)
 	updated, _ := s.getItemByID(r.Context(), id)
 	if updated != nil {
 		if p, pErr := s.getProductByID(r.Context(), existing.ProductID); pErr == nil && p != nil {
@@ -867,6 +870,11 @@ func (s *Server) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid item id")
 		return
 	}
+	detached, err := s.imageIDsForDeleteCandidates(r.Context(), s.DB, "item_custom_field_values", "item_id", []int64{id})
+	if err != nil {
+		writeInternalError(w, "delete item load image candidates", err)
+		return
+	}
 	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM items WHERE id = ?`, id)
 	if err != nil {
 		writeInternalError(w, "delete item", err)
@@ -876,6 +884,7 @@ func (s *Server) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "item not found")
 		return
 	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detached)
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

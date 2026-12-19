@@ -13,6 +13,9 @@
 *.sqlite-shm
 *.sqlite-wal
 
+# Local uploaded media (default MEDIA_PATH beside DB_PATH)
+/media/
+
 # Go binaries, test, and coverage artifacts
 /itemized
 *.exe

@@ -2925,4 +2925,151 @@ describe("ProductDetailPage count measurements", () => {
     const card = await screen.findByTestId("product-metadata-card");
     expect(within(card).queryByTestId("product-custom-fields")).not.toBeInTheDocument();
   });
+
+  it("renders non-sensitive image custom fields as thumbnails that open a zoom lightbox", async () => {
+    const detail = {
+      ...MOCK_PRODUCT_RESPONSE,
+      category_custom_fields: [
+        { id: 1, category_id: 1, key: "cooking_instructions", name: "Cooking Instructions", scope: "product", field_type: "image", required: false, sensitive: false, sort_order: 0, inherited: false },
+      ],
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        custom_fields: { cooking_instructions: "0123456789abcdef0123456789abcdef" },
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "admin" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(detail), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const card = await screen.findByTestId("product-metadata-card");
+    const cfRow = within(card).getByTestId("product-custom-fields");
+    const thumb = within(cfRow).getByRole("button", { name: "Zoom Cooking Instructions" });
+    expect(within(thumb).getByRole("img", { name: "Cooking Instructions" })).toHaveAttribute(
+      "src",
+      "/api/custom-field-images/0123456789abcdef0123456789abcdef"
+    );
+
+    fireEvent.click(thumb);
+    expect(screen.getByTestId("image-lightbox")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close image" }));
+    expect(screen.queryByTestId("image-lightbox")).not.toBeInTheDocument();
+
+    fireEvent.click(thumb);
+    fireEvent.click(screen.getByTestId("image-lightbox"));
+    expect(screen.queryByTestId("image-lightbox")).not.toBeInTheDocument();
+
+    fireEvent.click(thumb);
+    expect(screen.getByTestId("image-lightbox")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("image-lightbox")).not.toBeInTheDocument();
+  });
+
+  it("renders sensitive image custom fields as blurred placeholders that reveal on click and hide again", async () => {
+    const baseDetail = {
+      ...MOCK_PRODUCT_RESPONSE,
+      category_custom_fields: [
+        { id: 2, category_id: 1, key: "serial_photo", name: "Serial Photo", scope: "product", field_type: "image", required: false, sensitive: true, sort_order: 1, inherited: false },
+      ],
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        custom_fields: {},
+        sensitive_fields_set: ["serial_photo"],
+      },
+    };
+    const revealedDetail = {
+      ...baseDetail,
+      product: {
+        ...baseDetail.product,
+        custom_fields: { serial_photo: "abcdef0123456789abcdef0123456789" },
+      },
+    };
+    let revealedRequested = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: { id: 1, email: "a@b.c", role: "admin" } }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1?include_sensitive=true") {
+          revealedRequested = true;
+          return new Response(JSON.stringify(revealedDetail), { status: 200 });
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(baseDetail), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const card = await screen.findByTestId("product-metadata-card");
+    const cfRow = within(card).getByTestId("product-custom-fields");
+    const placeholder = within(cfRow).getByTestId("product-custom-fields-serial_photo-placeholder");
+    expect(within(cfRow).queryByTestId("product-custom-fields-serial_photo-thumb")).not.toBeInTheDocument();
+    expect(within(cfRow).queryByRole("img", { name: "Serial Photo" })).not.toBeInTheDocument();
+    expect(revealedRequested).toBe(false);
+
+    fireEvent.click(placeholder);
+    await waitFor(() =>
+      expect(within(cfRow).getByTestId("product-custom-fields-serial_photo-thumb")).toBeInTheDocument()
+    );
+    expect(revealedRequested).toBe(true);
+    expect(within(cfRow).getByRole("img", { name: "Serial Photo" })).toHaveAttribute(
+      "src",
+      "/api/custom-field-images/abcdef0123456789abcdef0123456789"
+    );
+
+    fireEvent.click(within(cfRow).getByRole("button", { name: "Zoom Serial Photo" }));
+    expect(screen.getByTestId("image-lightbox")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("image-lightbox")).not.toBeInTheDocument();
+
+    fireEvent.click(within(cfRow).getByRole("button", { name: "Hide Serial Photo" }));
+    await waitFor(() =>
+      expect(within(cfRow).getByTestId("product-custom-fields-serial_photo-placeholder")).toBeInTheDocument()
+    );
+    expect(within(cfRow).queryByRole("img", { name: "Serial Photo" })).not.toBeInTheDocument();
+  });
 });

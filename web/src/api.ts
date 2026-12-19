@@ -42,11 +42,13 @@ export interface AuthStatus {
   ha_app_slug?: string;
   demo_mode?: boolean;
   demo_reset_at?: string;
+  media_max_file_size?: number;
+  media_uploads_enabled?: boolean;
   user: User | null;
 }
 
 export type CustomFieldScope = "product" | "item";
-export type CustomFieldType = "text" | "number" | "boolean";
+export type CustomFieldType = "text" | "number" | "boolean" | "image";
 export type CustomFieldValue = string | number | boolean | null;
 export type CustomFieldsMap = Record<string, string | number | boolean>;
 
@@ -110,6 +112,41 @@ export function deleteCategoryField(categoryId: number, fieldId: number): Promis
   return apiFetch<{ ok: boolean }>(`/api/categories/${categoryId}/fields/${fieldId}`, {
     method: "DELETE",
   });
+}
+
+export interface CustomFieldImageUploadResponse {
+  image: {
+    id: string;
+    mime_type: string;
+    size_bytes: number;
+  };
+}
+
+export function customFieldImageUrl(id: string): string {
+  return withBase(`/api/custom-field-images/${encodeURIComponent(id)}`);
+}
+
+export async function uploadCustomFieldImage(file: File): Promise<CustomFieldImageUploadResponse> {
+  const form = new FormData();
+  form.append("file", file, file.name || "image.jpg");
+  const res = await fetch(withBase("/api/custom-field-images"), {
+    method: "POST",
+    credentials: "include",
+    body: form,
+  });
+  const text = await res.text();
+  let data: Record<string, unknown> = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { error: text };
+    }
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, (data.error as string) || res.statusText, data);
+  }
+  return data as unknown as CustomFieldImageUploadResponse;
 }
 
 export interface Location {

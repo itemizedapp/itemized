@@ -56,6 +56,17 @@ describe("downscaleImage", () => {
     expect(close).toHaveBeenCalled();
   });
 
+  it("uses a custom fallback filename when the source has no usable name", async () => {
+    const close = vi.fn();
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 3200, height: 2400, close })));
+    stubCanvas();
+    const original = new File([new Uint8Array([1, 2, 3])], ".png", { type: "image/png" });
+
+    const result = await downscaleImage(original, { fallbackName: "custom-field-image" });
+
+    expect(result.name).toBe("custom-field-image.jpg");
+  });
+
   it("returns the original file when the image already fits", async () => {
     const close = vi.fn();
     vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 800, height: 1200, close })));

@@ -109,12 +109,18 @@ Content-Type: application/json
 
 #### Category custom fields
 
-Categories can define inherited custom fields scoped to `product` (with optional variant overrides) or `item`. Each definition has a `name`, snake_case `key` (`^[a-z][a-z0-9_]{0,63}$`, derived from `name` when omitted), immutable `scope` (`"product"` or `"item"`), immutable `field_type` (`"text"`, `"number"`, or `"boolean"`, labeled **Yes/No** in the web UI), `required` flag (default `false`), `sensitive` flag, and `sort_order`. Duplicate keys anywhere along an ancestor-descendant branch are rejected with HTTP `409 Conflict` (including on category reparenting via `PATCH /api/categories/{id}`).
+Categories can define inherited custom fields scoped to `product` (with optional variant overrides) or `item`. Each definition has a `name`, snake_case `key` (`^[a-z][a-z0-9_]{0,63}$`, derived from `name` when omitted), immutable `scope` (`"product"` or `"item"`), immutable `field_type` (`"text"`, `"number"`, `"boolean"`, or `"image"`, labeled **Yes/No** and **Image** in the web UI), `required` flag (default `false`), `sensitive` flag, and `sort_order`. Duplicate keys anywhere along an ancestor-descendant branch are rejected with HTTP `409 Conflict` (including on category reparenting via `PATCH /api/categories/{id}`).
 
 - `GET /api/categories/{id}/fields` returns inherited (root-to-leaf) and direct definitions in `fields`.
 - `POST /api/categories/{id}/fields` creates a direct definition (HTTP `201`).
 - `PATCH /api/categories/{id}/fields/{fieldId}` updates `name`, `required`, `sensitive`, or `sort_order` (attempts to change `scope`, `field_type`, or `key` return HTTP `422`).
 - `DELETE /api/categories/{id}/fields/{fieldId}` deletes the definition and cascades all stored values.
+
+For `image`-typed fields, writes accept an opaque `image_id` string returned by `POST /api/custom-field-images` (or `null`/`""` to clear). Unknown or non-string image IDs are rejected with HTTP `422`. Multiple value rows (for example a multi-quantity purchase) may reference the same image ID, and unreferenced image metadata/blobs are reclaimed on replace, clear, delete, and via a periodic 24-hour orphan sweep. Image bytes are stored outside SQLite under `MEDIA_PATH`; back up `MEDIA_PATH` alongside `itemized.db`.
+
+- `POST /api/custom-field-images` accepts `multipart/form-data` with field `file` (JPEG, PNG, or WebP detected by magic bytes; SVG and spoofed files are rejected with HTTP `422`), enforces `MEDIA_MAX_FILE_SIZE`, returns HTTP `201` with `{"image": {"id", "mime_type", "size_bytes"}}`, and returns HTTP `403` in Demo Mode.
+- `GET /api/custom-field-images/{id}` returns the stored image with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'`. Non-sensitive images use `Cache-Control: private, max-age=86400, immutable`; images referenced by a `sensitive` field require an interactive session (Personal API Tokens receive HTTP `403`) and use `Cache-Control: private, no-store`.
+- `GET /api/auth/status` includes `media_uploads_enabled` and `media_max_file_size` so clients can disable uploads in Demo Mode and validate sizes.
 
 When `required: true`, missing or cleared values return HTTP `422`: `product`-scoped fields are required on product create and on edit when the product has no existing value, and on variant create/edit only when the parent product lacks a stored value; `item`-scoped fields are required on `POST /api/items`, `POST /api/workflows/purchase`, and `PATCH /api/items/{id}` when the item has no existing value (lifecycle-only patches containing only `consumed_on_date`, `consumed_reason`, or `opened_on_date` remain allowed on older items).
 

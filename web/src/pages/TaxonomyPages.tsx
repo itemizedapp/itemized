@@ -395,6 +395,7 @@ const CategoryCustomFieldsPanel: React.FC<{ category: Category }> = ({ category 
             <option value="text">Text</option>
             <option value="number">Number</option>
             <option value="boolean">Yes/No</option>
+            <option value="image">Image</option>
           </select>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">

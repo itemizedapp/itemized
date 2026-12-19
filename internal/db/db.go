@@ -108,24 +108,62 @@ func Migrate(conn *sql.DB) error {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
 
-		tx, err := conn.Begin()
-		if err != nil {
-			return fmt.Errorf("begin migration %s: %w", name, err)
+		noFKTx := strings.Contains(string(body), "-- itemized:no_fk_tx")
+		if noFKTx {
+			if _, err := conn.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+				return fmt.Errorf("disable foreign keys for migration %s: %w", name, err)
+			}
 		}
 
-		if _, err := tx.Exec(string(body)); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("execute migration %s: %w", name, err)
-		}
+		migrateErr := func() error {
+			tx, err := conn.Begin()
+			if err != nil {
+				return fmt.Errorf("begin migration %s: %w", name, err)
+			}
 
-		now := time.Now().UTC().Format(time.RFC3339)
-		if _, err := tx.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, name, now); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("record migration %s: %w", name, err)
-		}
+			if _, err := tx.Exec(string(body)); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("execute migration %s: %w", name, err)
+			}
 
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit migration %s: %w", name, err)
+			if noFKTx {
+				rows, err := tx.Query(`PRAGMA foreign_key_check`)
+				if err != nil {
+					_ = tx.Rollback()
+					return fmt.Errorf("foreign key check for migration %s: %w", name, err)
+				}
+				violation := rows.Next()
+				rowErr := rows.Err()
+				rows.Close()
+				if rowErr != nil {
+					_ = tx.Rollback()
+					return fmt.Errorf("foreign key check for migration %s: %w", name, rowErr)
+				}
+				if violation {
+					_ = tx.Rollback()
+					return fmt.Errorf("migration %s introduced foreign key violations", name)
+				}
+			}
+
+			now := time.Now().UTC().Format(time.RFC3339)
+			if _, err := tx.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, name, now); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("record migration %s: %w", name, err)
+			}
+
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("commit migration %s: %w", name, err)
+			}
+			return nil
+		}()
+
+		if noFKTx {
+			if _, restoreErr := conn.Exec(`PRAGMA foreign_keys = ON`); restoreErr != nil && migrateErr == nil {
+				return fmt.Errorf("restore foreign keys after migration %s: %w", name, restoreErr)
+			}
+		}
+		if migrateErr != nil {
+			return migrateErr
 		}
 	}
 

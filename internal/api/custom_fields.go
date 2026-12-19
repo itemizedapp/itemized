@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"itemized/internal/db"
+	"itemized/internal/media"
 )
 
 const (
@@ -21,6 +22,7 @@ const (
 	customFieldTypeText    = "text"
 	customFieldTypeNumber  = "number"
 	customFieldTypeBoolean = "boolean"
+	customFieldTypeImage   = "image"
 )
 
 var (
@@ -67,7 +69,7 @@ func isValidCustomFieldScope(scope string) bool {
 }
 
 func isValidCustomFieldType(ft string) bool {
-	return ft == customFieldTypeText || ft == customFieldTypeNumber || ft == customFieldTypeBoolean
+	return ft == customFieldTypeText || ft == customFieldTypeNumber || ft == customFieldTypeBoolean || ft == customFieldTypeImage
 }
 
 // categoryAncestorChain returns [rootID, ..., categoryID] with a cycle guard.
@@ -282,7 +284,7 @@ func (s *Server) handleCreateCategoryField(w http.ResponseWriter, r *http.Reques
 	}
 	req.FieldType = strings.TrimSpace(req.FieldType)
 	if !isValidCustomFieldType(req.FieldType) {
-		writeError(w, http.StatusUnprocessableEntity, "field_type must be 'text', 'number', or 'boolean'")
+		writeError(w, http.StatusUnprocessableEntity, "field_type must be 'text', 'number', 'boolean', or 'image'")
 		return
 	}
 	key := strings.TrimSpace(req.Key)
@@ -497,6 +499,11 @@ func (s *Server) handleDeleteCategoryField(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid field id")
 		return
 	}
+	detached, err := s.imageIDCandidatesForCategoryFieldDelete(r.Context(), catID, fieldID)
+	if err != nil {
+		writeInternalError(w, "delete category field load image candidates", err)
+		return
+	}
 	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM category_custom_fields WHERE id = ? AND category_id = ?`, fieldID, catID)
 	if err != nil {
 		writeInternalError(w, "delete category field", err)
@@ -506,6 +513,7 @@ func (s *Server) handleDeleteCategoryField(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusNotFound, "custom field not found")
 		return
 	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detached)
 	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -513,11 +521,12 @@ func (s *Server) handleDeleteCategoryField(w http.ResponseWriter, r *http.Reques
 // --- Custom field value validation, persistence, and loading ---
 
 type customFieldOp struct {
-	fieldID int64
-	clear   bool
-	textVal *string
-	numVal  *float64
-	boolVal *int
+	fieldID  int64
+	clear    bool
+	textVal  *string
+	numVal   *float64
+	boolVal  *int
+	imageVal *string
 }
 
 func (s *Server) prepareCustomFieldOps(
@@ -626,6 +635,33 @@ func (s *Server) prepareCustomFieldOps(
 			}
 			v := boolToInt(boolVal)
 			ops = append(ops, customFieldOp{fieldID: f.ID, boolVal: &v})
+		case customFieldTypeImage:
+			strVal, isStr := rawVal.(string)
+			if !isStr {
+				return nil, fmt.Errorf("custom field %q must be an image id string", k)
+			}
+			if strVal == "" {
+				ops = append(ops, customFieldOp{fieldID: f.ID, clear: true})
+				break
+			}
+			if !media.IsValidID(strVal) {
+				return nil, fmt.Errorf("custom field %q image %q not found", k, strVal)
+			}
+			rows, err := q.QueryContext(ctx, `SELECT 1 FROM custom_field_images WHERE id = ?`, strVal)
+			if err != nil {
+				return nil, err
+			}
+			exists := rows.Next()
+			rowErr := rows.Err()
+			rows.Close()
+			if rowErr != nil {
+				return nil, rowErr
+			}
+			if !exists {
+				return nil, fmt.Errorf("custom field %q image %q not found", k, strVal)
+			}
+			v := strVal
+			ops = append(ops, customFieldOp{fieldID: f.ID, imageVal: &v})
 		default:
 			return nil, fmt.Errorf("unsupported field type for %q", k)
 		}
@@ -633,27 +669,37 @@ func (s *Server) prepareCustomFieldOps(
 	return ops, nil
 }
 
-func applyCustomFieldOpsTx(ctx context.Context, tx *sql.Tx, table, idCol string, entityID int64, ops []customFieldOp, now string) error {
+func applyCustomFieldOpsTx(ctx context.Context, tx *sql.Tx, table, idCol string, entityID int64, ops []customFieldOp, now string) ([]string, error) {
+	var detached []string
 	for _, op := range ops {
+		var oldImage sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT value_image_id FROM `+table+` WHERE `+idCol+` = ? AND field_id = ?`, entityID, op.fieldID).Scan(&oldImage)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if oldImage.Valid && oldImage.String != "" {
+			detached = append(detached, oldImage.String)
+		}
 		if op.clear {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE `+idCol+` = ? AND field_id = ?`, entityID, op.fieldID); err != nil {
-				return err
+				return nil, err
 			}
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO `+table+` (`+idCol+`, field_id, value_text, value_number, value_bool, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?)
+			INSERT INTO `+table+` (`+idCol+`, field_id, value_text, value_number, value_bool, value_image_id, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(`+idCol+`, field_id) DO UPDATE SET
 				value_text = excluded.value_text,
 				value_number = excluded.value_number,
 				value_bool = excluded.value_bool,
+				value_image_id = excluded.value_image_id,
 				updated_at = excluded.updated_at
-		`, entityID, op.fieldID, op.textVal, op.numVal, op.boolVal, now); err != nil {
-			return err
+		`, entityID, op.fieldID, op.textVal, op.numVal, op.boolVal, op.imageVal, now); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return detached, nil
 }
 
 func (s *Server) validateRequiredCustomFields(
@@ -771,7 +817,7 @@ func isLifecycleOnlyItemPatch(req map[string]any) bool {
 	return true
 }
 
-func decodeCustomFieldValue(fieldType string, text sql.NullString, num sql.NullFloat64, b sql.NullInt64) (any, bool) {
+func decodeCustomFieldValue(fieldType string, text sql.NullString, num sql.NullFloat64, b sql.NullInt64, image sql.NullString) (any, bool) {
 	switch fieldType {
 	case customFieldTypeText:
 		if text.Valid {
@@ -784,6 +830,10 @@ func decodeCustomFieldValue(fieldType string, text sql.NullString, num sql.NullF
 	case customFieldTypeBoolean:
 		if b.Valid {
 			return b.Int64 != 0, true
+		}
+	case customFieldTypeImage:
+		if image.Valid {
+			return image.String, true
 		}
 	}
 	return nil, false
@@ -830,7 +880,7 @@ func loadEntityCustomFieldsForFields(
 
 	uniqueIDs := uniqueInt64s(entityIDs)
 	rows, err := q.QueryContext(ctx, `
-		SELECT `+idCol+`, field_id, value_text, value_number, value_bool
+		SELECT `+idCol+`, field_id, value_text, value_number, value_bool, value_image_id
 		FROM `+table+`
 		WHERE `+idCol+` IN (`+sqlPlaceholders(len(uniqueIDs))+`)
 		  AND field_id IN (`+sqlPlaceholders(len(fieldIDs))+`)
@@ -842,17 +892,17 @@ func loadEntityCustomFieldsForFields(
 
 	for rows.Next() {
 		var eid, fid int64
-		var tv sql.NullString
+		var tv, iv sql.NullString
 		var nv sql.NullFloat64
 		var bv sql.NullInt64
-		if err := rows.Scan(&eid, &fid, &tv, &nv, &bv); err != nil {
+		if err := rows.Scan(&eid, &fid, &tv, &nv, &bv, &iv); err != nil {
 			return nil, err
 		}
 		f, ok := fieldByID[fid]
 		if !ok {
 			continue
 		}
-		val, hasVal := decodeCustomFieldValue(f.FieldType, tv, nv, bv)
+		val, hasVal := decodeCustomFieldValue(f.FieldType, tv, nv, bv, iv)
 		if !hasVal {
 			continue
 		}
@@ -948,7 +998,7 @@ func (s *Server) attachProductListCustomFields(ctx context.Context, products []P
 	}
 
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT product_id, field_id, value_text, value_number, value_bool
+		SELECT product_id, field_id, value_text, value_number, value_bool, value_image_id
 		FROM product_custom_field_values
 		WHERE product_id IN (`+sqlPlaceholders(len(prodIDs))+`)
 		  AND field_id IN (`+sqlPlaceholders(len(allFieldIDs))+`)
@@ -960,10 +1010,10 @@ func (s *Server) attachProductListCustomFields(ctx context.Context, products []P
 
 	for rows.Next() {
 		var pid, fid int64
-		var tv sql.NullString
+		var tv, iv sql.NullString
 		var nv sql.NullFloat64
 		var bv sql.NullInt64
-		if err := rows.Scan(&pid, &fid, &tv, &nv, &bv); err != nil {
+		if err := rows.Scan(&pid, &fid, &tv, &nv, &bv, &iv); err != nil {
 			return err
 		}
 		idx, ok := prodIdx[pid]
@@ -974,7 +1024,7 @@ func (s *Server) attachProductListCustomFields(ctx context.Context, products []P
 		if !ok {
 			continue
 		}
-		if val, hasVal := decodeCustomFieldValue(f.FieldType, tv, nv, bv); hasVal {
+		if val, hasVal := decodeCustomFieldValue(f.FieldType, tv, nv, bv, iv); hasVal {
 			products[idx].CustomFields[f.Key] = val
 		}
 	}
@@ -1212,7 +1262,7 @@ func (s *Server) resolveIntegrationItemCustomFields(ctx context.Context, items [
 			return m, nil
 		}
 		rows, err := s.DB.QueryContext(ctx, `
-			SELECT `+idCol+`, field_id, value_text, value_number, value_bool
+			SELECT `+idCol+`, field_id, value_text, value_number, value_bool, value_image_id
 			FROM `+table+`
 			WHERE `+idCol+` IN (`+sqlPlaceholders(len(ids))+`)
 			  AND field_id IN (`+sqlPlaceholders(len(fieldIDs))+`)
@@ -1223,17 +1273,17 @@ func (s *Server) resolveIntegrationItemCustomFields(ctx context.Context, items [
 		defer rows.Close()
 		for rows.Next() {
 			var eid, fid int64
-			var tv sql.NullString
+			var tv, iv sql.NullString
 			var nv sql.NullFloat64
 			var bv sql.NullInt64
-			if err := rows.Scan(&eid, &fid, &tv, &nv, &bv); err != nil {
+			if err := rows.Scan(&eid, &fid, &tv, &nv, &bv, &iv); err != nil {
 				return nil, err
 			}
 			f, ok := fieldByID[fid]
 			if !ok {
 				continue
 			}
-			val, hasVal := decodeCustomFieldValue(f.fieldType, tv, nv, bv)
+			val, hasVal := decodeCustomFieldValue(f.fieldType, tv, nv, bv, iv)
 			if !hasVal {
 				continue
 			}

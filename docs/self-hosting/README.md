@@ -133,14 +133,17 @@ Leave `AUTH_MODE` unset or set it to `local` for Docker Compose, Unraid, binary,
 
 ## 4. Backups and restore drill
 
-Itemized stores all state in a single SQLite database (`WAL` mode) at `/data/itemized.db`.
+Itemized stores structured state in a single SQLite database (`WAL` mode) at `/data/itemized.db` and stores custom field image files in the media directory (`MEDIA_PATH`, defaulting to `/data/media`).
+
+> **Important**: Custom field image bytes live outside SQLite. If you back up only raw `itemized.db`, you must also back up `MEDIA_PATH`; alternatively back up the entire `/data` volume so database and media stay together.
 
 ### Create a consistent backup
 
-Use SQLite's online `.backup` command (or stop the container briefly) rather than copying raw files while writes are in flight:
+Use SQLite's online `.backup` command (or stop the container briefly) rather than copying raw files while writes are in flight, and copy the media directory alongside the database:
 
 ```bash
 sqlite3 ./data/itemized.db ".backup '/backups/itemized-$(date +%F).db'"
+cp -a ./data/media "/backups/itemized-media-$(date +%F)"
 ```
 
 ### Run a restore drill
@@ -150,6 +153,7 @@ Verify your backup periodically by restoring it into a scratch container and che
 ```bash
 mkdir -p /tmp/itemized-restore
 cp /backups/itemized-latest.db /tmp/itemized-restore/itemized.db
+cp -a /backups/itemized-media-latest /tmp/itemized-restore/media
 
 docker run -d --rm \
   --name itemized-restore-drill \

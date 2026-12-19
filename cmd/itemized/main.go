@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"itemized/internal/basepath"
 	"itemized/internal/db"
 	"itemized/internal/demo"
+	"itemized/internal/media"
 	"itemized/internal/notify"
 	"itemized/web"
 )
@@ -44,6 +46,25 @@ func main() {
 		srv.AppVersion = v
 	}
 
+	mediaMaxFileSize := media.DefaultMaxFileSize
+	if raw := strings.TrimSpace(os.Getenv("MEDIA_MAX_FILE_SIZE")); raw != "" {
+		parsed, err := media.ParseByteSize(raw)
+		if err != nil {
+			log.Fatalf("invalid MEDIA_MAX_FILE_SIZE %q: %v", raw, err)
+		}
+		mediaMaxFileSize = parsed
+	}
+	mediaPath := strings.TrimSpace(os.Getenv("MEDIA_PATH"))
+	if mediaPath == "" {
+		mediaPath = filepath.Join(filepath.Dir(dbPath), "media")
+	}
+	mediaStore, err := media.NewDiskStore(mediaPath)
+	if err != nil {
+		log.Fatalf("failed to initialize media store at %s: %v", mediaPath, err)
+	}
+	srv.MediaStore = mediaStore
+	srv.MediaMaxFileSize = mediaMaxFileSize
+
 	basePath, err := basepath.Normalize(os.Getenv("BASE_PATH"))
 	if err != nil {
 		log.Fatalf("invalid BASE_PATH %q: %v", os.Getenv("BASE_PATH"), err)
@@ -61,6 +82,25 @@ func main() {
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
+
+	go func() {
+		runCleanup := func() {
+			if err := srv.CleanupOrphanMedia(bgCtx, 24*time.Hour); err != nil && bgCtx.Err() == nil {
+				log.Printf("orphan media cleanup failed: %v", err)
+			}
+		}
+		runCleanup()
+		ticker := time.NewTicker(6 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return
+			case <-ticker.C:
+				runCleanup()
+			}
+		}
+	}()
 
 	demoMode := strings.EqualFold(strings.TrimSpace(os.Getenv("DEMO_MODE")), "true")
 	if demoMode {

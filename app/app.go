@@ -7,14 +7,21 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"itemized/internal/api"
 	"itemized/internal/db"
 	"itemized/internal/llm"
+	"itemized/internal/media"
 	"itemized/internal/notify"
 	"itemized/web"
 )
+
+// MediaStore stores raw uploaded media blobs (custom field images) outside
+// SQLite. It matches media.BlobStore.
+type MediaStore = media.BlobStore
 
 // LLMConfig is an operator-supplied, read-only LLM configuration. When set on
 // Config it is resolved exclusively from memory and never persisted to SQLite.
@@ -60,6 +67,16 @@ type Config struct {
 	LLMOverride *LLMConfig
 	// DisableNetworkPrinters restricts printing to browser_pdf.
 	DisableNetworkPrinters bool
+
+	// MediaStore optionally supplies a custom blob store for custom field
+	// images. When nil, MediaPath (or MEDIA_PATH unless DisableEnvFallback is
+	// set) configures a local disk store.
+	MediaStore MediaStore
+	// MediaPath is the local filesystem directory for custom field images.
+	MediaPath string
+	// MediaMaxFileSize is the max custom field image upload size in bytes.
+	// Values <= 0 fall back to MEDIA_MAX_FILE_SIZE or media.DefaultMaxFileSize.
+	MediaMaxFileSize int64
 
 	// HTTPClient is used for OIDC, Web Push, and UPC requests.
 	HTTPClient *http.Client
@@ -124,6 +141,34 @@ func New(cfg Config) (*Instance, error) {
 	srv.DisableEnvFallback = cfg.DisableEnvFallback
 	srv.TrustProxy = cfg.TrustProxy
 	srv.DisableNetworkPrinters = cfg.DisableNetworkPrinters
+
+	if cfg.MediaStore != nil {
+		srv.MediaStore = cfg.MediaStore
+	} else {
+		mediaPath := strings.TrimSpace(cfg.MediaPath)
+		if mediaPath == "" && !cfg.DisableEnvFallback {
+			mediaPath = strings.TrimSpace(os.Getenv("MEDIA_PATH"))
+		}
+		if mediaPath != "" {
+			store, err := media.NewDiskStore(mediaPath)
+			if err != nil {
+				return nil, fmt.Errorf("app: media store: %w", err)
+			}
+			srv.MediaStore = store
+		}
+	}
+	if cfg.MediaMaxFileSize > 0 {
+		srv.MediaMaxFileSize = cfg.MediaMaxFileSize
+	} else if raw := strings.TrimSpace(os.Getenv("MEDIA_MAX_FILE_SIZE")); raw != "" && !cfg.DisableEnvFallback {
+		parsed, err := media.ParseByteSize(raw)
+		if err != nil {
+			return nil, fmt.Errorf("app: invalid MEDIA_MAX_FILE_SIZE %q: %w", raw, err)
+		}
+		srv.MediaMaxFileSize = parsed
+	} else {
+		srv.MediaMaxFileSize = media.DefaultMaxFileSize
+	}
+
 	if cfg.LLMOverride != nil {
 		srv.LLMOverride = &llm.Config{
 			Provider:     cfg.LLMOverride.Provider,

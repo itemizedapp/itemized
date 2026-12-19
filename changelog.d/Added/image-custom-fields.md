@@ -1,0 +1,2 @@
+- **Image custom fields.** Add single-photo `Image` fields to product or item custom fields with client-side downscaling, variant overrides, thumbnails with a zoom lightbox, and masked click-to-reveal display for sensitive images.
+  Upgrade note: Runs a non-destructive SQLite schema migration adding image metadata and references; adds optional `MEDIA_PATH` and `MEDIA_MAX_FILE_SIZE` environment variables (defaults keep image storage beside `itemized.db`); operators who back up raw `itemized.db` files must also back up `MEDIA_PATH`.

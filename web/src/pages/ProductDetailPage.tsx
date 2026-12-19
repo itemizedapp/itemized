@@ -22,6 +22,7 @@ import {
 } from "../api";
 import { BarcodeScanModal } from "../components/BarcodeScanModal";
 import { formatCustomFieldValue, SensitiveValueDisplay } from "../components/CustomFieldsInputs";
+import { CustomFieldImageValue } from "../components/CustomFieldImageDisplay";
 import { HierarchyCreateInput } from "../components/HierarchySelect";
 import { ItemBulkBusyAction, ItemsBulkBar } from "../components/ItemsBulkBar";
 import { formatMeasurement } from "../components/MeasurementFields";
@@ -274,7 +275,18 @@ export const ProductDetailPage: React.FC = () => {
           return (
             <span key={f.key} className="inline-flex flex-wrap items-center gap-1">
               <span className="text-slate-500 dark:text-slate-400">{f.name}:</span>
-              {isSens ? (
+              {f.field_type === "image" ? (
+                <CustomFieldImageValue
+                  field={f}
+                  value={typeof plainVal === "string" ? plainVal : undefined}
+                  revealed={isSens ? revealedValues !== undefined : true}
+                  revealing={revealingSensitive}
+                  onReveal={() => void handleRevealSensitive()}
+                  onHide={() => setRevealedDetail(null)}
+                  testIdPrefix={`${testPrefix}-${f.key}`}
+                  thumbnailClassName="h-12 w-12"
+                />
+              ) : isSens ? (
                 <SensitiveValueDisplay
                   label={f.name}
                   value={plainVal}
@@ -639,7 +651,19 @@ export const ProductDetailPage: React.FC = () => {
                   return (
                     <div key={f.key} className="min-w-0">
                       <div className="text-xs text-slate-600 dark:text-slate-400">{f.name}</div>
-                      {f.sensitive ? (
+                      {f.field_type === "image" ? (
+                        <div className="mt-1">
+                          <CustomFieldImageValue
+                            field={f}
+                            value={typeof plainVal === "string" ? plainVal : undefined}
+                            revealed={f.sensitive ? revealedProductCF !== undefined : true}
+                            revealing={revealingSensitive}
+                            onReveal={() => void handleRevealSensitive()}
+                            onHide={() => setRevealedDetail(null)}
+                            testIdPrefix={`product-custom-fields-${f.key}`}
+                          />
+                        </div>
+                      ) : f.sensitive ? (
                         <div className="mt-0.5">
                           <SensitiveValueDisplay
                             label={f.name}
