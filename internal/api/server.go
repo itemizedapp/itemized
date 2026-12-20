@@ -27,6 +27,7 @@ import (
 	"itemized/internal/notify"
 	"itemized/internal/printer"
 	"itemized/internal/upc"
+	"itemized/internal/updates"
 )
 
 const (
@@ -74,6 +75,7 @@ type Server struct {
 	HATrustedProxies       []netip.Prefix
 	HAAppSlug              string
 	AppVersion             string
+	UpdateChecker          *updates.Checker
 
 	// OnNotificationPrefsChanged is an optional embedder hook invoked after
 	// notification preferences or the household timezone change.
@@ -181,6 +183,7 @@ func (s *Server) Handler() http.Handler {
 	// Settings (Admin-only)
 	authed.Handle("GET /api/settings", adminOnly(s.handleGetSettings))
 	authed.Handle("PATCH /api/settings", adminOnly(s.handleUpdateSettings))
+	authed.Handle("POST /api/settings/update-check", adminOnly(s.handleCheckUpdates))
 	authed.Handle("POST /api/settings/llm/test", adminOnly(s.handleTestLLMSettings))
 
 	// Onboarding
@@ -797,6 +800,11 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	if s.isHomeAssistantMode() && s.HAAppSlug != "" {
 		resp["ha_app_slug"] = s.HAAppSlug
 	}
+	if currentUser != nil && currentUser.Role == auth.RoleAdmin {
+		if avail := s.availableUpdateForAdmin(r.Context()); avail != nil {
+			resp["update_available"] = avail
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1196,6 +1204,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	resolution := s.resolveBaseURL(ctx, r)
 	_, resolvedTZ := s.NotifyStore.ResolveLocation(ctx)
+	updateRes := s.resolveUpdateCheck(ctx)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"timezone":               resolvedTZ,
 		"timezone_configured":    s.getSetting(ctx, "timezone", "", ""),
@@ -1205,6 +1214,12 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"due_date_average_count": s.dueDateAverageCount(ctx),
 		"currency_code":          s.currencyCode(ctx),
 		"audit_interval_days":    s.auditIntervalDays(ctx),
+		"app_version":            updateRes.AppVersion,
+		"update_check_enabled":   updateRes.Enabled,
+		"update_check_source":    updateRes.Source,
+		"update_latest_version":  updateRes.LatestVersion,
+		"update_release_url":     updateRes.ReleaseURL,
+		"update_checked_at":      updateRes.CheckedAt,
 		"oidc_issuer":            oidcCfg.Issuer,
 		"oidc_client_id":         oidcCfg.ClientID,
 		"oidc_has_secret":        oidcCfg.ClientSecret != "",
@@ -1271,12 +1286,41 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if rawUpdate, hasUpdate := req["update_check_enabled"]; hasUpdate {
+		enabledVal, ok := rawUpdate.(bool)
+		if !ok {
+			writeError(w, http.StatusUnprocessableEntity, "invalid update_check_enabled")
+			return
+		}
+		updateRes := s.resolveUpdateCheck(r.Context())
+		if updateRes.Source == "managed" {
+			if enabledVal != updateRes.Enabled {
+				writeError(w, http.StatusConflict, "update check setting is managed by the operator")
+				return
+			}
+			delete(req, "update_check_enabled")
+		} else if updateRes.Source == "env" {
+			if enabledVal != updateRes.Enabled {
+				writeError(w, http.StatusConflict, "update check setting is managed by the DISABLE_UPDATE_CHECK environment variable")
+				return
+			}
+			delete(req, "update_check_enabled")
+		} else {
+			if enabledVal {
+				req["update_check_enabled"] = "true"
+			} else {
+				req["update_check_enabled"] = "false"
+			}
+		}
+	}
+
 	allowed := map[string]bool{
 		"base_url":               true,
 		"timezone":               true,
 		"due_date_average_count": true,
 		"currency_code":          true,
 		"audit_interval_days":    true,
+		"update_check_enabled":   !s.DemoMode && s.UpdateChecker != nil,
 		"oidc_issuer":            !s.DemoMode,
 		"oidc_client_id":         !s.DemoMode,
 		"oidc_client_secret":     !s.DemoMode,

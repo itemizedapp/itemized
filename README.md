@@ -179,6 +179,7 @@ See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls)
 | `LLM_API_KEY` | *(empty)* | `sk-...` | Yes | [UPC lookup and AI classification](docs/configure/upc-and-ai.md) |
 | `DEMO_MODE` | `false` | `true` | No | [Demo mode](docs/get-started/demo-mode.md) |
 | `DEMO_RESET_INTERVAL` | `1h` | `30m` | No | [Demo mode](docs/get-started/demo-mode.md) |
+| `DISABLE_UPDATE_CHECK` | `false` | `true` | Only when unset | [Updates and privacy](docs/self-hosting/README.md#updates-and-privacy) |
 
 ---
 
@@ -220,6 +221,10 @@ Learn more in the [OpenSpec workflow guide](docs/contributing/openspec.md).
 ## Security
 
 To report a security vulnerability, please see [SECURITY.md](SECURITY.md).
+
+## Privacy
+
+To see how optional update checks protect your privacy (and how to opt out with `DISABLE_UPDATE_CHECK=true`), see [PRIVACY.md](PRIVACY.md).
 
 ## License
 

@@ -71,6 +71,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
   const demoMode = Boolean(authStatus.demo_mode);
   const demoResetAt = authStatus.demo_reset_at;
   const authMode = authStatus.auth_mode === "home_assistant" ? "home_assistant" : "local";
+  const updateAvailable = authStatus.update_available ?? null;
 
   const handleLogout = async () => {
     try {
@@ -88,23 +89,23 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
 
   return (
     <Routes>
-      <Route path="/" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Inventory" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><ProductsPage /></Layout>} />
-      <Route path="/search" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Search" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><SearchPage /></Layout>} />
-      <Route path="/shopping" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Shopping" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><ShoppingPage /></Layout>} />
-      <Route path="/shopping/stores" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Stores" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><StoreLayoutsPage /></Layout>} />
+      <Route path="/" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Inventory" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><ProductsPage /></Layout>} />
+      <Route path="/search" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Search" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><SearchPage /></Layout>} />
+      <Route path="/shopping" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Shopping" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><ShoppingPage /></Layout>} />
+      <Route path="/shopping/stores" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Stores" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><StoreLayoutsPage /></Layout>} />
       <Route path="/shopping/:id" element={<Navigate to="/shopping" replace />} />
-      <Route path="/products/new" element={<Layout user={authStatus.user} onLogout={handleLogout} title="New Product" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><ProductFormPage /></Layout>} />
-      <Route path="/products/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Product" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><ProductDetailPage /></Layout>} />
-      <Route path="/products/:id/edit" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Edit Product" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><ProductFormPage /></Layout>} />
-      <Route path="/categories" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Categories" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><CategoriesPage /></Layout>} />
-      <Route path="/locations" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Locations" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><LocationsPage /></Layout>} />
-      <Route path="/locations/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Location" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><LocationDetailPage /></Layout>} />
-      <Route path="/go/:kind/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Quick Action" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><QrActionPage /></Layout>} />
-      <Route path="/pair" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Pair Client" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><PairPage user={authStatus.user} demoMode={demoMode} /></Layout>} />
-      <Route path="/pair/:code" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Pair Client" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode}><PairPage user={authStatus.user} demoMode={demoMode} /></Layout>} />
-      <Route path="/settings" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Settings" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} splitPane><SettingsPage user={authStatus.user} demoMode={demoMode} authMode={authMode} haAppSlug={authStatus.ha_app_slug} /></Layout>} />
-      <Route path="/help" element={<Layout user={authStatus.user} onLogout={handleLogout} title="User Guide" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">Loading User Guide...</div>}><LazyHelpPage /></Suspense></Layout>} />
-      <Route path="/help/*" element={<Layout user={authStatus.user} onLogout={handleLogout} title="User Guide" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">Loading User Guide...</div>}><LazyHelpPage /></Suspense></Layout>} />
+      <Route path="/products/new" element={<Layout user={authStatus.user} onLogout={handleLogout} title="New Product" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><ProductFormPage /></Layout>} />
+      <Route path="/products/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Product" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><ProductDetailPage /></Layout>} />
+      <Route path="/products/:id/edit" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Edit Product" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><ProductFormPage /></Layout>} />
+      <Route path="/categories" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Categories" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><CategoriesPage /></Layout>} />
+      <Route path="/locations" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Locations" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><LocationsPage /></Layout>} />
+      <Route path="/locations/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Location" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><LocationDetailPage /></Layout>} />
+      <Route path="/go/:kind/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Quick Action" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><QrActionPage /></Layout>} />
+      <Route path="/pair" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Pair Client" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><PairPage user={authStatus.user} demoMode={demoMode} /></Layout>} />
+      <Route path="/pair/:code" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Pair Client" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><PairPage user={authStatus.user} demoMode={demoMode} /></Layout>} />
+      <Route path="/settings" element={<Layout user={authStatus.user} onLogout={handleLogout} title="Settings" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable} splitPane><SettingsPage user={authStatus.user} demoMode={demoMode} authMode={authMode} haAppSlug={authStatus.ha_app_slug} /></Layout>} />
+      <Route path="/help" element={<Layout user={authStatus.user} onLogout={handleLogout} title="User Guide" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">Loading User Guide...</div>}><LazyHelpPage /></Suspense></Layout>} />
+      <Route path="/help/*" element={<Layout user={authStatus.user} onLogout={handleLogout} title="User Guide" demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">Loading User Guide...</div>}><LazyHelpPage /></Suspense></Layout>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

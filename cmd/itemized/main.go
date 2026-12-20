@@ -17,6 +17,7 @@ import (
 	"itemized/internal/demo"
 	"itemized/internal/media"
 	"itemized/internal/notify"
+	"itemized/internal/updates"
 	"itemized/web"
 )
 
@@ -123,6 +124,12 @@ func main() {
 		sched := notify.NewScheduler(srv.NotifyStore, srv.NotifyDispatcher)
 		sched.Start(bgCtx)
 		log.Printf("Notification digest scheduler started (timezone: %s)", notify.LocalTimezoneName())
+
+		disableUpdateCheck := strings.EqualFold(strings.TrimSpace(os.Getenv("DISABLE_UPDATE_CHECK")), "true")
+		installMethod := updates.DetectInstallMethod(srv.AuthMode, srv.HAAppSlug, updates.OSFileExists)
+		checker := updates.NewChecker(conn, srv.AppVersion, installMethod, disableUpdateCheck)
+		srv.UpdateChecker = checker
+		checker.Start(bgCtx)
 	}
 
 	httpServer := &http.Server{

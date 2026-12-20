@@ -1009,4 +1009,115 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     expect(screen.queryByRole("dialog", { name: "Quick Search" })).not.toBeInTheDocument();
     expect(screen.getByTestId("current-url").textContent).toBe("/products/8");
   });
+
+  it("shows admin-only sidebar update indicator with per-version localStorage dismissal", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        if (url === "/api/categories") return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        return new Response(JSON.stringify({ status_counts: {} }), { status: 200 });
+      })
+    );
+
+    const update = {
+      latest_version: "1.18.0",
+      release_url: "https://github.com/itemizedapp/itemized/releases/tag/v1.18.0",
+    };
+
+    // Non-admin member never sees indicator.
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount: unmountMember } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Layout
+            user={{ id: 2, email: "m@b.com", role: "member", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Inventory"
+            updateAvailable={update}
+          >
+            <div>Main</div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    expect(screen.queryByTestId("sidebar-update-indicator")).not.toBeInTheDocument();
+    unmountMember();
+
+    // Demo mode never sees indicator.
+    const { unmount: unmountDemo } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Layout
+            user={{ id: 1, email: "demo@itemizedapp.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Inventory"
+            demoMode={true}
+            updateAvailable={update}
+          >
+            <div>Main</div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    expect(screen.queryByTestId("sidebar-update-indicator")).not.toBeInTheDocument();
+    unmountDemo();
+
+    // Admin sees indicator and can dismiss for that specific version.
+    const { unmount: unmountAdmin } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Inventory"
+            updateAvailable={update}
+          >
+            <div>Main</div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const indicator = screen.getByTestId("sidebar-update-indicator");
+    expect(within(indicator).getByRole("link", { name: /v1\.18\.0 available/i })).toHaveAttribute("href", "/settings?tab=general");
+    fireEvent.click(within(indicator).getByRole("button", { name: "Dismiss update notification" }));
+    expect(window.localStorage.getItem("itemized_dismissed_update_version")).toBe("1.18.0");
+    expect(screen.queryByTestId("sidebar-update-indicator")).not.toBeInTheDocument();
+    unmountAdmin();
+
+    // Remounting with same version stays hidden.
+    const { unmount: unmountSame } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Inventory"
+            updateAvailable={update}
+          >
+            <div>Main</div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    expect(screen.queryByTestId("sidebar-update-indicator")).not.toBeInTheDocument();
+    unmountSame();
+
+    // Newer version reappears automatically.
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Inventory"
+            updateAvailable={{ latest_version: "1.19.0", release_url: "https://github.com/itemizedapp/itemized/releases/tag/v1.19.0" }}
+          >
+            <div>Main</div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    expect(screen.getByTestId("sidebar-update-indicator")).toHaveTextContent("v1.19.0 available");
+  });
 });

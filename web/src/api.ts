@@ -27,6 +27,11 @@ export interface APIToken {
   created_at: string;
 }
 
+export interface UpdateAvailable {
+  latest_version: string;
+  release_url: string;
+}
+
 export interface AuthStatus {
   initialized: boolean;
   auth_mode?: "local" | "home_assistant";
@@ -44,6 +49,7 @@ export interface AuthStatus {
   demo_reset_at?: string;
   media_max_file_size?: number;
   media_uploads_enabled?: boolean;
+  update_available?: UpdateAvailable | null;
   user: User | null;
 }
 
@@ -508,6 +514,12 @@ export interface AppSettings {
   due_date_average_count: number;
   currency_code?: string;
   audit_interval_days?: number;
+  app_version?: string;
+  update_check_enabled?: boolean;
+  update_check_source?: "managed" | "env" | "db" | "default";
+  update_latest_version?: string;
+  update_release_url?: string;
+  update_checked_at?: string;
   oidc_issuer: string;
   oidc_client_id: string;
   oidc_has_secret: boolean;
@@ -519,6 +531,12 @@ export interface AppSettings {
   llm_receipt_model: string;
   llm_base_url: string;
   llm_has_api_key: boolean;
+}
+
+export function triggerUpdateCheck(): Promise<AppSettings> {
+  return apiFetch<AppSettings>("/api/settings/update-check", {
+    method: "POST",
+  });
 }
 
 export interface NotificationConfig {

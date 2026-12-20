@@ -43,6 +43,7 @@ Settings marked **Editable in UI** can be changed anytime under the **Admin** pa
 | `LLM_API_KEY` | *(empty)* | `sk-...` | Yes | [UPC lookup and AI classification](../configure/upc-and-ai.md) |
 | `DEMO_MODE` | `false` | `true` | No | [Demo mode](../get-started/demo-mode.md) |
 | `DEMO_RESET_INTERVAL` | `1h` | `30m` | No | [Demo mode](../get-started/demo-mode.md) |
+| `DISABLE_UPDATE_CHECK` | `false` | `true` | Only when unset | [Updates and privacy](README.md#updates-and-privacy) |
 
 ### Custom field images
 

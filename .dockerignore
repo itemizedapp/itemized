@@ -1,6 +1,7 @@
 .git
 legacy
 openspec
+workers
 web/node_modules
 web/dist
 *.db

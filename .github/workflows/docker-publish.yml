@@ -205,6 +205,27 @@ jobs:
             gh release create "$TAG" itemized-docs.tar.gz "${FLAGS[@]}"
           fi
 
+      - name: Publish latest stable release metadata to update Worker
+        if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
+        env:
+          PUBLISH_TOKEN: ${{ secrets.UPDATE_WORKER_PUBLISH_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$PUBLISH_TOKEN" ]; then
+            echo "UPDATE_WORKER_PUBLISH_TOKEN secret is not set; skipping update Worker release publish."
+            exit 0
+          fi
+          VERSION="${RELEASE_TAG#v}"
+          PUBLISHED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          RELEASE_URL="https://github.com/${GH_REPO}/releases/tag/${RELEASE_TAG}"
+          PAYLOAD=$(printf '{"version":"%s","tag":"%s","release_url":"%s","published_at":"%s"}' "$VERSION" "$RELEASE_TAG" "$RELEASE_URL" "$PUBLISHED_AT")
+          curl -fsSL -X PUT \
+            -H "Authorization: Bearer ${PUBLISH_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" \
+            "https://updates.itemizedapp.com/internal/release"
+
       - name: Trigger Cloudflare Pages website rebuild
         if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
         env:

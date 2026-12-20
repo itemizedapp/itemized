@@ -497,8 +497,10 @@ GET /api/label-templates
 GET /api/settings
 
 # expect-status: 200
-# expect-keys: base_url, due_date_average_count, currency_code, audit_interval_days, timezone, timezone_configured
+# expect-keys: base_url, due_date_average_count, currency_code, audit_interval_days, timezone, timezone_configured, app_version, update_check_enabled, update_check_source
 ```
+
+`update_check_enabled` and `update_check_source` (`"managed"`, `"env"`, `"db"`, or `"default"`) control the privacy-respecting update check alongside `app_version`, `update_latest_version`, `update_release_url`, and `update_checked_at`. `PATCH /api/settings` accepts boolean `update_check_enabled` and returns HTTP `409` if attempting to change it while locked by `DISABLE_UPDATE_CHECK=true` (`"env"`) or operator/demo mode (`"managed"`). Administrators can trigger an immediate check via `POST /api/settings/update-check` (returning HTTP `200` with updated settings, HTTP `409` when disabled/locked, or HTTP `502` if the update server is unreachable). `GET /api/auth/status` includes `update_available` (`latest_version`, `release_url`) exclusively for authenticated administrators outside Demo Mode when a newer stable release is cached and checks are enabled.
 
 `audit_interval_days` is the household location audit cadence in days: `90` when unconfigured, an integer `0..3650`, and `0` disables overdue audit reminders. `PATCH /api/settings` persists it (administrators only) and rejects non-integer or out-of-range values with HTTP `422`. `GET /api/auth/status` also returns `audit_interval_days` for every authenticated household user, including Demo Mode, so non-admin members can render audit freshness.
 

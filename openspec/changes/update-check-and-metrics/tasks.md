@@ -1,0 +1,41 @@
+# Tasks
+
+## 1. Update Check Client Package (`internal/updates`)
+
+- [x] 1.1 Create `internal/updates` with lazy, transaction-guarded RFC 4122 UUIDv4 generation/persistence in SQLite `settings` (`instance_id`), persisted opt-out (`update_check_enabled`) and cache (`update_latest_version`, `update_release_url`, `update_checked_at`) helpers, and `go test ./internal/updates/...` tests verifying UUIDv4 format, persistence across calls, and that no `instance_id` is generated when disabled.
+- [x] 1.2 Implement zero-dependency stable-only SemVer parsing/comparison (treating `1.18.0-rc.1 < 1.18.0` and ignoring prerelease `latest.json` payloads) and deterministic `install_method` detection (`ha_app` via `AUTH_MODE=home_assistant`, `HA_APP_SLUG`, or `/data/options.json` without reading `SUPERVISOR_TOKEN`; `docker` via `/etc/itemized-container`, `/.dockerenv`, or `/run/.containerenv`; `binary` fallback), with unit tests passing via `go test ./internal/updates/...`.
+- [x] 1.3 Implement the `Checker` background loop (cancellable 60s initial delay, 24h ticker, fresh-cache startup skip, per-request 3s timeout, silent failure, re-reading DB opt-out on each tick, skipping empty/`dev` versions) sending strictly `X-Itemized-Instance-Id`, `X-Itemized-Version`, `X-Itemized-OS`, `X-Itemized-Arch`, `X-Itemized-Install-Method`, and `User-Agent: itemized/<version>` to `GET https://updates.itemizedapp.com/latest.json` (configurable endpoint for tests), plus `CheckNow(ctx)` and cached status helpers; verify with `httptest` unit tests covering headers, timeouts, air-gapped silent failures, cancellation, and cache clearing on upgrade (`go test ./internal/updates/...`).
+- [x] 1.4 Document `internal/updates` in `docs/architecture.md` and `docs/contributing/packages.md` and verify `go test -run TestInternalPackagesDocumented ./internal/docsverify/...` passes.
+
+## 2. Server API, Lifecycle, Embedding, and Container Marker
+
+- [x] 2.1 Wire `UpdateChecker` onto `api.Server` in `internal/api/server.go` (plus `internal/api/updates.go` if helpful) with precedence `managed` (`UpdateChecker == nil`, covering Demo Mode and embedded `app.New`) > `env` (`DISABLE_UPDATE_CHECK=true` when `!DisableEnvFallback`) > `db` (`settings.update_check_enabled`) > `default` (enabled). Extend `GET /api/settings` (`app_version`, `update_check_enabled`, `update_check_source`, `update_latest_version`, `update_release_url`, `update_checked_at`), `PATCH /api/settings` (accept boolean `update_check_enabled`, returning `409 Conflict` when conflicting with `env` or `managed`), add admin-only `POST /api/settings/update-check`, and expose admin-only `update_available` (`latest_version`, `release_url`) on `GET /api/auth/status` when enabled, non-demo, and a newer stable release exists.
+- [x] 2.2 Start the background `updates.Checker` exclusively in `cmd/itemized/main.go` inside the `!demoMode` branch bound to `bgCtx` (never in `DEMO_MODE=true` or `app/app.go`), and bake `/etc/itemized-container` into `Dockerfile`. Verify `go build ./cmd/itemized` succeeds.
+- [x] 2.3 Add API, Demo Mode, and embedded tests (`internal/api/`, `app/app_test.go`) covering `DISABLE_UPDATE_CHECK=true` locking (`409`), admin-only `update_available` visibility (omitted for unauthenticated and `member` callers), `POST /api/settings/update-check` success and `409` cases, Demo Mode suppression, and embedded `app.New` `managed` isolation with `DisableEnvFallback: true`; verify with `go test ./internal/api/... ./app/...`.
+- [x] 2.4 Document `DISABLE_UPDATE_CHECK` in `docs/self-hosting/configuration.md` and document the updated settings/update-check endpoints in `docs/api.md`, verifying `go test ./internal/docsverify/...` passes.
+
+## 3. Admin-Only Web UI
+
+- [x] 3.1 Extend `web/src/api.ts` types (`AuthStatus.update_available`, `AppSettings` update fields) and add a helper for `POST /api/settings/update-check`.
+- [x] 3.2 Add the admin-only sidebar footer update indicator/pill in `web/src/components/Layout.tsx` (hidden for non-admins, Demo Mode, and when `localStorage.getItem("itemized_dismissed_update_version") === latest_version`), linking to `/settings?tab=general` with a dismiss button that stores that specific version in `localStorage`.
+- [x] 3.3 Add the **Updates & Version** card in `web/src/components/settings/GeneralSettingsPanel.tsx` displaying running `app_version`, update status and release notes link (visible even when the sidebar badge is dismissed), last-checked timestamp, manual **Check now** button (disabled when disabled/locked), opt-out toggle (locked with `"Managed by DISABLE_UPDATE_CHECK environment variable"` or `"Managed by operator"` when `update_check_source` is `"env"` or `"managed"`), and link to `PRIVACY.md`.
+- [x] 3.4 Add Vitest tests for `Layout.tsx` (admin visibility, member hidden, demo hidden, per-version dismissal and reappear on newer version) and `GeneralSettingsPanel.tsx` (toggle persistence, env/managed lock state, manual check, dismissed badge still visible in Settings), verifying `npm test -- --run` passes inside `web/`.
+
+## 4. Open-Source Cloudflare Worker, D1, and CI/CD Workflows
+
+- [x] 4.1 Scaffold `workers/updates/` with isolated `package.json`, `tsconfig.json`, `wrangler.toml` (explicitly setting `[observability] enabled = false`), and `migrations/0001_initial.sql` (`release_metadata` single-row table and `checkins` table keyed on `(day, instance_hash)` with `idx_checkins_month` index); verify TypeScript config and schema syntax.
+- [x] 4.2 Implement `workers/updates/src/index.ts` handling: `GET /latest.json` (`Cache-Control: no-store`, serves metadata even without headers, async `ctx.waitUntil` check-in recording with strict UUIDv4/non-`dev` SemVer/`install_method` allowlist/bounded `os`/`arch`, never reading or logging `CF-Connecting-IP`, hashing with `SHA256(uuid + ":" + YYYY-MM + ":" + SECRET_SALT)`), `PUT /internal/release` (constant-time Bearer auth against `RELEASE_PUBLISH_TOKEN`, rejects prereleases containing `-`, validates HTTPS `release_url`, upserts `release_metadata`), and public edge-cached `GET /stats` (`caches.default`, `Cache-Control: public, max-age=3600`, aggregated `dau`, `mau`, and current-month distinct-instance breakdowns by `version`, `install_method`, `os`, `arch`).
+- [x] 4.3 Add unit tests under `workers/updates/` covering header validation, missing-header `GET /latest.json`, same-day upsert idempotency, cross-month hash unlinkability, `PUT /internal/release` auth and prerelease rejection, and `GET /stats` aggregation without raw IDs/hashes; verify `npm test` passes inside `workers/updates/`.
+- [x] 4.4 Add `.github/workflows/deploy-update-worker.yml` (path-filtered to `workers/updates/**`, running tests on PRs and D1 migrations + `wrangler deploy` on `main` pushes) and add the stable-release push step to the `release` job in `.github/workflows/docker-publish.yml` (guarded by `!contains(inputs.tag || github.ref_name, '-')`, skipping gracefully when `UPDATE_WORKER_PUBLISH_TOKEN` is unset); verify YAML syntax is valid.
+
+## 5. Privacy Transparency Document
+
+- [x] 5.1 Author root `PRIVACY.md` documenting exact transmitted headers, data never collected, edge IP stripping, disabled Workers Logs/Traces, monthly salted SHA-256 hashing formula, direct links to `internal/updates/` and `workers/updates/src/index.ts`, and opt-out instructions (`DISABLE_UPDATE_CHECK=true` and Admin UI toggle), following lowercase `itemized` brand casing outside sentence starts, and cross-link it from `docs/self-hosting/README.md` (so generated `README.md` references it).
+
+## 6. Integration Verification
+
+- [x] 6.1 Run `go test ./...`, `go vet ./...`, `gopls check` on modified/added Go files (resolving `gopls` from `PATH` or `$(go env GOPATH)/bin/gopls`), Worker unit tests (`npm test` inside `workers/updates/`), frontend tests (`npm test -- --run` inside `web/`), `make docs-build` (rebuilding generated docs, in-app help, and `README.md` without regenerating screenshots), `make docs-check`, and `make build` (rebuilding `web/dist` and the `./itemized` binary), fixing any reported diagnostics or failures.
+
+## 7. Changelog
+
+- [x] 7.1 Add `changelog.d/Added/update-check-and-metrics.md` following `.agents/rules/changelog.md` with an indented `Upgrade note:` noting the privacy-respecting update check and optional `DISABLE_UPDATE_CHECK` environment variable.

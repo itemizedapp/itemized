@@ -181,6 +181,10 @@ Database migrations run automatically on startup. Before upgrading:
 - **Health endpoint**: Poll `GET /up`. A healthy server responds with HTTP `200` and `{"status":"ok"}` without requiring authentication.
 - **Logs**: Itemized logs HTTP startup, migration, and error events to `stderr`/`stdout` for collection by Docker, journald, or Loki.
 
+### Updates and privacy
+
+Standalone instances check `https://updates.itemizedapp.com/latest.json` once every 24 hours (3-second timeout, silent failure on air-gapped hosts) to notify admins when a new stable release is available. Only minimal technical headers (`X-Itemized-Instance-Id`, `X-Itemized-Version`, `X-Itemized-OS`, `X-Itemized-Arch`, `X-Itemized-Install-Method`) are sent; the open-source Cloudflare Worker strips network metadata, disables Workers Logs/Traces, and hashes the random UUIDv4 with a secret salt and the current UTC month. Set `DISABLE_UPDATE_CHECK=true` to disable checks and lock the toggle in **Settings → General**, or turn it off anytime in the UI. See [`PRIVACY.md`](https://github.com/itemizedapp/itemized/blob/main/PRIVACY.md) for full details and links to the client and Worker source.
+
 ## 7. Hardening
 
 - Serve itemized exclusively over HTTPS behind a reverse proxy.

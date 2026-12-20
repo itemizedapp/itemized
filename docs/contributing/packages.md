@@ -29,6 +29,7 @@ This page maps every Go package under `internal/` and documents its write bounda
 - **`internal/printer/fonts`**: Embedded open-source sans-serif TrueType font loaders (`Go Regular` and `Go Bold`) for pure-Go label rasterization. **Writes**: Read-only embedded font assets.
 - **`internal/printer/templates`**: Embedded default structured JSON label templates (`item.json`, `product.json`, `location.json`). **Writes**: Read-only embedded assets rendered by `internal/printer`.
 - **`internal/upc`**: Client for Open Facts retail barcode lookup across OpenFoodFacts, OpenProductsFacts, OpenBeautyFacts, and OpenPetFoodFacts, including bounded, allowlisted redirect handling. **Writes**: Read-only outbound HTTP GET requests to Open Facts domains; does not write to SQLite.
+- **`internal/updates`**: Privacy-respecting background update check client with lazy UUIDv4 `instance_id` persistence, stable-only SemVer comparison, and deterministic `install_method` detection (`ha_app`, `docker`, `binary`). **Writes**: Persists `instance_id`, `update_check_enabled`, and cached release metadata in SQLite `settings`, and sends read-only outbound HTTPS GET requests with minimal `X-Itemized-*` headers to the configured update endpoint.
 
 ## Public `app` embedding facade
 

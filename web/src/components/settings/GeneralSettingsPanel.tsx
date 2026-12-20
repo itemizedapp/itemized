@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { HelpCircle } from "lucide-react";
-import { apiFetch, AppSettings } from "../../api";
+import { ExternalLink, HelpCircle, RefreshCw } from "lucide-react";
+import { apiFetch, AppSettings, triggerUpdateCheck } from "../../api";
 import { DEFAULT_CURRENCY_CODE, normalizeCurrencyCode, SUPPORTED_CURRENCIES } from "../../utils/currency";
 import { useHelp } from "../HelpContext";
 import { NumberInput } from "../NumberInput";
@@ -21,8 +21,31 @@ const TIMEZONE_OPTIONS: string[] = (() => {
   }
 })();
 
+function isNewerStableVersion(current?: string, latest?: string): boolean {
+  if (!current || !latest) return false;
+  const parse = (raw: string): { major: number; minor: number; patch: number; pre: string } | null => {
+    const s = raw.trim().replace(/^v/i, "");
+    if (!s || s.toLowerCase() === "dev" || /[\s+]/.test(s)) return null;
+    const dash = s.indexOf("-");
+    const core = dash >= 0 ? s.slice(0, dash) : s;
+    const pre = dash >= 0 ? s.slice(dash + 1) : "";
+    if (dash >= 0 && !pre) return null;
+    const parts = core.split(".");
+    if (parts.length !== 3 || parts.some((p) => !/^\d+$/.test(p))) return null;
+    return { major: Number(parts[0]), minor: Number(parts[1]), patch: Number(parts[2]), pre };
+  };
+  const cur = parse(current);
+  const lat = parse(latest);
+  if (!cur || !lat || lat.pre) return false;
+  if (lat.major !== cur.major) return lat.major > cur.major;
+  if (lat.minor !== cur.minor) return lat.minor > cur.minor;
+  if (lat.patch !== cur.patch) return lat.patch > cur.patch;
+  return cur.pre !== "";
+}
+
 export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
   settings,
+  demoMode = false,
   onFlash,
   onError,
 }) => {
@@ -36,8 +59,21 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
   const [currencyCode, setCurrencyCode] = useState(DEFAULT_CURRENCY_CODE);
   const [timezone, setTimezone] = useState("");
   const [timezoneDirty, setTimezoneDirty] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [savingUpdateToggle, setSavingUpdateToggle] = useState(false);
   const managed = settings?.base_url_source === "env" || settings?.base_url_source === "managed";
   const managedBy = settings?.base_url_source === "managed" ? "operator" : "BASE_URL";
+  const updateLocked =
+    demoMode || settings?.update_check_source === "env" || settings?.update_check_source === "managed";
+  const updateEnabled = Boolean(settings?.update_check_enabled);
+  const updateAvailable = isNewerStableVersion(settings?.app_version, settings?.update_latest_version);
+  const currentVersionLabel =
+    settings?.app_version && settings.app_version !== "dev" ? `v${settings.app_version}` : settings?.app_version || "dev";
+  const lastCheckedLabel = (() => {
+    if (!settings?.update_checked_at) return null;
+    const parsed = new Date(settings.update_checked_at);
+    return Number.isNaN(parsed.getTime()) ? settings.update_checked_at : parsed.toLocaleString();
+  })();
   const timezoneOptions = useMemo(() => {
     const options = new Set(TIMEZONE_OPTIONS);
     options.add("UTC");
@@ -84,7 +120,43 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
     }
   };
 
+  const handleToggleUpdateCheck = async (next: boolean) => {
+    setSavingUpdateToggle(true);
+    try {
+      await apiFetch("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ update_check_enabled: next }),
+      });
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+      void qc.invalidateQueries({ queryKey: ["auth-status"] });
+      onFlash(next ? "Automatic update checks enabled." : "Automatic update checks disabled.");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to update setting");
+    } finally {
+      setSavingUpdateToggle(false);
+    }
+  };
+
+  const handleCheckNow = async () => {
+    setCheckingUpdates(true);
+    try {
+      const updated = await triggerUpdateCheck();
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+      void qc.invalidateQueries({ queryKey: ["auth-status"] });
+      if (isNewerStableVersion(updated.app_version, updated.update_latest_version)) {
+        onFlash(`Update available: v${updated.update_latest_version}`);
+      } else {
+        onFlash("You are running the latest stable version.");
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to check for updates");
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
   return (
+    <div className="space-y-6">
     <form onSubmit={handleSave} className={CARD_CLASS}>
       <div>
         <div className="flex items-center gap-3">
@@ -183,5 +255,94 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
         Save General Settings
       </button>
     </form>
+
+    <section className={CARD_CLASS} aria-labelledby="updates-version-heading">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="updates-version-heading" className="text-base font-semibold text-slate-900 dark:text-white">
+            Updates &amp; Version
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Check for new stable releases using minimal, anonymous technical metadata.{" "}
+            <a
+              href="https://github.com/itemizedapp/itemized/blob/main/PRIVACY.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 text-indigo-700 hover:underline dark:text-indigo-300"
+            >
+              Privacy details <ExternalLink className="h-3 w-3" />
+            </a>
+          </p>
+        </div>
+        <span className="rounded-full bg-slate-100 px-2.5 py-1 font-mono text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+          {currentVersionLabel}
+        </span>
+      </div>
+
+      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+        {updateAvailable && settings?.update_latest_version ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-indigo-800 dark:text-indigo-300">
+              Update available: v{settings.update_latest_version}
+            </span>
+            {settings.update_release_url && (
+              <a
+                href={settings.update_release_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-indigo-700 hover:underline dark:text-indigo-300"
+              >
+                Release notes <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
+        ) : settings?.update_latest_version ? (
+          <span>Up to date (latest stable: v{settings.update_latest_version})</span>
+        ) : (
+          <span>No update check recorded yet.</span>
+        )}
+        {lastCheckedLabel && (
+          <p className="mt-1 text-slate-500 dark:text-slate-400">Last checked: {lastCheckedLabel}</p>
+        )}
+      </div>
+
+      <label className={`flex items-start gap-2.5 text-sm text-slate-800 dark:text-slate-200 ${updateLocked ? "cursor-not-allowed opacity-70" : "cursor-pointer"}`}>
+        <input
+          id="update-check-toggle"
+          type="checkbox"
+          checked={updateEnabled}
+          disabled={updateLocked || savingUpdateToggle}
+          onChange={(e) => void handleToggleUpdateCheck(e.target.checked)}
+          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900"
+        />
+        <span>
+          <span className="block font-medium">Check for updates automatically</span>
+          <span className="block text-xs text-slate-500 dark:text-slate-400">
+            Sends an anonymous daily check with version, OS, architecture, and install method. Never sends inventory or user data.
+          </span>
+        </span>
+      </label>
+
+      {updateLocked && (
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {settings?.update_check_source === "env"
+            ? "Managed by DISABLE_UPDATE_CHECK environment variable"
+            : "Managed by operator"}
+        </p>
+      )}
+
+      <div>
+        <button
+          type="button"
+          disabled={!updateEnabled || updateLocked || checkingUpdates}
+          onClick={() => void handleCheckNow()}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdates ? "animate-spin" : ""}`} />
+          {checkingUpdates ? "Checking..." : "Check now"}
+        </button>
+      </div>
+    </section>
+    </div>
   );
 };

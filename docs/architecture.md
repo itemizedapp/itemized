@@ -28,5 +28,6 @@ Itemized compiles into a single Go binary (`cmd/itemized`) that embeds the built
 | `internal/notify` | Channel-agnostic notification dispatcher, VAPID Web Push delivery, per-user preferences/targets, and daily digest scheduler | None |
 | `internal/printer` | Direct LAN Zebra label printing (IPP ZPL and Raw TCP `:9100`) and Go `text/template` ZPL layouts | `internal/printer/templates` |
 | `internal/upc` | Open Facts retail barcode (UPC/EAN) lookup client covering OpenFoodFacts, OpenProductsFacts, OpenBeautyFacts, and OpenPetFoodFacts, with bounded allowlisted redirects | None |
+| `internal/updates` | Privacy-respecting update check client, lazy UUIDv4 `instance_id` persistence, stable-only SemVer comparison, and deterministic install-method detection | None |
 
 For read/write boundaries of every package, see the [Package map](contributing/packages.md). For an end-to-end request walkthrough, see the [Architecture tour](contributing/architecture-tour.md).

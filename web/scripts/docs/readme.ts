@@ -310,6 +310,10 @@ Learn more in the [OpenSpec workflow guide](docs/contributing/openspec.md).
 
 To report a security vulnerability, please see [SECURITY.md](SECURITY.md).
 
+## Privacy
+
+To see how optional update checks protect your privacy (and how to opt out with \`DISABLE_UPDATE_CHECK=true\`), see [PRIVACY.md](PRIVACY.md).
+
 ## License
 
 itemized is licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE).

@@ -1,0 +1,14 @@
+name = "itemized-updates"
+main = "src/index.ts"
+compatibility_date = "2025-02-01"
+
+# Explicitly disable Cloudflare Workers Logs & Traces so no request metadata is retained.
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "itemized-updates"
+# Replace with the provisioned D1 database ID in your Cloudflare account.
+database_id = "328b3a06-1cf0-4d84-a327-e046a0161c0e"
+migrations_dir = "migrations"

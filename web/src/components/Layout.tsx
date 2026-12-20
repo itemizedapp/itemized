@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  ArrowUpCircle,
   BookOpen,
   Box,
   Clock,
@@ -20,7 +21,7 @@ import {
   Store,
   X,
 } from "lucide-react";
-import { apiFetch, Category, Location, ShoppingState, User } from "../api";
+import { apiFetch, Category, Location, ShoppingState, UpdateAvailable, User } from "../api";
 import { BrandLogo } from "./BrandLogo";
 import { useHelp } from "./HelpContext";
 import { buildHierarchyTree, flattenHierarchyTree } from "./HierarchySelect";
@@ -66,9 +67,28 @@ interface LayoutProps {
   demoMode?: boolean;
   demoResetAt?: string;
   authMode?: "local" | "home_assistant";
+  updateAvailable?: UpdateAvailable | null;
   headerActions?: React.ReactNode;
   splitPane?: boolean;
   children: React.ReactNode;
+}
+
+const DISMISSED_UPDATE_KEY = "itemized_dismissed_update_version";
+
+function readDismissedUpdateVersion(): string | null {
+  try {
+    return window.localStorage.getItem(DISMISSED_UPDATE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeDismissedUpdateVersion(version: string): void {
+  try {
+    window.localStorage.setItem(DISMISSED_UPDATE_KEY, version);
+  } catch {
+    // Ignore storage quota/privacy-mode errors.
+  }
 }
 
 function formatDemoCountdown(resetAtIso: string | undefined, nowMs: number): string {
@@ -98,7 +118,7 @@ function formatDemoCountdown(resetAtIso: string | undefined, nowMs: number): str
   return `Sample data resets in ${secs}s (at ${timeLabel})`;
 }
 
-export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode = false, demoResetAt, authMode = "local", headerActions, splitPane = false, children }) => {
+export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode = false, demoResetAt, authMode = "local", updateAvailable = null, headerActions, splitPane = false, children }) => {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const loc = useLocation();
@@ -134,7 +154,17 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
   );
   const mobileDockValue = useMemo(() => ({ setMobileDock }), []);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(() => readDismissedUpdateVersion());
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const showSidebarUpdate =
+    user.role === "admin" &&
+    !demoMode &&
+    Boolean(updateAvailable?.latest_version) &&
+    dismissedUpdateVersion !== updateAvailable?.latest_version;
+  const handleDismissUpdate = (version: string) => {
+    writeDismissedUpdateVersion(version);
+    setDismissedUpdateVersion(version);
+  };
   const refreshedBoundaryRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -436,6 +466,29 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
       </nav>
 
       <div className="space-y-1 border-t border-slate-200 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] dark:border-slate-800 lg:pb-3">
+        {showSidebarUpdate && updateAvailable && (
+          <div
+            data-testid="sidebar-update-indicator"
+            className="mb-1 flex items-center justify-between gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-xs font-medium text-indigo-900 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200"
+          >
+            <Link
+              to="/settings?tab=general"
+              onClick={() => setMobileMenuOpen(false)}
+              className="flex min-w-0 flex-1 items-center gap-1.5 hover:underline"
+            >
+              <ArrowUpCircle className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-300" />
+              <span className="truncate">v{updateAvailable.latest_version} available</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => handleDismissUpdate(updateAvailable.latest_version)}
+              aria-label="Dismiss update notification"
+              className="shrink-0 rounded p-0.5 text-indigo-600 hover:bg-indigo-100 hover:text-indigo-900 dark:text-indigo-300 dark:hover:bg-indigo-500/25 dark:hover:text-white"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
         <Link
           to="/help"
           onClick={() => setMobileMenuOpen(false)}

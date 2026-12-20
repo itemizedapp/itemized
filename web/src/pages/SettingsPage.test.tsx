@@ -1453,4 +1453,114 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     expect(res2).toHaveTextContent("Product classification: Connected");
     expect(res2).toHaveTextContent("Receipt vision: Request rejected by provider");
   });
+
+  it("renders Updates & Version card in General settings with toggle, manual check, and lock states", async () => {
+    window.localStorage.setItem("itemized_dismissed_update_version", "1.18.0");
+    const patchPayloads: Array<Record<string, unknown>> = [];
+    let checkCalls = 0;
+    let source: "default" | "db" | "env" | "managed" = "default";
+    let enabled = true;
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/settings" && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            base_url: "https://itemized.example.com",
+            base_url_source: "request",
+            base_url_configured: "",
+            timezone: "UTC",
+            timezone_configured: "",
+            due_date_average_count: 3,
+            currency_code: "USD",
+            app_version: "1.17.0",
+            update_check_enabled: enabled,
+            update_check_source: source,
+            update_latest_version: "1.18.0",
+            update_release_url: "https://github.com/itemizedapp/itemized/releases/tag/v1.18.0",
+            update_checked_at: "2026-12-19T12:00:00Z",
+            oidc_issuer: "",
+            oidc_client_id: "",
+            oidc_has_secret: false,
+            oidc_auto_provision: false,
+            oidc_force: false,
+            llm_provider: "",
+            llm_model: "",
+            llm_receipt_model: "",
+            llm_base_url: "",
+            llm_has_api_key: false,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/settings" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patchPayloads.push(body);
+        if (typeof body.update_check_enabled === "boolean") {
+          enabled = body.update_check_enabled;
+          source = "db";
+        }
+        return new Response(JSON.stringify({ update_check_enabled: enabled, update_check_source: source }), { status: 200 });
+      }
+      if (url === "/api/settings/update-check" && init?.method === "POST") {
+        checkCalls++;
+        return new Response(
+          JSON.stringify({
+            app_version: "1.17.0",
+            update_check_enabled: true,
+            update_check_source: source,
+            update_latest_version: "1.18.0",
+            update_release_url: "https://github.com/itemizedapp/itemized/releases/tag/v1.18.0",
+            update_checked_at: "2026-12-19T13:00:00Z",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { unmount } = renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+
+    // Even when sidebar badge is dismissed, Settings still shows available update.
+    expect(await screen.findByText("Update available: v1.18.0")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Release notes/i })).toHaveAttribute(
+      "href",
+      "https://github.com/itemizedapp/itemized/releases/tag/v1.18.0"
+    );
+    expect(screen.getByRole("link", { name: /Privacy details/i })).toHaveAttribute(
+      "href",
+      "https://github.com/itemizedapp/itemized/blob/main/PRIVACY.md"
+    );
+
+    // Manual Check now calls POST /api/settings/update-check.
+    const checkBtn = screen.getByRole("button", { name: "Check now" });
+    expect(checkBtn).not.toBeDisabled();
+    fireEvent.click(checkBtn);
+    await waitFor(() => expect(checkCalls).toBe(1));
+
+    // Toggle sends PATCH /api/settings.
+    const toggle = screen.getByLabelText(/Check for updates automatically/i);
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(patchPayloads).toContainEqual({ update_check_enabled: false }));
+    unmount();
+
+    // Env-locked state disables toggle and Check now and displays explanation.
+    source = "env";
+    enabled = false;
+    const { unmount: unmountEnv } = renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+    expect(await screen.findByText("Managed by DISABLE_UPDATE_CHECK environment variable")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Check for updates automatically/i)).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Check now" })).toBeDisabled();
+    unmountEnv();
+
+    // Operator-managed state displays explanation.
+    source = "managed";
+    enabled = false;
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+    expect(await screen.findByText("Managed by operator")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Check for updates automatically/i)).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Check now" })).toBeDisabled();
+    window.localStorage.removeItem("itemized_dismissed_update_version");
+  });
 });

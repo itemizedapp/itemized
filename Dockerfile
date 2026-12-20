@@ -27,7 +27,8 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
 # Stage 3: Minimal runtime image
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata su-exec \
- && mkdir -p /data
+ && mkdir -p /data \
+ && touch /etc/itemized-container
 COPY --from=go-builder /out/itemized /usr/local/bin/itemized
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh

@@ -190,6 +190,25 @@ func TestEmbeddedIsolationAndPolicies(t *testing.T) {
 	if settings["llm_managed"] != true || settings["llm_provider"] != "" || settings["llm_model"] != "" {
 		t.Fatalf("LLM override not hidden: %v", settings)
 	}
+	if settings["update_check_enabled"] != false || settings["update_check_source"] != "managed" {
+		t.Fatalf("update checks should be managed/disabled on embedded instances: %v", settings)
+	}
+
+	rec = doJSON(t, h, http.MethodPatch, "/api/settings", map[string]any{"update_check_enabled": true}, tok)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("conflicting update_check_enabled PATCH = %d, want 409", rec.Code)
+	}
+	rec = doJSON(t, h, http.MethodPost, "/api/settings/update-check", nil, tok)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("embedded POST update-check = %d, want 409", rec.Code)
+	}
+	var instanceIDCount int
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM settings WHERE key = 'instance_id'`).Scan(&instanceIDCount); err != nil {
+		t.Fatalf("query instance_id: %v", err)
+	}
+	if instanceIDCount != 0 {
+		t.Fatalf("embedded instance should never generate instance_id, got %d", instanceIDCount)
+	}
 
 	rec = doJSON(t, h, http.MethodGet, "/api/auth/status", nil, tok)
 	status := decode(t, rec)
