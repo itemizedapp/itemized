@@ -7,6 +7,7 @@ order: 1
 capabilities:
   - self-hosted-deployment
   - subpath-ingress
+  - update-checks
 screens: []
 ---
 
