@@ -7,6 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.17.1] - 2026-12-19
+
+1.17.1 adds privacy-respecting update checks for standalone instances, showing an admin-only update indicator in the sidebar and an **Updates & Version** card in **Settings → Admin → General** backed by an open-source Cloudflare Worker (`workers/updates/`). Update checks are optional and can be disabled with the new `DISABLE_UPDATE_CHECK=true` environment variable; existing setups require no migration or manual changes.
+
+### Upgrade notes
+
+- Adds optional `DISABLE_UPDATE_CHECK=true` environment variable to disable update checks and lock the Admin UI toggle; existing setups require no migration or manual changes.
+- **Home Assistant App impact.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; the container image adds a marker file used to detect Docker installs automatically, and no wrapper action is required.
+
+### Added
+
+- **Privacy-respecting update checks.** Standalone instances check once every 24 hours for new stable releases and show an admin-only update indicator (dismissible per version in the sidebar) alongside an **Updates & Version** card in **Settings → Admin → General** backed by an open-source Cloudflare Worker (`workers/updates/`). See `PRIVACY.md` for exact headers, monthly salted hashing, and source links.
+
 ## [1.17.0] - 2026-12-19
 
 1.17.0 adds single-photo **Image** custom fields with client-side downscaling, variant overrides, thumbnails with a zoom lightbox, and masked click-to-reveal display, and introduces per-item measurements so weighed or measured purchases (such as `1.44 lb` at `$1.99/lb`) can be recorded and tracked across Inventory, Shopping Mode, and receipt matching. Product Detail and the Locations, Categories, and Stores screens now use calmer responsive layouts built on a shared action menu. Two additive SQLite migrations run automatically, and uploaded images are stored beside `itemized.db` (or at `MEDIA_PATH`), with new optional `MEDIA_PATH` and `MEDIA_MAX_FILE_SIZE` environment variables.
@@ -588,7 +601,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.17.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.17.1...HEAD
+[1.17.1]: https://github.com/itemizedapp/itemized/compare/v1.17.0...v1.17.1
 [1.17.0]: https://github.com/itemizedapp/itemized/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/itemizedapp/itemized/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/itemizedapp/itemized/compare/v1.14.1...v1.15.0
