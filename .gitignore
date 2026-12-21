@@ -55,3 +55,15 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# graphify: keep the human-readable outputs, drop machine-specific state and caches
+graphify-out/cache/
+graphify-out/2026-*/
+graphify-out/.graphify_build_state.json
+graphify-out/.graphify_labels.json.sig
+graphify-out/.graphify_labels.pending.json
+graphify-out/.graphify_partition_cache.json
+graphify-out/.graphify_python
+graphify-out/.graphify_root
+graphify-out/cost.json
+graphify-out/manifest.json
