@@ -3455,4 +3455,129 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
     expect(within(shortSection).queryByRole("button", { name: /Show all/ })).not.toBeInTheDocument();
     expect(within(shortSection).queryByRole("button", { name: "Show fewer" })).not.toBeInTheDocument();
   });
+
+  it("places mobile item checkboxes in the top-right header, spans details full width, labels Due/Overdue pills in the footer, and omits unset due dates", async () => {
+    const response = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        in_stock_count: 3,
+      },
+      items: [
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 101,
+          variant_id: 10,
+          variant_name: "Original",
+          location_name: "Fridge > Top Shelf",
+          purchased_on_date: "2026-12-01",
+          opened_on_date: null,
+          due_on_date: "2099-12-31",
+          store_name: "Aldi",
+          price_cents: 499,
+          notes: "Full width note",
+        },
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 102,
+          variant_id: 10,
+          variant_name: "Spicy",
+          location_name: "Pantry",
+          purchased_on_date: "2020-01-01",
+          opened_on_date: "2020-01-10",
+          due_on_date: "2020-01-15",
+          store_name: null,
+          price_cents: null,
+          notes: null,
+        },
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 103,
+          variant_id: null,
+          variant_name: null,
+          location_name: "Cellar",
+          purchased_on_date: null,
+          opened_on_date: null,
+          due_on_date: null,
+          store_name: null,
+          price_cents: null,
+          notes: null,
+        },
+      ],
+    };
+    const fetchMock = vi.fn();
+    mockBaseFetch(response, fetchMock);
+    const Host: React.FC = () => {
+      const [dock, setDock] = useState<React.ReactNode | null>(null);
+      return (
+        <MobileDockContext.Provider value={{ setMobileDock: setDock }}>
+          <ProductDetailPage />
+          <div data-testid="test-mobile-dock-host">{dock}</div>
+        </MobileDockContext.Provider>
+      );
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<Host />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Coca-Cola Original Taste Soda");
+
+    // Item A (future due date, unopened, with purchase summary and notes)
+    const cardA = screen.getByTestId("item-mobile-card-101");
+    const headerA = screen.getByTestId("item-mobile-header-101");
+    const checkboxA = within(headerA).getByRole("checkbox", { name: "Select item #101" });
+    const checkboxLabelA = checkboxA.closest("label");
+    expect(checkboxLabelA).toHaveClass("-m-2", "p-2");
+    expect(headerA.lastElementChild).toBe(checkboxLabelA);
+    expect(headerA.firstElementChild).toHaveTextContent("Original");
+    expect(headerA.firstElementChild).toHaveTextContent("Fridge > Top Shelf");
+
+    const purchaseA = screen.getByTestId("item-mobile-purchase-101");
+    expect(purchaseA.parentElement).toBe(cardA);
+    expect(within(cardA).getByText("Full width note").parentElement?.parentElement).toBe(cardA);
+
+    const footerA = screen.getByTestId("item-mobile-footer-101");
+    const duePillA = within(footerA).getByText("Due 2099-12-31");
+    expect(duePillA).toHaveClass("bg-slate-100");
+    expect(within(footerA).queryByText(/Opened/)).not.toBeInTheDocument();
+
+    // Card body tap does NOT select; checkbox tap highlights card and shows bulk dock
+    fireEvent.click(purchaseA);
+    expect(checkboxA).not.toBeChecked();
+    expect(screen.queryByTestId("items-mobile-bulk-dock")).not.toBeInTheDocument();
+    fireEvent.click(checkboxA);
+    expect(checkboxA).toBeChecked();
+    expect(cardA).toHaveClass("border-indigo-400");
+    expect(screen.getByTestId("items-mobile-bulk-dock")).toBeInTheDocument();
+    fireEvent.click(checkboxA);
+
+    // Item B (overdue + opened)
+    const footerB = screen.getByTestId("item-mobile-footer-102");
+    const overduePillB = within(footerB).getByText("Overdue 2020-01-15");
+    expect(overduePillB).toHaveClass("bg-rose-100");
+    const openedPillB = within(footerB).getByText("Opened 2020-01-10");
+    expect(openedPillB).toHaveClass("bg-amber-100");
+
+    // Item C (no due date, unopened): omit due badge and "—", actions remain right-aligned via ml-auto
+    const footerC = screen.getByTestId("item-mobile-footer-103");
+    expect(within(footerC).queryByText(/Due/)).not.toBeInTheDocument();
+    expect(within(footerC).queryByText(/Overdue/)).not.toBeInTheDocument();
+    expect(within(footerC).queryByText("—")).not.toBeInTheDocument();
+    const consumeC = within(footerC).getByRole("button", { name: "Consume" });
+    const actionsBtnC = within(footerC).getByRole("button", { name: "Mobile actions for item #103" });
+    expect(consumeC.parentElement).toHaveClass("ml-auto");
+    expect(actionsBtnC.closest("div.ml-auto")).toBe(consumeC.parentElement);
+
+    // Desktop table remains unchanged (still renders "—" in the Due column for item C)
+    const desktopRowC = screen.getByTestId("item-desktop-row-103");
+    const desktopCellsC = within(desktopRowC).getAllByRole("cell");
+    expect(desktopCellsC[4]).toHaveTextContent("—");
+  });
 });

@@ -656,6 +656,10 @@ export const ProductDetailPage: React.FC = () => {
     overdue
       ? "inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
       : "text-xs font-medium text-slate-900 dark:text-slate-100";
+  const mobileDueBadgeClass = (overdue: boolean) =>
+    overdue
+      ? "inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
+      : "inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300";
   const openedBadgeClass =
     "inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-200";
 
@@ -888,6 +892,7 @@ export const ProductDetailPage: React.FC = () => {
                   revealedItemCFById.get(it.id),
                   `item-mobile-cf-${it.id}`
                 );
+                const hasStatusBadges = Boolean(it.due_on_date || it.opened_on_date);
                 return (
                   <div
                     key={it.id}
@@ -898,7 +903,33 @@ export const ProductDetailPage: React.FC = () => {
                         : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950"
                     }`}
                   >
-                    <div className="flex items-start gap-2.5">
+                    <div
+                      data-testid={`item-mobile-header-${it.id}`}
+                      className="flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        {it.name && (
+                          <div className="break-words text-sm font-semibold text-slate-900 dark:text-white" data-testid={`item-name-${it.id}`}>
+                            {it.name}
+                          </div>
+                        )}
+                        {it.variant_name && (
+                          <div
+                            className={`break-words ${it.name ? "text-xs text-slate-700 dark:text-slate-300" : "text-sm font-medium text-slate-900 dark:text-slate-100"}`}
+                            data-testid={`item-variant-${it.id}`}
+                          >
+                            {it.variant_name}
+                          </div>
+                        )}
+                        {measText && (
+                          <span className="inline-flex rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                            {measText}
+                          </span>
+                        )}
+                        <div className="break-words text-xs text-slate-600 dark:text-slate-400">
+                          {it.location_name || "No location"}
+                        </div>
+                      </div>
                       <label className="-m-2 inline-flex shrink-0 cursor-pointer items-center justify-center p-2">
                         <input
                           type="checkbox"
@@ -908,81 +939,56 @@ export const ProductDetailPage: React.FC = () => {
                           className="h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
                         />
                       </label>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 space-y-0.5">
-                            {it.name && (
-                              <div className="break-words text-sm font-semibold text-slate-900 dark:text-white" data-testid={`item-name-${it.id}`}>
-                                {it.name}
-                              </div>
-                            )}
-                            {it.variant_name && (
-                              <div
-                                className={`break-words ${it.name ? "text-xs text-slate-700 dark:text-slate-300" : "text-sm font-medium text-slate-900 dark:text-slate-100"}`}
-                                data-testid={`item-variant-${it.id}`}
-                              >
-                                {it.variant_name}
-                              </div>
-                            )}
-                            {measText && (
-                              <span className="inline-flex rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                                {measText}
-                              </span>
-                            )}
-                            <div className="break-words text-xs text-slate-600 dark:text-slate-400">
-                              {it.location_name || "No location"}
-                            </div>
-                          </div>
-                          <div className="shrink-0 space-y-1 text-right">
-                            {it.due_on_date ? (
-                              <span className={dueStatusClass(overdue)}>
-                                {it.due_on_date}
-                                {overdue ? " · Overdue" : ""}
-                              </span>
-                            ) : (
-                              <span className="text-xs text-slate-500 dark:text-slate-400">—</span>
-                            )}
-                            {it.opened_on_date && (
-                              <div>
-                                <span className={openedBadgeClass}>Opened {it.opened_on_date}</span>
-                              </div>
-                            )}
-                          </div>
+                    </div>
+
+                    {purchaseParts.length > 0 && (
+                      <div
+                        data-testid={`item-mobile-purchase-${it.id}`}
+                        className="mt-2 text-xs text-slate-600 dark:text-slate-400"
+                      >
+                        {purchaseParts.join(" · ")}
+                      </div>
+                    )}
+
+                    {it.notes && (
+                      <div className="mt-2 rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-700 dark:bg-slate-900/80 dark:text-slate-300">
+                        <p className="whitespace-pre-wrap break-words">{it.notes}</p>
+                      </div>
+                    )}
+                    {customFieldsNode && <div className="mt-2">{customFieldsNode}</div>}
+
+                    <div
+                      data-testid={`item-mobile-footer-${it.id}`}
+                      className="mt-2.5 flex flex-wrap items-center gap-2"
+                    >
+                      {hasStatusBadges && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {it.due_on_date && (
+                            <span className={mobileDueBadgeClass(overdue)}>
+                              {overdue ? `Overdue ${it.due_on_date}` : `Due ${it.due_on_date}`}
+                            </span>
+                          )}
+                          {it.opened_on_date && (
+                            <span className={openedBadgeClass}>Opened {it.opened_on_date}</span>
+                          )}
                         </div>
-
-                        {purchaseParts.length > 0 && (
-                          <div
-                            data-testid={`item-mobile-purchase-${it.id}`}
-                            className="mt-2 text-xs text-slate-600 dark:text-slate-400"
-                          >
-                            {purchaseParts.join(" · ")}
-                          </div>
-                        )}
-
-                        {it.notes && (
-                          <div className="mt-2 rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-700 dark:bg-slate-900/80 dark:text-slate-300">
-                            <p className="whitespace-pre-wrap break-words">{it.notes}</p>
-                          </div>
-                        )}
-                        {customFieldsNode && <div className="mt-2">{customFieldsNode}</div>}
-
-                        <div className="mt-2.5 flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void handleSingleConsume(it.id)}
-                            className={quietConsumeButtonClass}
-                          >
-                            <Check className="h-3 w-3" />
-                            <span>Consume</span>
-                          </button>
-                          <ActionMenu
-                            triggerAriaLabel={`Mobile actions for item #${it.id}`}
-                            sheetTitle="Item actions"
-                            menuAriaLabel={`Actions for item #${it.id}`}
-                            triggerClassName="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                            groups={buildItemActionGroups(it)}
-                          />
-                        </div>
+                      )}
+                      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleSingleConsume(it.id)}
+                          className={quietConsumeButtonClass}
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>Consume</span>
+                        </button>
+                        <ActionMenu
+                          triggerAriaLabel={`Mobile actions for item #${it.id}`}
+                          sheetTitle="Item actions"
+                          menuAriaLabel={`Actions for item #${it.id}`}
+                          triggerClassName="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                          groups={buildItemActionGroups(it)}
+                        />
                       </div>
                     </div>
                   </div>
