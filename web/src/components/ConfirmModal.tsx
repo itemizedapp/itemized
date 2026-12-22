@@ -1,22 +1,30 @@
 import React, { useEffect } from "react";
-import { ModalBackdrop } from "../ModalBackdrop";
+import { ModalBackdrop } from "./ModalBackdrop";
 
-export interface DeleteConfirmModalProps {
+export interface ConfirmModalProps {
   title: string;
   description: React.ReactNode;
   confirmLabel: string;
-  deleting: boolean;
-  error: string | null;
+  busyLabel?: string;
+  cancelLabel?: string;
+  variant?: "destructive" | "primary";
+  busy: boolean;
+  error?: string | null;
+  zIndexClassName?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
-export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
+export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   title,
   description,
   confirmLabel,
-  deleting,
-  error,
+  busyLabel,
+  cancelLabel = "Cancel",
+  variant = "destructive",
+  busy,
+  error = null,
+  zIndexClassName,
   onCancel,
   onConfirm,
 }) => {
@@ -24,21 +32,29 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        if (!deleting) {
+        if (!busy) {
           onCancel();
         }
       }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [deleting, onCancel]);
+  }, [busy, onCancel]);
+
+  const resolvedBusyLabel =
+    busyLabel ?? (variant === "primary" ? "Working..." : "Deleting...");
+  const confirmButtonClassName =
+    variant === "primary"
+      ? "rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+      : "rounded-xl bg-rose-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50";
 
   return (
     <ModalBackdrop
       onClose={() => {
-        if (!deleting) onCancel();
+        if (!busy) onCancel();
       }}
       ariaLabel={title}
+      zIndexClassName={zIndexClassName}
       className="flex items-end justify-center sm:items-center sm:p-4"
     >
       <div className="w-full max-w-md rounded-t-2xl border border-slate-200 bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-800 dark:bg-slate-900 sm:rounded-2xl sm:pb-5">
@@ -57,19 +73,19 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
         <div className="mt-4 flex items-center justify-end gap-2">
           <button
             type="button"
-            disabled={deleting}
+            disabled={busy}
             onClick={onCancel}
             className="rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            Cancel
+            {cancelLabel}
           </button>
           <button
             type="button"
-            disabled={deleting}
+            disabled={busy}
             onClick={onConfirm}
-            className="rounded-xl bg-rose-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+            className={confirmButtonClassName}
           >
-            {deleting ? "Deleting..." : confirmLabel}
+            {busy ? resolvedBusyLabel : confirmLabel}
           </button>
         </div>
       </div>

@@ -14,11 +14,11 @@ import {
   usePrintersEnabled,
 } from "../api";
 import { ActionMenu } from "../components/ActionMenu";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { useScannerControl } from "../components/Layout";
 import {
   CategoryCustomFieldsModal,
   CategoryModal,
-  DeleteConfirmModal,
   filterHierarchyItems,
   LocationModal,
 } from "../components/taxonomy";
@@ -288,7 +288,7 @@ export const CategoriesPage: React.FC = () => {
       )}
 
       {deleteTarget && (
-        <DeleteConfirmModal
+        <ConfirmModal
           title="Delete Category"
           description={
             <>
@@ -296,7 +296,7 @@ export const CategoriesPage: React.FC = () => {
             </>
           }
           confirmLabel="Delete Category"
-          deleting={deleting}
+          busy={deleting}
           error={deleteError}
           onCancel={() => {
             setDeleteTarget(null);
@@ -604,7 +604,7 @@ export const LocationsPage: React.FC = () => {
       )}
 
       {deleteTarget && (
-        <DeleteConfirmModal
+        <ConfirmModal
           title="Delete Location"
           description={
             <>
@@ -612,7 +612,7 @@ export const LocationsPage: React.FC = () => {
             </>
           }
           confirmLabel="Delete Location"
-          deleting={deleting}
+          busy={deleting}
           error={deleteError}
           onCancel={() => {
             setDeleteTarget(null);
@@ -904,7 +904,7 @@ export const LocationDetailPage: React.FC = () => {
       )}
 
       {deleteOpen && (
-        <DeleteConfirmModal
+        <ConfirmModal
           title="Delete Location"
           description={
             <>
@@ -912,7 +912,7 @@ export const LocationDetailPage: React.FC = () => {
             </>
           }
           confirmLabel="Delete Location"
-          deleting={deleting}
+          busy={deleting}
           error={deleteError}
           onCancel={() => {
             setDeleteOpen(false);

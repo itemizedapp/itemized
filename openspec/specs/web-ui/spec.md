@@ -766,23 +766,23 @@ Inventory list views SHALL keep row quick-consume defaulting to `"used"` with a 
 - **THEN** **Mark Spoiled** is not rendered in the `More` menu
 
 ### Requirement: Bulk Consume All action on product list views
-Product list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location product lists) SHALL provide a **Consume All** action inside the bulk action bar's `More` overflow menu on desktop (`>= 1024px`) and upward `More` sheet on mobile/tablet (`< 1024px`) whenever at least one selected product has `in_stock_count > 0`. Activating **Consume All** SHALL prompt for confirmation summarizing the selected in-stock product count and total in-stock units to consume; canceling SHALL perform no API requests and preserve the current selection. Confirming SHALL mark all unconsumed items for each selected in-stock product as consumed (regardless of active list filters) via `POST /api/products/{id}/consume-all`, leaving already-consumed items untouched, clearing the selection on full success (or retaining only failed product IDs with an error notice on partial failure), refreshing inventory and product queries, and displaying an 8-second `Undo` toast containing all consumed item IDs so the batch can be restored via `PATCH /api/items/{id}` with `{"consumed_on_date": null}`. **Consume All** SHALL be hidden when no selected products have in-stock units, and SHALL NOT be rendered on product detail item bulk bars (`/products/:id`) or non-product-list views (`/search`, `/shopping`).
+Product list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location product lists) SHALL provide a **Consume All** action inside the bulk action bar's `More` overflow menu on desktop (`>= 1024px`) and upward `More` sheet on mobile/tablet (`< 1024px`) whenever at least one selected product has `in_stock_count > 0`. Activating **Consume All** SHALL open the shared `ConfirmModal` with `variant="primary"` (indigo styling) and busy label `Consuming...` summarizing the selected in-stock product count and total in-stock units to consume (instead of a native browser dialog); canceling SHALL perform no API requests and preserve the current selection. Confirming SHALL mark all unconsumed items for each selected in-stock product as consumed (regardless of active list filters) via `POST /api/products/{id}/consume-all`, leaving already-consumed items untouched, clearing the selection on full success (or retaining only failed product IDs with an error notice on partial failure), refreshing inventory and product queries, and displaying an 8-second `Undo` toast containing all consumed item IDs so the batch can be restored via `PATCH /api/items/{id}` with `{"consumed_on_date": null}`. **Consume All** SHALL be hidden when no selected products have in-stock units, and SHALL NOT be rendered on product detail item bulk bars (`/products/:id`) or non-product-list views (`/search`, `/shopping`).
 
 #### Scenario: Consuming all items for a selected product from the desktop More menu with Undo
-- **WHEN** a user selects a product with 3 in-stock items on an inventory product list view, opens `More` in the floating bulk bar, clicks `Consume All`, and confirms the prompt showing the selected product and 3 units
+- **WHEN** a user selects a product with 3 in-stock items on an inventory product list view, opens `More` in the floating bulk bar, clicks `Consume All`, and confirms in the primary `ConfirmModal` showing the selected product and 3 units
 - **THEN** the application calls `POST /api/products/{id}/consume-all`, clears the selection, refreshes the product list and sidebar counts, and displays a toast (`Consumed all 3 <product name>`) with an `Undo` action
 - **AND** clicking `Undo` sends `PATCH /api/items/{id}` with `{"consumed_on_date": null}` for all 3 consumed items and restores them to active stock
 
 #### Scenario: Canceling Consume All confirmation leaves stock and selection unchanged
-- **WHEN** a user selects one or more in-stock products, clicks `Consume All` in the desktop `More` menu or mobile `More` sheet, and cancels the confirmation prompt
+- **WHEN** a user selects one or more in-stock products, clicks `Consume All` in the desktop `More` menu or mobile `More` sheet, and cancels the `ConfirmModal` (via Cancel, backdrop click, or `Escape`)
 - **THEN** zero `POST /api/products/{id}/consume-all` requests are sent, stock counts remain unchanged, and the current selection remains intact
 
 #### Scenario: Consuming all items across multiple products from the mobile bottom dock More sheet
-- **WHEN** a user selects both an in-stock product and an out-of-stock product on `All Items` in a mobile viewport (`< 1024px`), opens `More` on the bottom bulk dock, taps `Consume All`, and confirms the prompt
+- **WHEN** a user selects both an in-stock product and an out-of-stock product on `All Items` in a mobile viewport (`< 1024px`), opens `More` on the bottom bulk dock, taps `Consume All`, and confirms in `ConfirmModal`
 - **THEN** the application calls `POST /api/products/{id}/consume-all` only for the selected product(s) with `in_stock_count > 0`, leaves out-of-stock products untouched, clears the selection on full success, and displays a batch `Undo` toast covering every consumed item ID
 
 #### Scenario: Partial failure when consuming all items retains failed product IDs
-- **WHEN** a user selects two in-stock products, clicks `Consume All`, confirms the prompt, and one product's `POST /api/products/{id}/consume-all` request succeeds while the other fails
+- **WHEN** a user selects two in-stock products, clicks `Consume All`, confirms in `ConfirmModal`, and one product's `POST /api/products/{id}/consume-all` request succeeds while the other fails
 - **THEN** the failed product ID remains selected, an error message is shown, inventory queries refresh, and the `Undo` toast remains available for the succeeded product's consumed items
 
 #### Scenario: Consume All is hidden when no selected products are in stock
@@ -992,8 +992,10 @@ Users SHALL be able to open a `ModalBackdrop` dialog via `Custom Fields` inside 
 - **THEN** drag handles are disabled across direct fields until the inline edit is saved or cancelled
 
 #### Scenario: Deleting a category custom field requires confirmation
-- **WHEN** a user clicks delete on a custom field inside the custom fields modal on `/categories` and confirms
-- **THEN** the UI sends `DELETE /api/categories/{id}/fields/{fieldId}` and removes the field from the category view
+- **WHEN** a user clicks delete on a custom field inside the custom fields modal on `/categories`
+- **THEN** a destructive `ConfirmModal` opens above the custom fields modal explaining that all stored values for the field will also be deleted
+- **AND** canceling or pressing `Escape` closes only the confirmation modal while leaving the custom fields modal open and the field untouched
+- **AND** confirming sends `DELETE /api/categories/{id}/fields/{fieldId}`, removes the field from the category view on success, or displays an inline `role="alert"` error inside the confirmation modal on failure
 
 ### Requirement: Editing product-scoped and item-scoped custom fields across inventory views
 Product create/edit/detail views and the Variant modal SHALL render `product`-scoped custom fields (with Variant inputs showing inherited Product values as placeholders—or an inherited thumbnail indicator for `image` fields—and allowing clear-to-inherit), while Add Item, Item Edit, Purchase, and Product detail item rows SHALL render `item`-scoped custom fields. When Purchase, Add Item, or Cart Review is creating a new Product or attaching a new Variant (`variantId == null`), the form SHALL also expose `product`-scoped custom fields inside the New Product section and/or Variant & Barcode Details section (showing inherited Product defaults as placeholders when attaching a new Variant to an existing Product). Required fields SHALL display a required indicator, hide clear controls when no inherited fallback exists, and enforce validation matching Product, Variant (inheritable from Product), and Item rules.
@@ -1090,3 +1092,33 @@ Manually sortable entity lists SHALL support zero-dependency Pointer Events vert
 #### Scenario: Existing Up/Down controls remain available alongside drag handles
 - **WHEN** a user renders any manually sortable list
 - **THEN** each sortable row exposes both the left-side drag handle and the existing accessible Up/Down buttons for single-step and keyboard reordering
+
+### Requirement: Shared custom confirmation modal for destructive and bulk actions
+The web application SHALL render all user confirmation prompts for destructive and bulk actions using a single shared `ConfirmModal` component built on `ModalBackdrop`, and SHALL NOT invoke native browser `window.confirm()`, `window.alert()`, or `window.prompt()` dialogs anywhere in the web client.
+
+`ConfirmModal` SHALL:
+- Display a mobile bottom-sheet layout (`rounded-t-2xl` with safe-area bottom padding) on narrow viewports and a centered dialog card on `sm+` viewports, with full light and dark mode styling.
+- Support `variant="destructive"` (rose primary action button, default) for delete actions and `variant="primary"` (indigo primary action button) for non-delete confirmation actions such as bulk `Consume All`.
+- Disable Cancel, Confirm, backdrop click dismissal, and `Escape` dismissal while an async action is `busy`, displaying a contextual busy label (e.g., `Deleting...`, `Consuming...`, or `Working...`).
+- Render an inline `role="alert"` error banner inside the dialog when an `error` message is provided, keeping single-target delete dialogs open so the user can retry or cancel.
+- Support nested invocation above another open modal (such as Category Custom Fields) so clicking the inner backdrop or pressing `Escape` closes only the confirmation modal without dismissing the underlying dialog.
+
+#### Scenario: Confirming bulk product deletion uses the shared destructive ConfirmModal
+- **WHEN** a user selects one or more products in an inventory list view, opens `More` in the bulk action bar or mobile sheet, and clicks `Delete Product`
+- **THEN** a destructive `ConfirmModal` dialog opens with the selected product count, warning that the product(s) and their items will be deleted
+- **AND** canceling or pressing `Escape` closes the dialog without sending `DELETE` requests and preserves the selection
+- **AND** confirming keeps the dialog in a busy state (`Deleting...`) while `DELETE /api/products/{id}` requests execute, then closes the dialog, clears succeeded IDs (retaining only failed IDs with an error notice on partial failure), and refreshes inventory queries
+
+#### Scenario: Deleting a Store or taxonomy entity uses the unified ConfirmModal
+- **WHEN** a user triggers `Delete` on a Category, Location, Location Detail, or Store
+- **THEN** the shared `ConfirmModal` opens with `Escape` and backdrop dismissal enabled while idle
+- **AND** if the `DELETE` request fails, the modal remains open displaying an inline `role="alert"` error message so the user can retry or cancel
+
+#### Scenario: Nested confirmation modal scopes Escape and backdrop clicks
+- **WHEN** a user opens `Custom Fields` for a category and clicks delete on a direct custom field
+- **THEN** `ConfirmModal` renders cleanly above the Custom Fields dialog without nesting inside its backdrop element
+- **AND** pressing `Escape` or clicking Cancel closes only the delete confirmation modal, keeping the Custom Fields dialog open
+
+#### Scenario: Dismissal is blocked while a confirmation action is in flight
+- **WHEN** a user confirms an action in `ConfirmModal` and the request is still pending (`busy` is `true`)
+- **THEN** the Cancel button, Confirm button, backdrop click handler, and `Escape` key do not dismiss the dialog until the request settles

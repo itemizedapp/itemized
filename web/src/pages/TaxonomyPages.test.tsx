@@ -1081,7 +1081,7 @@ describe("CategoriesPage custom field management modal", () => {
       },
     ];
     const calls: Array<{ method: string; url: string; body?: unknown }> = [];
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    let failNextDelete = true;
 
     vi.stubGlobal(
       "fetch",
@@ -1175,6 +1175,10 @@ describe("CategoriesPage custom field management modal", () => {
           return new Response(JSON.stringify({ field: directFields.find((f) => f.id === fid) }), { status: 200 });
         }
         if (url.startsWith("/api/categories/2/fields/") && method === "DELETE") {
+          if (failNextDelete) {
+            failNextDelete = false;
+            return new Response(JSON.stringify({ error: "Field delete conflict" }), { status: 409 });
+          }
           const fid = Number(url.split("/").pop());
           directFields = directFields.filter((f) => f.id !== fid);
           return new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -1254,15 +1258,37 @@ describe("CategoriesPage custom field management modal", () => {
       ).toBe(true)
     );
 
-    // Delete cancel does NOT send DELETE; confirm DOES send DELETE.
+    // Delete cancel and Escape close only ConfirmModal while keeping Custom Fields modal open.
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete field PIN" }));
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    const cancelDialog = await screen.findByRole("dialog", { name: "Delete Custom Field" });
+    expect(cancelDialog).toHaveClass("z-[60]");
+    fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Delete Custom Field" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Custom fields for Gift Cards" })).toBeInTheDocument();
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete field PIN" }));
-    expect(confirmSpy).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole("dialog", { name: "Delete Custom Field" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() =>
-      expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/categories/2/fields/12")).toBe(true)
+      expect(screen.queryByRole("dialog", { name: "Delete Custom Field" })).not.toBeInTheDocument()
+    );
+    expect(screen.getByRole("dialog", { name: "Custom fields for Gift Cards" })).toBeInTheDocument();
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+
+    // Failed DELETE shows inline role=alert error inside ConfirmModal; retry succeeds.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete field PIN" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Custom Field" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Field" }));
+    expect(await within(confirmDialog).findByRole("alert")).toHaveTextContent("Field delete conflict");
+    expect(screen.getByRole("dialog", { name: "Delete Custom Field" })).toBeInTheDocument();
+
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Field" }));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === "DELETE" && c.url === "/api/categories/2/fields/12")).toHaveLength(2)
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Delete Custom Field" })).not.toBeInTheDocument()
     );
     await waitFor(() => expect(within(dialog).queryByTestId("direct-field-pin")).not.toBeInTheDocument());
 

@@ -269,4 +269,47 @@ describe("StoreLayoutsPage", () => {
       [3, 3],
     ]);
   });
+
+  it("cancels store deletion on Escape and shows inline role=alert error when DELETE fails", async () => {
+    let deleteAttempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/store-layouts" && (!init?.method || init.method === "GET")) {
+          return jsonResponse({ store_layouts: mockLayouts });
+        }
+        if (url === "/api/categories") {
+          return jsonResponse({ categories: mockCategories });
+        }
+        if (url === "/api/store-layouts/1" && init?.method === "DELETE") {
+          deleteAttempts += 1;
+          return jsonResponse({ error: "Store is locked" }, 409);
+        }
+        return jsonResponse({});
+      })
+    );
+
+    renderStoreLayoutsPage();
+    expect(await screen.findByText("Costco")).toBeInTheDocument();
+
+    // Open Delete Store confirmation and cancel via Escape
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Costco" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    expect(await screen.findByRole("dialog", { name: "Delete Store" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Delete Store" })).not.toBeInTheDocument()
+    );
+    expect(deleteAttempts).toBe(0);
+
+    // Re-open, confirm, and verify modal stays open with inline error on failure
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Costco" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Store" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Store" }));
+
+    expect(await within(confirmDialog).findByRole("alert")).toHaveTextContent("Store is locked");
+    expect(deleteAttempts).toBe(1);
+    expect(screen.getByRole("dialog", { name: "Delete Store" })).toBeInTheDocument();
+  });
 });

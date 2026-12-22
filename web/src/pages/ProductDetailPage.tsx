@@ -22,6 +22,7 @@ import {
 } from "../api";
 import { ActionMenu, ActionMenuGroup } from "../components/ActionMenu";
 import { BarcodeScanModal } from "../components/BarcodeScanModal";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { formatCustomFieldValue, SensitiveValueDisplay } from "../components/CustomFieldsInputs";
 import { CustomFieldImageValue } from "../components/CustomFieldImageDisplay";
 import { HierarchyCreateInput } from "../components/HierarchySelect";
@@ -40,6 +41,12 @@ const LABEL_MODE_LABELS: Record<string, string> = {
   single: "Single product label",
   none: "No label",
 };
+
+type ProductDetailConfirm =
+  | { kind: "delete_product" }
+  | { kind: "delete_item"; itemId: number }
+  | { kind: "bulk_delete_items"; itemIds: number[] }
+  | null;
 
 function formatItemMeasurement(it: {
   volume_value?: number | null;
@@ -80,6 +87,9 @@ export const ProductDetailPage: React.FC = () => {
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkBusyAction, setBulkBusyAction] = useState<ItemBulkBusyAction>(null);
+  const [confirmState, setConfirmState] = useState<ProductDetailConfirm>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [consumedHistoryOpen, setConsumedHistoryOpen] = useState(false);
   const [addItemModalOpen, setAddItemModalOpen] = useState(false);
   const [editingItems, setEditingItems] = useState<Item[] | null>(null);
@@ -449,16 +459,41 @@ export const ProductDetailPage: React.FC = () => {
     }
   };
 
-  const handleSingleDelete = async (itemId: number) => {
-    if (!window.confirm("Delete this item?")) return;
+  const handleSingleDelete = (itemId: number) => {
+    setConfirmError(null);
+    setConfirmState({ kind: "delete_item", itemId });
+  };
+
+  const executeSingleDelete = async (itemId: number) => {
+    setConfirmBusy(true);
+    setConfirmError(null);
     setErrorMsg(null);
     try {
       await apiFetch(`/api/items/${itemId}`, { method: "DELETE" });
       setSelectedIds((prev) => prev.filter((x) => x !== itemId));
+      setConfirmState(null);
       refresh();
       showStatusToast("Deleted 1 item.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to delete item");
+      setConfirmError(err instanceof Error ? err.message : "Failed to delete item");
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
+
+  const executeDeleteProduct = async () => {
+    setConfirmBusy(true);
+    setConfirmError(null);
+    try {
+      await apiFetch(`/api/products/${product.id}`, { method: "DELETE" });
+      qc.removeQueries({ queryKey: ["product", id] });
+      invalidateInventoryQueries(qc);
+      setConfirmState(null);
+      navigate("/");
+    } catch (err) {
+      setConfirmError(err instanceof Error ? err.message : "Failed to delete product");
+    } finally {
+      setConfirmBusy(false);
     }
   };
 
@@ -521,14 +556,17 @@ export const ProductDetailPage: React.FC = () => {
     }
   };
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = () => {
     const idsToDelete = [...activeSelectedIds];
+    if (idsToDelete.length === 0 || bulkBusyAction !== null) return;
+    setConfirmError(null);
+    setConfirmState({ kind: "bulk_delete_items", itemIds: idsToDelete });
+  };
+
+  const executeBulkDelete = async (idsToDelete: number[]) => {
     const count = idsToDelete.length;
-    if (count === 0 || bulkBusyAction !== null) return;
-    if (!window.confirm(`Delete ${count} selected item${count === 1 ? "" : "s"}?`)) {
-      return;
-    }
     setErrorMsg(null);
+    setConfirmBusy(true);
     setBulkBusyAction("delete");
     try {
       const results = await Promise.allSettled(
@@ -549,6 +587,8 @@ export const ProductDetailPage: React.FC = () => {
       }
     } finally {
       setBulkBusyAction(null);
+      setConfirmBusy(false);
+      setConfirmState(null);
     }
   };
 
@@ -745,12 +785,9 @@ export const ProductDetailPage: React.FC = () => {
                     label: "Delete Product",
                     icon: Trash2,
                     destructive: true,
-                    onClick: async () => {
-                      if (!window.confirm("Delete this product and all its items?")) return;
-                      await apiFetch(`/api/products/${product.id}`, { method: "DELETE" });
-                      qc.removeQueries({ queryKey: ["product", id] });
-                      invalidateInventoryQueries(qc);
-                      navigate("/");
+                    onClick: () => {
+                      setConfirmError(null);
+                      setConfirmState({ kind: "delete_product" });
                     },
                   },
                 ],
@@ -1504,6 +1541,56 @@ export const ProductDetailPage: React.FC = () => {
         }}
         onClose={() => setScanModalVariantId(null)}
       />
+
+      {confirmState?.kind === "delete_product" && (
+        <ConfirmModal
+          title="Delete Product"
+          description={
+            <>
+              Delete <strong className="text-slate-900 dark:text-white">{product.name}</strong> and
+              all its items?
+            </>
+          }
+          confirmLabel="Delete Product"
+          busy={confirmBusy}
+          error={confirmError}
+          onCancel={() => {
+            setConfirmState(null);
+            setConfirmError(null);
+          }}
+          onConfirm={() => void executeDeleteProduct()}
+        />
+      )}
+
+      {confirmState?.kind === "delete_item" && (
+        <ConfirmModal
+          title="Delete Item"
+          description="Delete this item?"
+          confirmLabel="Delete Item"
+          busy={confirmBusy}
+          error={confirmError}
+          onCancel={() => {
+            setConfirmState(null);
+            setConfirmError(null);
+          }}
+          onConfirm={() => void executeSingleDelete(confirmState.itemId)}
+        />
+      )}
+
+      {confirmState?.kind === "bulk_delete_items" && (
+        <ConfirmModal
+          title={confirmState.itemIds.length === 1 ? "Delete Item" : "Delete Items"}
+          description={`Delete ${confirmState.itemIds.length} selected item${confirmState.itemIds.length === 1 ? "" : "s"}?`}
+          confirmLabel={confirmState.itemIds.length === 1 ? "Delete Item" : "Delete Items"}
+          busy={confirmBusy || bulkBusyAction === "delete"}
+          error={null}
+          onCancel={() => {
+            setConfirmState(null);
+            setConfirmError(null);
+          }}
+          onConfirm={() => void executeBulkDelete(confirmState.itemIds)}
+        />
+      )}
 
       {/* Floating Bottom Toasts matching ProductsPage & ShoppingPage */}
       {errorMsg && (

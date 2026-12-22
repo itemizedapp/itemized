@@ -15,6 +15,7 @@ import {
 } from "../../api";
 import { arrayMove, usePointerSortable } from "../../hooks/usePointerSortable";
 import { formatCustomFieldTypeLabel } from "../CustomFieldsInputs";
+import { ConfirmModal } from "../ConfirmModal";
 import { ModalBackdrop } from "../ModalBackdrop";
 
 export interface CategoryCustomFieldsModalProps {
@@ -41,16 +42,21 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
   const [editFieldRequired, setEditFieldRequired] = useState(false);
   const [editFieldSensitive, setEditFieldSensitive] = useState(false);
 
+  const [deleteTarget, setDeleteTarget] = useState<CategoryCustomField | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (deleteTarget) return;
         e.stopPropagation();
         onClose();
       }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [onClose, deleteTarget]);
 
   const { data, isLoading } = useQuery({
     queryKey: ["category-fields", category.id],
@@ -158,20 +164,28 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
     onReorder: (from, to) => void handleReorder(from, to),
   });
 
-  const handleDelete = async (f: CategoryCustomField) => {
-    if (!window.confirm(`Delete custom field "${f.name}"? This also deletes all stored values for this field.`)) {
-      return;
-    }
-    setPanelError(null);
+  const handleDelete = (f: CategoryCustomField) => {
+    setDeleteError(null);
+    setDeleteTarget(f);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
     try {
-      await deleteCategoryField(category.id, f.id);
+      await deleteCategoryField(category.id, deleteTarget.id);
+      setDeleteTarget(null);
       invalidate();
     } catch (err) {
-      setPanelError(err instanceof Error ? err.message : "Failed to delete custom field");
+      setDeleteError(err instanceof Error ? err.message : "Failed to delete custom field");
+    } finally {
+      setDeleting(false);
     }
   };
 
   return (
+    <>
     <ModalBackdrop
       onClose={onClose}
       ariaLabel={`Custom fields for ${category.name}`}
@@ -500,5 +514,28 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
         </div>
       </div>
     </ModalBackdrop>
+
+    {deleteTarget && (
+      <ConfirmModal
+        title="Delete Custom Field"
+        description={
+          <>
+            Delete custom field{" "}
+            <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong>? This
+            also deletes all stored values for this field.
+          </>
+        }
+        confirmLabel="Delete Field"
+        busy={deleting}
+        error={deleteError}
+        zIndexClassName="z-[60]"
+        onCancel={() => {
+          setDeleteTarget(null);
+          setDeleteError(null);
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
+    )}
+    </>
   );
 };

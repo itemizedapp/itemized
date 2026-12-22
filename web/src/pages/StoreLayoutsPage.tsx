@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Pencil, Plus, Trash2 } from "lucide-react";
 import { apiFetch, Category, StoreLayout } from "../api";
 import { ActionMenu } from "../components/ActionMenu";
-import { ModalBackdrop } from "../components/ModalBackdrop";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { StoreLayoutEditorModal } from "../components/shopping/StoreLayoutEditorModal";
 
 const STORE_LAYOUT_STORAGE_KEY = "itemized.shoppingStoreLayoutId";
@@ -24,7 +24,7 @@ export const StoreLayoutsPage: React.FC = () => {
   const [editorTarget, setEditorTarget] = useState<null | { layout: StoreLayout | null }>(null);
   const [deleteTarget, setDeleteTarget] = useState<StoreLayout | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [pageError, setPageError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const { data: layoutsData, isLoading } = useQuery({
     queryKey: ["store-layouts"],
@@ -50,14 +50,14 @@ export const StoreLayoutsPage: React.FC = () => {
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
-    setPageError(null);
+    setDeleteError(null);
     try {
       const deletedId = deleteTarget.id;
       await apiFetch(`/api/store-layouts/${deletedId}`, { method: "DELETE" });
       setDeleteTarget(null);
       refreshStoreQueries(deletedId);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to delete store");
+      setDeleteError(err instanceof Error ? err.message : "Failed to delete store");
     } finally {
       setDeleting(false);
     }
@@ -93,15 +93,6 @@ export const StoreLayoutsPage: React.FC = () => {
           New Store
         </button>
       </div>
-
-      {pageError && (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200"
-        >
-          {pageError}
-        </div>
-      )}
 
       {isLoading ? (
         <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
@@ -176,7 +167,10 @@ export const StoreLayoutsPage: React.FC = () => {
                             label: "Delete",
                             icon: Trash2,
                             destructive: true,
-                            onClick: () => setDeleteTarget(layout),
+                            onClick: () => {
+                              setDeleteError(null);
+                              setDeleteTarget(layout);
+                            },
                           },
                         ],
                       },
@@ -206,42 +200,22 @@ export const StoreLayoutsPage: React.FC = () => {
       )}
 
       {deleteTarget && (
-        <ModalBackdrop
-          onClose={() => {
-            if (!deleting) setDeleteTarget(null);
-          }}
-          ariaLabel="Delete Store"
-          className="flex items-end justify-center sm:items-center sm:p-4"
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
-          >
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-              Delete Store
-            </h3>
-            <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
+        <ConfirmModal
+          title="Delete Store"
+          description={
+            <>
               Delete <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong>? Historical prices stay intact, and any client using it will fall back to All Stores without changing items in your list or cart.
-            </p>
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => setDeleteTarget(null)}
-                className="rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => void handleConfirmDelete()}
-                className="rounded-xl bg-rose-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
-              >
-                {deleting ? "Deleting..." : "Delete Store"}
-              </button>
-            </div>
-          </div>
-        </ModalBackdrop>
+            </>
+          }
+          confirmLabel="Delete Store"
+          busy={deleting}
+          error={deleteError}
+          onCancel={() => {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }}
+          onConfirm={() => void handleConfirmDelete()}
+        />
       )}
     </div>
   );

@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingCart, Sparkles, X } from "lucide-react";
 import { apiFetch, AppSettings, AuthStatus, Category, ConsumeAllItemsResponse, invalidateInventoryQueries, Item, Location, Product, ShoppingListDeleteResponse, ShoppingListMutationResponse } from "../api";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { useHelp } from "../components/HelpContext";
 import { useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
@@ -27,6 +28,11 @@ type ReclassifyPreviewAction =
   | { kind: "merge_existing"; targetId: number; targetName: string }
   | { kind: "merge_survivor"; mergeCount: number; renamed: boolean }
   | { kind: "merge_batch"; targetId: number; targetName: string };
+
+type ProductsBulkConfirm =
+  | { kind: "delete"; ids: number[] }
+  | { kind: "consume_all"; targets: Product[]; totalUnits: number }
+  | null;
 
 const RECLASSIFY_CHUNK_SIZE = 5;
 
@@ -91,6 +97,7 @@ export const ProductsPage: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<number[]>(() => consumeListSelection(initialListUrl) ?? []);
   const [bulkAction, setBulkAction] = useState<BulkBusyAction>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkConfirm, setBulkConfirm] = useState<ProductsBulkConfirm>(null);
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [mergeTargetId, setMergeTargetId] = useState<number | null>(null);
   const [merging, setMerging] = useState(false);
@@ -506,17 +513,14 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
-  const handleBulkConsumeAll = async () => {
+  const handleBulkConsumeAll = () => {
     const targets = activeSelectedProducts.filter((p) => p.in_stock_count > 0);
-    if (targets.length === 0) return;
+    if (targets.length === 0 || bulkAction !== null) return;
     const totalUnits = targets.reduce((sum, p) => sum + p.in_stock_count, 0);
-    const confirmMsg =
-      targets.length === 1
-        ? `Consume all ${totalUnits} item${totalUnits === 1 ? "" : "s"} for 1 selected product (${targets[0].name})?`
-        : `Consume all ${totalUnits} item${totalUnits === 1 ? "" : "s"} across ${targets.length} selected products?`;
-    if (!window.confirm(confirmMsg)) {
-      return;
-    }
+    setBulkConfirm({ kind: "consume_all", targets, totalUnits });
+  };
+
+  const executeBulkConsumeAll = async (targets: Product[]) => {
     setBulkAction("consume_all");
     setBulkError(null);
     try {
@@ -738,16 +742,17 @@ export const ProductsPage: React.FC = () => {
       invalidateInventoryQueries(qc);
     } finally {
       setBulkAction(null);
+      setBulkConfirm(null);
     }
   };
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = () => {
     const idsToDelete = [...activeSelectedIds];
-    const count = idsToDelete.length;
-    if (count === 0) return;
-    if (!window.confirm(`Delete ${count} selected product${count === 1 ? "" : "s"} and all ${count === 1 ? "its" : "their"} items?`)) {
-      return;
-    }
+    if (idsToDelete.length === 0 || bulkAction !== null) return;
+    setBulkConfirm({ kind: "delete", ids: idsToDelete });
+  };
+
+  const executeBulkDelete = async (idsToDelete: number[]) => {
     setBulkAction("delete");
     setBulkError(null);
     try {
@@ -767,6 +772,7 @@ export const ProductsPage: React.FC = () => {
       invalidateInventoryQueries(qc);
     } finally {
       setBulkAction(null);
+      setBulkConfirm(null);
     }
   };
 
@@ -2186,6 +2192,34 @@ export const ProductsPage: React.FC = () => {
             </div>
           </div>
         </ModalBackdrop>
+      )}
+
+      {bulkConfirm?.kind === "delete" && (
+        <ConfirmModal
+          title={bulkConfirm.ids.length === 1 ? "Delete Product" : "Delete Products"}
+          description={`Delete ${bulkConfirm.ids.length} selected product${bulkConfirm.ids.length === 1 ? "" : "s"} and all ${bulkConfirm.ids.length === 1 ? "its" : "their"} items?`}
+          confirmLabel={bulkConfirm.ids.length === 1 ? "Delete Product" : "Delete Products"}
+          busy={bulkAction === "delete"}
+          onCancel={() => setBulkConfirm(null)}
+          onConfirm={() => void executeBulkDelete(bulkConfirm.ids)}
+        />
+      )}
+
+      {bulkConfirm?.kind === "consume_all" && (
+        <ConfirmModal
+          title="Consume All Items"
+          description={
+            bulkConfirm.targets.length === 1
+              ? `Consume all ${bulkConfirm.totalUnits} item${bulkConfirm.totalUnits === 1 ? "" : "s"} for 1 selected product (${bulkConfirm.targets[0].name})?`
+              : `Consume all ${bulkConfirm.totalUnits} item${bulkConfirm.totalUnits === 1 ? "" : "s"} across ${bulkConfirm.targets.length} selected products?`
+          }
+          confirmLabel="Consume All"
+          busyLabel="Consuming..."
+          variant="primary"
+          busy={bulkAction === "consume_all"}
+          onCancel={() => setBulkConfirm(null)}
+          onConfirm={() => void executeBulkConsumeAll(bulkConfirm.targets)}
+        />
       )}
 
       {(bulkError || quickConsumeError) && (

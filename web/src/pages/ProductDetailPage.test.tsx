@@ -493,7 +493,6 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
       })
     );
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15_000 } } });
     const removeSpy = vi.spyOn(qc, "removeQueries");
@@ -513,6 +512,9 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     await waitFor(() => expect(screen.getByText("Coca-Cola Original Taste Soda")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Product actions" }));
     chooseMenuItem("Delete Product");
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Product" });
+    expect(confirmDialog).toHaveTextContent("Delete Coca-Cola Original Taste Soda and all its items?");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Product" }));
 
     expect(await screen.findByText("Inventory Home")).toBeInTheDocument();
     expect(removeSpy).toHaveBeenCalledWith({ queryKey: ["product", "1"] });
@@ -520,6 +522,59 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["product"] });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["quick-search"] });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["location"] });
+  });
+
+  it("cancels header Delete Product and displays inline role=alert error on DELETE failure", async () => {
+    let deleteAttempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/products/1" && init?.method === "DELETE") {
+          deleteAttempts += 1;
+          return new Response(JSON.stringify({ error: "Cannot delete product" }), { status: 409 });
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(MOCK_PRODUCT_RESPONSE), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+            <Route path="/" element={<div>Inventory Home</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText("Coca-Cola Original Taste Soda")).toBeInTheDocument());
+
+    // Cancel via Escape sends no DELETE
+    fireEvent.click(screen.getByRole("button", { name: "Product actions" }));
+    chooseMenuItem("Delete Product");
+    expect(await screen.findByRole("dialog", { name: "Delete Product" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Delete Product" })).not.toBeInTheDocument()
+    );
+    expect(deleteAttempts).toBe(0);
+
+    // Failed DELETE keeps dialog open with inline alert
+    fireEvent.click(screen.getByRole("button", { name: "Product actions" }));
+    chooseMenuItem("Delete Product");
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Product" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Product" }));
+    expect(await within(confirmDialog).findByRole("alert")).toHaveTextContent("Cannot delete product");
+    expect(deleteAttempts).toBe(1);
+    expect(screen.getByRole("dialog", { name: "Delete Product" })).toBeInTheDocument();
   });
 
   it("renders cleanly when a variant omits barcodes in the API response", async () => {
@@ -2556,8 +2611,6 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const confirmSpy = vi.spyOn(window, "confirm");
-
     const Host: React.FC = () => {
       const [dock, setDock] = useState<React.ReactNode | null>(null);
       return (
@@ -2587,7 +2640,6 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       const bulkBar = screen.getByTestId("items-bulk-bar");
       expect(bulkBar).toHaveTextContent("1 selected:");
 
-      confirmSpy.mockReturnValueOnce(false);
       fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
       const desktopMenu = screen.getByTestId("items-bulk-more-menu");
       const desktopDelete = within(desktopMenu).getByRole("menuitem", { name: "Delete Item" });
@@ -2595,7 +2647,10 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(desktopDelete.previousElementSibling).toHaveClass("border-t");
       fireEvent.click(desktopDelete);
 
-      expect(confirmSpy).toHaveBeenLastCalledWith("Delete 1 selected item?");
+      const cancelDialog = await screen.findByRole("dialog", { name: "Delete Item" });
+      expect(cancelDialog).toHaveTextContent("Delete 1 selected item?");
+      fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog", { name: "Delete Item" })).not.toBeInTheDocument();
       expect(deleteCalls).toHaveLength(0);
       expect(screen.getByTestId("items-bulk-bar")).toHaveTextContent("1 selected:");
 
@@ -2603,11 +2658,12 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       fireEvent.click(screen.getByLabelText("Select item #6"));
       expect(screen.getByTestId("items-bulk-bar")).toHaveTextContent("2 selected:");
 
-      confirmSpy.mockReturnValueOnce(true);
       fireEvent.click(screen.getByTestId("items-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
       fireEvent.click(within(screen.getByTestId("items-bulk-more-menu")).getByRole("menuitem", { name: "Delete Item" }));
 
-      expect(confirmSpy).toHaveBeenLastCalledWith("Delete 2 selected items?");
+      const pluralDialog = await screen.findByRole("dialog", { name: "Delete Items" });
+      expect(pluralDialog).toHaveTextContent("Delete 2 selected items?");
+      fireEvent.click(within(pluralDialog).getByRole("button", { name: "Delete Items" }));
       await waitFor(() => expect(deleteCalls).toEqual(["/api/items/5", "/api/items/6"]));
       await waitFor(() => expect(screen.queryByTestId("items-bulk-bar")).not.toBeInTheDocument());
       expect(await screen.findByTestId("product-detail-status-toast")).toHaveTextContent("Deleted 2 items.");
@@ -2630,10 +2686,10 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(mobileDelete).toHaveClass("text-rose-700");
       expect(mobileDelete.previousElementSibling).toHaveClass("border-t");
 
-      confirmSpy.mockReturnValueOnce(true);
       fireEvent.click(mobileDelete);
-
-      expect(confirmSpy).toHaveBeenLastCalledWith("Delete 1 selected item?");
+      const mobileDialog = await screen.findByRole("dialog", { name: "Delete Item" });
+      expect(mobileDialog).toHaveTextContent("Delete 1 selected item?");
+      fireEvent.click(within(mobileDialog).getByRole("button", { name: "Delete Item" }));
       await waitFor(() => expect(deleteCalls).toEqual(["/api/items/5"]));
       await waitFor(() => expect(screen.queryByTestId("items-mobile-bulk-dock")).not.toBeInTheDocument());
       expect(await screen.findByTestId("product-detail-status-toast")).toHaveTextContent("Deleted 1 item.");
@@ -2653,9 +2709,10 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       fireEvent.click(screen.getByLabelText("Select item #5"));
       fireEvent.click(screen.getByLabelText("Select item #6"));
 
-      confirmSpy.mockReturnValueOnce(true);
       fireEvent.click(screen.getByTestId("items-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
       fireEvent.click(within(screen.getByTestId("items-bulk-more-menu")).getByRole("menuitem", { name: "Delete Item" }));
+      const partialDialog = await screen.findByRole("dialog", { name: "Delete Items" });
+      fireEvent.click(within(partialDialog).getByRole("button", { name: "Delete Items" }));
 
       await waitFor(() => expect(deleteCalls).toEqual(["/api/items/5", "/api/items/6"]));
       expect(await screen.findByTestId("product-detail-error-toast")).toHaveTextContent(
@@ -2665,7 +2722,6 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(screen.getByTestId("items-bulk-bar")).toHaveTextContent("1 selected:");
       expect(screen.getByLabelText("Select item #6")).toBeChecked();
     } finally {
-      confirmSpy.mockRestore();
       unmount();
     }
   });
@@ -3271,7 +3327,26 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
   it("marks a single item spoiled and deletes a single item from the row ActionMenu with confirmation", async () => {
     const fetchMock = vi.fn();
     mockBaseFetch(MOCK_PRODUCT_RESPONSE, fetchMock);
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    let failFirstDelete = true;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/items/5" && init?.method === "DELETE" && failFirstDelete) {
+        failFirstDelete = false;
+        return new Response(JSON.stringify({ error: "Item delete failed" }), { status: 500 });
+      }
+      if (url === "/api/products/1") {
+        return new Response(JSON.stringify(MOCK_PRODUCT_RESPONSE), { status: 200 });
+      }
+      if (url === "/api/locations") {
+        return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+      }
+      if (url === "/api/store-layouts") {
+        return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+      }
+      if (url === "/api/items/bulk") {
+        return new Response(JSON.stringify({ items: [{ id: 5 }], pdf_urls: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
     renderDetail();
     await screen.findByText("Coca-Cola Original Taste Soda");
 
@@ -3291,18 +3366,25 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
     expect(await screen.findByTestId("consume-undo-toast")).toHaveTextContent("Marked spoiled");
 
     // Cancel deletion leaves the item unchanged.
-    confirmSpy.mockReturnValueOnce(false);
     openItemMenu(row, "desktop", 5);
     chooseMenuItem("Delete Item");
-    expect(confirmSpy).toHaveBeenCalledWith("Delete this item?");
+    const cancelDialog = await screen.findByRole("dialog", { name: "Delete Item" });
+    expect(cancelDialog).toHaveTextContent("Delete this item?");
+    fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Delete Item" })).not.toBeInTheDocument();
     expect(
       fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")
     ).toHaveLength(0);
 
-    // Confirm deletion sends DELETE and shows a status toast.
-    confirmSpy.mockReturnValueOnce(true);
+    // Failed DELETE shows inline role=alert error inside ConfirmModal; retry succeeds.
     openItemMenu(row, "desktop", 5);
     chooseMenuItem("Delete Item");
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Item" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Item" }));
+    expect(await within(confirmDialog).findByRole("alert")).toHaveTextContent("Item delete failed");
+    expect(screen.getByRole("dialog", { name: "Delete Item" })).toBeInTheDocument();
+
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Item" }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/items/5",

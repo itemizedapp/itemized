@@ -610,7 +610,6 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
       return new Response("{}", { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
-    const confirmSpy = vi.spyOn(window, "confirm");
 
     renderProductsPage("/?status=in_stock");
 
@@ -626,19 +625,24 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     expect(within(bulkBar).getByText("3 selected:")).toBeInTheDocument();
 
     // Canceling confirmation makes no DELETE requests
-    confirmSpy.mockReturnValueOnce(false);
     fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
     fireEvent.click(within(bulkBar).getByRole("menuitem", { name: "Delete Product" }));
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    const cancelDialog = await screen.findByRole("dialog", { name: "Delete Products" });
+    expect(cancelDialog).toHaveTextContent("Delete 3 selected products and all their items?");
+    fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Delete Products" })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(0);
 
     // Uncheck one product, then confirm deletion of remaining 2
     fireEvent.click(within(tableContainer).getByRole("checkbox", { name: "Select Rice" }));
     expect(within(bulkBar).getByText("2 selected:")).toBeInTheDocument();
 
-    confirmSpy.mockReturnValueOnce(true);
     fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
     fireEvent.click(within(bulkBar).getByRole("menuitem", { name: "Delete Product" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Products" });
+    expect(confirmDialog).toHaveTextContent("Delete 2 selected products and all their items?");
+    expect(within(confirmDialog).getByRole("button", { name: "Delete Products" })).toHaveClass("bg-rose-600");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Products" }));
 
     await waitFor(() => {
       const deleteUrls = fetchMock.mock.calls
@@ -1151,7 +1155,6 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
         return new Response(JSON.stringify({ categories: [], locations: [] }), { status: 200 });
       })
     );
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15_000 } } });
     const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
@@ -1171,6 +1174,8 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     const bulkBar = screen.getByTestId("products-bulk-bar");
     fireEvent.click(within(bulkBar).getByRole("button", { name: "More" }));
     fireEvent.click(within(bulkBar).getByRole("menuitem", { name: "Delete Product" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Product" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Product" }));
 
     await waitFor(() => {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["products"] });
@@ -2019,7 +2024,6 @@ describe("ProductsPage bulk Consume All", () => {
 
   it("prompts confirmation, supports cancel without requests, consumes all on confirm, and supports batch Undo on desktop", async () => {
     const { consumeAllCalls, undoCalls } = mockConsumeAllFetch();
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
 
     renderProductsPage("/?status=in_stock");
     const table = await screen.findByTestId("products-table");
@@ -2030,14 +2034,20 @@ describe("ProductsPage bulk Consume All", () => {
     // 1. Cancel confirmation -> zero requests, selection preserved.
     fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
     fireEvent.click(screen.getByRole("menuitem", { name: "Consume All" }));
-    expect(confirmSpy).toHaveBeenNthCalledWith(1, "Consume all 2 items for 1 selected product (Milk)?");
+    const cancelDialog = await screen.findByRole("dialog", { name: "Consume All Items" });
+    expect(cancelDialog).toHaveTextContent("Consume all 2 items for 1 selected product (Milk)?");
+    expect(within(cancelDialog).getByRole("button", { name: "Consume All" })).toHaveClass("bg-indigo-600");
+    fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Consume All Items" })).not.toBeInTheDocument();
     expect(consumeAllCalls).toEqual([]);
     expect(screen.getByTestId("products-bulk-bar")).toHaveTextContent("1 selected:");
 
     // 2. Confirm -> calls consume-all, clears selection, shows batch Undo toast.
     fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
     fireEvent.click(screen.getByRole("menuitem", { name: "Consume All" }));
-    expect(confirmSpy).toHaveBeenNthCalledWith(2, "Consume all 2 items for 1 selected product (Milk)?");
+    const confirmDialog = await screen.findByRole("dialog", { name: "Consume All Items" });
+    expect(confirmDialog).toHaveTextContent("Consume all 2 items for 1 selected product (Milk)?");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Consume All" }));
 
     const toast = await screen.findByTestId("quick-consume-toast");
     expect(toast).toHaveTextContent("Consumed all 2 Milk");
@@ -2074,7 +2084,6 @@ describe("ProductsPage bulk Consume All", () => {
 
   it("handles mixed in-stock/out-of-stock selection on mobile More sheet with plural confirmation", async () => {
     const { consumeAllCalls, undoCalls } = mockConsumeAllFetch();
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     renderProductsPageWithLayout("/?status=all");
     const table = await screen.findByTestId("products-table");
@@ -2088,7 +2097,9 @@ describe("ProductsPage bulk Consume All", () => {
     fireEvent.click(dock.querySelector('button[aria-label="More bulk actions"]')!);
     fireEvent.click(within(screen.getByTestId("bulk-mobile-sheet")).getByRole("button", { name: "Consume All" }));
 
-    expect(confirmSpy).toHaveBeenCalledWith("Consume all 6 items across 2 selected products?");
+    const confirmDialog = await screen.findByRole("dialog", { name: "Consume All Items" });
+    expect(confirmDialog).toHaveTextContent("Consume all 6 items across 2 selected products?");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Consume All" }));
     const toast = await screen.findByTestId("quick-consume-toast");
     expect(toast).toHaveTextContent("Consumed 6 items");
     expect(consumeAllCalls).toEqual([
@@ -2102,7 +2113,6 @@ describe("ProductsPage bulk Consume All", () => {
 
   it("retains failed product IDs and shows error + Undo toast on partial failure", async () => {
     const { consumeAllCalls } = mockConsumeAllFetch({ failProductIds: [2] });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     renderProductsPage("/?status=in_stock");
     const table = await screen.findByTestId("products-table");
@@ -2113,6 +2123,8 @@ describe("ProductsPage bulk Consume All", () => {
     const bulkBar = screen.getByTestId("products-bulk-bar");
     fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
     fireEvent.click(screen.getByRole("menuitem", { name: "Consume All" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "Consume All Items" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Consume All" }));
 
     expect(await screen.findByText("Failed to consume all items for 1 of 2 product(s).")).toBeInTheDocument();
     expect(consumeAllCalls).toEqual([

@@ -4,6 +4,7 @@ interface ModalBackdropProps {
   onClose: () => void;
   ariaLabel: string;
   className?: string;
+  zIndexClassName?: string;
   children: React.ReactNode;
 }
 
@@ -11,6 +12,7 @@ export const ModalBackdrop: React.FC<ModalBackdropProps> = ({
   onClose,
   ariaLabel,
   className = "",
+  zIndexClassName = "z-50",
   children,
 }) => {
   const mouseDownInsideRef = useRef(false);
@@ -31,7 +33,7 @@ export const ModalBackdrop: React.FC<ModalBackdropProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 bg-slate-950/50 dark:bg-black/70 ${className}`.trim()}
+      className={`fixed inset-0 ${zIndexClassName} bg-slate-950/50 dark:bg-black/70 ${className}`.trim()}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}

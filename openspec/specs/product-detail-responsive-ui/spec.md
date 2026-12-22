@@ -30,6 +30,13 @@ On `/products/:id`, the header title and category subtitle SHALL wrap cleanly on
 - **WHEN** a user views `/products/:id`
 - **THEN** `Edit` in the header renders with neutral secondary styling while `+ Add Item` renders with solid indigo primary styling
 
+#### Scenario: Deleting a product from the header overflow menu uses ConfirmModal
+- **WHEN** a user opens the header `...` menu on `/products/:id` and clicks `Delete Product`
+- **THEN** a destructive `ConfirmModal` opens explaining that the product and all its items will be deleted
+- **AND** canceling or pressing `Escape` closes the modal without calling `DELETE /api/products/:id`
+- **AND** if `DELETE /api/products/:id` fails, the modal stays open and displays an inline `role="alert"` error message
+- **AND** on success, cached product and inventory queries are updated and the user is navigated to `/`
+
 ### Requirement: Responsive Items in Stock presentation without horizontal scrolling
 The `Items in Stock` section on `/products/:id` SHALL render each item as a compact, self-contained vertical card on mobile viewports (displaying item name/variant with any per-item measurement pill anchored even when no variant is set and location on the top-left paired with a top-right padded selection checkbox matching inventory list cards, a full-width muted single-line purchase summary combining formatted price, store name, and purchase date when present, full-width item notes when present in a subtle contrasting surface, full-width item custom fields when populated, and a wrap-safe footer row with bottom-left status badges—a neutral `Due YYYY-MM-DD` pill or rose `Overdue YYYY-MM-DD` pill when `due_on_date` is set, omitted with no `—` placeholder when unset, plus an amber `Opened YYYY-MM-DD` pill only when `opened_on_date` is set—paired with a right-aligned action cluster keeping a single quiet neutral `Consume` button that warms to amber on hover and a `...` overflow menu trigger right-aligned via `ml-auto` even when badges wrap or are absent) with zero horizontal scrolling. On mobile item cards, selection SHALL remain triggered by the padded checkbox control rather than tapping the card body so inline controls do not cause accidental selection. On desktop viewports (`>= 768px`), `Items in Stock` SHALL render a consolidated 5-column table (plus the leading selection checkbox column): `Item / Variant` (item name if set, variant name, per-item measurement pill even when no variant is set, muted notes and item custom fields underneath), `Location`, `Purchase` (formatted price and store on line 1, muted purchase date on line 2), `Due` (overdue/due-soon pill styling matching inventory lists when applicable, plus a compact `Opened YYYY-MM-DD` badge only when `opened_on_date` is set, omitting an always-present `Opened` column), and `Actions` (quiet neutral `Consume` button plus a `...` overflow menu trigger).
 
@@ -62,7 +69,7 @@ Selected rows and mobile cards SHALL display an indigo selection highlight, and 
 
 #### Scenario: Deleting a single item from its row overflow menu
 - **WHEN** a user opens an item's `...` menu on `/products/:id` and chooses `Delete Item`
-- **THEN** the UI presents a confirmation prompt (`Delete this item?`); canceling leaves the item unchanged, whereas confirming sends `DELETE /api/items/:id`, removes the item from any active selection, refreshes product stock and Price History, and displays a floating status toast
+- **THEN** a destructive `ConfirmModal` opens (`Delete this item?`); canceling or pressing `Escape` leaves the item unchanged, a failed `DELETE /api/items/:id` keeps the modal open with an inline `role="alert"` error, and confirming on success sends `DELETE /api/items/:id`, removes the item from any active selection, refreshes product stock and Price History, and displays a floating status toast
 
 #### Scenario: Marking selected items spoiled on product detail
 - **WHEN** a user selects one or more in-stock items on `/products/:id` and chooses `Mark Spoiled` from the bulk `More` menu
@@ -90,7 +97,7 @@ Selected rows and mobile cards SHALL display an indigo selection highlight, and 
 #### Scenario: Deleting selected items from the bulk More overflow on desktop and mobile
 - **WHEN** a user selects one or more items on `/products/:id` and opens `More` on either the desktop floating bulk bar or the mobile bottom dock sheet
 - **THEN** `Delete Item` renders at the bottom of the overflow below a horizontal divider in destructive rose styling matching `Delete Product`
-- **AND** clicking `Delete Item` presents a confirmation prompt (`Delete N selected item(s)?` in the same style as `Delete Product`); canceling leaves the selection and items unchanged without sending `DELETE` requests, whereas confirming sends `DELETE /api/items/:id` for each selected item, clears the selection, refreshes product stock and Price History, and displays a floating status toast
+- **AND** clicking `Delete Item` opens a destructive `ConfirmModal` (`Delete N selected item(s)?`); canceling or pressing `Escape` leaves the selection and items unchanged without sending `DELETE` requests, whereas confirming shows busy state (`Deleting...`), sends `DELETE /api/items/:id` for each selected item, closes the modal, clears the selection, refreshes product stock and Price History, and displays a floating status toast
 
 #### Scenario: Partial failure when bulk deleting items
 - **WHEN** a user confirms `Delete Item` for multiple selected items and one or more `DELETE /api/items/:id` requests fail
