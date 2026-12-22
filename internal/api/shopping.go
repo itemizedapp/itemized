@@ -1236,6 +1236,14 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if req.NewProduct != nil {
+		if req.NewProduct.CategoryID > 0 || req.NewProduct.DefaultLocationID < 0 {
+			resolvedLocID, err := resolveProductDefaultLocationTx(r.Context(), s.DB, req.NewProduct.CategoryID, req.NewProduct.DefaultLocationID)
+			if err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+			req.NewProduct.DefaultLocationID = resolvedLocID
+		}
 		if err := req.NewProduct.validate(); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return

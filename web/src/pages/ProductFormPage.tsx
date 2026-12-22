@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, apiFetch, Category, fetchCategoryFields, invalidateInventoryQueries, Location, Product, ProductDetailResponse, usePrintersEnabled } from "../api";
@@ -59,6 +59,7 @@ export const ProductFormPage: React.FC = () => {
   const [cfSensitiveRevealed, setCfSensitiveRevealed] = useState(false);
   const [cfRevealing, setCfRevealing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const locationManuallyEditedRef = useRef(false);
 
   const { data: catFieldsData } = useQuery({
     queryKey: ["category-fields", categoryId],
@@ -152,10 +153,41 @@ export const ProductFormPage: React.FC = () => {
 
   useEffect(() => {
     if (!isEdit) {
-      if (!categoryId && catData?.categories?.[0]) setCategoryId(catData.categories[0].id);
-      if (!locationId && locData?.locations?.[0]) setLocationId(locData.locations[0].id);
+      if (!categoryId && catData?.categories?.[0]) {
+        const firstCat = catData.categories[0];
+        setCategoryId(firstCat.id);
+        if (!locationManuallyEditedRef.current) {
+          const effLocId = firstCat.effective_default_location_id;
+          if (effLocId && locData?.locations?.some((l) => l.id === effLocId)) {
+            setLocationId(effLocId);
+          } else if (!locationId && locData?.locations?.[0]) {
+            setLocationId(locData.locations[0].id);
+          }
+        }
+        return;
+      }
+      if (!locationId && !locationManuallyEditedRef.current && locData?.locations?.[0]) {
+        const selectedCat = catData?.categories?.find((c) => c.id === categoryId);
+        const effLocId = selectedCat?.effective_default_location_id;
+        if (effLocId && locData.locations.some((l) => l.id === effLocId)) {
+          setLocationId(effLocId);
+        } else {
+          setLocationId(locData.locations[0].id);
+        }
+      }
     }
   }, [isEdit, categoryId, locationId, catData, locData]);
+
+  const handleCategoryChange = (nextCategoryId: number) => {
+    setCategoryId(nextCategoryId);
+    if (!isEdit && !locationManuallyEditedRef.current) {
+      const selectedCat = catData?.categories?.find((c) => c.id === nextCategoryId);
+      const effLocId = selectedCat?.effective_default_location_id;
+      if (effLocId && locData?.locations?.some((l) => l.id === effLocId)) {
+        setLocationId(effLocId);
+      }
+    }
+  };
 
   const handleCreateCategory = async (input: HierarchyCreateInput): Promise<Category> => {
     const res = await apiFetch<{ category: Category }>("/api/categories", {
@@ -170,6 +202,7 @@ export const ProductFormPage: React.FC = () => {
   };
 
   const handleCreateLocation = async (input: HierarchyCreateInput): Promise<Location> => {
+    locationManuallyEditedRef.current = true;
     const res = await apiFetch<{ location: Location }>("/api/locations", {
       method: "POST",
       body: JSON.stringify({
@@ -319,7 +352,7 @@ export const ProductFormPage: React.FC = () => {
           <HierarchySelect
             items={catData?.categories || []}
             value={categoryId || null}
-            onChange={(v) => setCategoryId(v || 0)}
+            onChange={(v) => handleCategoryChange(v || 0)}
             placeholder="Select category"
             ariaLabel="Category"
             onCreate={handleCreateCategory}
@@ -331,7 +364,10 @@ export const ProductFormPage: React.FC = () => {
           <HierarchySelect
             items={locData?.locations || []}
             value={locationId || null}
-            onChange={(v) => setLocationId(v || 0)}
+            onChange={(v) => {
+              locationManuallyEditedRef.current = true;
+              setLocationId(v || 0);
+            }}
             placeholder="Select location"
             ariaLabel="Default Location"
             onCreate={handleCreateLocation}

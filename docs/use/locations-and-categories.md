@@ -29,6 +29,16 @@ Click **Edit** on any row to rename or move it under another parent (or **Top-le
 
 Check **Freezer** on frozen-storage locations. Freezer nodes show a snowflake icon and trigger products' **Days After Freezing** and **Days After Thawing** rules on transfer.
 
+## Category default locations
+
+Each category can store an optional **Default Location** to speed up adding new products:
+
+1. Open `/categories`, click **... → Edit** on a category (or **+ New Category**).
+2. Choose a **Default Location**, or leave it blank to inherit from the nearest ancestor (shown live in the empty option, such as *Inherit from Groceries (Kitchen > Pantry)*).
+3. Save. Direct defaults appear subtly on `/categories` rows; inheriting subcategories stay uncluttered.
+
+When you create a new product—on **New Product**, in the **Scanner** (including after AI classification picks a category, updating the **Going to freezer** toggle automatically), or from the **Shopping List** quick-add bar—Itemized pre-fills the location from the category's effective default until you manually choose a different one. Editing an existing product or changing a category's default location never modifies existing products. Loading starter categories and locations together automatically wires sensible defaults on newly created categories without overwriting existing ones.
+
 ## Filtering by location or category
 
 Switch between **Locations** and **Categories** in the sidebar and click an entry to filter inventory. Click it again to clear.

@@ -73,7 +73,12 @@ export const CategoriesPage: React.FC = () => {
     queryKey: ["categories"],
     queryFn: () => apiFetch<{ categories: Category[] }>("/api/categories"),
   });
+  const { data: locData } = useQuery({
+    queryKey: ["locations"],
+    queryFn: () => apiFetch<{ locations: Location[] }>("/api/locations"),
+  });
   const categories = data?.categories || [];
+  const locations = locData?.locations || [];
   const filteredCategories = useMemo(
     () => filterHierarchyItems(categories, filterQuery),
     [categories, filterQuery]
@@ -205,15 +210,25 @@ export const CategoriesPage: React.FC = () => {
               className="flex items-center justify-between gap-2 py-3 pr-4 text-sm"
               style={{ paddingLeft: `${depth * 18 + 16}px` }}
             >
-              <span
-                className={`min-w-0 truncate ${
-                  matched
-                    ? "text-slate-900 dark:text-slate-100"
-                    : "text-slate-400 dark:text-slate-500"
-                }`}
-              >
-                {c.name}
-              </span>
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <span
+                  className={`min-w-0 truncate ${
+                    matched
+                      ? "text-slate-900 dark:text-slate-100"
+                      : "text-slate-400 dark:text-slate-500"
+                  }`}
+                >
+                  {c.name}
+                </span>
+                {c.default_location_id != null && c.default_location_name && (
+                  <span
+                    data-testid={`category-default-location-${c.id}`}
+                    className="hidden shrink-0 truncate rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400 sm:inline-block"
+                  >
+                    {c.default_location_name}
+                  </span>
+                )}
+              </div>
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
@@ -274,6 +289,7 @@ export const CategoriesPage: React.FC = () => {
         <CategoryModal
           category={modalTarget.category}
           categories={categories}
+          locations={locations}
           defaultParentId={modalTarget.defaultParentId}
           onClose={() => setModalTarget(null)}
           onSaved={refreshCategories}

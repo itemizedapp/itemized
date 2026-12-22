@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { apiFetch, Category } from "../../api";
+import { apiFetch, Category, Location } from "../../api";
 import { collectDescendantIds, HierarchySelect } from "../HierarchySelect";
 import { ModalBackdrop } from "../ModalBackdrop";
 
 export interface CategoryModalProps {
   category: Category | null;
   categories: Category[];
+  locations?: Location[];
   defaultParentId?: number | null;
   onClose: () => void;
   onSaved: () => void;
@@ -15,6 +16,7 @@ export interface CategoryModalProps {
 export const CategoryModal: React.FC<CategoryModalProps> = ({
   category,
   categories,
+  locations = [],
   defaultParentId = null,
   onClose,
   onSaved,
@@ -23,6 +25,9 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
   const [name, setName] = useState(category?.name ?? "");
   const [parentId, setParentId] = useState<number | null>(
     isEdit ? category.parent_id : defaultParentId
+  );
+  const [defaultLocationId, setDefaultLocationId] = useState<number | null>(
+    isEdit ? (category.default_location_id ?? null) : null
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +39,18 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
     const excluded = collectDescendantIds(category.id, categories);
     return categories.filter((c) => !excluded.has(c.id));
   }, [categories, category, isEdit]);
+
+  const inheritedDefaultLabel = useMemo(() => {
+    if (parentId == null) return "None";
+    const parent = categories.find((c) => c.id === parentId);
+    if (!parent?.effective_default_location_id || !parent.effective_default_location_name) {
+      return "None";
+    }
+    const sourceName = parent.default_location_inherited
+      ? parent.default_location_source_category_name || parent.name
+      : parent.name;
+    return `Inherit from ${sourceName} (${parent.effective_default_location_name})`;
+  }, [categories, parentId]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -64,18 +81,27 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
       if (isEdit && category) {
         await apiFetch(`/api/categories/${category.id}`, {
           method: "PATCH",
-          body: JSON.stringify({ name: trimmed, parent_id: parentId }),
+          body: JSON.stringify({
+            name: trimmed,
+            parent_id: parentId,
+            default_location_id: defaultLocationId,
+          }),
         });
         onSaved();
         onClose();
       } else {
         await apiFetch("/api/categories", {
           method: "POST",
-          body: JSON.stringify({ name: trimmed, parent_id: parentId }),
+          body: JSON.stringify({
+            name: trimmed,
+            parent_id: parentId,
+            default_location_id: defaultLocationId,
+          }),
         });
         onSaved();
         if (addAnother) {
           setName("");
+          setDefaultLocationId(null);
           setAddedNotice(`Added "${trimmed}".`);
           requestAnimationFrame(() => nameInputRef.current?.focus());
         } else {
@@ -173,6 +199,20 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
               allowEmpty
               emptyLabel="Top-level"
               ariaLabel={isEdit ? "Edit parent category" : "Parent category"}
+            />
+          </div>
+
+          <div className="space-y-1">
+            <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Default Location
+            </span>
+            <HierarchySelect
+              items={locations}
+              value={defaultLocationId}
+              onChange={setDefaultLocationId}
+              allowEmpty
+              emptyLabel={inheritedDefaultLabel}
+              ariaLabel={isEdit ? "Edit default location" : "Default location"}
             />
           </div>
         </form>

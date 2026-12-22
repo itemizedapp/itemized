@@ -146,6 +146,7 @@ export const ShoppingPage: React.FC = () => {
   const [addQuery, setAddQuery] = useState<string>("");
   const [newProdCatId, setNewProdCatId] = useState<number>(0);
   const [newProdLocId, setNewProdLocId] = useState<number>(0);
+  const [newProdLocManuallyEdited, setNewProdLocManuallyEdited] = useState<boolean>(false);
   const [addingToList, setAddingToList] = useState<boolean>(false);
   const [adjustingNeededProductIds, setAdjustingNeededProductIds] = useState<number[]>([]);
 
@@ -454,6 +455,7 @@ export const ShoppingPage: React.FC = () => {
       setAddQuery("");
       setNewProdCatId(0);
       setNewProdLocId(0);
+      setNewProdLocManuallyEdited(false);
       setAddBarOpen(false);
       void qc.invalidateQueries({ queryKey: ["shopping"] });
       void qc.invalidateQueries({ queryKey: ["shopping-list"] });
@@ -1121,7 +1123,12 @@ export const ShoppingPage: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setAddBarOpen((prev) => !prev)}
+                onClick={() =>
+                  setAddBarOpen((prev) => {
+                    if (prev) setNewProdLocManuallyEdited(false);
+                    return !prev;
+                  })
+                }
                 aria-label="Add to List"
                 title="Add to List"
                 className="flex min-h-[38px] min-w-[38px] shrink-0 self-stretch items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 @[540px]:min-w-0 @[540px]:self-auto @[540px]:px-3.5 @[540px]:py-2"
@@ -1142,7 +1149,13 @@ export const ShoppingPage: React.FC = () => {
                 <input
                   type="text"
                   value={addQuery}
-                  onChange={(e) => setAddQuery(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setAddQuery(next);
+                    if (!next.trim()) {
+                      setNewProdLocManuallyEdited(false);
+                    }
+                  }}
                   placeholder="Search product or enter a new item name..."
                   aria-label="Add to list product name"
                   className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
@@ -1152,6 +1165,9 @@ export const ShoppingPage: React.FC = () => {
                   onClick={() => {
                     setAddBarOpen(false);
                     setAddQuery("");
+                    setNewProdCatId(0);
+                    setNewProdLocId(0);
+                    setNewProdLocManuallyEdited(false);
                   }}
                   className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-400"
                 >
@@ -1192,14 +1208,27 @@ export const ShoppingPage: React.FC = () => {
                     <HierarchySelect
                       items={categories}
                       value={newProdCatId || null}
-                      onChange={(id) => setNewProdCatId(id || 0)}
+                      onChange={(id) => {
+                        const nextCatId = id || 0;
+                        setNewProdCatId(nextCatId);
+                        if (!newProdLocManuallyEdited && nextCatId > 0) {
+                          const cat = categories.find((c) => c.id === nextCatId);
+                          const effLocId = cat?.effective_default_location_id;
+                          if (effLocId && locations.some((l) => l.id === effLocId)) {
+                            setNewProdLocId(effLocId);
+                          }
+                        }
+                      }}
                       placeholder="Select category"
                       ariaLabel="New product category"
                     />
                     <HierarchySelect
                       items={locations}
                       value={newProdLocId || null}
-                      onChange={(id) => setNewProdLocId(id || 0)}
+                      onChange={(id) => {
+                        setNewProdLocManuallyEdited(true);
+                        setNewProdLocId(id || 0);
+                      }}
                       placeholder="Default location"
                       ariaLabel="New product location"
                     />

@@ -4844,5 +4844,169 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     await waitFor(() => expect(scanInput).toHaveFocus());
     expect(screen.queryByTestId("scanner-modal-footer")).not.toBeInTheDocument();
   });
+
+  it("auto-fills purchase location and freezer toggle from category default after LLM classification", async () => {
+    const categories = [
+      {
+        id: 1,
+        name: "Frozen Foods",
+        parent_id: null,
+        hierarchy_name: "Frozen Foods",
+        default_location_id: 2,
+        default_location_name: "Kitchen > Freezer",
+        effective_default_location_id: 2,
+        effective_default_location_name: "Kitchen > Freezer",
+        default_location_inherited: false,
+      },
+    ];
+    const locations = [
+      { id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" },
+      { id: 2, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Kitchen > Freezer" },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/scan/resolve") {
+          const body = JSON.parse(String(init?.body || "{}"));
+          return new Response(JSON.stringify({ kind: "unknown", barcode: body.input }), { status: 200 });
+        }
+        if (url === "/api/upc/lookup") {
+          return new Response(
+            JSON.stringify({
+              found: true,
+              result: { title: "Frozen Peas", measurement: "12 oz" },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/upc/classify") {
+          return new Response(
+            JSON.stringify({
+              enabled: true,
+              classification: {
+                product_name: "Peas, Frozen",
+                category_id: 1,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/categories/")) {
+          return new Response(JSON.stringify({ fields: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          defaultPurchaseDestination="cart"
+          onClose={() => {}}
+          categories={categories}
+          locations={locations}
+        />
+      </QueryClientProvider>
+    );
+
+    const scanInput = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(scanInput, { target: { value: "012345678905" } });
+    fireEvent.submit(scanInput.closest("form")!);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "New product category" })).toHaveTextContent("Frozen Foods");
+    });
+    expect(screen.getByRole("button", { name: "Default location" })).toHaveTextContent("Freezer");
+    expect(screen.getByRole("checkbox", { name: /Going to freezer/i })).toBeChecked();
+  });
+
+  it("preserves manual location choice when a late LLM classification response arrives", async () => {
+    let resolveClassify!: (value: Response) => void;
+    const classifyPromise = new Promise<Response>((resolve) => {
+      resolveClassify = resolve;
+    });
+    const categories = [
+      {
+        id: 1,
+        name: "Frozen Foods",
+        parent_id: null,
+        hierarchy_name: "Frozen Foods",
+        default_location_id: 2,
+        default_location_name: "Freezer",
+        effective_default_location_id: 2,
+        effective_default_location_name: "Freezer",
+        default_location_inherited: false,
+      },
+    ];
+    const locations = [
+      { id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" },
+      { id: 2, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer" },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/scan/resolve") {
+          const body = JSON.parse(String(init?.body || "{}"));
+          return new Response(JSON.stringify({ kind: "unknown", barcode: body.input }), { status: 200 });
+        }
+        if (url === "/api/upc/lookup") {
+          return new Response(JSON.stringify({ found: true, result: { title: "Late Item" } }), { status: 200 });
+        }
+        if (url === "/api/upc/classify") {
+          return classifyPromise;
+        }
+        if (url.startsWith("/api/categories/")) {
+          return new Response(JSON.stringify({ fields: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          defaultPurchaseDestination="cart"
+          onClose={() => {}}
+          categories={categories}
+          locations={locations}
+        />
+      </QueryClientProvider>
+    );
+
+    const scanInput = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(scanInput, { target: { value: "099888777666" } });
+    fireEvent.submit(scanInput.closest("form")!);
+
+    // User manually picks Pantry before LLM finishes.
+    const locBtn = await screen.findByRole("button", { name: "Default location" });
+    fireEvent.click(locBtn);
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Pantry" }));
+    expect(screen.getByRole("button", { name: "Default location" })).toHaveTextContent("Pantry");
+
+    // Late LLM response arrives assigning Frozen Foods (Freezer).
+    resolveClassify(
+      new Response(
+        JSON.stringify({
+          enabled: true,
+          classification: { product_name: "Late Item", category_id: 1 },
+        }),
+        { status: 200 }
+      )
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "New product category" })).toHaveTextContent("Frozen Foods");
+    });
+    expect(screen.getByRole("button", { name: "Default location" })).toHaveTextContent("Pantry");
+    expect(screen.getByRole("checkbox", { name: /Going to freezer/i })).not.toBeChecked();
+  });
 });
 

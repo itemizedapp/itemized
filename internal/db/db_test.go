@@ -1567,3 +1567,100 @@ func TestMigration023VariableItemMeasurements(t *testing.T) {
 		t.Fatalf("expected migrated cart measurement columns to exist: %v", err)
 	}
 }
+
+func TestCategoryDefaultLocationMigration(t *testing.T) {
+	// Fresh database: column and index exist, ON DELETE SET NULL clears category reference.
+	fresh, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open fresh DB: %v", err)
+	}
+	defer fresh.Close()
+
+	var idxCount int
+	if err := fresh.QueryRow(`SELECT COUNT(1) FROM sqlite_master WHERE type = 'index' AND name = 'idx_categories_default_location_id'`).Scan(&idxCount); err != nil {
+		t.Fatalf("query index: %v", err)
+	}
+	if idxCount != 1 {
+		t.Fatalf("expected idx_categories_default_location_id to exist, got %d", idxCount)
+	}
+
+	now := NowUTC()
+	res, err := fresh.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Fridge', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+
+	res, err = fresh.Exec(`INSERT INTO categories (name, default_location_id, created_at, updated_at) VALUES ('Dairy', ?, ?, ?)`, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+
+	var gotLoc sql.NullInt64
+	if err := fresh.QueryRow(`SELECT default_location_id FROM categories WHERE id = ?`, catID).Scan(&gotLoc); err != nil {
+		t.Fatalf("query category default_location_id: %v", err)
+	}
+	if !gotLoc.Valid || gotLoc.Int64 != locID {
+		t.Fatalf("expected default_location_id=%d, got %+v", locID, gotLoc)
+	}
+
+	if _, err := fresh.Exec(`DELETE FROM locations WHERE id = ?`, locID); err != nil {
+		t.Fatalf("delete location referenced only by category should succeed: %v", err)
+	}
+	if err := fresh.QueryRow(`SELECT default_location_id FROM categories WHERE id = ?`, catID).Scan(&gotLoc); err != nil {
+		t.Fatalf("query category default_location_id after delete: %v", err)
+	}
+	if gotLoc.Valid {
+		t.Fatalf("expected default_location_id NULL after location delete, got %+v", gotLoc)
+	}
+
+	// Upgraded database from migration 023 preserves existing categories with NULL default_location_id.
+	dbPath := filepath.Join(t.TempDir(), "category-default-location.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	preMigration := []string{
+		"001_initial.sql", "002_product_merges.sql", "003_user_theme.sql",
+		"004_user_quick_actions.sql", "005_api_tokens.sql", "006_notifications.sql",
+		"007_universal_label_printing.sql", "008_shopping_mode.sql", "009_shopping_list_pending.sql",
+		"010_unify_shopping.sql", "011_store_and_price_tracking.sql", "012_clean_ingress_base_url.sql",
+		"013_home_assistant_identities.sql", "014_shopping_list_quantity.sql", "015_consumed_reason.sql",
+		"016_location_last_audited.sql", "017_named_items.sql", "018_count_measurement.sql",
+		"019_rename_item_price_cents.sql", "020_category_custom_fields.sql",
+		"021_category_custom_field_required.sql", "022_image_custom_fields.sql",
+		"023_variable_item_measurements.sql",
+	}
+	for _, m := range preMigration {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+	res, err = rawDB.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Legacy Category', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("seed category: %v", err)
+	}
+	legacyCatID, _ := res.LastInsertId()
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 024 failed: %v", err)
+	}
+	if err := rawDB.QueryRow(`SELECT default_location_id FROM categories WHERE id = ?`, legacyCatID).Scan(&gotLoc); err != nil {
+		t.Fatalf("query migrated category default_location_id: %v", err)
+	}
+	if gotLoc.Valid {
+		t.Fatalf("expected migrated category default_location_id NULL, got %+v", gotLoc)
+	}
+}

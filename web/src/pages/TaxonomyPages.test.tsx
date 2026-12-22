@@ -33,7 +33,7 @@ describe("CategoriesPage modal management & filtering", () => {
       { id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" },
     ];
     let nextId = 2;
-    const postPayloads: Array<{ name: string; parent_id: number | null }> = [];
+    const postPayloads: Array<{ name: string; parent_id: number | null; default_location_id: number | null }> = [];
 
     vi.stubGlobal(
       "fetch",
@@ -42,7 +42,11 @@ describe("CategoriesPage modal management & filtering", () => {
           return new Response(JSON.stringify({ categories }), { status: 200 });
         }
         if (url === "/api/categories" && init?.method === "POST") {
-          const body = JSON.parse(String(init.body)) as { name: string; parent_id: number | null };
+          const body = JSON.parse(String(init.body)) as {
+            name: string;
+            parent_id: number | null;
+            default_location_id: number | null;
+          };
           postPayloads.push(body);
           const created: Category = {
             id: nextId++,
@@ -85,8 +89,8 @@ describe("CategoriesPage modal management & filtering", () => {
       expect(screen.queryByRole("dialog", { name: "New Category" })).not.toBeInTheDocument();
     });
     expect(postPayloads).toEqual([
-      { name: "Dairy", parent_id: 1 },
-      { name: "Produce", parent_id: 1 },
+      { name: "Dairy", parent_id: 1, default_location_id: null },
+      { name: "Produce", parent_id: 1, default_location_id: null },
     ]);
     expect(await screen.findByText("Dairy")).toBeInTheDocument();
     expect(screen.getByText("Produce")).toBeInTheDocument();
@@ -127,7 +131,7 @@ describe("CategoriesPage modal management & filtering", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
 
     await waitFor(() => {
-      expect(postBody).toEqual({ name: "Cheese", parent_id: 2 });
+      expect(postBody).toEqual({ name: "Cheese", parent_id: 2, default_location_id: null });
     });
   });
 
@@ -236,7 +240,7 @@ describe("CategoriesPage modal management & filtering", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(patchPayloads).toEqual([{ url: "/api/categories/3", body: { name: "Soda", parent_id: 4 } }]);
+      expect(patchPayloads).toEqual([{ url: "/api/categories/3", body: { name: "Soda", parent_id: 4, default_location_id: null } }]);
     });
     expect(await screen.findByText("Soda")).toBeInTheDocument();
   });
@@ -1501,5 +1505,145 @@ describe("CategoriesPage custom field management modal", () => {
       "direct-field-alpha",
       "direct-field-beta",
     ]);
+  });
+
+  it("displays direct default locations only on rows, previews live inheritance in modal, and resets default location on Save & Add Another", async () => {
+    const locations: Location[] = [
+      { id: 10, name: "Kitchen", parent_id: null, is_freezer: false, hierarchy_name: "Kitchen" },
+      { id: 11, name: "Pantry", parent_id: 10, is_freezer: false, hierarchy_name: "Kitchen > Pantry" },
+      { id: 12, name: "Refrigerator", parent_id: 10, is_freezer: false, hierarchy_name: "Kitchen > Refrigerator" },
+    ];
+    let categories: Category[] = [
+      {
+        id: 1,
+        name: "Groceries",
+        parent_id: null,
+        hierarchy_name: "Groceries",
+        default_location_id: 11,
+        default_location_name: "Kitchen > Pantry",
+        effective_default_location_id: 11,
+        effective_default_location_name: "Kitchen > Pantry",
+        default_location_inherited: false,
+      },
+      {
+        id: 2,
+        name: "Baking Essentials",
+        parent_id: 1,
+        hierarchy_name: "Groceries > Baking Essentials",
+        default_location_id: null,
+        effective_default_location_id: 11,
+        effective_default_location_name: "Kitchen > Pantry",
+        default_location_inherited: true,
+        default_location_source_category_id: 1,
+        default_location_source_category_name: "Groceries",
+      },
+      {
+        id: 3,
+        name: "Misc",
+        parent_id: null,
+        hierarchy_name: "Misc",
+        default_location_id: null,
+        effective_default_location_id: null,
+        default_location_inherited: false,
+      },
+    ];
+    const postPayloads: Array<Record<string, unknown>> = [];
+    const patchPayloads: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations }), { status: 200 });
+        }
+        if (url === "/api/categories" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ categories }), { status: 200 });
+        }
+        if (url === "/api/categories" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          postPayloads.push(body);
+          const created: Category = {
+            id: 100 + postPayloads.length,
+            name: body.name,
+            parent_id: body.parent_id,
+            hierarchy_name: body.parent_id === 1 ? `Groceries > ${body.name}` : body.name,
+            default_location_id: body.default_location_id,
+          };
+          categories = [...categories, created];
+          return new Response(JSON.stringify({ category: created }), { status: 201 });
+        }
+        if (url.startsWith("/api/categories/") && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body));
+          patchPayloads.push(body);
+          return new Response(JSON.stringify({ category: { ...categories[0], ...body } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<CategoriesPage />);
+    expect(await screen.findByText("Groceries")).toBeInTheDocument();
+
+    // Direct-only label appears on Groceries, not on inheriting Baking Essentials or Misc.
+    expect(screen.getByTestId("category-default-location-1")).toHaveTextContent("Kitchen > Pantry");
+    expect(screen.queryByTestId("category-default-location-2")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("category-default-location-3")).not.toBeInTheDocument();
+
+    // Open New Category modal and verify live inheritance preview updates with Parent.
+    fireEvent.click(screen.getByRole("button", { name: "New Category" }));
+    const dialog = screen.getByRole("dialog", { name: "New Category" });
+    expect(within(dialog).getByRole("button", { name: "Default location" })).toHaveTextContent("None");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Parent category" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: /^Groceries$/ }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: /Select.*Groceries/i }));
+    expect(within(dialog).getByRole("button", { name: "Default location" })).toHaveTextContent(
+      "Inherit from Groceries (Kitchen > Pantry)"
+    );
+
+    // Switch to Misc (no default) -> preview returns to None.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Parent category" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: /^Misc$/ }));
+    expect(within(dialog).getByRole("button", { name: "Default location" })).toHaveTextContent("None");
+
+    // Switch back to Groceries, pick Kitchen > Refrigerator, and Save & Add Another.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Parent category" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: /^Groceries$/ }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: /Select.*Groceries/i }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Default location" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: /^Kitchen$/ }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: /Refrigerator/ }));
+
+    fireEvent.change(within(dialog).getByLabelText("Category name"), { target: { value: "Dairy & Eggs" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save & Add Another" }));
+
+    expect(await within(dialog).findByRole("status")).toHaveTextContent('Added "Dairy & Eggs".');
+    // Parent kept as Groceries; Default Location reset to inherit label.
+    expect(within(dialog).getByRole("button", { name: "Parent category" })).toHaveTextContent("Groceries");
+    expect(within(dialog).getByRole("button", { name: "Default location" })).toHaveTextContent(
+      "Inherit from Groceries (Kitchen > Pantry)"
+    );
+
+    fireEvent.change(within(dialog).getByLabelText("Category name"), { target: { value: "Cereal" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "New Category" })).not.toBeInTheDocument();
+    });
+    expect(postPayloads).toEqual([
+      { name: "Dairy & Eggs", parent_id: 1, default_location_id: 12 },
+      { name: "Cereal", parent_id: 1, default_location_id: null },
+    ]);
+
+    // Clearing default location on edit sends default_location_id: null.
+    openRowMenu("Groceries");
+    chooseMenuItem("Edit");
+    const editDialog = screen.getByRole("dialog", { name: "Edit Category" });
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Edit default location" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "None" }));
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(patchPayloads).toEqual([{ name: "Groceries", parent_id: null, default_location_id: null }]);
+    });
   });
 });

@@ -208,6 +208,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     for (const c of createdCategories) if (!map.has(c.id)) map.set(c.id, c);
     return Array.from(map.values());
   }, [categories, createdCategories]);
+  const effectiveCategoriesRef = useRef<Category[]>(effectiveCategories);
+  effectiveCategoriesRef.current = effectiveCategories;
 
   const effectiveLocations = React.useMemo(() => {
     const map = new Map<number, Location>();
@@ -215,6 +217,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     for (const l of createdLocations) if (!map.has(l.id)) map.set(l.id, l);
     return Array.from(map.values());
   }, [locations, createdLocations]);
+  const effectiveLocationsRef = useRef<Location[]>(effectiveLocations);
+  effectiveLocationsRef.current = effectiveLocations;
 
   const handleCreateCategory = async (input: HierarchyCreateInput): Promise<Category> => {
     const res = await apiFetch<{ category: Category }>("/api/categories", {
@@ -288,9 +292,22 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const lookupSeqRef = useRef(0);
   const userEditedNameRef = useRef(false);
   const userEditedCatRef = useRef(false);
+  const userEditedLocRef = useRef(false);
   const userEditedProdMeasRef = useRef(false);
   const userEditedItemMeasRef = useRef(false);
   const userEditedVarMeasRef = useRef(false);
+
+  const applyCategoryDefaultLocation = (catId: number) => {
+    if (userEditedLocRef.current || !catId) return;
+    const cat = effectiveCategoriesRef.current.find((c) => c.id === catId);
+    const effLocId = cat?.effective_default_location_id;
+    if (!effLocId) return;
+    const loc = effectiveLocationsRef.current.find((l) => l.id === effLocId);
+    if (!loc) return;
+    setNewProdLocId(loc.id);
+    setPurchaseLocId(loc.id);
+    setGoingToFreezer(loc.is_freezer);
+  };
   const itemNameInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingFocusItemName, setPendingFocusItemName] = useState(false);
 
@@ -561,6 +578,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     lookupSeqRef.current += 1;
     userEditedNameRef.current = false;
     userEditedCatRef.current = false;
+    userEditedLocRef.current = false;
     userEditedProdMeasRef.current = false;
     userEditedItemMeasRef.current = false;
     userEditedVarMeasRef.current = false;
@@ -854,6 +872,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       const seq = ++lookupSeqRef.current;
       userEditedNameRef.current = false;
       userEditedCatRef.current = false;
+      userEditedLocRef.current = false;
       userEditedProdMeasRef.current = false;
       userEditedVarMeasRef.current = false;
 
@@ -928,8 +947,13 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
               setNewProdName(suggestedName);
             }
             const clsCatId = clsRes.classification?.category_id;
-            if (clsCatId && !userEditedCatRef.current && categories.some((c) => c.id === clsCatId)) {
+            if (
+              clsCatId &&
+              !userEditedCatRef.current &&
+              effectiveCategoriesRef.current.some((c) => c.id === clsCatId)
+            ) {
               setNewProdCatId(clsCatId);
+              applyCategoryDefaultLocation(clsCatId);
             }
             const llmMeas = measurementFromLLM(
               clsRes.classification?.product_value,
@@ -976,6 +1000,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     lookupSeqRef.current += 1;
     userEditedNameRef.current = false;
     userEditedCatRef.current = false;
+    userEditedLocRef.current = false;
     userEditedProdMeasRef.current = false;
     userEditedItemMeasRef.current = false;
     userEditedVarMeasRef.current = false;
@@ -1982,9 +2007,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     onClick={() => {
                       setPurchaseProduct(null);
                       setLlmMatchedProduct(null);
+                      userEditedLocRef.current = false;
                       setPurchaseLocId(0);
                       setNewProdLocId(0);
                       setCreatingNew(true);
+                      if (newProdCatId) applyCategoryDefaultLocation(newProdCatId);
                     }}
                     className="rounded-md border border-emerald-200 dark:border-emerald-400/40 bg-emerald-100 dark:bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-900 dark:text-emerald-100 hover:bg-emerald-100 dark:hover:bg-emerald-500/30"
                   >
@@ -2083,9 +2110,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                       setPurchaseCustomFields({});
                     }
                     setNewProdCatId(id);
+                    applyCategoryDefaultLocation(id);
                   }}
                   newProdLocId={newProdLocId}
                   onNewProdLocIdChange={(id) => {
+                    userEditedLocRef.current = true;
                     setNewProdLocId(id);
                     setPurchaseLocId(id);
                     const loc = effectiveLocations.find((l) => l.id === id);
@@ -2150,6 +2179,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   defaultDueDaysOnFreeze={purchaseProduct?.default_due_days_on_freeze}
                   purchaseLocId={purchaseLocId}
                   onPurchaseLocIdChange={(id) => {
+                    userEditedLocRef.current = true;
                     setPurchaseLocId(id);
                     setNewProdLocId(id);
                     const loc = effectiveLocations.find((l) => l.id === id);

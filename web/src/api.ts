@@ -79,6 +79,13 @@ export interface Category {
   name: string;
   parent_id: number | null;
   hierarchy_name: string;
+  default_location_id?: number | null;
+  default_location_name?: string;
+  effective_default_location_id?: number | null;
+  effective_default_location_name?: string;
+  default_location_inherited?: boolean;
+  default_location_source_category_id?: number | null;
+  default_location_source_category_name?: string;
 }
 
 export function fetchCategoryFields(categoryId: number): Promise<{ fields: CategoryCustomField[] }> {

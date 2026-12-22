@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProductFormPage } from "./ProductFormPage";
@@ -831,5 +831,154 @@ describe("ProductFormPage count measurement editing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Product Updated")).toBeInTheDocument();
     expect(patchBodies[0]).toMatchObject({ name: "Router Pro" });
+  });
+
+  it("auto-fills Default Location from category effective default on new product until manually overridden", async () => {
+    const categories = [
+      {
+        id: 1,
+        name: "Dairy & Eggs",
+        parent_id: null,
+        hierarchy_name: "Dairy & Eggs",
+        default_location_id: 2,
+        default_location_name: "Refrigerator",
+        effective_default_location_id: 2,
+        effective_default_location_name: "Refrigerator",
+        default_location_inherited: false,
+      },
+      {
+        id: 2,
+        name: "Frozen Foods",
+        parent_id: null,
+        hierarchy_name: "Frozen Foods",
+        default_location_id: 3,
+        default_location_name: "Freezer",
+        effective_default_location_id: 3,
+        effective_default_location_name: "Freezer",
+        default_location_inherited: false,
+      },
+      {
+        id: 3,
+        name: "Produce",
+        parent_id: null,
+        hierarchy_name: "Produce",
+        default_location_id: 2,
+        default_location_name: "Refrigerator",
+        effective_default_location_id: 2,
+        effective_default_location_name: "Refrigerator",
+        default_location_inherited: false,
+      },
+    ];
+    const locations = [
+      { id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" },
+      { id: 2, name: "Refrigerator", parent_id: null, is_freezer: false, hierarchy_name: "Refrigerator" },
+      { id: 3, name: "Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Freezer" },
+      { id: 4, name: "Garage Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Garage Freezer" },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations }), { status: 200 });
+        }
+        if (url.startsWith("/api/categories/")) {
+          return new Response(JSON.stringify({ fields: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/new"]}>
+          <Routes>
+            <Route path="/products/new" element={<ProductFormPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Default Location" })).toHaveTextContent("Refrigerator");
+    });
+
+    // Switch category to Frozen Foods -> Default Location follows to Freezer.
+    fireEvent.click(screen.getByRole("button", { name: "Category" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Frozen Foods" }));
+    expect(screen.getByRole("button", { name: "Default Location" })).toHaveTextContent("Freezer");
+
+    // Manually override Default Location to Garage Freezer.
+    fireEvent.click(screen.getByRole("button", { name: "Default Location" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Garage Freezer" }));
+    expect(screen.getByRole("button", { name: "Default Location" })).toHaveTextContent("Garage Freezer");
+
+    // Switch category again -> manual override is preserved.
+    fireEvent.click(screen.getByRole("button", { name: "Category" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Produce" }));
+    expect(screen.getByRole("button", { name: "Default Location" })).toHaveTextContent("Garage Freezer");
+  });
+
+  it("does not overwrite stored Default Location when changing category in edit mode", async () => {
+    const categories = [
+      { id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry", default_location_id: 1, default_location_name: "Pantry", effective_default_location_id: 1, effective_default_location_name: "Pantry" },
+      { id: 2, name: "Dairy & Eggs", parent_id: null, hierarchy_name: "Dairy & Eggs", default_location_id: 2, default_location_name: "Refrigerator", effective_default_location_id: 2, effective_default_location_name: "Refrigerator" },
+    ];
+    const locations = [
+      { id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" },
+      { id: 2, name: "Refrigerator", parent_id: null, is_freezer: false, hierarchy_name: "Refrigerator" },
+      { id: 3, name: "Garage Storage", parent_id: null, is_freezer: false, hierarchy_name: "Garage Storage" },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/categories") return new Response(JSON.stringify({ categories }), { status: 200 });
+        if (url === "/api/locations") return new Response(JSON.stringify({ locations }), { status: 200 });
+        if (url.startsWith("/api/categories/")) return new Response(JSON.stringify({ fields: [] }), { status: 200 });
+        if (url === "/api/products/12") {
+          return new Response(
+            JSON.stringify({
+              product: {
+                id: 12,
+                name: "Bulk Oats",
+                category_id: 1,
+                default_location_id: 3,
+                use_average_for_due_date: false,
+                use_item_names: false,
+                label_print_mode: "none",
+                manually_added_to_shopping_list: false,
+                custom_fields: {},
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/12/edit"]}>
+          <Routes>
+            <Route path="/products/:id/edit" element={<ProductFormPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Default Location" })).toHaveTextContent("Garage Storage");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Category" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Dairy & Eggs" }));
+    expect(screen.getByRole("button", { name: "Default Location" })).toHaveTextContent("Garage Storage");
   });
 });

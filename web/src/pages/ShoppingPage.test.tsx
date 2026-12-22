@@ -2388,4 +2388,82 @@ describe("ShoppingPage unified workspace", () => {
     const desktopDialog = await screen.findByRole("dialog", { name: "Set Location" });
     expect(within(desktopDialog).getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
   });
+
+  it("pre-fills quick-add default location from category and respects manual override", async () => {
+    const categories = [
+      {
+        id: 1,
+        name: "Produce",
+        parent_id: null,
+        hierarchy_name: "Produce",
+        default_location_id: 11,
+        default_location_name: "Refrigerator",
+        effective_default_location_id: 11,
+        effective_default_location_name: "Refrigerator",
+        default_location_inherited: false,
+      },
+      {
+        id: 2,
+        name: "Pantry",
+        parent_id: null,
+        hierarchy_name: "Pantry",
+        default_location_id: 10,
+        default_location_name: "Kitchen Pantry",
+        effective_default_location_id: 10,
+        effective_default_location_name: "Kitchen Pantry",
+        default_location_inherited: false,
+      },
+    ];
+    const locations = [
+      { id: 10, name: "Kitchen Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Kitchen Pantry" },
+      { id: 11, name: "Refrigerator", parent_id: null, is_freezer: false, hierarchy_name: "Refrigerator" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/shopping")) {
+          return new Response(
+            JSON.stringify({
+              shopping: makeShoppingState({
+                groups: [],
+                cart_items: [],
+                put_away_items: [],
+                counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 0 },
+              }),
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ products: [], store_layouts: [] }), { status: 200 });
+      })
+    );
+
+    renderShopping("/shopping");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add to List" }))[0]);
+    fireEvent.change(screen.getByLabelText("Add to list product name"), {
+      target: { value: "Strawberries" },
+    });
+
+    const createBtn = await screen.findByRole("button", { name: "Create & Add to List" });
+    expect(createBtn).toBeDisabled();
+
+    // Selecting Produce auto-fills Refrigerator and enables submit.
+    fireEvent.click(screen.getByRole("button", { name: "New product category" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Produce" }));
+    expect(screen.getByRole("button", { name: "New product location" })).toHaveTextContent("Refrigerator");
+    expect(createBtn).not.toBeDisabled();
+
+    // Manually override location to Kitchen Pantry -> switching category keeps override.
+    fireEvent.click(screen.getByRole("button", { name: "New product location" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Kitchen Pantry" }));
+    fireEvent.click(screen.getByRole("button", { name: "New product category" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Produce" }));
+    expect(screen.getByRole("button", { name: "New product location" })).toHaveTextContent("Kitchen Pantry");
+  });
 });
