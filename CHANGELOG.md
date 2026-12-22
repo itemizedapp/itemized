@@ -7,6 +7,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.19.0] - 2026-12-22
+
+1.19.0 makes inventory organization more flexible: categories can now define default storage locations that inherit down subcategories and auto-fill new products across the app, and any product can opt out of due-date tracking without losing its saved rules. It also adds a hardware barcode scanner workflow with a device-local scanner camera preference, focus handling for USB/Bluetooth scanners, and sticky confirmation footers across scan and cart flows. Two additive SQLite migrations run automatically on upgrade.
+
+### Upgrade notes
+
+- Runs automatic SQLite migration `024_category_default_location.sql` to add nullable `default_location_id` to `categories`; existing categories and products require no manual changes.
+- Adds SQLite migration `025_disable_due_date.sql` (`products.disable_due_date INTEGER NOT NULL DEFAULT 0`); existing products keep due-date tracking enabled with no manual steps required.
+- **No new or changed environment variables.** **No Home Assistant App impact.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+
+### Added
+
+- **Category default locations with inheritance.** Set an optional default storage location on any category (inherited down child categories, with live inheritance preview in the Category modal and subtle direct-only labels on `/categories`). New product creation auto-fills the location in the Product form, Scanner Purchase workflow (including after AI classification and syncing the freezer toggle), and Shopping List quick-add without overwriting manual choices, and API product creation falls back to the category's effective default when `default_location_id` is omitted. Starter taxonomy and demo mode now seed sensible category defaults out of the box.
+- **Disable due dates per product and reorganized Due Date Tracking.** Turn off **Track due dates** for non-perishable products (like paper goods or cleaning supplies) using the new grouped **Due Date Tracking** card (`Rolling average` / `Fixed days` / `Manual` plus collapsible lifecycle overrides) to hide due-date inputs, table columns, label dates, and expiration digests non-destructively while keeping saved rules intact.
+- **Hardware barcode scanner workflow.** Add a device-local **Scanner Camera** preference (**Auto**, **On**, or **Off**) in **Settings → Account & Preferences**, automatically return focus to the scanner input after submitting or switching modes when the camera is off, and pin confirmation actions in a sticky modal footer across **Scan**, **Add Item**, and **Cart Review**.
+
 ## [1.18.0] - 2026-12-21
 
 1.18.0 is a UI polish release focused on faster editing and a more consistent experience across desktop and mobile. You can now drag-and-drop to reorder category custom fields, Store Layout categories, and Label Designer cells, Categories and Locations pages share the app's toolbar filters, modal dialogs, and action menus, and all custom confirmation prompts now use a unified dark-mode-friendly modal. Mobile item cards on product detail also match inventory lists. There are no database migrations or new required configuration.
@@ -620,7 +636,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.18.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.19.0...HEAD
+[1.19.0]: https://github.com/itemizedapp/itemized/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/itemizedapp/itemized/compare/v1.17.1...v1.18.0
 [1.17.1]: https://github.com/itemizedapp/itemized/compare/v1.17.0...v1.17.1
 [1.17.0]: https://github.com/itemizedapp/itemized/compare/v1.16.0...v1.17.0

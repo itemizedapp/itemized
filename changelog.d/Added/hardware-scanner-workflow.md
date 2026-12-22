@@ -1,1 +1,0 @@
-- **Hardware barcode scanner workflow.** Add a device-local **Scanner Camera** preference (**Auto**, **On**, or **Off**) in **Settings → Account & Preferences**, automatically return focus to the scanner input after submitting or switching modes when the camera is off, and pin confirmation actions in a sticky modal footer across **Scan**, **Add Item**, and **Cart Review**.
