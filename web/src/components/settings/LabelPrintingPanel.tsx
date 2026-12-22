@@ -6,6 +6,7 @@ import {
   AlignRight,
   ArrowDown,
   ArrowUp,
+  GripVertical,
   HelpCircle,
   Pencil,
   Plus,
@@ -30,6 +31,7 @@ import {
 } from "../../api";
 import { useHelp } from "../HelpContext";
 import { withBase } from "../../basePath";
+import { arrayMove, usePointerSortable } from "../../hooks/usePointerSortable";
 import { CARD_CLASS, INLINE_INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps } from "./styles";
 
 interface LabelPreset {
@@ -390,20 +392,41 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
     }));
   };
 
-  const moveCellField = (fieldIndex: number, dir: -1 | 1) => {
+  const reorderCellFields = (fromPosInCell: number, toPosInCell: number) => {
     setSpec((prev) => {
       const sameCellIndices = prev.fields
         .map((f, i) => ({ f, i }))
         .filter(({ f }) => f.enabled && f.position === selectedCell)
         .map(({ i }) => i);
-      const posInCell = sameCellIndices.indexOf(fieldIndex);
-      const swapPos = posInCell + dir;
-      if (posInCell < 0 || swapPos < 0 || swapPos >= sameCellIndices.length) return prev;
-      const targetIdx = sameCellIndices[swapPos];
+      if (
+        fromPosInCell < 0 ||
+        fromPosInCell >= sameCellIndices.length ||
+        toPosInCell < 0 ||
+        toPosInCell >= sameCellIndices.length ||
+        fromPosInCell === toPosInCell
+      ) {
+        return prev;
+      }
+      const reordered = arrayMove(
+        sameCellIndices.map((idx) => prev.fields[idx]),
+        fromPosInCell,
+        toPosInCell
+      );
       const next = [...prev.fields];
-      [next[fieldIndex], next[targetIdx]] = [next[targetIdx], next[fieldIndex]];
+      sameCellIndices.forEach((slotIdx, i) => {
+        next[slotIdx] = reordered[i];
+      });
       return { ...prev, fields: next };
     });
+  };
+
+  const moveCellField = (fieldIndex: number, dir: -1 | 1) => {
+    const posInCell = spec.fields
+      .map((f, i) => ({ f, i }))
+      .filter(({ f }) => f.enabled && f.position === selectedCell)
+      .findIndex(({ i }) => i === fieldIndex);
+    if (posInCell < 0) return;
+    reorderCellFields(posInCell, posInCell + dir);
   };
 
   const handleAddToSelectedCell = () => {
@@ -453,6 +476,16 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
   const selectedCellFields = spec.fields
     .map((f, index) => ({ f, index }))
     .filter(({ f }) => f.enabled && f.position === selectedCell);
+
+  const mobileSortable = usePointerSortable({
+    itemCount: selectedCellFields.length,
+    onReorder: reorderCellFields,
+  });
+
+  const desktopSortable = usePointerSortable({
+    itemCount: selectedCellFields.length,
+    onReorder: reorderCellFields,
+  });
 
   return (
     <div className="min-w-0 space-y-6">
@@ -982,13 +1015,34 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   </div>
                 )}
 
-                {selectedCellFields.map(({ f, index }, posInCell) => (
+                {selectedCellFields.map(({ f, index }, posInCell) => {
+                  const indicator = mobileSortable.getRowIndicator(posInCell);
+                  const isDragged = mobileSortable.activeIndex === posInCell;
+                  const indicatorClass =
+                    indicator === "before"
+                      ? "shadow-[inset_0_2px_0_0_#6366f1]"
+                      : indicator === "after"
+                      ? "shadow-[inset_0_-2px_0_0_#6366f1]"
+                      : "";
+                  return (
                   <div
                     key={`mobile-${f.field}-${index}`}
-                    className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900/70"
+                    ref={mobileSortable.setItemRef(posInCell)}
+                    data-testid={`label-mobile-field-${f.field}`}
+                    className={`space-y-2.5 rounded-lg border border-slate-200 bg-white p-3 transition-opacity dark:border-slate-800 dark:bg-slate-900/70 ${
+                      isDragged ? "opacity-50 ring-1 ring-inset ring-indigo-500/40" : ""
+                    } ${indicatorClass}`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-slate-900 dark:text-white">{FIELD_LABELS[f.field]}</span>
+                      <div className="flex min-w-0 items-center gap-1">
+                        <button
+                          {...mobileSortable.getHandleProps(posInCell, `Drag to reorder ${FIELD_LABELS[f.field]}`)}
+                          className="shrink-0 cursor-grab select-none rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing disabled:cursor-default disabled:opacity-30 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+                        >
+                          <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <span className="truncate font-medium text-slate-900 dark:text-white">{FIELD_LABELS[f.field]}</span>
+                      </div>
                       <div className="inline-flex shrink-0 items-center gap-1">
                         <button
                           type="button"
@@ -1072,7 +1126,8 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                       />
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* Compact multi-column elements table (only when container >= 680px so all columns fit cleanly) */}
@@ -1131,10 +1186,32 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                       </td>
                     </tr>
                   )}
-                  {selectedCellFields.map(({ f, index }, posInCell) => (
-                    <tr key={`${f.field}-${index}`}>
+                  {selectedCellFields.map(({ f, index }, posInCell) => {
+                    const indicator = desktopSortable.getRowIndicator(posInCell);
+                    const isDragged = desktopSortable.activeIndex === posInCell;
+                    const indicatorClass =
+                      indicator === "before"
+                        ? "[&>td]:shadow-[inset_0_2px_0_0_#6366f1]"
+                        : indicator === "after"
+                        ? "[&>td]:shadow-[inset_0_-2px_0_0_#6366f1]"
+                        : "";
+                    return (
+                    <tr
+                      key={`${f.field}-${index}`}
+                      ref={desktopSortable.setItemRef(posInCell)}
+                      data-testid={`label-desktop-field-${f.field}`}
+                      className={`transition-opacity ${isDragged ? "opacity-50" : ""} ${indicatorClass}`}
+                    >
                       <td className="py-2 pr-2 font-medium whitespace-nowrap text-slate-900 dark:text-white">
-                        {FIELD_LABELS[f.field]}
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            {...desktopSortable.getHandleProps(posInCell, `Drag to reorder ${FIELD_LABELS[f.field]}`)}
+                            className="shrink-0 cursor-grab select-none rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing disabled:cursor-default disabled:opacity-30 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+                          >
+                            <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <span>{FIELD_LABELS[f.field]}</span>
+                        </div>
                       </td>
                       <td className="py-2 pr-2">
                         <AlignPicker
@@ -1224,7 +1301,8 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
               </div>

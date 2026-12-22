@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Eye, EyeOff, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Trash2, X } from "lucide-react";
 import { apiFetch, Category, StoreLayout, StoreLayoutCategoryRule } from "../../api";
+import { arrayMove, usePointerSortable } from "../../hooks/usePointerSortable";
 import { buildHierarchyTree, flattenHierarchyTree } from "../HierarchySelect";
 import { ModalBackdrop } from "../ModalBackdrop";
 
@@ -110,13 +111,13 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
   const moveRow = (index: number, delta: -1 | 1) => {
     const nextIdx = index + delta;
     if (nextIdx < 0 || nextIdx >= rows.length) return;
-    setRows((prev) => {
-      const copy = [...prev];
-      const [item] = copy.splice(index, 1);
-      copy.splice(nextIdx, 0, item);
-      return copy;
-    });
+    setRows((prev) => arrayMove(prev, index, nextIdx));
   };
+
+  const sortable = usePointerSortable({
+    itemCount: rows.length,
+    onReorder: (from, to) => setRows((prev) => arrayMove(prev, from, to)),
+  });
 
   const toggleExcluded = (categoryId: number) => {
     setRows((prev) =>
@@ -246,24 +247,42 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
                   {rows.map((row, idx) => {
                     const inheritedExcl = parentExcludedSet.has(row.categoryId);
                     const effectivelyExcluded = row.excluded || inheritedExcl;
+                    const indicator = sortable.getRowIndicator(idx);
+                    const isDragged = sortable.activeIndex === idx;
+                    const indicatorClass =
+                      indicator === "before"
+                        ? "shadow-[inset_0_2px_0_0_#6366f1]"
+                        : indicator === "after"
+                        ? "shadow-[inset_0_-2px_0_0_#6366f1]"
+                        : "";
                     return (
                       <div
                         key={row.categoryId}
-                        className={`flex items-center justify-between gap-2 px-3 py-2 text-sm ${
+                        ref={sortable.setItemRef(idx)}
+                        data-testid={`store-layout-category-row-${row.categoryId}`}
+                        className={`flex items-center justify-between gap-2 px-3 py-2 text-sm transition-opacity ${
                           effectivelyExcluded
                             ? "bg-slate-50 text-slate-400 dark:bg-slate-950/60 dark:text-slate-500"
                             : "bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-200"
-                        }`}
+                        } ${isDragged ? "opacity-50 ring-1 ring-inset ring-indigo-500/40" : ""} ${indicatorClass}`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className={`truncate font-medium ${effectivelyExcluded ? "line-through" : ""}`}>
-                            {row.hierarchyName}
-                          </div>
-                          {inheritedExcl && !row.excluded && (
-                            <div className="text-[11px] text-slate-400 dark:text-slate-500">
-                              Hidden by parent category
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <button
+                            {...sortable.getHandleProps(idx, `Drag to reorder ${row.hierarchyName}`)}
+                            className="shrink-0 cursor-grab select-none rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing disabled:cursor-default disabled:opacity-30 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+                          >
+                            <GripVertical className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                          <div className="min-w-0 flex-1">
+                            <div className={`truncate font-medium ${effectivelyExcluded ? "line-through" : ""}`}>
+                              {row.hierarchyName}
                             </div>
-                          )}
+                            {inheritedExcl && !row.excluded && (
+                              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                                Hidden by parent category
+                              </div>
+                            )}
+                          </div>
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1">

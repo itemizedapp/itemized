@@ -206,6 +206,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	authed.HandleFunc("GET /api/categories/{id}/fields", s.handleListCategoryFields)
 	authed.HandleFunc("POST /api/categories/{id}/fields", interactiveOnly(s.handleCreateCategoryField))
+	authed.HandleFunc("PUT /api/categories/{id}/fields/reorder", interactiveOnly(s.handleReorderCategoryFields))
 	authed.HandleFunc("PATCH /api/categories/{id}/fields/{fieldId}", interactiveOnly(s.handleUpdateCategoryField))
 	authed.HandleFunc("DELETE /api/categories/{id}/fields/{fieldId}", interactiveOnly(s.handleDeleteCategoryField))
 

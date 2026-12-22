@@ -47,6 +47,6 @@ Categories define metadata (nutrition under *Food*, card numbers/PINs under *Gif
 
 1. On `/categories`, click **Fields** on any row.
 2. View **Inherited (read-only)** parent fields, then add direct fields with **Name**, optional snake_case **Key** (auto-derived if blank), **Scope** (`Product` with variant overrides, or `Item`), **Type** (`Text`, `Number`, `Yes/No`, or `Image` for a single photo such as cooking instructions or a serial plate), and optional **Required** / **Sensitive**.
-3. Reorder with arrows, **Edit** to rename or toggle **Required**/**Sensitive**, or **Delete** (cascades stored values).
+3. Reorder by dragging the grip handle or using the arrow buttons, **Edit** to rename or toggle **Required**/**Sensitive**, or **Delete** (cascades stored values).
 
 Duplicate keys along a parent-child branch are blocked; **Scope**, **Type**, and **Key** lock after creation. **Sensitive** masks values as `••••` (or a blurred placeholder for images) with a **Reveal**/**Hide** toggle, omits them from `GET /api/items` and `GET /api/products`, and blocks Personal API Tokens—it is display/API hygiene, not encrypted-at-rest storage. Image uploads are disabled in Demo Mode.

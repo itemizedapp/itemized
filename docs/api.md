@@ -113,6 +113,7 @@ Categories can define inherited custom fields scoped to `product` (with optional
 
 - `GET /api/categories/{id}/fields` returns inherited (root-to-leaf) and direct definitions in `fields`.
 - `POST /api/categories/{id}/fields` creates a direct definition (HTTP `201`).
+- `PUT /api/categories/{id}/fields/reorder` atomically reorders a category's direct definitions in one transaction (interactive sessions only; Personal API Tokens receive HTTP `403`). Accepts `{"field_ids": [...]}` matching the exact set of direct field IDs without duplicates (returning HTTP `422` on mismatch or HTTP `404` if the category does not exist) and returns HTTP `200` with the updated resolved `fields`.
 - `PATCH /api/categories/{id}/fields/{fieldId}` updates `name`, `required`, `sensitive`, or `sort_order` (attempts to change `scope`, `field_type`, or `key` return HTTP `422`).
 - `DELETE /api/categories/{id}/fields/{fieldId}` deletes the definition and cascades all stored values.
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SettingsPage } from "./SettingsPage";
@@ -1562,5 +1562,134 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     expect(screen.getByLabelText(/Check for updates automatically/i)).toBeDisabled();
     expect(screen.getByRole("button", { name: "Check now" })).toBeDisabled();
     window.localStorage.removeItem("itemized_dismissed_update_version");
+  });
+
+  it("supports drag-and-drop reordering in Label Designer mobile cards and desktop table without affecting other cells or QR", async () => {
+    const initialSpec = {
+      padding_mm: 2,
+      qr: { enabled: true, position: "middle_right", size: "sm" },
+      fields: [
+        { field: "product_name", enabled: true, position: "middle_right", align: "left", size: "md", bold: true, max_lines: 2 },
+        { field: "location_name", enabled: true, position: "top_left", align: "left", size: "sm", bold: false, max_lines: 1 },
+        { field: "item_name", enabled: true, position: "middle_right", align: "left", size: "sm", bold: false, max_lines: 2 },
+        { field: "freezer_badge", enabled: false, position: "middle_right", align: "left", size: "sm", bold: false, max_lines: 1 },
+        { field: "due_date", enabled: true, position: "middle_right", align: "left", size: "sm", bold: false, max_lines: 1 },
+      ],
+    };
+    let savedContent = "";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/settings") return new Response(JSON.stringify({}), { status: 200 });
+        if (url === "/api/printers") return new Response(JSON.stringify({ printers: [] }), { status: 200 });
+        if (url === "/api/label-templates" && (!init?.method || init.method === "GET")) {
+          return new Response(
+            JSON.stringify({
+              templates: [
+                { entity_type: "item", content: JSON.stringify(initialSpec), is_custom: true },
+                { entity_type: "product", content: JSON.stringify(initialSpec), is_custom: false },
+                { entity_type: "location", content: JSON.stringify(initialSpec), is_custom: false },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/label-templates/item" && init?.method === "PUT") {
+          savedContent = (JSON.parse(String(init.body)) as { content: string }).content;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url === "/api/label-templates/preview") {
+          return new Response(new Blob(["png"], { type: "image/png" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const makePointer = (type: string, clientY: number) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(ev, {
+        clientY: { value: clientY },
+        pointerId: { value: 1 },
+        button: { value: 0 },
+        pointerType: { value: "mouse" },
+      });
+      return ev;
+    };
+
+    const mockRects = (container: HTMLElement, selector: string) => {
+      container.querySelectorAll<HTMLElement>(selector).forEach((el, idx) => {
+        vi.spyOn(el, "getBoundingClientRect").mockReturnValue({
+          top: 100 + idx * 40,
+          bottom: 140 + idx * 40,
+          left: 0,
+          right: 400,
+          width: 400,
+          height: 40,
+          x: 0,
+          y: 100 + idx * 40,
+          toJSON: () => ({}),
+        });
+      });
+    };
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=printing" });
+    fireEvent.click(await screen.findByRole("button", { name: "Select Middle Right cell" }));
+
+    const mobileList = await screen.findByTestId("label-elements-mobile-list");
+    const desktopTable = screen.getByTestId("label-elements-desktop-table");
+
+    // QR Code has no drag handle in either layout.
+    expect(within(mobileList).queryByRole("button", { name: "Drag to reorder QR Code" })).not.toBeInTheDocument();
+    expect(within(desktopTable).queryByRole("button", { name: "Drag to reorder QR Code" })).not.toBeInTheDocument();
+
+    // Drag Due Date (pos 2) to top (pos 0) in mobile cards -> [due_date, product_name, item_name]
+    mockRects(mobileList, "[data-testid^='label-mobile-field-']");
+    fireEvent(within(mobileList).getByRole("button", { name: "Drag to reorder Due Date" }), makePointer("pointerdown", 200));
+    act(() => {
+      window.dispatchEvent(makePointer("pointermove", 105));
+      window.dispatchEvent(makePointer("pointerup", 105));
+    });
+    expect(
+      Array.from(mobileList.querySelectorAll("[data-testid^='label-mobile-field-']")).map((el) =>
+        el.getAttribute("data-testid")
+      )
+    ).toEqual([
+      "label-mobile-field-due_date",
+      "label-mobile-field-product_name",
+      "label-mobile-field-item_name",
+    ]);
+
+    // Drag Due Date (pos 0) to bottom (pos 2) in desktop table -> [product_name, item_name, due_date]
+    mockRects(desktopTable, "[data-testid^='label-desktop-field-']");
+    fireEvent(within(desktopTable).getByRole("button", { name: "Drag to reorder Due Date" }), makePointer("pointerdown", 120));
+    act(() => {
+      window.dispatchEvent(makePointer("pointermove", 215));
+      window.dispatchEvent(makePointer("pointerup", 215));
+    });
+    expect(
+      Array.from(desktopTable.querySelectorAll("[data-testid^='label-desktop-field-']")).map((el) =>
+        el.getAttribute("data-testid")
+      )
+    ).toEqual([
+      "label-desktop-field-product_name",
+      "label-desktop-field-item_name",
+      "label-desktop-field-due_date",
+    ]);
+
+    // Up button still works: move Due Date up -> [product_name, due_date, item_name]
+    fireEvent.click(within(desktopTable).getByRole("button", { name: "Move Due Date up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Template" }));
+    await waitFor(() => expect(savedContent).not.toBe(""));
+
+    const parsed = JSON.parse(savedContent) as { fields: Array<{ field: string; position: string; enabled: boolean }> };
+    // Other cell (location_name at index 1) and disabled field (freezer_badge at index 3) stay untouched in their exact slots.
+    expect(parsed.fields.map((f) => f.field)).toEqual([
+      "product_name",
+      "location_name",
+      "due_date",
+      "freezer_badge",
+      "item_name",
+    ]);
   });
 });

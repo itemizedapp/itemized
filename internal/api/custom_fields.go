@@ -488,6 +488,107 @@ func (s *Server) handleUpdateCategoryField(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{"field": existing})
 }
 
+func (s *Server) handleReorderCategoryFields(w http.ResponseWriter, r *http.Request) {
+	catID, err := parseIDParam(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid category id")
+		return
+	}
+
+	var req struct {
+		FieldIDs []int64 `json:"field_ids"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.FieldIDs == nil {
+		writeError(w, http.StatusUnprocessableEntity, "field_ids is required")
+		return
+	}
+
+	ctx := r.Context()
+	_, catByID, err := s.listAllCategories(ctx)
+	if err != nil {
+		writeInternalError(w, "reorder category fields load categories", err)
+		return
+	}
+	if _, ok := catByID[catID]; !ok {
+		writeError(w, http.StatusNotFound, "category not found")
+		return
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		writeInternalError(w, "reorder category fields begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM category_custom_fields WHERE category_id = ?`, catID)
+	if err != nil {
+		writeInternalError(w, "reorder category fields query direct", err)
+		return
+	}
+	directSet := make(map[int64]bool)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			writeInternalError(w, "reorder category fields scan direct", err)
+			return
+		}
+		directSet[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		writeInternalError(w, "reorder category fields rows err", err)
+		return
+	}
+	rows.Close()
+
+	seen := make(map[int64]bool, len(req.FieldIDs))
+	for _, id := range req.FieldIDs {
+		if seen[id] {
+			writeError(w, http.StatusUnprocessableEntity, "field_ids must not contain duplicate ids")
+			return
+		}
+		if !directSet[id] {
+			writeError(w, http.StatusUnprocessableEntity, "field_ids contains a field that does not belong directly to this category")
+			return
+		}
+		seen[id] = true
+	}
+	if len(seen) != len(directSet) {
+		writeError(w, http.StatusUnprocessableEntity, "field_ids must include all direct custom fields for this category")
+		return
+	}
+
+	now := db.NowUTC()
+	for idx, fid := range req.FieldIDs {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE category_custom_fields
+			SET sort_order = ?, updated_at = ?
+			WHERE id = ? AND category_id = ?
+		`, idx, now, fid, catID); err != nil {
+			writeInternalError(w, "reorder category fields update", err)
+			return
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "reorder category fields commit", err)
+		return
+	}
+
+	fields, err := effectiveCategoryFields(ctx, s.DB, catID, catByID)
+	if err != nil {
+		writeInternalError(w, "reorder category fields load result", err)
+		return
+	}
+	s.publishInventoryChanged()
+	writeJSON(w, http.StatusOK, map[string]any{"fields": fields})
+}
+
 func (s *Server) handleDeleteCategoryField(w http.ResponseWriter, r *http.Request) {
 	catID, err := parseIDParam(r, "id")
 	if err != nil {

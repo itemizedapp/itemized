@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CategoriesPage, LocationsPage, LocationDetailPage } from "./TaxonomyPages";
@@ -1141,6 +1141,34 @@ describe("CategoriesPage custom field management modal", () => {
           directFields = [...directFields, created];
           return new Response(JSON.stringify({ field: created }), { status: 201 });
         }
+        if (url === "/api/categories/2/fields/reorder" && method === "PUT") {
+          const ids = (body as { field_ids: number[] }).field_ids;
+          directFields = ids.map((id, idx) => ({
+            ...directFields.find((f) => f.id === id)!,
+            sort_order: idx,
+          }));
+          return new Response(
+            JSON.stringify({
+              fields: [
+                {
+                  id: 1,
+                  category_id: 1,
+                  category_name: "Food",
+                  key: "calories",
+                  name: "Calories",
+                  scope: "product",
+                  field_type: "number",
+                  required: false,
+                  sensitive: false,
+                  sort_order: 0,
+                  inherited: true,
+                },
+                ...directFields,
+              ],
+            }),
+            { status: 200 }
+          );
+        }
         if (url.startsWith("/api/categories/2/fields/") && method === "PATCH") {
           const fid = Number(url.split("/").pop());
           directFields = directFields.map((f) => (f.id === fid ? { ...f, ...body } : f));
@@ -1213,10 +1241,17 @@ describe("CategoriesPage custom field management modal", () => {
       ).toBe(true)
     );
 
-    // Reorder field up.
+    // Reorder field up via atomic PUT endpoint.
     fireEvent.click(await within(dialog).findByRole("button", { name: "Move PIN up" }));
     await waitFor(() =>
-      expect(calls.some((c) => c.method === "PATCH" && c.url === "/api/categories/2/fields/12")).toBe(true)
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "PUT" &&
+            c.url === "/api/categories/2/fields/reorder" &&
+            JSON.stringify((c.body as { field_ids?: number[] })?.field_ids) === JSON.stringify([10, 12, 11])
+        )
+      ).toBe(true)
     );
 
     // Delete cancel does NOT send DELETE; confirm DOES send DELETE.
@@ -1298,5 +1333,147 @@ describe("CategoriesPage custom field management modal", () => {
       scope: "product",
       field_type: "image",
     });
+  });
+
+  it("supports drag-and-drop reordering, optimistic rollback, inline edit lock, and non-draggable inherited fields", async () => {
+    const inherited = {
+      id: 1,
+      category_id: 1,
+      category_name: "Food",
+      key: "calories",
+      name: "Calories",
+      scope: "product",
+      field_type: "number",
+      required: false,
+      sensitive: false,
+      sort_order: 0,
+      inherited: true,
+    };
+    let directFields = [
+      { id: 10, category_id: 2, category_name: "Food > Gift Cards", key: "alpha", name: "Alpha", scope: "product", field_type: "text", required: false, sensitive: false, sort_order: 0, inherited: false },
+      { id: 11, category_id: 2, category_name: "Food > Gift Cards", key: "beta", name: "Beta", scope: "product", field_type: "text", required: false, sensitive: false, sort_order: 1, inherited: false },
+      { id: 12, category_id: 2, category_name: "Food > Gift Cards", key: "gamma", name: "Gamma", scope: "product", field_type: "text", required: false, sensitive: false, sort_order: 2, inherited: false },
+    ];
+    let shouldFailReorder = false;
+    let getCount = 0;
+    const reorderPayloads: number[][] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method || "GET";
+        if (url === "/api/categories") {
+          return new Response(
+            JSON.stringify({
+              categories: [
+                { id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" },
+                { id: 2, name: "Gift Cards", parent_id: 1, hierarchy_name: "Food > Gift Cards" },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories/2/fields" && method === "GET") {
+          getCount++;
+          return new Response(JSON.stringify({ fields: [inherited, ...directFields] }), { status: 200 });
+        }
+        if (url === "/api/categories/2/fields/reorder" && method === "PUT") {
+          const ids = (JSON.parse(String(init?.body)) as { field_ids: number[] }).field_ids;
+          reorderPayloads.push(ids);
+          if (shouldFailReorder) {
+            return new Response(JSON.stringify({ error: "Field list changed concurrently" }), { status: 422 });
+          }
+          directFields = ids.map((id, idx) => ({
+            ...directFields.find((f) => f.id === id)!,
+            sort_order: idx,
+          }));
+          return new Response(JSON.stringify({ fields: [inherited, ...directFields] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const makePointer = (type: string, clientY: number) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(ev, {
+        clientY: { value: clientY },
+        pointerId: { value: 1 },
+        button: { value: 0 },
+        pointerType: { value: "mouse" },
+      });
+      return ev;
+    };
+
+    const mockRects = (dialog: HTMLElement) => {
+      dialog.querySelectorAll<HTMLElement>("[data-testid^='direct-field-']").forEach((row, idx) => {
+        vi.spyOn(row, "getBoundingClientRect").mockReturnValue({
+          top: 100 + idx * 40,
+          bottom: 140 + idx * 40,
+          left: 0,
+          right: 400,
+          width: 400,
+          height: 40,
+          x: 0,
+          y: 100 + idx * 40,
+          toJSON: () => ({}),
+        });
+      });
+    };
+
+    const getDirectOrder = (dialog: HTMLElement) =>
+      Array.from(dialog.querySelectorAll<HTMLElement>("[data-testid^='direct-field-']")).map((el) =>
+        el.getAttribute("data-testid")
+      );
+
+    renderWithProviders(<CategoriesPage />);
+    expect(await screen.findByText("Gift Cards")).toBeInTheDocument();
+    openRowMenu("Gift Cards");
+    chooseMenuItem("Custom Fields");
+
+    const dialog = await screen.findByRole("dialog", { name: "Custom fields for Gift Cards" });
+    expect(await within(dialog).findByTestId("inherited-field-calories")).toBeInTheDocument();
+
+    // Inherited fields have no drag handle.
+    expect(within(dialog).queryByRole("button", { name: "Drag to reorder Calories" })).not.toBeInTheDocument();
+
+    // Inline edit disables all direct field drag handles until Cancel.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit field Alpha" }));
+    expect(within(dialog).getByRole("button", { name: "Drag to reorder Beta" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Drag to reorder Gamma" })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(within(dialog).getByRole("button", { name: "Drag to reorder Beta" })).not.toBeDisabled();
+
+    // Successful drag of Gamma (index 2) to top (index 0) sends atomic PUT [12, 10, 11].
+    mockRects(dialog);
+    fireEvent(within(dialog).getByRole("button", { name: "Drag to reorder Gamma" }), makePointer("pointerdown", 200));
+    act(() => {
+      window.dispatchEvent(makePointer("pointermove", 105));
+      window.dispatchEvent(makePointer("pointerup", 105));
+    });
+    await waitFor(() => expect(reorderPayloads).toEqual([[12, 10, 11]]));
+    await waitFor(() =>
+      expect(getDirectOrder(dialog)).toEqual([
+        "direct-field-gamma",
+        "direct-field-alpha",
+        "direct-field-beta",
+      ])
+    );
+
+    // Failed reorder rolls back optimistic order, shows inline role="alert", and refetches.
+    shouldFailReorder = true;
+    const getsBefore = getCount;
+    mockRects(dialog);
+    fireEvent(within(dialog).getByRole("button", { name: "Drag to reorder Gamma" }), makePointer("pointerdown", 120));
+    act(() => {
+      window.dispatchEvent(makePointer("pointermove", 215));
+      window.dispatchEvent(makePointer("pointerup", 215));
+    });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Field list changed concurrently");
+    await waitFor(() => expect(getCount).toBeGreaterThan(getsBefore));
+    expect(getDirectOrder(dialog)).toEqual([
+      "direct-field-gamma",
+      "direct-field-alpha",
+      "direct-field-beta",
+    ]);
   });
 });

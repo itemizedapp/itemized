@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Lock, Pencil, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, GripVertical, Lock, Pencil, Trash2, X } from "lucide-react";
 import {
   Category,
   CategoryCustomField,
@@ -10,8 +10,10 @@ import {
   deleteCategoryField,
   fetchCategoryFields,
   invalidateInventoryQueries,
+  reorderCategoryFields,
   updateCategoryField,
 } from "../../api";
+import { arrayMove, usePointerSortable } from "../../hooks/usePointerSortable";
 import { formatCustomFieldTypeLabel } from "../CustomFieldsInputs";
 import { ModalBackdrop } from "../ModalBackdrop";
 
@@ -108,22 +110,53 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
     }
   };
 
-  const handleMove = async (idx: number, dir: -1 | 1) => {
-    const targetIdx = idx + dir;
-    if (targetIdx < 0 || targetIdx >= directFields.length) return;
-    const current = directFields[idx];
-    const neighbor = directFields[targetIdx];
-    const currOrder = current.sort_order === neighbor.sort_order ? idx : current.sort_order;
-    const neighOrder = current.sort_order === neighbor.sort_order ? targetIdx : neighbor.sort_order;
+  const handleReorder = async (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex < 0 ||
+      fromIndex >= directFields.length ||
+      toIndex < 0 ||
+      toIndex >= directFields.length ||
+      fromIndex === toIndex
+    ) {
+      return;
+    }
+    const nextDirect = arrayMove(directFields, fromIndex, toIndex).map((f, i) => ({
+      ...f,
+      sort_order: i,
+    }));
+    const queryKey = ["category-fields", category.id] as const;
+    const previousData = qc.getQueryData<{ fields: CategoryCustomField[] }>(queryKey);
+    qc.setQueryData<{ fields: CategoryCustomField[] }>(queryKey, {
+      fields: [...inheritedFields, ...nextDirect],
+    });
     setPanelError(null);
     try {
-      await updateCategoryField(category.id, current.id, { sort_order: neighOrder });
-      await updateCategoryField(category.id, neighbor.id, { sort_order: currOrder });
+      const res = await reorderCategoryFields(
+        category.id,
+        nextDirect.map((f) => f.id)
+      );
+      qc.setQueryData<{ fields: CategoryCustomField[] }>(queryKey, res);
       invalidate();
     } catch (err) {
+      if (previousData) {
+        qc.setQueryData<{ fields: CategoryCustomField[] }>(queryKey, previousData);
+      }
       setPanelError(err instanceof Error ? err.message : "Failed to reorder custom fields");
+      void qc.invalidateQueries({ queryKey });
     }
   };
+
+  const handleMove = (idx: number, dir: -1 | 1) => {
+    const targetIdx = idx + dir;
+    if (targetIdx < 0 || targetIdx >= directFields.length) return;
+    void handleReorder(idx, targetIdx);
+  };
+
+  const sortable = usePointerSortable({
+    itemCount: directFields.length,
+    disabled: editingFieldId !== null,
+    onReorder: (from, to) => void handleReorder(from, to),
+  });
 
   const handleDelete = async (f: CategoryCustomField) => {
     if (!window.confirm(`Delete custom field "${f.name}"? This also deletes all stored values for this field.`)) {
@@ -279,13 +312,32 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                           </div>
                         </form>
                       ) : (
-                        <div
-                          key={f.id}
-                          data-testid={`direct-field-${f.key}`}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-950/40"
-                        >
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-medium text-slate-900 dark:text-slate-100">{f.name}</span>
+                        (() => {
+                          const indicator = sortable.getRowIndicator(idx);
+                          const isDragged = sortable.activeIndex === idx;
+                          const indicatorClass =
+                            indicator === "before"
+                              ? "shadow-[inset_0_2px_0_0_#6366f1]"
+                              : indicator === "after"
+                              ? "shadow-[inset_0_-2px_0_0_#6366f1]"
+                              : "";
+                          return (
+                            <div
+                              key={f.id}
+                              ref={sortable.setItemRef(idx)}
+                              data-testid={`direct-field-${f.key}`}
+                              className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 transition-opacity dark:border-slate-800 dark:bg-slate-950/40 ${
+                                isDragged ? "opacity-50 ring-1 ring-inset ring-indigo-500/40" : ""
+                              } ${indicatorClass}`}
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  {...sortable.getHandleProps(idx, `Drag to reorder ${f.name}`)}
+                                  className="shrink-0 cursor-grab select-none rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing disabled:cursor-default disabled:opacity-30 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+                                >
+                                  <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                                <span className="font-medium text-slate-900 dark:text-slate-100">{f.name}</span>
                             <code className="rounded bg-slate-100 px-1 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                               {f.key}
                             </code>
@@ -349,6 +401,8 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                             </button>
                           </div>
                         </div>
+                          );
+                        })()
                       )
                     )}
                   </div>

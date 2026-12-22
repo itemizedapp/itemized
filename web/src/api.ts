@@ -114,6 +114,16 @@ export function updateCategoryField(
   });
 }
 
+export function reorderCategoryFields(
+  categoryId: number,
+  fieldIds: number[]
+): Promise<{ fields: CategoryCustomField[] }> {
+  return apiFetch<{ fields: CategoryCustomField[] }>(`/api/categories/${categoryId}/fields/reorder`, {
+    method: "PUT",
+    body: JSON.stringify({ field_ids: fieldIds }),
+  });
+}
+
 export function deleteCategoryField(categoryId: number, fieldId: number): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>(`/api/categories/${categoryId}/fields/${fieldId}`, {
     method: "DELETE",

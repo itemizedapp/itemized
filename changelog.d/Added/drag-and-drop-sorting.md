@@ -1,0 +1,1 @@
+- **Drag-and-drop sorting.** Reorder Store Layout categories, Category Custom Fields, and Label Designer cell elements by dragging their grip handles on desktop or mobile alongside the existing up/down buttons, backed by an atomic `PUT /api/categories/{id}/fields/reorder` endpoint.
