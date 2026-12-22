@@ -308,6 +308,7 @@ type ShoppingListItemView struct {
 	DefaultDueDays              *int               `json:"default_due_days"`
 	CalculatedDueDays           *int               `json:"calculated_due_days"`
 	DefaultDueDaysOnFreeze      *int               `json:"default_due_days_on_freeze"`
+	DisableDueDate              bool               `json:"disable_due_date"`
 	LabelPrintMode              string             `json:"label_print_mode"`
 	PriceHint                   *ShoppingPriceHint `json:"price_hint"`
 }
@@ -339,6 +340,7 @@ type ShoppingCartItem struct {
 	DefaultDueDays           *int               `json:"default_due_days"`
 	CalculatedDueDays        *int               `json:"calculated_due_days"`
 	DefaultDueDaysOnFreeze   *int               `json:"default_due_days_on_freeze"`
+	DisableDueDate           bool               `json:"disable_due_date"`
 	StoreID                  *int64             `json:"store_id"`
 	StoreName                string             `json:"store_name,omitempty"`
 	ItemPriceCents           *int64             `json:"item_price_cents"`
@@ -508,7 +510,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 	// Load all products on shopping list.
 	pRows, err := s.DB.QueryContext(ctx, `
 		SELECT p.id, p.name, p.category_id, p.default_location_id,
-		       p.default_due_days, p.default_due_days_on_freeze, p.use_average_for_due_date,
+		       p.default_due_days, p.default_due_days_on_freeze, p.use_average_for_due_date, p.disable_due_date,
 		       p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
 		       p.shopping_list_quantity,
 		       COUNT(i.id) AS in_stock_count
@@ -529,16 +531,17 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 		minVal               *int
 		shopQty              *int
 		useAvg, isManual     bool
+		disableDue           bool
 		inStock              int
 	}
 	var productRows []scannedProductRow
 	for pRows.Next() {
 		var r scannedProductRow
 		var defDue, freezeDue, minVal, shopQty sql.NullInt64
-		var useAvg, manual int
+		var useAvg, disableDue, manual int
 		if err := pRows.Scan(
 			&r.pid, &r.name, &r.catID, &r.defLocID,
-			&defDue, &freezeDue, &useAvg,
+			&defDue, &freezeDue, &useAvg, &disableDue,
 			&r.printMode, &minVal, &manual, &shopQty, &r.inStock,
 		); err != nil {
 			pRows.Close()
@@ -549,6 +552,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 		r.minVal = nullIntPtr(minVal)
 		r.shopQty = nullIntPtr(shopQty)
 		r.useAvg = useAvg != 0
+		r.disableDue = disableDue != 0
 		r.isManual = manual != 0
 		productRows = append(productRows, r)
 	}
@@ -639,7 +643,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 		}
 
 		var calcDue *int
-		if r.useAvg {
+		if !r.disableDue && r.useAvg {
 			calcDue = s.productRollingAverageDueDays(ctx, r.pid)
 		}
 
@@ -662,6 +666,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 			DefaultDueDays:              r.defDue,
 			CalculatedDueDays:           calcDue,
 			DefaultDueDaysOnFreeze:      r.freezeDue,
+			DisableDueDate:              r.disableDue,
 			LabelPrintMode:              r.printMode,
 			PriceHint:                   priceHints[r.pid],
 		}
@@ -725,7 +730,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Category, locMap map[int64]Location) ([]ShoppingCartItem, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT c.id, c.product_id, p.name, p.category_id, p.default_location_id,
-		       p.default_due_days, p.default_due_days_on_freeze, p.use_average_for_due_date,
+		       p.default_due_days, p.default_due_days_on_freeze, p.use_average_for_due_date, p.disable_due_date,
 		       c.variant_id, COALESCE(v.name, ''), c.store_id, COALESCE(sl.name, ''), c.item_price_cents,
 		       c.quantity, c.purchased_on_date, c.due_on_date,
 		       c.going_to_freezer, c.notes, c.label_print_mode, c.details_confirmed,
@@ -755,13 +760,13 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Cat
 		var ci ShoppingCartItem
 		var catID int64
 		var defDue, freezeDue, varID, storeID, itemPrice, addedBy sql.NullInt64
-		var useAvg, useItemMeas, gtf, confirmed int
+		var useAvg, disableDue, useItemMeas, gtf, confirmed int
 		var purch, due, notes sql.NullString
 		var cVolV, cWtV, cLenV, cCntV, pVolV, pWtV, pLenV, pCntV sql.NullFloat64
 		var cVolU, cWtU, cLenU, cCntU, pVolU, pWtU, pLenU, pCntU sql.NullString
 		if err := rows.Scan(
 			&ci.ID, &ci.ProductID, &ci.ProductName, &catID, &ci.DefaultLocationID,
-			&defDue, &freezeDue, &useAvg,
+			&defDue, &freezeDue, &useAvg, &disableDue,
 			&varID, &ci.VariantName, &storeID, &ci.StoreName, &itemPrice,
 			&ci.Quantity, &purch, &due,
 			&gtf, &notes, &ci.LabelPrintMode, &confirmed,
@@ -789,6 +794,7 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Cat
 		ci.ProductCountValue, ci.ProductCountUnit = prodMeas.CountValue, prodMeas.CountUnit
 		ci.DefaultDueDays = nullIntPtr(defDue)
 		ci.DefaultDueDaysOnFreeze = nullIntPtr(freezeDue)
+		ci.DisableDueDate = disableDue != 0
 		ci.PurchasedOnDate = nullStrPtr(purch)
 		ci.DueOnDate = nullStrPtr(due)
 		ci.GoingToFreezer = gtf != 0
@@ -816,6 +822,12 @@ func (s *Server) loadShoppingCartItems(ctx context.Context, catMap map[int64]Cat
 	list := make([]ShoppingCartItem, 0, len(rawRows))
 	for _, rr := range rawRows {
 		ci := rr.ci
+		if ci.DisableDueDate {
+			ci.CalculatedDueDays = nil
+			ci.EffectiveDueOnDate = nil
+			list = append(list, ci)
+			continue
+		}
 		purchDate := todayUTC()
 		if ci.PurchasedOnDate != nil && *ci.PurchasedOnDate != "" {
 			if parsed, err := domain.ParseDate(*ci.PurchasedOnDate); err == nil && parsed != nil {
@@ -1830,24 +1842,29 @@ func (s *Server) handleCommitShoppingCart(w http.ResponseWriter, r *http.Request
 				purchDate = *parsed
 			}
 		}
-		var enteredDue *time.Time
-		if ci.DueOnDate != nil && *ci.DueOnDate != "" {
-			enteredDue, _ = domain.ParseDate(*ci.DueOnDate)
+		var effectiveDueStr, nonFreezerDue *string
+		if !p.DisableDueDate {
+			var enteredDue *time.Time
+			if ci.DueOnDate != nil && *ci.DueOnDate != "" {
+				enteredDue, _ = domain.ParseDate(*ci.DueOnDate)
+			}
+			var offsets []int
+			if p.UseAverageForDueDate {
+				offsets = s.productRecentDueOffsets(r.Context(), p.ID)
+			}
+			effDue, nonFreezeDue := domain.CalculateStagedDueDates(
+				purchDate, enteredDue, p.DefaultDueDays, p.UseAverageForDueDate, offsets,
+				ci.GoingToFreezer, p.DefaultDueDaysOnFreeze,
+			)
+			effectiveDueStr = domain.FormatDate(effDue)
+			nonFreezerDue = domain.FormatDate(nonFreezeDue)
 		}
-		var offsets []int
-		if p.UseAverageForDueDate {
-			offsets = s.productRecentDueOffsets(r.Context(), p.ID)
-		}
-		effDue, nonFreezeDue := domain.CalculateStagedDueDates(
-			purchDate, enteredDue, p.DefaultDueDays, p.UseAverageForDueDate, offsets,
-			ci.GoingToFreezer, p.DefaultDueDaysOnFreeze,
-		)
 		plans = append(plans, commitPlan{
 			cart:            ci,
 			product:         p,
 			purchasedOnStr:  purchDate.Format(domain.DateLayout),
-			effectiveDueStr: domain.FormatDate(effDue),
-			nonFreezerDue:   domain.FormatDate(nonFreezeDue),
+			effectiveDueStr: effectiveDueStr,
+			nonFreezerDue:   nonFreezerDue,
 		})
 	}
 
@@ -2050,7 +2067,7 @@ func (s *Server) placePutAwayItems(
 		}
 		seen[itemID] = true
 
-		var gtfInt int
+		var gtfInt, disableDueInt int
 		var nonFreezeDue, prevDue sql.NullString
 		var productID, defaultLocID int64
 		var prevLocID sql.NullInt64
@@ -2059,7 +2076,7 @@ func (s *Server) placePutAwayItems(
 		err := tx.QueryRowContext(ctx, `
 			SELECT pa.going_to_freezer, pa.non_freezer_due_on_date,
 			       i.product_id, i.location_id, i.due_on_date,
-			       p.default_location_id, p.default_due_days_on_freeze, p.default_due_days_on_thaw, p.label_print_mode
+			       p.default_location_id, p.default_due_days_on_freeze, p.default_due_days_on_thaw, p.disable_due_date, p.label_print_mode
 			FROM shopping_put_away_items pa
 			JOIN items i ON i.id = pa.item_id
 			JOIN products p ON p.id = i.product_id
@@ -2067,7 +2084,7 @@ func (s *Server) placePutAwayItems(
 		`, itemID).Scan(
 			&gtfInt, &nonFreezeDue,
 			&productID, &prevLocID, &prevDue,
-			&defaultLocID, &defDueOnFreeze, &defDueOnThaw, &labelPrintMode,
+			&defaultLocID, &defDueOnFreeze, &defDueOnThaw, &disableDueInt, &labelPrintMode,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -2084,7 +2101,7 @@ func (s *Server) placePutAwayItems(
 
 		prevDuePtr := nullStrPtr(prevDue)
 		nextDue := prevDuePtr
-		if locOK {
+		if locOK && disableDueInt == 0 {
 			// Use staged going_to_freezer as the starting freeze baseline.
 			wasFreezer := gtfInt != 0
 			if !wasFreezer && toLoc.IsFreezer {

@@ -65,9 +65,9 @@ When the scanned item is already consumed (`consumed_on_date` is set), the scree
 - **THEN** the UI sends `PATCH /api/items/42` with the trimmed note (or `null` when cleared) and updates the displayed note immediately
 
 ### Requirement: Product QR quick actions
-When viewing a product on `/go/p/:id`, the screen SHALL display the product's name, category, in-stock count, and shopping list status, and SHALL list all in-stock items ordered by soonest `due_on_date` (FIFO). The screen SHALL provide:
+When viewing a product on `/go/p/:id`, the screen SHALL display the product's name, category, in-stock count, and shopping list status, and SHALL list all in-stock items ordered by soonest `due_on_date` (FIFO, or strictly FIFO when `product.disable_due_date` is `true`). When `product.disable_due_date` is `true`, item rows and the **Consume Next** preview SHALL suppress due-date text and badges. The screen SHALL provide:
 - When at least one in-stock item exists: a prominent **Consume Next** one-tap action (`amber` solid styling) targeting the soonest-due item (`reason: "used"`, with **Undo**), plus per-item **Consume** (`amber` solid), **Mark Spoiled** (secondary action), **Open** (`amber` tinted/outlined, when unopened), and **Transfer** (via location picker) actions with inline **Undo** for consume/spoil/open
-- A **Quick Add (+1)** restock action (`POST /api/items` with quantity `1`, the product's default location, and calculated/default due date) so household members can quickly log a newly bought unit (especially when stock is `0`)
+- A **Quick Add (+1)** restock action (`POST /api/items` with quantity `1`, the product's default location, and calculated/default due date when `product.disable_due_date` is `false`, or omitting `due_on_date` when `true`) so household members can quickly log a newly bought unit (especially when stock is `0`)
 - A **Shopping List** toggle (`POST /api/products/:id/toggle-shopping-list`)
 - A link to the full product detail page (`/products/:id`)
 
@@ -84,8 +84,13 @@ When viewing a product on `/go/p/:id`, the screen SHALL display the product's na
 - **THEN** the item is transferred via `POST /api/items/:id/transfer` and the list updates with its new location and due date
 
 #### Scenario: Restocking an out-of-stock product from its QR screen
-- **WHEN** a user opens `/go/p/5` for a product with `0` in-stock items and taps **Quick Add (+1)**
+- **WHEN** a user opens `/go/p/5` for a product with `0` in-stock items and `disable_due_date = false`, and taps **Quick Add (+1)**
 - **THEN** the system creates one new item in the product's default location with its calculated/default due date and displays it in the in-stock list
+
+#### Scenario: Quick Add and item rows suppress due dates for disabled products
+- **WHEN** a user opens `/go/p/5` for a product with `disable_due_date = true`
+- **THEN** item rows and the **Consume Next** summary suppress due-date badges and due-date text
+- **AND** tapping **Quick Add (+1)** submits `POST /api/items` without `due_on_date`, creating the item with `due_on_date = null`
 
 ### Requirement: Location QR quick actions
 When viewing a location on `/go/l/:id`, the screen SHALL display the location's `hierarchy_name`, freezer badge (if `is_freezer` is true), and in-stock item count, and SHALL list all in-stock items currently stored in that location ordered by soonest `due_on_date`. The screen SHALL provide:

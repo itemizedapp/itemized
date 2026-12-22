@@ -43,6 +43,10 @@ export interface PurchaseItemFormProps {
   onNewProdDueDaysChange: (days: string) => void;
   newProdUseAvg: boolean;
   onNewProdUseAvgChange: (useAvg: boolean) => void;
+  newProdTrackDueDates?: boolean;
+  onNewProdTrackDueDatesChange?: (checked: boolean) => void;
+  newProdDueMode?: "rolling" | "fixed" | "manual";
+  onNewProdDueModeChange?: (mode: "rolling" | "fixed" | "manual") => void;
   newProdMeasurement: MeasurementDraft;
   onNewProdMeasurementChange: (next: MeasurementDraft) => void;
   newProdUseItemMeasurements?: boolean;
@@ -60,6 +64,7 @@ export interface PurchaseItemFormProps {
   onPurchasedOnChange: (date: string) => void;
   dueOn: string;
   onDueOnChange: (date: string) => void;
+  disableDueDate?: boolean;
   labelPrintMode: "none" | "single" | "per_item";
   onLabelPrintModeChange: (mode: "none" | "single" | "per_item") => void;
 
@@ -163,6 +168,10 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   onNewProdDueDaysChange,
   newProdUseAvg,
   onNewProdUseAvgChange,
+  newProdTrackDueDates,
+  onNewProdTrackDueDatesChange,
+  newProdDueMode,
+  onNewProdDueModeChange,
   newProdMeasurement,
   onNewProdMeasurementChange,
   newProdUseItemMeasurements,
@@ -176,6 +185,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   onPurchasedOnChange,
   dueOn,
   onDueOnChange,
+  disableDueDate = false,
   labelPrintMode,
   onLabelPrintModeChange,
   goingToFreezer,
@@ -242,6 +252,20 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   footer,
 }) => {
   const [localNewProdUseItemMeasurements, setLocalNewProdUseItemMeasurements] = React.useState(false);
+  const [localNewProdTrackDueDates, setLocalNewProdTrackDueDates] = React.useState(true);
+  const [localNewProdDueMode, setLocalNewProdDueMode] = React.useState<"rolling" | "fixed" | "manual">(
+    newProdUseAvg ? "rolling" : newProdDueDays ? "fixed" : "manual"
+  );
+  const effectiveTrackDueDates = newProdTrackDueDates ?? localNewProdTrackDueDates;
+  const effectiveDueMode: "rolling" | "fixed" | "manual" =
+    newProdDueMode ?? (newProdUseAvg ? "rolling" : localNewProdDueMode === "rolling" ? "fixed" : localNewProdDueMode);
+  const dueDateDisabled = creatingNew ? !effectiveTrackDueDates : Boolean(disableDueDate);
+  const coreGridCols = (() => {
+    const count = 2 + (!dueDateDisabled ? 1 : 0) + (printersEnabled ? 1 : 0);
+    if (count === 4) return "sm:grid-cols-4";
+    if (count === 3) return "sm:grid-cols-3";
+    return "sm:grid-cols-2";
+  })();
   const useNewProdItemMeasurements =
     newProdUseItemMeasurements ?? localNewProdUseItemMeasurements;
   const effectiveItemMeasurement = itemMeasurement ?? EMPTY_MEASUREMENT;
@@ -374,23 +398,71 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
               />
             </div>
           )}
-          <OptionalNumberInput
-            disabled={newProdUseAvg}
-            value={newProdUseAvg ? "" : newProdDueDays}
-            onChange={onNewProdDueDaysChange}
-            placeholder={
-              newProdUseAvg ? "Due days (auto rolling avg)" : "Default due days (optional)"
-            }
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-          />
-          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-            <input
-              type="checkbox"
-              checked={newProdUseAvg}
-              onChange={(e) => onNewProdUseAvgChange(e.target.checked)}
-            />
-            Use rolling average for due date
-          </label>
+          <div
+            data-testid="purchase-new-product-due-tracking"
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:col-span-2"
+          >
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={effectiveTrackDueDates}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setLocalNewProdTrackDueDates(checked);
+                  onNewProdTrackDueDatesChange?.(checked);
+                }}
+              />
+              Track due dates
+            </label>
+            {effectiveTrackDueDates && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  role="radiogroup"
+                  aria-label="Default due date mode"
+                  className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-950"
+                >
+                  {(
+                    [
+                      { value: "rolling", label: "Rolling avg" },
+                      { value: "fixed", label: "Fixed" },
+                      { value: "manual", label: "Manual" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = effectiveDueMode === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setLocalNewProdDueMode(opt.value);
+                          onNewProdDueModeChange?.(opt.value);
+                          onNewProdUseAvgChange(opt.value === "rolling");
+                        }}
+                        className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                          active
+                            ? "bg-indigo-600 text-white"
+                            : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {effectiveDueMode === "fixed" && (
+                  <OptionalNumberInput
+                    value={newProdDueDays}
+                    onChange={onNewProdDueDaysChange}
+                    aria-label="Due Days"
+                    placeholder="Due days"
+                    className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                )}
+              </div>
+            )}
+          </div>
           <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 sm:col-span-2">
             <input
               type="checkbox"
@@ -451,12 +523,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         </label>
       )}
 
-      {/* Core Unified Grid: Quantity, Purchased Date, Due Date, conditional Label Mode */}
-      <div
-        className={`grid grid-cols-2 gap-3 ${
-          printersEnabled ? "sm:grid-cols-4" : "sm:grid-cols-3"
-        }`}
-      >
+      {/* Core Unified Grid: Quantity, Purchased Date, conditional Due Date, conditional Label Mode */}
+      <div className={`grid grid-cols-2 gap-3 ${coreGridCols}`}>
         <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
           Quantity
           <NumberInput
@@ -477,15 +545,17 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
             className="mt-1 block h-10 w-full min-w-0 max-w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
           />
         </label>
-        <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-          Due Date
-          <input
-            type="date"
-            value={dueOn}
-            onChange={(e) => onDueOnChange(e.target.value)}
-            className="mt-1 block h-10 w-full min-w-0 max-w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-          />
-        </label>
+        {!dueDateDisabled && (
+          <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
+            Due Date
+            <input
+              type="date"
+              value={dueOn}
+              onChange={(e) => onDueOnChange(e.target.value)}
+              className="mt-1 block h-10 w-full min-w-0 max-w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            />
+          </label>
+        )}
         {printersEnabled && (
           <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
             Label Mode
@@ -519,9 +589,11 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
               Going to freezer
             </div>
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              {goingToFreezer && defaultDueDaysOnFreeze != null && defaultDueDaysOnFreeze > 0
-                ? `Uses freeze due days (${defaultDueDaysOnFreeze}d) for expiration and labels.`
-                : "Uses freezer due-date rules before batch labels print at checkout."}
+              {dueDateDisabled
+                ? "Marks this item for freezer storage at checkout."
+                : goingToFreezer && defaultDueDaysOnFreeze != null && defaultDueDaysOnFreeze > 0
+                  ? `Uses freeze due days (${defaultDueDaysOnFreeze}d) for expiration and labels.`
+                  : "Uses freezer due-date rules before batch labels print at checkout."}
             </p>
           </div>
         </label>

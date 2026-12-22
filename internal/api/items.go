@@ -46,6 +46,7 @@ type Item struct {
 	ConsumedOnDate     *string        `json:"consumed_on_date"`
 	ConsumedReason     *string        `json:"consumed_reason"`
 	Notes              *string        `json:"notes"`
+	DisableDueDate     bool           `json:"-"`
 	CustomFields       map[string]any `json:"custom_fields"`
 	SensitiveFieldsSet []string       `json:"sensitive_fields_set,omitempty"`
 	CreatedAt          string         `json:"created_at"`
@@ -54,7 +55,7 @@ type Item struct {
 
 func (s *Server) listItemsByProduct(ctx context.Context, productID int64, includeConsumed bool) ([]Item, error) {
 	query := `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
@@ -69,7 +70,7 @@ func (s *Server) listItemsByProduct(ctx context.Context, productID int64, includ
 	if !includeConsumed {
 		query += ` AND i.consumed_on_date IS NULL`
 	}
-	query += ` ORDER BY CASE WHEN i.due_on_date IS NULL THEN 1 ELSE 0 END, i.due_on_date ASC, i.id ASC`
+	query += ` ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC`
 	return s.queryItems(ctx, query, productID)
 }
 
@@ -77,7 +78,7 @@ func (s *Server) listItemsByProduct(ctx context.Context, productID int64, includ
 // product, most recent first, bounded to 20 rows for product-detail history.
 func (s *Server) listRecentConsumedByProduct(ctx context.Context, productID int64) ([]Item, error) {
 	return s.queryItems(ctx, `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
@@ -95,7 +96,7 @@ func (s *Server) listRecentConsumedByProduct(ctx context.Context, productID int6
 
 func (s *Server) listItemsByLocation(ctx context.Context, locationID int64) ([]Item, error) {
 	query := `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
@@ -106,14 +107,14 @@ func (s *Server) listItemsByLocation(ctx context.Context, locationID int64) ([]I
 		LEFT JOIN variants v ON v.id = i.variant_id
 		LEFT JOIN store_layouts sl ON sl.id = i.store_id
 		WHERE i.location_id = ? AND i.consumed_on_date IS NULL
-		ORDER BY CASE WHEN i.due_on_date IS NULL THEN 1 ELSE 0 END, i.due_on_date ASC, i.id ASC
+		ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC
 	`
 	return s.queryItems(ctx, query, locationID)
 }
 
 func (s *Server) getItemByID(ctx context.Context, id int64) (*Item, error) {
 	items, err := s.queryItems(ctx, `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
@@ -189,10 +190,11 @@ func (s *Server) queryItemsWith(ctx context.Context, q sqlQuerier, query string,
 		var it Item
 		var lu, itemName, purch, opened, due, consumed, reason, notes sql.NullString
 		var vid, lid, sid, priceCents sql.NullInt64
+		var disableDue int
 		var volV, wtV, lenV, cntV sql.NullFloat64
 		var volU, wtU, lenU, cntU sql.NullString
 		if err := rows.Scan(
-			&it.ID, &lu, &it.ProductID, &it.ProductName, &itemName, &vid, &it.VariantName,
+			&it.ID, &lu, &it.ProductID, &it.ProductName, &disableDue, &itemName, &vid, &it.VariantName,
 			&lid, &sid, &it.StoreName, &priceCents,
 			&purch, &opened, &due, &consumed, &reason, &notes,
 			&volV, &volU, &wtV, &wtU, &lenV, &lenU, &cntV, &cntU,
@@ -200,6 +202,7 @@ func (s *Server) queryItemsWith(ctx context.Context, q sqlQuerier, query string,
 		); err != nil {
 			return nil, err
 		}
+		it.DisableDueDate = disableDue != 0
 		it.LegacyUUID = nullStrPtr(lu)
 		it.Name = trimOptionalString(nullStrPtr(itemName))
 		it.VariantID = nullInt64Ptr(vid)
@@ -270,6 +273,9 @@ func (s *Server) productRollingAverageDueDays(ctx context.Context, productID int
 }
 
 func (s *Server) computeProductDueDate(ctx context.Context, product *Product, purchasedOn time.Time) *string {
+	if product == nil || product.DisableDueDate {
+		return nil
+	}
 	var offsets []int
 	if product.UseAverageForDueDate {
 		offsets = s.productRecentDueOffsets(ctx, product.ID)
@@ -422,11 +428,11 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 		args = append(args, locationID)
 	}
 	if dueAfter != "" {
-		wheres = append(wheres, `i.due_on_date IS NOT NULL AND i.due_on_date != '' AND i.due_on_date >= ?`)
+		wheres = append(wheres, `p.disable_due_date = 0 AND i.due_on_date IS NOT NULL AND i.due_on_date != '' AND i.due_on_date >= ?`)
 		args = append(args, dueAfter)
 	}
 	if dueBefore != "" {
-		wheres = append(wheres, `i.due_on_date IS NOT NULL AND i.due_on_date != '' AND i.due_on_date <= ?`)
+		wheres = append(wheres, `p.disable_due_date = 0 AND i.due_on_date IS NOT NULL AND i.due_on_date != '' AND i.due_on_date <= ?`)
 		args = append(args, dueBefore)
 	}
 	if consumedAfter != "" {
@@ -439,7 +445,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
@@ -453,7 +459,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 	if len(wheres) > 0 {
 		query += " WHERE " + strings.Join(wheres, " AND ")
 	}
-	query += ` ORDER BY CASE WHEN i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, i.due_on_date ASC, i.id ASC`
+	query += ` ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC`
 
 	items, err := s.queryItems(r.Context(), query, args...)
 	if err != nil {
@@ -487,6 +493,10 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 		if cf == nil {
 			cf = map[string]any{}
 		}
+		var dueOnDate *string
+		if !it.DisableDueDate {
+			dueOnDate = normalizeDatePtr(it.DueOnDate)
+		}
 		out = append(out, integrationItem{
 			ID:             it.ID,
 			ProductID:      it.ProductID,
@@ -497,7 +507,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 			LocationID:     it.LocationID,
 			LocationName:   locationName,
 			Status:         itemStatus,
-			DueOnDate:      normalizeDatePtr(it.DueOnDate),
+			DueOnDate:      dueOnDate,
 			OpenedOnDate:   normalizeDatePtr(it.OpenedOnDate),
 			ConsumedOnDate: normalizeDatePtr(it.ConsumedOnDate),
 			ConsumedReason: it.ConsumedReason,
@@ -1027,9 +1037,10 @@ func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Req
 
 	var nextID int64
 	err = s.DB.QueryRowContext(r.Context(), `
-		SELECT id FROM items
-		WHERE product_id = ? AND consumed_on_date IS NULL
-		ORDER BY CASE WHEN due_on_date IS NULL THEN 1 ELSE 0 END, due_on_date ASC, id ASC
+		SELECT i.id FROM items i
+		JOIN products p ON p.id = i.product_id
+		WHERE i.product_id = ? AND i.consumed_on_date IS NULL
+		ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC
 		LIMIT 1
 	`, productID).Scan(&nextID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1090,7 +1101,7 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 	}
 
 	updated, err := s.queryItemsWith(r.Context(), tx, `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
@@ -1101,7 +1112,7 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 		LEFT JOIN variants v ON v.id = i.variant_id
 		LEFT JOIN store_layouts sl ON sl.id = i.store_id
 		WHERE i.product_id = ? AND i.consumed_on_date IS NULL
-		ORDER BY CASE WHEN i.due_on_date IS NULL THEN 1 ELSE 0 END, i.due_on_date ASC, i.id ASC
+		ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC
 	`, productID)
 	if err != nil {
 		writeInternalError(w, "consume all select items", err)
@@ -1191,11 +1202,14 @@ func (s *Server) handleOpenItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	today := todayUTC()
-	var existingDue *time.Time
-	if prev.DueOnDate != nil {
-		existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+	nextDue := prev.DueOnDate
+	if !p.DisableDueDate {
+		var existingDue *time.Time
+		if prev.DueOnDate != nil {
+			existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+		}
+		nextDue = domain.FormatDate(domain.CalculateOpenDueDate(today, existingDue, p.DefaultDueDaysOnOpen))
 	}
-	nextDue := domain.FormatDate(domain.CalculateOpenDueDate(today, existingDue, p.DefaultDueDaysOnOpen))
 	openStr := today.Format(domain.DateLayout)
 	now := db.NowUTC()
 	if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET opened_on_date = ?, due_on_date = ?, updated_at = ? WHERE id = ?`, openStr, nextDue, now, id); err != nil {
@@ -1275,11 +1289,14 @@ func (s *Server) transferSingleItem(ctx context.Context, itemID, targetLocID int
 		return nil, nil, nil, err
 	}
 
-	var existingDue *time.Time
-	if prev.DueOnDate != nil {
-		existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+	nextDue := prev.DueOnDate
+	if !p.DisableDueDate {
+		var existingDue *time.Time
+		if prev.DueOnDate != nil {
+			existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+		}
+		nextDue = domain.FormatDate(domain.CalculateTransferDueDate(todayUTC(), existingDue, fromFreezer, toLoc.IsFreezer, p.DefaultDueDaysOnFreeze, p.DefaultDueDaysOnThaw))
 	}
-	nextDue := domain.FormatDate(domain.CalculateTransferDueDate(todayUTC(), existingDue, fromFreezer, toLoc.IsFreezer, p.DefaultDueDaysOnFreeze, p.DefaultDueDaysOnThaw))
 	now := db.NowUTC()
 	if _, err := s.DB.ExecContext(ctx, `UPDATE items SET location_id = ?, due_on_date = ?, updated_at = ? WHERE id = ?`, targetLocID, nextDue, now, itemID); err != nil {
 		return nil, nil, nil, err
@@ -1341,7 +1358,7 @@ func (s *Server) handlePrintItemLabel(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) itemLabelPayload(ctx context.Context, r *http.Request, it Item) printer.LabelPayload {
 	dueStr := ""
-	if it.DueOnDate != nil {
+	if !it.DisableDueDate && it.DueOnDate != nil {
 		dueStr = *it.DueOnDate
 	}
 	purchStr := ""
@@ -1424,11 +1441,14 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				if p, err := s.getProductByID(r.Context(), prev.ProductID); err == nil {
-					var existingDue *time.Time
-					if prev.DueOnDate != nil {
-						existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+					nextDue := prev.DueOnDate
+					if !p.DisableDueDate {
+						var existingDue *time.Time
+						if prev.DueOnDate != nil {
+							existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+						}
+						nextDue = domain.FormatDate(domain.CalculateOpenDueDate(today, existingDue, p.DefaultDueDaysOnOpen))
 					}
-					nextDue := domain.FormatDate(domain.CalculateOpenDueDate(today, existingDue, p.DefaultDueDaysOnOpen))
 					if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET opened_on_date = ?, due_on_date = ?, updated_at = ? WHERE id = ? AND opened_on_date IS NULL`, todayStr, nextDue, now, id); err == nil {
 						processed++
 						if updated, err := s.getItemByID(r.Context(), id); err == nil {
@@ -1711,7 +1731,7 @@ func (s *Server) handleBulkUpdateItems(w http.ResponseWriter, r *http.Request, r
 		name := patchTrimmedNullableString(fields, "name", prev.Name)
 		notes := patchTrimmedNullableString(fields, "notes", prev.Notes)
 
-		if targetLocation != nil && !hasDueOnField && prod != nil {
+		if targetLocation != nil && !hasDueOnField && prod != nil && !prod.DisableDueDate {
 			fromFreezer := false
 			if prev.LocationID != nil {
 				if fl, ok := locMap[*prev.LocationID]; ok {

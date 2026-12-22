@@ -313,13 +313,15 @@ export const QrActionPage: React.FC = () => {
     setErrorMsg(null);
     setNotice(null);
     try {
-      const dueDays = product.calculated_due_days ?? product.default_due_days;
+      const dueDays = product.disable_due_date
+        ? null
+        : (product.calculated_due_days ?? product.default_due_days);
       const payload: Record<string, unknown> = {
         product_id: product.id,
         location_id: product.default_location_id,
         quantity: 1,
       };
-      if (dueDays != null && dueDays > 0) {
+      if (!product.disable_due_date && dueDays != null && dueDays > 0) {
         payload.due_on_date = addDaysISO(dueDays);
       }
       const res = await apiFetch<{ items: Item[]; print_warnings?: string[]; pdf_urls?: string[] }>("/api/items", {
@@ -501,9 +503,11 @@ export const QrActionPage: React.FC = () => {
               )}
               {item.variant_name && <p className="text-sm text-slate-600 dark:text-slate-400">{item.variant_name}</p>}
             </div>
-            <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${badge.className}`}>
-              {badge.label}
-            </span>
+            {!product?.disable_due_date && (
+              <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${badge.className}`}>
+                {badge.label}
+              </span>
+            )}
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
@@ -717,7 +721,7 @@ export const QrActionPage: React.FC = () => {
                 <span className="text-xs text-amber-50 dark:text-amber-100">
                   {nextItem.name ? `${nextItem.name} · ` : ""}
                   {nextItem.location_name || "No location"}
-                  {nextItem.due_on_date ? ` · Due ${nextItem.due_on_date}` : ""}
+                  {!product.disable_due_date && nextItem.due_on_date ? ` · Due ${nextItem.due_on_date}` : ""}
                 </span>
               </button>
             </div>
@@ -755,7 +759,7 @@ export const QrActionPage: React.FC = () => {
           {items.length > 0 && (
             <div className="mt-5 space-y-2">
               <div className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-                In-stock items (soonest due first)
+                {product.disable_due_date ? "In-stock items" : "In-stock items (soonest due first)"}
               </div>
               <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40">
                 {items.map((it) => {
@@ -773,14 +777,18 @@ export const QrActionPage: React.FC = () => {
                               <span className="text-xs text-slate-600 dark:text-slate-400">· {it.variant_name}</span>
                             )}
                           </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-                            <span className={`rounded-full px-2 py-0.5 ${badge.className}`}>{badge.label}</span>
-                            {it.opened_on_date && (
-                              <span className="rounded-full bg-sky-50 dark:bg-sky-500/15 px-2 py-0.5 text-sky-700 dark:text-sky-300">
-                                Opened {it.opened_on_date}
-                              </span>
-                            )}
-                          </div>
+                          {(!product.disable_due_date || it.opened_on_date) && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                              {!product.disable_due_date && (
+                                <span className={`rounded-full px-2 py-0.5 ${badge.className}`}>{badge.label}</span>
+                              )}
+                              {it.opened_on_date && (
+                                <span className="rounded-full bg-sky-50 dark:bg-sky-500/15 px-2 py-0.5 text-sky-700 dark:text-sky-300">
+                                  Opened {it.opened_on_date}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5">
                           <button

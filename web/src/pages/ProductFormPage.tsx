@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { ApiError, apiFetch, Category, fetchCategoryFields, invalidateInventoryQueries, Location, Product, ProductDetailResponse, usePrintersEnabled } from "../api";
 import {
   CustomFieldDraftMap,
@@ -48,7 +49,9 @@ export const ProductFormPage: React.FC = () => {
   const [openDays, setOpenDays] = useState("");
   const [freezeDays, setFreezeDays] = useState("");
   const [thawDays, setThawDays] = useState("");
-  const [useAvg, setUseAvg] = useState(!isEdit);
+  const [trackDueDates, setTrackDueDates] = useState(true);
+  const [dueMode, setDueMode] = useState<"rolling" | "fixed" | "manual">("rolling");
+  const [lifecycleOpen, setLifecycleOpen] = useState(false);
   const [useItemNames, setUseItemNames] = useState(false);
   const [useItemMeasurements, setUseItemMeasurements] = useState(false);
   const [minVal, setMinVal] = useState("");
@@ -111,7 +114,19 @@ export const ProductFormPage: React.FC = () => {
       setOpenDays(p.default_due_days_on_open != null ? String(p.default_due_days_on_open) : "");
       setFreezeDays(p.default_due_days_on_freeze != null ? String(p.default_due_days_on_freeze) : "");
       setThawDays(p.default_due_days_on_thaw != null ? String(p.default_due_days_on_thaw) : "");
-      setUseAvg(p.use_average_for_due_date);
+      setTrackDueDates(!p.disable_due_date);
+      setDueMode(
+        p.use_average_for_due_date
+          ? "rolling"
+          : p.default_due_days != null
+            ? "fixed"
+            : "manual"
+      );
+      setLifecycleOpen(
+        p.default_due_days_on_open != null ||
+          p.default_due_days_on_freeze != null ||
+          p.default_due_days_on_thaw != null
+      );
       setUseItemNames(Boolean(p.use_item_names));
       setUseItemMeasurements(Boolean(p.use_item_measurements));
       setMinVal(p.minimum_value != null ? String(p.minimum_value) : "");
@@ -248,11 +263,12 @@ export const ProductFormPage: React.FC = () => {
       name,
       category_id: categoryId,
       default_location_id: locationId,
-      default_due_days: useAvg ? null : dueDays ? Number(dueDays) : null,
+      default_due_days: dueMode === "fixed" && dueDays ? Number(dueDays) : null,
       default_due_days_on_open: openDays ? Number(openDays) : null,
       default_due_days_on_freeze: freezeDays ? Number(freezeDays) : null,
       default_due_days_on_thaw: thawDays ? Number(thawDays) : null,
-      use_average_for_due_date: useAvg,
+      use_average_for_due_date: dueMode === "rolling",
+      disable_due_date: !trackDueDates,
       use_item_names: useItemNames,
       use_item_measurements: useItemMeasurements,
       minimum_value: minVal ? Number(minVal) : null,
@@ -377,30 +393,138 @@ export const ProductFormPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
-          Due Days
-          <OptionalNumberInput
-            disabled={useAvg}
-            value={useAvg ? "" : dueDays}
-            placeholder={useAvg ? "Auto" : ""}
-            onChange={setDueDays}
-            className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white disabled:cursor-not-allowed disabled:opacity-50"
-          />
-        </label>
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
-          On Open (days)
-          <OptionalNumberInput value={openDays} onChange={setOpenDays} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white" />
-        </label>
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
-          On Freeze (days)
-          <OptionalNumberInput value={freezeDays} onChange={setFreezeDays} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white" />
-        </label>
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
-          On Thaw (days)
-          <OptionalNumberInput value={thawDays} onChange={setThawDays} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white" />
-        </label>
-      </div>
+      {(() => {
+        const lifecycleSummaryParts: string[] = [];
+        if (openDays) lifecycleSummaryParts.push(`Open ${openDays}d`);
+        if (freezeDays) lifecycleSummaryParts.push(`Freeze ${freezeDays}d`);
+        if (thawDays) lifecycleSummaryParts.push(`Thaw ${thawDays}d`);
+        const lifecycleSummary = lifecycleSummaryParts.length > 0 ? lifecycleSummaryParts.join(" · ") : "None set";
+        return (
+          <div
+            data-testid="due-date-tracking-card"
+            className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Due Date Tracking</h3>
+                {!trackDueDates && (
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Disabled — due date fields, labels, and expiration reminders are hidden for this product.
+                  </p>
+                )}
+              </div>
+              <label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={trackDueDates}
+                  onChange={(e) => setTrackDueDates(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                Track due dates
+              </label>
+            </div>
+
+            {trackDueDates && (
+              <>
+                <div className="space-y-2">
+                  <div className="text-xs text-slate-600 dark:text-slate-400">Default on purchase</div>
+                  <div
+                    role="radiogroup"
+                    aria-label="Default on purchase"
+                    className="grid grid-cols-3 gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-1"
+                  >
+                    {(
+                      [
+                        { value: "rolling", label: "Rolling average" },
+                        { value: "fixed", label: "Fixed days" },
+                        { value: "manual", label: "Manual" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = dueMode === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setDueMode(opt.value)}
+                          className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                            active
+                              ? "bg-indigo-600 text-white shadow-sm"
+                              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {dueMode === "fixed" && (
+                    <label className="block max-w-[180px] text-xs text-slate-600 dark:text-slate-400">
+                      Due Days
+                      <OptionalNumberInput
+                        value={dueDays}
+                        onChange={setDueDays}
+                        placeholder="e.g. 14"
+                        className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                      />
+                    </label>
+                  )}
+                </div>
+
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5">
+                  <button
+                    type="button"
+                    aria-expanded={lifecycleOpen}
+                    onClick={() => setLifecycleOpen((open) => !open)}
+                    className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      {lifecycleOpen ? (
+                        <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 text-slate-500" />
+                      )}
+                      Lifecycle rules (On Open, Freeze, Thaw)
+                    </span>
+                    <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                      {lifecycleSummary}
+                    </span>
+                  </button>
+                  {lifecycleOpen && (
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <label className="block text-xs text-slate-600 dark:text-slate-400">
+                        On Open (days)
+                        <OptionalNumberInput
+                          value={openDays}
+                          onChange={setOpenDays}
+                          className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        />
+                      </label>
+                      <label className="block text-xs text-slate-600 dark:text-slate-400">
+                        On Freeze (days)
+                        <OptionalNumberInput
+                          value={freezeDays}
+                          onChange={setFreezeDays}
+                          className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        />
+                      </label>
+                      <label className="block text-xs text-slate-600 dark:text-slate-400">
+                        On Thaw (days)
+                        <OptionalNumberInput
+                          value={thawDays}
+                          onChange={setThawDays}
+                          className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })()}
 
       <div className={`grid grid-cols-1 gap-4 ${printersEnabled ? "sm:grid-cols-2" : ""}`}>
         <label className="block text-xs text-slate-600 dark:text-slate-400">
@@ -418,11 +542,6 @@ export const ProductFormPage: React.FC = () => {
           </label>
         )}
       </div>
-
-      <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
-        <input type="checkbox" checked={useAvg} onChange={(e) => setUseAvg(e.target.checked)} />
-        Calculate due date from rolling average of recent purchases
-      </label>
 
       <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
         <input type="checkbox" checked={useItemNames} onChange={(e) => setUseItemNames(e.target.checked)} />

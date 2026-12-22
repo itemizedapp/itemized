@@ -81,6 +81,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [setAsDefaultLocation, setSetAsDefaultLocation] = useState<boolean>(false);
   const [dueManuallyEdited, setDueManuallyEdited] = useState(false);
   const [dueOn, setDueOn] = useState(() => {
+    if (product.disable_due_date) return "";
     const loc = locations.find((l) => l.id === product.default_location_id);
     return computeDefaultDueISO(
       localTodayISO(),
@@ -130,7 +131,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   }, [submitting, onClose]);
 
   useEffect(() => {
-    if (dueManuallyEdited) return;
+    if (dueManuallyEdited || product.disable_due_date) return;
     const loc = locations.find((l) => l.id === purchaseLocId);
     setDueOn(
       computeDefaultDueISO(
@@ -146,6 +147,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     purchasedOn,
     purchaseLocId,
     locations,
+    product.disable_due_date,
     product.default_due_days,
     product.calculated_due_days,
     product.default_due_days_on_freeze,
@@ -268,7 +270,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
           ? { set_as_default_location: true }
           : {}),
         purchased_on_date: purchasedOn || undefined,
-        due_on_date: dueOn || undefined,
+        ...(product.disable_due_date ? {} : { due_on_date: dueOn || undefined }),
         quantity,
         name: itemName.trim() || undefined,
         notes: notes.trim() || undefined,
@@ -367,6 +369,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
               setDueOn(val);
               setDueManuallyEdited(true);
             }}
+            disableDueDate={Boolean(product.disable_due_date)}
             labelPrintMode={labelPrintMode}
             onLabelPrintModeChange={setLabelPrintMode}
             goingToFreezer={false}

@@ -85,6 +85,7 @@ interface ItemEditModalProps {
   items: Item[];
   useItemNames?: boolean;
   useItemMeasurements?: boolean;
+  disableDueDate?: boolean;
   defaultMeasurement?: MeasurementDraft;
   variants: Variant[];
   locations: Location[];
@@ -104,6 +105,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   items,
   useItemNames = false,
   useItemMeasurements = false,
+  disableDueDate = false,
   defaultMeasurement,
   variants,
   locations,
@@ -312,7 +314,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
     if (dirtyFields.has("opened_on_date")) {
       fields.opened_on_date = openedOn || null;
     }
-    if (dirtyFields.has("due_on_date")) {
+    if (!disableDueDate && dirtyFields.has("due_on_date")) {
       fields.due_on_date = dueOn || null;
     }
     if (dirtyFields.has("store_id")) {
@@ -541,7 +543,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className={`grid grid-cols-1 gap-3 ${disableDueDate ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
             {(
               [
                 {
@@ -558,13 +560,17 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                   setValue: setOpenedOn,
                   mixed: initial.openC.mixed,
                 },
-                {
-                  key: "due_on_date" as const,
-                  label: "Due Date",
-                  value: dueOn,
-                  setValue: setDueOn,
-                  mixed: initial.dueC.mixed,
-                },
+                ...(!disableDueDate
+                  ? [
+                      {
+                        key: "due_on_date" as const,
+                        label: "Due Date",
+                        value: dueOn,
+                        setValue: setDueOn,
+                        mixed: initial.dueC.mixed,
+                      },
+                    ]
+                  : []),
               ] as const
             ).map((f) => {
               const isDirty = dirtyFields.has(f.key);

@@ -697,4 +697,34 @@ describe("CartReviewModal", () => {
       "cart-review-modal-form"
     );
   });
+
+  it("hides Due Date and sends null due_on_date when disable_due_date is true", async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/shopping/cart/101" && init?.method === "PATCH") {
+          patchBody = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ shopping: EMPTY_SHOPPING }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+      })
+    );
+
+    renderModal({
+      kind: "single",
+      cartItem: makeCartItem({
+        disable_due_date: true,
+        default_due_days_on_freeze: 180,
+        going_to_freezer: true,
+      }),
+    });
+
+    expect(screen.queryByLabelText("Due Date")).not.toBeInTheDocument();
+    expect(screen.getByText("Marks this item for freezer storage at checkout.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+    await waitFor(() => expect(patchBody).not.toBeNull());
+    expect(patchBody).toMatchObject({ due_on_date: null });
+  });
 });

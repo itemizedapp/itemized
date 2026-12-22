@@ -221,6 +221,7 @@ export interface Product {
   default_due_days_on_freeze: number | null;
   default_due_days_on_thaw: number | null;
   use_average_for_due_date: boolean;
+  disable_due_date?: boolean;
   use_item_names?: boolean;
   use_item_measurements?: boolean;
   label_print_mode: "none" | "single" | "per_item";
@@ -682,6 +683,7 @@ export interface ShoppingListItemView {
   default_due_days: number | null;
   calculated_due_days: number | null;
   default_due_days_on_freeze: number | null;
+  disable_due_date?: boolean;
   label_print_mode: "none" | "single" | "per_item";
   price_hint?: ShoppingPriceHint | null;
 }
@@ -733,6 +735,7 @@ export interface ShoppingCartItem {
   default_due_days: number | null;
   calculated_due_days: number | null;
   default_due_days_on_freeze: number | null;
+  disable_due_date?: boolean;
   quantity: number;
   purchased_on_date: string | null;
   due_on_date: string | null;

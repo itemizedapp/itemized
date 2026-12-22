@@ -799,10 +799,17 @@ export const ProductDetailPage: React.FC = () => {
 
       {/* Metadata Summary */}
       {(() => {
+        const showDueDate = !product.disable_due_date;
         const productMeas = formatMeasurement(product);
-        const tileCount = 3 + (printersEnabled ? 1 : 0) + (productMeas ? 1 : 0);
+        const tileCount = 2 + (showDueDate ? 1 : 0) + (printersEnabled ? 1 : 0) + (productMeas ? 1 : 0);
         const gridCols =
-          tileCount === 5 ? "sm:grid-cols-5" : tileCount === 4 ? "sm:grid-cols-4" : "sm:grid-cols-3";
+          tileCount === 5
+            ? "sm:grid-cols-5"
+            : tileCount === 4
+              ? "sm:grid-cols-4"
+              : tileCount === 3
+                ? "sm:grid-cols-3"
+                : "sm:grid-cols-2";
         const populatedProductFields = productCustomFields.filter((f) => {
           if (f.sensitive) {
             return (
@@ -820,16 +827,18 @@ export const ProductDetailPage: React.FC = () => {
             <div className={`grid grid-cols-2 gap-3 ${gridCols}`}>
               <div><div className="text-xs text-slate-600 dark:text-slate-400">In Stock</div><div className="text-lg font-semibold text-slate-900 dark:text-white">{product.in_stock_count}</div></div>
               <div><div className="text-xs text-slate-600 dark:text-slate-400">Min Stock</div><div className="text-lg font-semibold text-slate-900 dark:text-white">{product.minimum_value ?? "—"}</div></div>
-              <div>
-                <div className="text-xs text-slate-600 dark:text-slate-400">Default Due Days</div>
-                <div className="text-lg font-semibold text-slate-900 dark:text-white" data-testid="default-due-days-value">
-                  {product.use_average_for_due_date
-                    ? product.calculated_due_days != null
-                      ? `~${product.calculated_due_days}`
-                      : "—"
-                    : (product.default_due_days ?? "—")}
+              {showDueDate && (
+                <div>
+                  <div className="text-xs text-slate-600 dark:text-slate-400">Default Due Days</div>
+                  <div className="text-lg font-semibold text-slate-900 dark:text-white" data-testid="default-due-days-value">
+                    {product.use_average_for_due_date
+                      ? product.calculated_due_days != null
+                        ? `~${product.calculated_due_days}`
+                        : "—"
+                      : (product.default_due_days ?? "—")}
+                  </div>
                 </div>
-              </div>
+              )}
               {printersEnabled && (
                 <div>
                   <div className="text-xs text-slate-600 dark:text-slate-400">Label Mode</div>
@@ -913,9 +922,10 @@ export const ProductDetailPage: React.FC = () => {
             {/* Mobile stacked cards (no horizontal scroll) */}
             <div className="space-y-2.5 md:hidden" data-testid="items-mobile-list">
               {items.map((it) => {
+                const showDueDate = !product.disable_due_date;
                 const checked = activeSelectedIds.includes(it.id);
                 const measText = formatItemMeasurement(it);
-                const overdue = Boolean(it.due_on_date && it.due_on_date < localTodayISO());
+                const overdue = showDueDate && Boolean(it.due_on_date && it.due_on_date < localTodayISO());
                 const purchaseParts: string[] = [];
                 if (it.price_cents != null) {
                   purchaseParts.push(formatMinorUnits(it.price_cents, currencyCode));
@@ -929,7 +939,7 @@ export const ProductDetailPage: React.FC = () => {
                   revealedItemCFById.get(it.id),
                   `item-mobile-cf-${it.id}`
                 );
-                const hasStatusBadges = Boolean(it.due_on_date || it.opened_on_date);
+                const hasStatusBadges = Boolean((showDueDate && it.due_on_date) || it.opened_on_date);
                 return (
                   <div
                     key={it.id}
@@ -1000,7 +1010,7 @@ export const ProductDetailPage: React.FC = () => {
                     >
                       {hasStatusBadges && (
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {it.due_on_date && (
+                          {showDueDate && it.due_on_date && (
                             <span className={mobileDueBadgeClass(overdue)}>
                               {overdue ? `Overdue ${it.due_on_date}` : `Due ${it.due_on_date}`}
                             </span>
@@ -1051,15 +1061,18 @@ export const ProductDetailPage: React.FC = () => {
                     <th className="py-2 pr-3 font-semibold">Item / Variant</th>
                     <th className="py-2 pr-3 font-semibold">Location</th>
                     <th className="py-2 pr-3 font-semibold">Purchase</th>
-                    <th className="py-2 pr-3 font-semibold">Due</th>
+                    {!product.disable_due_date && (
+                      <th className="py-2 pr-3 font-semibold">Due</th>
+                    )}
                     <th className="py-2 text-right font-semibold">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
                   {items.map((it) => {
+                    const showDueDate = !product.disable_due_date;
                     const checked = activeSelectedIds.includes(it.id);
                     const measText = formatItemMeasurement(it);
-                    const overdue = Boolean(it.due_on_date && it.due_on_date < localTodayISO());
+                    const overdue = showDueDate && Boolean(it.due_on_date && it.due_on_date < localTodayISO());
                     const hasPurchaseFields = Boolean(it.store_name) || it.price_cents != null;
                     const customFieldsNode = renderFieldEntries(
                       itemCustomFields,
@@ -1113,6 +1126,9 @@ export const ProductDetailPage: React.FC = () => {
                             {!it.name && !it.variant_name && !measText && (
                               <span className="text-slate-500">—</span>
                             )}
+                            {!showDueDate && it.opened_on_date && (
+                              <span className={openedBadgeClass}>Opened {it.opened_on_date}</span>
+                            )}
                           </div>
                           {it.notes && (
                             <p className="mt-1 max-w-xs whitespace-pre-wrap break-words text-xs text-slate-600 dark:text-slate-400">
@@ -1154,21 +1170,23 @@ export const ProductDetailPage: React.FC = () => {
                             <span className="text-slate-500">—</span>
                           )}
                         </td>
-                        <td className="py-2.5 pr-3 align-top">
-                          <div className="flex flex-col items-start gap-1">
-                            {it.due_on_date ? (
-                              <span className={dueStatusClass(overdue)}>
-                                {it.due_on_date}
-                                {overdue ? " · Overdue" : ""}
-                              </span>
-                            ) : (
-                              <span className="text-xs text-slate-500">—</span>
-                            )}
-                            {it.opened_on_date && (
-                              <span className={openedBadgeClass}>Opened {it.opened_on_date}</span>
-                            )}
-                          </div>
-                        </td>
+                        {showDueDate && (
+                          <td className="py-2.5 pr-3 align-top">
+                            <div className="flex flex-col items-start gap-1">
+                              {it.due_on_date ? (
+                                <span className={dueStatusClass(overdue)}>
+                                  {it.due_on_date}
+                                  {overdue ? " · Overdue" : ""}
+                                </span>
+                              ) : (
+                                <span className="text-xs text-slate-500">—</span>
+                              )}
+                              {it.opened_on_date && (
+                                <span className={openedBadgeClass}>Opened {it.opened_on_date}</span>
+                              )}
+                            </div>
+                          </td>
+                        )}
                         <td className="whitespace-nowrap py-2.5 align-top text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
@@ -1480,6 +1498,7 @@ export const ProductDetailPage: React.FC = () => {
           items={editingItems}
           useItemNames={Boolean(product.use_item_names)}
           useItemMeasurements={Boolean(product.use_item_measurements)}
+          disableDueDate={Boolean(product.disable_due_date)}
           defaultMeasurement={
             product.use_item_measurements ? measurementFromEntity(product) : undefined
           }

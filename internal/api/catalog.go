@@ -91,6 +91,7 @@ type Product struct {
 	DefaultDueDaysOnFreeze      *int           `json:"default_due_days_on_freeze"`
 	DefaultDueDaysOnThaw        *int           `json:"default_due_days_on_thaw"`
 	UseAverageForDueDate        bool           `json:"use_average_for_due_date"`
+	DisableDueDate              bool           `json:"disable_due_date"`
 	UseItemNames                bool           `json:"use_item_names"`
 	UseItemMeasurements         bool           `json:"use_item_measurements"`
 	LabelPrintMode              string         `json:"label_print_mode"`
@@ -770,6 +771,7 @@ type productInput struct {
 	DefaultDueDaysOnFreeze      *int           `json:"default_due_days_on_freeze"`
 	DefaultDueDaysOnThaw        *int           `json:"default_due_days_on_thaw"`
 	UseAverageForDueDate        bool           `json:"use_average_for_due_date"`
+	DisableDueDate              bool           `json:"disable_due_date"`
 	UseItemNames                bool           `json:"use_item_names"`
 	UseItemMeasurements         bool           `json:"use_item_measurements"`
 	LabelPrintMode              string         `json:"label_print_mode"`
@@ -824,7 +826,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	const selectProductCols = `
 			SELECT p.id, p.legacy_uuid, p.name, p.category_id, p.default_location_id,
 			       p.default_due_days, p.default_due_days_on_open, p.default_due_days_on_freeze, p.default_due_days_on_thaw,
-			       p.use_average_for_due_date, p.use_item_names, p.use_item_measurements, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
+			       p.use_average_for_due_date, p.disable_due_date, p.use_item_names, p.use_item_measurements, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
 			       p.shopping_list_quantity,
 			       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit, p.length_value, p.length_unit,
 			       p.count_value, p.count_unit,
@@ -1019,14 +1021,15 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	}
 	stats := make(map[int64]*stockStat)
 	statRows, err := s.DB.QueryContext(ctx, `
-		SELECT product_id, id, location_id, due_on_date
-		FROM items
-		WHERE consumed_on_date IS NULL
+		SELECT i.product_id, i.id, i.location_id, i.due_on_date
+		FROM items i
+		JOIN products p ON p.id = i.product_id
+		WHERE i.consumed_on_date IS NULL
 		ORDER BY
-			product_id ASC,
-			CASE WHEN due_on_date IS NULL OR due_on_date = '' THEN 1 ELSE 0 END ASC,
-			due_on_date ASC,
-			id ASC
+			i.product_id ASC,
+			CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END ASC,
+			CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC,
+			i.id ASC
 	`)
 	if err != nil {
 		return nil, err
@@ -1066,21 +1069,30 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		p := &products[i]
 		if st, ok := stats[p.ID]; ok {
 			p.InStockCount = st.count
-			p.NextDueOnDate = st.nextDue
+			if !p.DisableDueDate {
+				p.NextDueOnDate = st.nextDue
+			}
 			p.NextLocationName = st.nextLocName
 			p.NextItemID = st.nextItemID
 		}
 		p.LowStock = domain.IsLowStock(p.InStockCount, p.MinimumValue)
 		p.LowStockAmount = domain.LowStockAmount(p.InStockCount, p.MinimumValue)
 		p.OnShoppingList = domain.IsOnShoppingList(p.InStockCount, p.MinimumValue, p.ManuallyAddedToShoppingList, p.ShoppingListQuantity)
-		if p.NextDueOnDate != nil {
-			if t, err := domain.ParseDate(*p.NextDueOnDate); err == nil && t != nil {
-				p.DueSoon = domain.IsDueSoon(t, today, 7)
-				p.Overdue = domain.IsOverdue(t, today)
+		if p.DisableDueDate {
+			p.NextDueOnDate = nil
+			p.DueSoon = false
+			p.Overdue = false
+			p.CalculatedDueDays = nil
+		} else {
+			if p.NextDueOnDate != nil {
+				if t, err := domain.ParseDate(*p.NextDueOnDate); err == nil && t != nil {
+					p.DueSoon = domain.IsDueSoon(t, today, 7)
+					p.Overdue = domain.IsOverdue(t, today)
+				}
 			}
-		}
-		if p.UseAverageForDueDate {
-			p.CalculatedDueDays = s.productRollingAverageDueDays(ctx, p.ID)
+			if p.UseAverageForDueDate {
+				p.CalculatedDueDays = s.productRollingAverageDueDays(ctx, p.ID)
+			}
 		}
 	}
 	if err := s.attachProductListCustomFields(ctx, products, catMap); err != nil {
@@ -1098,11 +1110,11 @@ func scanProduct(r rowScanner) (Product, error) {
 	var lu, volU, wtU, lenU, cntU sql.NullString
 	var defDue, openDue, frzDue, thawDue, minVal, shopQty sql.NullInt64
 	var volV, wtV, lenV, cntV sql.NullFloat64
-	var useAvg, useItemNames, useItemMeasurements, manShop int
+	var useAvg, disableDue, useItemNames, useItemMeasurements, manShop int
 	err := r.Scan(
 		&p.ID, &lu, &p.Name, &p.CategoryID, &p.DefaultLocationID,
 		&defDue, &openDue, &frzDue, &thawDue,
-		&useAvg, &useItemNames, &useItemMeasurements, &p.LabelPrintMode, &minVal, &manShop,
+		&useAvg, &disableDue, &useItemNames, &useItemMeasurements, &p.LabelPrintMode, &minVal, &manShop,
 		&shopQty,
 		&volV, &volU, &wtV, &wtU, &lenV, &lenU,
 		&cntV, &cntU,
@@ -1121,6 +1133,7 @@ func scanProduct(r rowScanner) (Product, error) {
 	p.MinimumValue = nullIntPtr(minVal)
 	p.ShoppingListQuantity = nullIntPtr(shopQty)
 	p.UseAverageForDueDate = useAvg != 0
+	p.DisableDueDate = disableDue != 0
 	p.UseItemNames = useItemNames != 0
 	p.UseItemMeasurements = useItemMeasurements != 0
 	p.ManuallyAddedToShoppingList = manShop != 0
@@ -1547,14 +1560,14 @@ func (s *Server) insertProduct(ctx context.Context, exec sqlExecer, req productI
 		INSERT INTO products (
 			id, name, category_id, default_location_id,
 			default_due_days, default_due_days_on_open, default_due_days_on_freeze, default_due_days_on_thaw,
-			use_average_for_due_date, use_item_names, use_item_measurements, label_print_mode, minimum_value, manually_added_to_shopping_list,
+			use_average_for_due_date, disable_due_date, use_item_names, use_item_measurements, label_print_mode, minimum_value, manually_added_to_shopping_list,
 			volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit,
 			count_value, count_unit,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, nextID, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
-		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
+		boolToInt(req.UseAverageForDueDate), boolToInt(req.DisableDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
 		req.CountValue, req.CountUnit,
 		now, now)
@@ -2414,14 +2427,14 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		UPDATE products SET
 			name = ?, category_id = ?, default_location_id = ?,
 			default_due_days = ?, default_due_days_on_open = ?, default_due_days_on_freeze = ?, default_due_days_on_thaw = ?,
-			use_average_for_due_date = ?, use_item_names = ?, use_item_measurements = ?, label_print_mode = ?, minimum_value = ?, manually_added_to_shopping_list = ?,
+			use_average_for_due_date = ?, disable_due_date = ?, use_item_names = ?, use_item_measurements = ?, label_print_mode = ?, minimum_value = ?, manually_added_to_shopping_list = ?,
 			volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?,
 			count_value = ?, count_unit = ?,
 			updated_at = ?
 		WHERE id = ?
 	`, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
-		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
+		boolToInt(req.UseAverageForDueDate), boolToInt(req.DisableDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
 		req.CountValue, req.CountUnit,
 		now, id)

@@ -5008,5 +5008,118 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     expect(screen.getByRole("button", { name: "Default location" })).toHaveTextContent("Pantry");
     expect(screen.getByRole("checkbox", { name: /Going to freezer/i })).not.toBeChecked();
   });
+
+  it("hides Due Date and omits due_on_date for disabled products and inline new products with Track due dates OFF", async () => {
+    const submittedPayloads: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/scan/resolve") {
+          const body = JSON.parse(String(init?.body || "{}"));
+          if (body.input === "000111222333") {
+            return new Response(
+              JSON.stringify({
+                kind: "barcode",
+                variant_id: 10,
+                variant_name: "6-Roll",
+                barcode: { id: 1, variant_id: 10, barcode: "000111222333", default_quantity: 1 },
+                product: {
+                  id: 77,
+                  name: "Paper Towels",
+                  category_id: 1,
+                  category_name: "Household",
+                  default_location_id: 1,
+                  default_location_name: "Closet",
+                  default_due_days: 14,
+                  calculated_due_days: null,
+                  default_due_days_on_open: null,
+                  default_due_days_on_freeze: null,
+                  default_due_days_on_thaw: null,
+                  use_average_for_due_date: false,
+                  disable_due_date: true,
+                  label_print_mode: "per_item",
+                  minimum_value: null,
+                  manually_added_to_shopping_list: false,
+                  volume_value: null,
+                  volume_unit: null,
+                  weight_value: null,
+                  weight_unit: null,
+                  length_value: null,
+                  length_unit: null,
+                  count_value: null,
+                  count_unit: null,
+                  in_stock_count: 1,
+                  next_due_on_date: null,
+                  on_shopping_list: false,
+                  low_stock: false,
+                  due_soon: false,
+                  overdue: false,
+                },
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response(JSON.stringify({ kind: "unknown" }), { status: 200 });
+        }
+        if (url === "/api/upc/lookup") {
+          return new Response(JSON.stringify({ found: false }), { status: 200 });
+        }
+        if (url === "/api/upc/classify") {
+          return new Response(JSON.stringify({ enabled: false }), { status: 200 });
+        }
+        if (url === "/api/workflows/purchase" && init?.method === "POST") {
+          submittedPayloads.push(JSON.parse(String(init.body)));
+          return new Response(JSON.stringify({ items: [{ id: 1 }], print_warnings: [] }), { status: 201 });
+        }
+        return new Response(JSON.stringify({ products: [], categories: [], locations: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          defaultPurchaseDestination="immediate"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Household", parent_id: null, hierarchy_name: "Household" }]}
+          locations={[{ id: 1, name: "Closet", parent_id: null, is_freezer: false, hierarchy_name: "Closet" }]}
+        />
+      </QueryClientProvider>
+    );
+
+    // (a) Existing disabled product hides Due Date and omits due_on_date.
+    const scanInput = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(scanInput, { target: { value: "000111222333" } });
+    fireEvent.submit(scanInput.closest("form")!);
+
+    expect(await screen.findByText(/Confirm & Add: Paper Towels/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Due Date")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Add/i }));
+    await waitFor(() => expect(submittedPayloads).toHaveLength(1));
+    expect(submittedPayloads[0]).not.toHaveProperty("due_on_date");
+
+    // (b) Inline new product with Track due dates OFF hides Due Date and sends disable_due_date: true.
+    fireEvent.change(scanInput, { target: { value: "000999888777" } });
+    fireEvent.submit(scanInput.closest("form")!);
+
+    fireEvent.change(await screen.findByLabelText("Product name"), { target: { value: "Foil" } });
+    fireEvent.click(screen.getByRole("button", { name: "New product category" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Household" }));
+    fireEvent.click(screen.getByRole("button", { name: "Purchase location" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Closet" }));
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Track due dates" }));
+    expect(screen.queryByLabelText("Due Date")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Add/i }));
+    await waitFor(() => expect(submittedPayloads).toHaveLength(2));
+    expect(submittedPayloads[1]).not.toHaveProperty("due_on_date");
+    expect(submittedPayloads[1].new_product).toMatchObject({
+      name: "Foil",
+      disable_due_date: true,
+    });
+  });
 });
 

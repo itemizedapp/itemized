@@ -3665,4 +3665,101 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
     const desktopCellsC = within(desktopRowC).getAllByRole("cell");
     expect(desktopCellsC[4]).toHaveTextContent("—");
   });
+
+  it("hides due-date tile, desktop Due column, mobile due pills, and modal Due Date inputs when disable_due_date is true", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              printers_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "admin" },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(
+            JSON.stringify({
+              ...MOCK_PRODUCT_RESPONSE,
+              product: {
+                ...MOCK_PRODUCT_RESPONSE.product,
+                name: "Paper Towels",
+                disable_due_date: true,
+                default_due_days: 14,
+                in_stock_count: 1,
+              },
+              items: [
+                {
+                  ...MOCK_PRODUCT_RESPONSE.items[0],
+                  id: 201,
+                  due_on_date: "2020-01-15",
+                  opened_on_date: "2026-12-01",
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/locations") {
+          return new Response(
+            JSON.stringify({ locations: [{ id: 1, name: "Closet", parent_id: null, is_freezer: false, hierarchy_name: "Closet" }] }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Paper Towels");
+
+    // Metadata card omits Default Due Days tile.
+    expect(within(screen.getByTestId("product-metadata-card")).queryByText("Default Due Days")).not.toBeInTheDocument();
+
+    // Desktop table omits Due column and moves Opened badge into Item / Variant cell.
+    const table = screen.getByRole("table");
+    const headers = within(table).getAllByRole("columnheader").map((th) => th.textContent?.trim());
+    expect(headers).toEqual(["", "Item / Variant", "Location", "Purchase", "Actions"]);
+    const desktopRow = screen.getByTestId("item-desktop-row-201");
+    const desktopCells = within(desktopRow).getAllByRole("cell");
+    expect(within(desktopCells[1]).getByText("Opened 2026-12-01")).toBeInTheDocument();
+    expect(within(desktopRow).queryByText(/2020-01-15/)).not.toBeInTheDocument();
+
+    // Mobile card suppresses legacy overdue/due pills while keeping Opened badge.
+    const mobileFooter = screen.getByTestId("item-mobile-footer-201");
+    expect(within(mobileFooter).queryByText(/Overdue/i)).not.toBeInTheDocument();
+    expect(within(mobileFooter).queryByText(/Due /i)).not.toBeInTheDocument();
+    expect(within(mobileFooter).getByText("Opened 2026-12-01")).toBeInTheDocument();
+
+    // Add Item modal omits Due Date input.
+    fireEvent.click(screen.getByRole("button", { name: /Add Item/i }));
+    const addModal = await screen.findByTestId("add-item-modal");
+    expect(within(addModal).queryByLabelText("Due Date")).not.toBeInTheDocument();
+    fireEvent.click(within(addModal).getByRole("button", { name: "Close add item modal" }));
+
+    // ItemEditModal omits Due Date input while keeping Purchased Date and Opened Date.
+    editItemViaMenu(table, "desktop", 201);
+    const editModal = await screen.findByTestId("item-edit-modal");
+    expect(within(editModal).queryByLabelText("Due Date")).not.toBeInTheDocument();
+    expect(within(editModal).getByLabelText("Purchased Date")).toBeInTheDocument();
+    expect(within(editModal).getByLabelText("Opened Date")).toBeInTheDocument();
+  });
 });

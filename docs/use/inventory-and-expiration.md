@@ -26,8 +26,11 @@ Use sidebar filters for **In Stock**, **Shopping List**, **Due Soon**, **Overdue
 
 ## Due-date rules
 
-- **Rolling-average due days** default on new products (`~X` days) from recent purchases (configure in **Settings → General**); uncheck for manual **Default Due Days**.
-- **Open, freeze, thaw rules**: Optional offsets recalculate due dates on opening or freezer transfers.
+Product forms group all due-date controls into a single **Due Date Tracking** card:
+
+- **Track due dates**: Toggle on by default for new products. Turn it off for non-perishables (like paper goods or cleaning supplies) to hide due-date inputs, metadata tiles, table columns, label due dates, and expiration reminders across the app. Disabling is non-destructive—saved rules and existing dates remain preserved if you turn tracking back on later.
+- **Default on purchase**: Choose **Rolling average** (`~X` days from recent purchases, configured in **Settings → General**), **Fixed days** (enter a manual `Due Days` value), or **Manual** (no auto-fill; enter package dates yourself).
+- **Lifecycle rules (On Open, Freeze, Thaw)**: Expand to set optional day offsets that recalculate due dates on opening or freezer transfers (auto-expanded when any rule is set).
 
 ## Managing items
 

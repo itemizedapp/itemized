@@ -125,6 +125,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         defaultDueDays: activeCartItem.default_due_days,
         calculatedDueDays: activeCartItem.calculated_due_days,
         defaultDueDaysOnFreeze: activeCartItem.default_due_days_on_freeze,
+        disableDueDate: Boolean(activeCartItem.disable_due_date),
         defaultLocationIsFreezer: activeCartItem.default_location_is_freezer,
         labelPrintMode: activeCartItem.label_print_mode,
       };
@@ -134,6 +135,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         defaultDueDays: activeListItem.default_due_days,
         calculatedDueDays: activeListItem.calculated_due_days,
         defaultDueDaysOnFreeze: activeListItem.default_due_days_on_freeze,
+        disableDueDate: Boolean(activeListItem.disable_due_date),
         defaultLocationIsFreezer: activeListItem.default_location_is_freezer,
         labelPrintMode: activeListItem.label_print_mode,
       };
@@ -142,6 +144,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       defaultDueDays: null,
       calculatedDueDays: null,
       defaultDueDaysOnFreeze: null,
+      disableDueDate: false,
       defaultLocationIsFreezer: false,
       labelPrintMode: "per_item" as const,
     };
@@ -227,7 +230,10 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       setQuantity(Math.max(1, activeCartItem.quantity));
       setPurchasedOn(pDate);
       setGoingToFreezer(activeCartItem.going_to_freezer);
-      if (activeCartItem.due_on_date) {
+      if (activeCartItem.disable_due_date) {
+        setDueOn("");
+        setDueManuallyEdited(false);
+      } else if (activeCartItem.due_on_date) {
         setDueOn(activeCartItem.due_on_date);
         setDueManuallyEdited(true);
       } else {
@@ -292,13 +298,15 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       setPurchasedOn(today);
       setGoingToFreezer(activeListItem.default_location_is_freezer);
       setDueOn(
-        computeDefaultDueISO(
-          today,
-          activeListItem.default_location_is_freezer,
-          activeListItem.default_due_days,
-          activeListItem.calculated_due_days,
-          activeListItem.default_due_days_on_freeze
-        )
+        activeListItem.disable_due_date
+          ? ""
+          : computeDefaultDueISO(
+              today,
+              activeListItem.default_location_is_freezer,
+              activeListItem.default_due_days,
+              activeListItem.calculated_due_days,
+              activeListItem.default_due_days_on_freeze
+            )
       );
       setDueManuallyEdited(false);
       setLabelPrintMode(activeListItem.label_print_mode);
@@ -319,7 +327,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
 
   // Keep Due Date synced with Purchased Date & Going to Freezer until manually edited.
   useEffect(() => {
-    if (dueManuallyEdited || activeProductId <= 0) return;
+    if (dueManuallyEdited || activeProductId <= 0 || activeMeta.disableDueDate) return;
     setDueOn(
       computeDefaultDueISO(
         purchasedOn || localTodayISO(),
@@ -334,6 +342,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     goingToFreezer,
     dueManuallyEdited,
     activeProductId,
+    activeMeta.disableDueDate,
     activeMeta.defaultDueDays,
     activeMeta.calculatedDueDays,
     activeMeta.defaultDueDaysOnFreeze,
@@ -612,7 +621,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               item_price_cents: parsedItemPrice,
               quantity,
               purchased_on_date: purchasedOn || null,
-              due_on_date: dueOn || null,
+              due_on_date: activeMeta.disableDueDate ? null : dueOn || null,
               going_to_freezer: goingToFreezer,
               notes: notes.trim() || null,
               label_print_mode: labelPrintMode,
@@ -663,7 +672,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               item_price_cents: parsedItemPrice,
               quantity,
               purchased_on_date: purchasedOn || localTodayISO(),
-              due_on_date: dueOn || null,
+              due_on_date: activeMeta.disableDueDate ? null : dueOn || null,
               going_to_freezer: goingToFreezer,
               notes: notes.trim() || null,
               label_print_mode: labelPrintMode,
@@ -846,6 +855,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               setDueOn(val);
               setDueManuallyEdited(true);
             }}
+            disableDueDate={activeMeta.disableDueDate}
             labelPrintMode={labelPrintMode}
             onLabelPrintModeChange={setLabelPrintMode}
             goingToFreezer={goingToFreezer}

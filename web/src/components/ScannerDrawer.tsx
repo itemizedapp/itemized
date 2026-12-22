@@ -252,6 +252,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [newProdLocId, setNewProdLocId] = useState<number>(0);
   const [newProdDueDays, setNewProdDueDays] = useState("");
   const [newProdUseAvg, setNewProdUseAvg] = useState(true);
+  const [newProdTrackDueDates, setNewProdTrackDueDates] = useState(true);
+  const [newProdDueMode, setNewProdDueMode] = useState<"rolling" | "fixed" | "manual">("rolling");
   const [purchaseBarcode, setPurchaseBarcode] = useState("");
   const [purchaseBarcodeQty, setPurchaseBarcodeQty] = useState(1);
   const [secondBarcode, setSecondBarcode] = useState("");
@@ -621,6 +623,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setLookupPhase("idle");
     setNewProdDueDays("");
     setNewProdUseAvg(true);
+    setNewProdTrackDueDates(true);
+    setNewProdDueMode("rolling");
     setNewProdMeasurement(EMPTY_MEASUREMENT);
     setVariantMeasurement(EMPTY_MEASUREMENT);
     setVariantName("");
@@ -714,6 +718,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   useEffect(() => {
     if (mode !== "purchase" || dueManuallyEdited) return;
     if (purchaseProduct && !creatingNew) {
+      if (purchaseProduct.disable_due_date) {
+        setPurchaseDueDate("");
+        return;
+      }
       const locFreezer = Boolean(
         effectiveLocations.find((l) => l.id === purchaseLocId)?.is_freezer
       );
@@ -794,13 +802,15 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setItemMeasurement(p.use_item_measurements ? measurementFromEntity(p) : EMPTY_MEASUREMENT);
     setPriceMode(p.use_item_measurements ? "unit" : "each");
     setPurchaseDueDate(
-      computeDefaultDueISO(
-        today,
-        defaultFreezer,
-        p.default_due_days ?? null,
-        p.calculated_due_days ?? null,
-        p.default_due_days_on_freeze ?? null
-      )
+      p.disable_due_date
+        ? ""
+        : computeDefaultDueISO(
+            today,
+            defaultFreezer,
+            p.default_due_days ?? null,
+            p.calculated_due_days ?? null,
+            p.default_due_days_on_freeze ?? null
+          )
     );
     setPurchasePrintMode(p.label_print_mode);
     setPurchaseQty(Math.max(baseQty, unreviewedQty));
@@ -1043,6 +1053,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setNewProdLocId(0);
     setNewProdDueDays("");
     setNewProdUseAvg(true);
+    setNewProdTrackDueDates(true);
+    setNewProdDueMode("rolling");
     setNewProdMeasurement(EMPTY_MEASUREMENT);
     setVariantMeasurement(EMPTY_MEASUREMENT);
 
@@ -1183,7 +1195,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         second_barcode_quantity: secondBarcodeQty,
         ...(purchaseStoreId != null ? { store_id: purchaseStoreId } : {}),
         purchased_on_date: purchasedOn || undefined,
-        due_on_date: purchaseDueDate || undefined,
+        due_on_date:
+          (creatingNew ? !newProdTrackDueDates : Boolean(purchaseProduct?.disable_due_date))
+            ? undefined
+            : purchaseDueDate || undefined,
         quantity: purchaseQty,
         notes: notes.trim() || undefined,
         label_print_mode: purchasePrintMode,
@@ -1196,8 +1211,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           name: newProdName,
           category_id: newProdCatId,
           default_location_id: effectiveNewLocId,
-          default_due_days: newProdUseAvg ? null : newProdDueDays ? Number(newProdDueDays) : null,
-          use_average_for_due_date: newProdUseAvg,
+          default_due_days: newProdDueMode === "fixed" && newProdDueDays ? Number(newProdDueDays) : null,
+          use_average_for_due_date: newProdDueMode === "rolling",
+          disable_due_date: !newProdTrackDueDates,
           use_item_measurements: newProdUseItemMeasurements,
           label_print_mode: purchasePrintMode,
           ...measurementToPayload(newProdMeasurement, {
@@ -2124,6 +2140,13 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   onNewProdDueDaysChange={setNewProdDueDays}
                   newProdUseAvg={newProdUseAvg}
                   onNewProdUseAvgChange={setNewProdUseAvg}
+                  newProdTrackDueDates={newProdTrackDueDates}
+                  onNewProdTrackDueDatesChange={setNewProdTrackDueDates}
+                  newProdDueMode={newProdDueMode}
+                  onNewProdDueModeChange={(nextMode) => {
+                    setNewProdDueMode(nextMode);
+                    setNewProdUseAvg(nextMode === "rolling");
+                  }}
                   newProdMeasurement={newProdMeasurement}
                   onNewProdMeasurementChange={(next) => {
                     userEditedProdMeasRef.current = true;
@@ -2172,6 +2195,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     setPurchaseDueDate(val);
                     setDueManuallyEdited(true);
                   }}
+                  disableDueDate={Boolean(purchaseProduct?.disable_due_date)}
                   labelPrintMode={purchasePrintMode}
                   onLabelPrintModeChange={setPurchasePrintMode}
                   goingToFreezer={goingToFreezer}

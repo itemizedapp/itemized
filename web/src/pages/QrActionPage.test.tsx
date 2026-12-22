@@ -611,4 +611,93 @@ describe("QrActionPage", () => {
     expect(screen.getByText("— Chicken Tortilla Soup")).toBeInTheDocument();
     expect(screen.queryByText("Pantry Item")).not.toBeInTheDocument();
   });
+
+  it("suppresses due dates and omits due_on_date on Quick Add when disable_due_date is true", async () => {
+    let quickAddBody: Record<string, unknown> | null = null;
+    const disabledProduct = {
+      id: 95,
+      name: "Paper Towels",
+      category_id: 1,
+      category_name: "Household",
+      default_location_id: 1,
+      default_location_name: "Closet",
+      default_due_days: 14,
+      default_due_days_on_open: null,
+      default_due_days_on_freeze: null,
+      default_due_days_on_thaw: null,
+      use_average_for_due_date: false,
+      disable_due_date: true,
+      label_print_mode: "per_item" as const,
+      minimum_value: null,
+      manually_added_to_shopping_list: false,
+      volume_value: null,
+      volume_unit: null,
+      weight_value: null,
+      weight_unit: null,
+      length_value: null,
+      length_unit: null,
+      count_value: null,
+      count_unit: null,
+      in_stock_count: 1,
+      next_due_on_date: null,
+      on_shopping_list: false,
+      low_stock: false,
+      due_soon: false,
+      overdue: false,
+    };
+    const item = {
+      id: 401,
+      product_id: 95,
+      product_name: "Paper Towels",
+      name: null,
+      variant_id: null,
+      variant_name: "",
+      location_id: 1,
+      location_name: "Closet",
+      purchased_on_date: "2026-12-01",
+      opened_on_date: null,
+      due_on_date: "2026-12-15",
+      consumed_on_date: null,
+      notes: null,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Closet", parent_id: null, is_freezer: false, hierarchy_name: "Closet" }] }), { status: 200 });
+        }
+        if (url === "/api/scan/resolve") {
+          return new Response(JSON.stringify({ kind: "product", product: disabledProduct, items: [item] }), { status: 200 });
+        }
+        if (url === "/api/items" && init?.method === "POST") {
+          quickAddBody = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ items: [{ ...item, id: 402 }] }), { status: 201 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/go/p/95"]}>
+          <Routes>
+            <Route path="/go/:kind/:id" element={<QrActionPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByRole("heading", { name: "Paper Towels" })).toBeInTheDocument();
+    expect(screen.queryByText(/Due 2026-12-15/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/soonest due first/i)).not.toBeInTheDocument();
+    expect(screen.getByText("In-stock items")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Quick Add \(\+1\)/i }));
+    await waitFor(() => expect(quickAddBody).not.toBeNull());
+    expect(quickAddBody).not.toHaveProperty("due_on_date");
+  });
 });

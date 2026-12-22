@@ -508,7 +508,7 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 
 	p, _ := s.getProductByID(r.Context(), productID)
 	// Fill auto due date if none was supplied explicitly.
-	if (req.DueOnDate == nil || *req.DueOnDate == "") && p != nil {
+	if (req.DueOnDate == nil || *req.DueOnDate == "") && p != nil && !p.DisableDueDate {
 		if autoDue := s.computeProductDueDate(r.Context(), p, purchDate); autoDue != nil {
 			for _, id := range createdIDs {
 				_, _ = s.DB.ExecContext(r.Context(), `UPDATE items SET due_on_date = ? WHERE id = ?`, *autoDue, id)
@@ -830,11 +830,14 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 				fromFreezer = fl.IsFreezer
 			}
 		}
-		var existingDue *time.Time
-		if prev.DueOnDate != nil {
-			existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+		nextDue := prev.DueOnDate
+		if !prod.DisableDueDate {
+			var existingDue *time.Time
+			if prev.DueOnDate != nil {
+				existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+			}
+			nextDue = domain.FormatDate(domain.CalculateTransferDueDate(today, existingDue, fromFreezer, toLoc.IsFreezer, prod.DefaultDueDaysOnFreeze, prod.DefaultDueDaysOnThaw))
 		}
-		nextDue := domain.FormatDate(domain.CalculateTransferDueDate(today, existingDue, fromFreezer, toLoc.IsFreezer, prod.DefaultDueDaysOnFreeze, prod.DefaultDueDaysOnThaw))
 		transferPlans = append(transferPlans, transferPlan{
 			itemID:  id,
 			prevDue: prev.DueOnDate,
@@ -1847,7 +1850,7 @@ func (s *Server) buildLabelPayload(ctx context.Context, r *http.Request, et stri
 			return printer.LabelPayload{}, err
 		}
 		dueStr := ""
-		if it.DueOnDate != nil {
+		if !it.DisableDueDate && it.DueOnDate != nil {
 			dueStr = *it.DueOnDate
 		}
 		purchStr := ""

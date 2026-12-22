@@ -184,7 +184,7 @@ In the shared Scanner modal, the live camera scanner SHALL ignore QR codes and d
 - **THEN** QR code decoding is immediately enabled in `Consume` and disabled in `Purchase` without stopping or restarting the active camera `MediaStream` or resetting the torch preference
 
 ### Requirement: Streamlined Purchase workflow
-The Purchase workflow in `Scan` SHALL include a destination toggle ordered left-to-right as **`Put Away Immediately`** (left) and **`Add to Cart`** (right) (matching the app's `Inventory` | `Shopping` workspace order), defaulting to **`Add to Cart`** when opened from `/shopping` and **`Put Away Immediately`** when opened elsewhere (while letting the user flip between them without losing resolved product context). In both destinations, the Purchase form SHALL use one cohesive layout matching the Cart Enrichment sheet—displaying `Quantity`, `Purchased Date`, `Due Date`, conditional `Label Mode` (hidden when `printers_enabled` is `false`), a placement slot (**`Going to freezer`** checkbox when `Add to Cart` is active; freezer-aware **`Location`** selector when `Put Away Immediately` is active), optional `Notes`, and collapsible `Variant & Barcode Details` (including an existing-variant selector alongside barcode/pack-quantity/measurement controls)—and its submit button inside `Scan` SHALL use `emerald` semantic styling matching `Purchase` mode.
+The Purchase workflow in `Scan` SHALL include a destination toggle ordered left-to-right as **`Put Away Immediately`** (left) and **`Add to Cart`** (right) (matching the app's `Inventory` | `Shopping` workspace order), defaulting to **`Add to Cart`** when opened from `/shopping` and **`Put Away Immediately`** when opened elsewhere (while letting the user flip between them without losing resolved product context). In both destinations, the Purchase form SHALL use one cohesive layout matching the Cart Enrichment sheet—displaying `Quantity`, `Purchased Date`, conditional `Due Date` (hidden when an existing product has `disable_due_date = true` or when `Track due dates` is turned OFF during inline new-product creation), conditional `Label Mode` (hidden when `printers_enabled` is `false`), a placement slot (**`Going to freezer`** checkbox when `Add to Cart` is active; freezer-aware **`Location`** selector when `Put Away Immediately` is active), optional `Notes`, and collapsible `Variant & Barcode Details` (including an existing-variant selector alongside barcode/pack-quantity/measurement controls)—and its submit button inside `Scan` SHALL use `emerald` semantic styling matching `Purchase` mode. During inline new-product creation, the form SHALL provide a compact **Track due dates** toggle (ON by default) and 3-way mode selector (`Rolling avg`, `Fixed`, `Manual`, revealing `Due Days` when `Fixed`) so users can disable due dates at creation time.
 
 In **`Put Away Immediately`** for an existing product (`!creatingNew`), selecting a `Location` differing from `product.default_location_id` SHALL reveal an unchecked opt-in `"Also set as default location for <Product>"` checkbox (hidden for newly created products or when the chosen location matches the product's current `default_location_id`); submitting with the checkbox enabled SHALL send `set_as_default_location: true` to `POST /api/workflows/purchase` and refresh cached product, inventory, and shopping queries, while submitting with it disabled SHALL leave `products.default_location_id` unchanged.
 
@@ -209,8 +209,16 @@ All barcode resolution, Open Facts UPC lookup (OpenFoodFacts, OpenProductsFacts,
 - **THEN** the Purchase form displays a banner indicating `"2 unreviewed in cart"`, pre-fills `Quantity` with `2` (or barcode pack quantity if larger), and submitting atomically replaces or decrements the unreviewed entry and stages the confirmed entry (`details_confirmed = true`) before resetting the scanner for the next scan
 
 #### Scenario: Purchasing a known barcode
-- **WHEN** a user scans a known retail barcode in Purchase mode for a product with `calculated_due_days = 34` (or `default_due_days = 34`)
+- **WHEN** a user scans a known retail barcode in Purchase mode for a product with `disable_due_date = false` and `calculated_due_days = 34` (or `default_due_days = 34`)
 - **THEN** the UI proceeds directly to the Confirm & Add step pre-populated with the matched product, variant, default quantity, `Purchased Date` (today), `Due Date` set to `today + 34 days`, and either default `Location` (`Put Away Immediately`) or `Going to freezer` (`Add to Cart`), without calling `/api/upc/lookup` or `/api/upc/classify`
+
+#### Scenario: Purchasing an existing product with disabled due dates hides Due Date
+- **WHEN** a user scans a known barcode or selects an existing product in Purchase mode whose `disable_due_date` is `true`
+- **THEN** the `Due Date` input is hidden in Confirm & Add and submitting omits `due_on_date` so created or staged items have no due date
+
+#### Scenario: Creating a new product inline with Track due dates disabled
+- **WHEN** a user enters Create New Product inside Scanner Purchase mode, unchecks `Track due dates`, and submits
+- **THEN** the inline due-mode selector and the item `Due Date` input are hidden immediately and the `new_product` payload sends `disable_due_date: true` without `due_on_date`
 
 #### Scenario: Known barcode scan cancels in-flight lookup and clears stale classification UI
 - **WHEN** an unknown barcode lookup or LLM classification is in flight (or its banner/search hits are visible) in Purchase mode and the user scans a barcode that resolves to an existing variant
@@ -237,7 +245,7 @@ All barcode resolution, Open Facts UPC lookup (OpenFoodFacts, OpenProductsFacts,
 - **THEN** the collapsible optional measurement fields for both the new product and the variant are pre-populated with that measurement, can be expanded and adjusted or cleared by the user, and are persisted on the created product and variant when confirmed
 
 #### Scenario: Selecting an existing product from Purchase search pre-fills Due Date
-- **WHEN** a user searches for or selects an existing product in Purchase mode that has a rolling-average or fixed default due days
+- **WHEN** a user searches for or selects an existing product in Purchase mode that has `disable_due_date = false` and a rolling-average or fixed default due days
 - **THEN** the `Due Date` input is immediately pre-populated with `today + effectiveDueDays` while remaining editable before confirming
 
 #### Scenario: Unknown barcode auto-selects LLM-matched existing product

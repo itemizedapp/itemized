@@ -5,20 +5,25 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProductFormPage } from "./ProductFormPage";
 import { ProductDetailPage } from "./ProductDetailPage";
 
-describe("ProductFormPage rolling-average due days default", () => {
+describe("ProductFormPage Due Date Tracking card", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("checks rolling average by default on new product and disables manual Due Days until unchecked", async () => {
+  it("defaults Track due dates ON, Rolling average selected, Due Days hidden, and lifecycle rules collapsed", async () => {
+    let savedBody: Record<string, unknown> | null = null;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) => {
+      vi.fn(async (url: string, init?: RequestInit) => {
         if (url === "/api/categories") {
           return new Response(JSON.stringify({ categories: [{ id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy" }] }), { status: 200 });
         }
         if (url === "/api/locations") {
           return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+        }
+        if (url === "/api/products" && init?.method === "POST") {
+          savedBody = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ product: { id: 99, ...savedBody } }), { status: 201 });
         }
         return new Response(JSON.stringify({}), { status: 200 });
       })
@@ -30,23 +35,118 @@ describe("ProductFormPage rolling-average due days default", () => {
         <MemoryRouter initialEntries={["/products/new"]}>
           <Routes>
             <Route path="/products/new" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Product Detail</div>} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>
     );
 
-    const checkbox = screen.getByRole("checkbox", {
-      name: /Calculate due date from rolling average/i,
-    }) as HTMLInputElement;
+    const trackToggle = screen.getByRole("checkbox", { name: /Track due dates/i }) as HTMLInputElement;
+    expect(trackToggle.checked).toBe(true);
+
+    const rollingBtn = screen.getByRole("radio", { name: "Rolling average" });
+    const fixedBtn = screen.getByRole("radio", { name: "Fixed days" });
+    const manualBtn = screen.getByRole("radio", { name: "Manual" });
+    expect(rollingBtn).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByLabelText("Due Days")).not.toBeInTheDocument();
+
+    const lifecycleToggle = screen.getByRole("button", { name: /Lifecycle rules/i });
+    expect(lifecycleToggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(lifecycleToggle).getByText("None set")).toBeInTheDocument();
+
+    // Selecting Fixed days reveals manual Due Days input.
+    fireEvent.click(fixedBtn);
     const dueDaysInput = screen.getByLabelText("Due Days") as HTMLInputElement;
+    fireEvent.change(dueDaysInput, { target: { value: "14" } });
+    fireEvent.change(screen.getByLabelText("Product Name"), { target: { value: "Milk, Whole" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savedBody).not.toBeNull());
+    expect(savedBody).toMatchObject({
+      disable_due_date: false,
+      use_average_for_due_date: false,
+      default_due_days: 14,
+    });
 
-    expect(checkbox.checked).toBe(true);
-    expect(dueDaysInput.disabled).toBe(true);
+    // Selecting Manual hides Due Days input.
+    fireEvent.click(manualBtn);
+    expect(screen.queryByLabelText("Due Days")).not.toBeInTheDocument();
+  });
 
-    // Unchecking re-enables manual Due Days entry
-    fireEvent.click(checkbox);
-    expect(checkbox.checked).toBe(false);
-    expect(dueDaysInput.disabled).toBe(false);
+  it("auto-expands lifecycle rules on edit and preserves saved rules when toggling Track due dates OFF", async () => {
+    let savedBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [{ id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy" }] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+        }
+        if (url === "/api/products/7" && !init?.method) {
+          return new Response(
+            JSON.stringify({
+              product: {
+                id: 7,
+                name: "Paper Goods",
+                category_id: 1,
+                default_location_id: 1,
+                default_due_days: 14,
+                default_due_days_on_open: 5,
+                default_due_days_on_freeze: 90,
+                default_due_days_on_thaw: null,
+                use_average_for_due_date: false,
+                disable_due_date: false,
+                label_print_mode: "per_item",
+                minimum_value: null,
+                manually_added_to_shopping_list: false,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/7" && init?.method === "PATCH") {
+          savedBody = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ product: { id: 7, ...savedBody } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/7/edit"]}>
+          <Routes>
+            <Route path="/products/:id/edit" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Product Detail</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByDisplayValue("Paper Goods");
+    const lifecycleToggle = screen.getByRole("button", { name: /Lifecycle rules/i });
+    expect(lifecycleToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("On Open (days)")).toHaveValue("5");
+    expect(screen.getByLabelText("On Freeze (days)")).toHaveValue("90");
+    expect(screen.getByLabelText("Due Days")).toHaveValue("14");
+
+    // Turning Track due dates OFF collapses card and preserves rules non-destructively on save.
+    fireEvent.click(screen.getByRole("checkbox", { name: /Track due dates/i }));
+    expect(screen.queryByRole("radiogroup", { name: "Default on purchase" })).not.toBeInTheDocument();
+    expect(screen.getByText(/due date fields, labels, and expiration reminders are hidden/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savedBody).not.toBeNull());
+    expect(savedBody).toMatchObject({
+      disable_due_date: true,
+      use_average_for_due_date: false,
+      default_due_days: 14,
+      default_due_days_on_open: 5,
+      default_due_days_on_freeze: 90,
+      default_due_days_on_thaw: null,
+    });
   });
 
   it("shows live similar existing products and surfaces 409 duplicate conflicts inline", async () => {

@@ -1664,3 +1664,96 @@ func TestCategoryDefaultLocationMigration(t *testing.T) {
 		t.Fatalf("expected migrated category default_location_id NULL, got %+v", gotLoc)
 	}
 }
+
+func TestDisableDueDateMigration(t *testing.T) {
+	// Fresh database has products.disable_due_date defaulting to 0.
+	fresh, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("open fresh db: %v", err)
+	}
+	defer fresh.Close()
+
+	now := NowUTC()
+	res, err := fresh.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Household', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+	res, err = fresh.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Closet', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+	res, err = fresh.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Paper Towels', ?, ?, ?, ?)`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert product: %v", err)
+	}
+	prodID, _ := res.LastInsertId()
+
+	var disabled int
+	if err := fresh.QueryRow(`SELECT disable_due_date FROM products WHERE id = ?`, prodID).Scan(&disabled); err != nil {
+		t.Fatalf("query disable_due_date: %v", err)
+	}
+	if disabled != 0 {
+		t.Fatalf("expected default disable_due_date=0, got %d", disabled)
+	}
+
+	// Upgraded database from migration 024 populates disable_due_date=0 on existing products.
+	dbPath := filepath.Join(t.TempDir(), "disable-due-date.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	preMigration := []string{
+		"001_initial.sql", "002_product_merges.sql", "003_user_theme.sql",
+		"004_user_quick_actions.sql", "005_api_tokens.sql", "006_notifications.sql",
+		"007_universal_label_printing.sql", "008_shopping_mode.sql", "009_shopping_list_pending.sql",
+		"010_unify_shopping.sql", "011_store_and_price_tracking.sql", "012_clean_ingress_base_url.sql",
+		"013_home_assistant_identities.sql", "014_shopping_list_quantity.sql", "015_consumed_reason.sql",
+		"016_location_last_audited.sql", "017_named_items.sql", "018_count_measurement.sql",
+		"019_rename_item_price_cents.sql", "020_category_custom_fields.sql",
+		"021_category_custom_field_required.sql", "022_image_custom_fields.sql",
+		"023_variable_item_measurements.sql", "024_category_default_location.sql",
+	}
+	for _, m := range preMigration {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+	res, err = rawDB.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Legacy Cat', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("seed category: %v", err)
+	}
+	legacyCatID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Legacy Loc', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("seed location: %v", err)
+	}
+	legacyLocID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Legacy Product', ?, ?, ?, ?)`, legacyCatID, legacyLocID, now, now)
+	if err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
+	legacyProdID, _ := res.LastInsertId()
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 025 failed: %v", err)
+	}
+	if err := rawDB.QueryRow(`SELECT disable_due_date FROM products WHERE id = ?`, legacyProdID).Scan(&disabled); err != nil {
+		t.Fatalf("query migrated disable_due_date: %v", err)
+	}
+	if disabled != 0 {
+		t.Fatalf("expected migrated disable_due_date=0, got %d", disabled)
+	}
+}

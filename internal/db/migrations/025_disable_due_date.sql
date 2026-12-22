@@ -1,0 +1,1 @@
+ALTER TABLE products ADD COLUMN disable_due_date INTEGER NOT NULL DEFAULT 0;
