@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CategoriesPage, LocationsPage, LocationDetailPage } from "./TaxonomyPages";
@@ -15,7 +15,6 @@ function renderWithProviders(ui: React.ReactElement, initialEntries: string[] = 
   );
 }
 
-
 function openRowMenu(name: string) {
   fireEvent.click(screen.getByRole("button", { name: `Actions for ${name}` }));
 }
@@ -24,12 +23,151 @@ function chooseMenuItem(label: string) {
   fireEvent.click(screen.getByRole("menuitem", { name: label }));
 }
 
-describe("CategoriesPage inline editing", () => {
+describe("CategoriesPage modal management & filtering", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("edits a category name and parent, excludes self/descendants from parent picker, and cancels cleanly", async () => {
+  it("creates categories via modal with Save & Add Another retaining parent, clearing name, and refocusing", async () => {
+    let categories: Category[] = [
+      { id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" },
+    ];
+    let nextId = 2;
+    const postPayloads: Array<{ name: string; parent_id: number | null }> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/categories" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ categories }), { status: 200 });
+        }
+        if (url === "/api/categories" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as { name: string; parent_id: number | null };
+          postPayloads.push(body);
+          const created: Category = {
+            id: nextId++,
+            name: body.name,
+            parent_id: body.parent_id,
+            hierarchy_name: body.parent_id === 1 ? `Food > ${body.name}` : body.name,
+          };
+          categories = [...categories, created];
+          return new Response(JSON.stringify({ category: created }), { status: 201 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<CategoriesPage />);
+    expect(await screen.findByText("Food")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "New Category" }));
+    const dialog = screen.getByRole("dialog", { name: "New Category" });
+    expect(dialog).toBeInTheDocument();
+
+    // Select Food as parent
+    fireEvent.click(within(dialog).getByRole("button", { name: "Parent category" }));
+    fireEvent.click(screen.getByTestId("hierarchy-portal-menu").querySelectorAll("button")[1]); // Food
+
+    const nameInput = within(dialog).getByLabelText("Category name") as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: "Dairy" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save & Add Another" }));
+
+    expect(await within(dialog).findByRole("status")).toHaveTextContent('Added "Dairy".');
+    expect(nameInput.value).toBe("");
+    // Parent stays Food
+    expect(within(dialog).getByRole("button", { name: "Parent category" })).toHaveTextContent("Food");
+
+    // Add a second sibling and close with Create
+    fireEvent.change(nameInput, { target: { value: "Produce" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "New Category" })).not.toBeInTheDocument();
+    });
+    expect(postPayloads).toEqual([
+      { name: "Dairy", parent_id: 1 },
+      { name: "Produce", parent_id: 1 },
+    ]);
+    expect(await screen.findByText("Dairy")).toBeInTheDocument();
+    expect(screen.getByText("Produce")).toBeInTheDocument();
+  });
+
+  it("opens Category Create modal pre-filled with parent when clicking inline + on a row", async () => {
+    const categories: Category[] = [
+      { id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" },
+      { id: 2, name: "Dairy", parent_id: 1, hierarchy_name: "Food > Dairy" },
+    ];
+    let postBody: unknown = null;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/categories" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ categories }), { status: 200 });
+        }
+        if (url === "/api/categories" && init?.method === "POST") {
+          postBody = JSON.parse(String(init.body));
+          return new Response(
+            JSON.stringify({ category: { id: 3, name: "Cheese", parent_id: 2, hierarchy_name: "Food > Dairy > Cheese" } }),
+            { status: 201 }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<CategoriesPage />);
+    expect(await screen.findByText("Dairy")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add subcategory under Dairy" }));
+    const dialog = screen.getByRole("dialog", { name: "New Category" });
+    expect(within(dialog).getByRole("button", { name: "Parent category" })).toHaveTextContent("Food > Dairy");
+
+    fireEvent.change(within(dialog).getByLabelText("Category name"), { target: { value: "Cheese" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+
+    await waitFor(() => {
+      expect(postBody).toEqual({ name: "Cheese", parent_id: 2 });
+    });
+  });
+
+  it("filters category tree while preserving muted ancestor rows and offers empty-filter reset", async () => {
+    const categories: Category[] = [
+      { id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" },
+      { id: 2, name: "Dairy", parent_id: 1, hierarchy_name: "Food > Dairy" },
+      { id: 3, name: "Cheese", parent_id: 2, hierarchy_name: "Food > Dairy > Cheese" },
+      { id: 4, name: "Beverages", parent_id: null, hierarchy_name: "Beverages" },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<CategoriesPage />);
+    expect(await screen.findByText("Beverages")).toBeInTheDocument();
+
+    const filterInput = screen.getByLabelText("Filter categories");
+    fireEvent.change(filterInput, { target: { value: "cheese" } });
+
+    expect(screen.getByText("Food")).toHaveClass("text-slate-400");
+    expect(screen.getByText("Dairy")).toHaveClass("text-slate-400");
+    expect(screen.getByText("Cheese")).toHaveClass("text-slate-900");
+    expect(screen.queryByText("Beverages")).not.toBeInTheDocument();
+
+    // Non-matching query shows empty-filter state and clear button
+    fireEvent.change(filterInput, { target: { value: "zzzzzz" } });
+    expect(screen.getByText(/No categories match/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    expect(screen.getByText("Beverages")).toBeInTheDocument();
+  });
+
+  it("edits a category name and parent via modal, excludes self/descendants, and dismisses cleanly on Cancel/Escape", async () => {
     let categories: Category[] = [
       { id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" },
       { id: 2, name: "Dairy", parent_id: 1, hierarchy_name: "Food > Dairy" },
@@ -60,10 +198,11 @@ describe("CategoriesPage inline editing", () => {
     renderWithProviders(<CategoriesPage />);
     expect(await screen.findByText("Food")).toBeInTheDocument();
 
-    // Open edit on Food -> parent picker must exclude Food, Dairy, and Cheese (only Top-level & Beverages available)
+    // Open edit on Food -> parent picker must exclude Food, Dairy, and Cheese
     openRowMenu("Food");
     chooseMenuItem("Edit");
-    fireEvent.click(screen.getByRole("button", { name: "Edit parent category" }));
+    const editDialog = screen.getByRole("dialog", { name: "Edit Category" });
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Edit parent category" }));
     const menu = screen.getByTestId("hierarchy-portal-menu");
     expect(menu).toHaveTextContent("Top-level");
     expect(menu).toHaveTextContent("Beverages");
@@ -71,7 +210,19 @@ describe("CategoriesPage inline editing", () => {
     expect(menu).not.toHaveTextContent("Dairy");
     expect(menu).not.toHaveTextContent("Cheese");
 
+    // First Escape closes the HierarchySelect portal, leaving Edit Category modal open
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("hierarchy-portal-menu")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Edit Category" })).toBeInTheDocument();
+
+    // Second Escape closes the modal cleanly
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Edit Category" })).not.toBeInTheDocument();
+    expect(patchPayloads).toHaveLength(0);
+
     // Cancel closes edit mode without sending PATCH
+    openRowMenu("Food");
+    chooseMenuItem("Edit");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(patchPayloads).toHaveLength(0);
     expect(screen.queryByLabelText("Edit category name")).not.toBeInTheDocument();
@@ -114,17 +265,193 @@ describe("CategoriesPage inline editing", () => {
     fireEvent.change(screen.getByLabelText("Edit category name"), { target: { value: "   " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
+    expect(await screen.findByRole("alert")).toHaveTextContent("Category name is required.");
+
+    fireEvent.change(screen.getByLabelText("Edit category name"), { target: { value: "Pantry" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("name is required");
     expect(screen.getByLabelText("Edit category name")).toBeInTheDocument();
   });
+
+  it("confirms deletion via modal and displays 409 conflict error inside the dialog", async () => {
+    let categories: Category[] = [
+      { id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" },
+      { id: 2, name: "Empty", parent_id: null, hierarchy_name: "Empty" },
+    ];
+    const deletes: string[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/categories" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ categories }), { status: 200 });
+        }
+        if (url === "/api/categories/1" && init?.method === "DELETE") {
+          deletes.push(url);
+          return new Response(JSON.stringify({ error: "category is in use by products" }), { status: 409 });
+        }
+        if (url === "/api/categories/2" && init?.method === "DELETE") {
+          deletes.push(url);
+          categories = categories.filter((c) => c.id !== 2);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<CategoriesPage />);
+    expect(await screen.findByText("Food")).toBeInTheDocument();
+
+    // Cancel sends no DELETE
+    openRowMenu("Food");
+    chooseMenuItem("Delete");
+    const dialog1 = screen.getByRole("dialog", { name: "Delete Category" });
+    expect(dialog1).toHaveTextContent("Food");
+    fireEvent.click(within(dialog1).getByRole("button", { name: "Cancel" }));
+    expect(deletes).toHaveLength(0);
+
+    // 409 Conflict stays open and shows error inside modal
+    openRowMenu("Food");
+    chooseMenuItem("Delete");
+    const dialog2 = screen.getByRole("dialog", { name: "Delete Category" });
+    fireEvent.click(within(dialog2).getByRole("button", { name: "Delete Category" }));
+    expect(await within(dialog2).findByRole("alert")).toHaveTextContent("category is in use by products");
+    expect(dialog2).toBeInTheDocument();
+    fireEvent.click(within(dialog2).getByRole("button", { name: "Cancel" }));
+
+    // Successful delete closes modal and removes row
+    openRowMenu("Empty");
+    chooseMenuItem("Delete");
+    const dialog3 = screen.getByRole("dialog", { name: "Delete Category" });
+    fireEvent.click(within(dialog3).getByRole("button", { name: "Delete Category" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete Category" })).not.toBeInTheDocument());
+    expect(screen.queryByText("Empty")).not.toBeInTheDocument();
+  });
+
+  it("groups category row Edit, Custom Fields, and destructive Delete in the row ActionMenu without an inline Fields button", async () => {
+    const categories: Category[] = [
+      { id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/categories" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ categories }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<CategoriesPage />);
+    expect(await screen.findByText("Food")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Manage custom fields for Food" })).not.toBeInTheDocument();
+    openRowMenu("Food");
+    expect(screen.getByRole("menuitem", { name: "Edit" })).toHaveClass("text-slate-800");
+    expect(screen.getByRole("menuitem", { name: "Custom Fields" })).toHaveClass("text-slate-800");
+    expect(screen.getByRole("menuitem", { name: "Delete" })).toHaveClass("text-rose-700");
+    expect(document.querySelectorAll('[role="menu"] .border-t')).toHaveLength(1);
+  });
 });
 
-describe("LocationsPage and LocationDetailPage inline editing", () => {
+describe("LocationsPage and LocationDetailPage modal management & refresh", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("edits a location name, parent (including clearing to Top-level), and freezer flag on LocationsPage", async () => {
+  it("creates locations via Save & Add Another retaining parent and freezer flag", async () => {
+    let locations: Location[] = [
+      { id: 1, name: "Chest Freezer", parent_id: null, is_freezer: true, hierarchy_name: "Chest Freezer" },
+    ];
+    let nextId = 2;
+    const postPayloads: Array<{ name: string; parent_id: number | null; is_freezer: boolean }> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/locations" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ locations }), { status: 200 });
+        }
+        if (url === "/api/locations" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as {
+            name: string;
+            parent_id: number | null;
+            is_freezer: boolean;
+          };
+          postPayloads.push(body);
+          const created: Location = {
+            id: nextId++,
+            name: body.name,
+            parent_id: body.parent_id,
+            is_freezer: body.is_freezer,
+            hierarchy_name: body.parent_id === 1 ? `Chest Freezer > ${body.name}` : body.name,
+          };
+          locations = [...locations, created];
+          return new Response(JSON.stringify({ location: created }), { status: 201 });
+        }
+        return new Response(JSON.stringify({ printers_enabled: false }), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<LocationsPage />);
+    expect(await screen.findByText("Chest Freezer")).toBeInTheDocument();
+
+    // Clicking + on a freezer location pre-selects parent and pre-checks Freezer
+    fireEvent.click(screen.getByRole("button", { name: "Add sub-location under Chest Freezer" }));
+    const dialog = screen.getByRole("dialog", { name: "New Location" });
+    expect(within(dialog).getByRole("button", { name: "Parent location" })).toHaveTextContent("Chest Freezer");
+    const freezerCheckbox = within(dialog).getByLabelText("Freezer location") as HTMLInputElement;
+    expect(freezerCheckbox.checked).toBe(true);
+
+    const nameInput = within(dialog).getByLabelText("Location name") as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: "Left Basket" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save & Add Another" }));
+
+    expect(await within(dialog).findByRole("status")).toHaveTextContent('Added "Left Basket".');
+    expect(nameInput.value).toBe("");
+    expect(within(dialog).getByRole("button", { name: "Parent location" })).toHaveTextContent("Chest Freezer");
+    expect(freezerCheckbox.checked).toBe(true);
+
+    fireEvent.change(nameInput, { target: { value: "Right Basket" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New Location" })).not.toBeInTheDocument());
+    expect(postPayloads).toEqual([
+      { name: "Left Basket", parent_id: 1, is_freezer: true },
+      { name: "Right Basket", parent_id: 1, is_freezer: true },
+    ]);
+    expect(await screen.findByText("Left Basket")).toBeInTheDocument();
+    expect(screen.getByText("Right Basket")).toBeInTheDocument();
+  });
+
+  it("filters location tree while preserving ancestor context", async () => {
+    const locations: Location[] = [
+      { id: 1, name: "Kitchen", parent_id: null, is_freezer: false, hierarchy_name: "Kitchen" },
+      { id: 2, name: "Fridge", parent_id: 1, is_freezer: false, hierarchy_name: "Kitchen > Fridge" },
+      { id: 3, name: "Crisper", parent_id: 2, is_freezer: false, hierarchy_name: "Kitchen > Fridge > Crisper" },
+      { id: 4, name: "Garage", parent_id: null, is_freezer: false, hierarchy_name: "Garage" },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ printers_enabled: false }), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<LocationsPage />);
+    expect(await screen.findByText("Garage")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Filter locations"), { target: { value: "crisper" } });
+    expect(screen.getByRole("link", { name: "Kitchen" })).toHaveClass("text-slate-400");
+    expect(screen.getByRole("link", { name: "Fridge" })).toHaveClass("text-slate-400");
+    expect(screen.getByRole("link", { name: "Crisper" })).toHaveClass("text-slate-900");
+    expect(screen.queryByText("Garage")).not.toBeInTheDocument();
+  });
+
+  it("edits a location name, parent (including clearing to Top-level), and freezer flag via modal on LocationsPage", async () => {
     let locations: Location[] = [
       { id: 1, name: "Kitchen", parent_id: null, is_freezer: false, hierarchy_name: "Kitchen" },
       { id: 2, name: "Fridge", parent_id: 1, is_freezer: false, hierarchy_name: "Kitchen > Fridge" },
@@ -161,7 +488,7 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
     renderWithProviders(<LocationsPage />);
     expect(await screen.findByText("Kitchen")).toBeInTheDocument();
 
-    // Edit Kitchen -> verify self and descendants (Fridge, Top Shelf) are excluded from parent picker
+    // Edit Kitchen -> verify self and descendants are excluded from parent picker
     openRowMenu("Kitchen");
     chooseMenuItem("Edit");
     fireEvent.click(screen.getByRole("button", { name: "Edit parent location" }));
@@ -193,7 +520,35 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
     expect(await screen.findByText("Chest Freezer")).toBeInTheDocument();
   });
 
-  it("edits a location from LocationDetailPage and refreshes header metadata", async () => {
+  it("confirms deletion on LocationsPage and displays 409 error inside the modal", async () => {
+    const locations: Location[] = [
+      { id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/locations" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ locations }), { status: 200 });
+        }
+        if (url === "/api/locations/1" && init?.method === "DELETE") {
+          return new Response(JSON.stringify({ error: "location is in use by products" }), { status: 409 });
+        }
+        return new Response(JSON.stringify({ printers_enabled: false }), { status: 200 });
+      })
+    );
+
+    renderWithProviders(<LocationsPage />);
+    expect(await screen.findByText("Pantry")).toBeInTheDocument();
+
+    openRowMenu("Pantry");
+    chooseMenuItem("Delete");
+    const dialog = screen.getByRole("dialog", { name: "Delete Location" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete Location" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("location is in use by products");
+    expect(dialog).toBeInTheDocument();
+  });
+
+  it("edits a location via modal from LocationDetailPage and refreshes header metadata", async () => {
     let location: Location = {
       id: 2,
       name: "Fridge",
@@ -244,15 +599,18 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
       ["/locations/2"]
     );
 
-    expect(await screen.findByText("Kitchen > Fridge")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Fridge" })).toBeInTheDocument();
+    expect(screen.getByText("Kitchen")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to Locations" })).toHaveAttribute("href", "/locations");
     expect(screen.queryByText("Freezer location")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    fireEvent.change(screen.getByLabelText("Edit location name"), { target: { value: "Deep Freeze" } });
-    fireEvent.click(screen.getByRole("button", { name: "Edit parent location" }));
-    fireEvent.click(screen.getByTestId("hierarchy-portal-menu").querySelectorAll("button")[1]); // Garage (sorted: Garage, Kitchen)
-    fireEvent.click(screen.getByLabelText("Edit freezer flag"));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit Location" });
+    fireEvent.change(within(dialog).getByLabelText("Edit location name"), { target: { value: "Deep Freeze" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit parent location" }));
+    fireEvent.click(screen.getByTestId("hierarchy-portal-menu").querySelectorAll("button")[1]); // Garage
+    fireEvent.click(within(dialog).getByLabelText("Edit freezer flag"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
       expect(patchPayloads).toEqual([
@@ -262,28 +620,58 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
         },
       ]);
     });
-    expect(await screen.findByText("Garage > Deep Freeze")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Deep Freeze" })).toBeInTheDocument();
+    expect(screen.getByText("Garage")).toBeInTheDocument();
     expect(screen.getByText("Freezer location")).toBeInTheDocument();
   });
 
-  it("renders Audit as the sole solid indigo primary CTA on LocationDetailPage with neutral Edit and Print buttons", async () => {
+  it("renders Audit as primary CTA, Edit as neutral secondary, and ActionMenu with Add Sub-location, Print Label, and Delete Location on LocationDetailPage", async () => {
+    let location: Location = {
+      id: 1,
+      name: "Kitchen",
+      parent_id: null,
+      is_freezer: true,
+      hierarchy_name: "Kitchen",
+    };
     const locations: Location[] = [
-      { id: 1, name: "Kitchen", parent_id: null, is_freezer: false, hierarchy_name: "Kitchen" },
+      location,
+      { id: 2, name: "Pantry", parent_id: 1, is_freezer: false, hierarchy_name: "Kitchen > Pantry", item_count: 3 },
+      { id: 3, name: "Fridge", parent_id: 1, is_freezer: false, hierarchy_name: "Kitchen > Fridge", item_count: 1 },
     ];
+    let printersEnabled = true;
+    let allowDelete = false;
+    let postBody: unknown = null;
+
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) => {
+      vi.fn(async (url: string, init?: RequestInit) => {
         if (url === "/api/auth/status") {
           return new Response(
-            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: true, user: { id: 1, email: "a@b.c", role: "member" } }),
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: printersEnabled, user: { id: 1, email: "a@b.c", role: "member" } }),
             { status: 200 }
           );
         }
-        if (url === "/api/locations") {
+        if (url === "/api/locations" && (!init?.method || init.method === "GET")) {
           return new Response(JSON.stringify({ locations }), { status: 200 });
         }
-        if (url === "/api/locations/1") {
-          return new Response(JSON.stringify({ location: locations[0], items: [] }), { status: 200 });
+        if (url === "/api/locations" && init?.method === "POST") {
+          postBody = JSON.parse(String(init.body));
+          return new Response(
+            JSON.stringify({ location: { id: 4, name: "Door Bin", parent_id: 1, is_freezer: true, hierarchy_name: "Kitchen > Door Bin" } }),
+            { status: 201 }
+          );
+        }
+        if (url === "/api/locations/1" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ location, items: [] }), { status: 200 });
+        }
+        if (url === "/api/locations/1/print-label" && init?.method === "POST") {
+          return new Response(JSON.stringify({ pdf_urls: [] }), { status: 200 });
+        }
+        if (url === "/api/locations/1" && init?.method === "DELETE") {
+          if (!allowDelete) {
+            return new Response(JSON.stringify({ error: "location is in use" }), { status: 409 });
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
         }
         return new Response(JSON.stringify({}), { status: 200 });
       })
@@ -291,44 +679,61 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
 
     renderWithProviders(
       <Routes>
+        <Route path="/locations" element={<div>Locations List View</div>} />
         <Route path="/locations/:id" element={<LocationDetailPage />} />
       </Routes>,
       ["/locations/1"]
     );
+
     expect(await screen.findByRole("heading", { name: "Kitchen" })).toBeInTheDocument();
     const auditBtn = screen.getByRole("button", { name: "Audit" });
     expect(auditBtn).toHaveClass("bg-indigo-600", "text-white");
-    const editBtn = screen.getByRole("button", { name: /Edit/ });
+    const editBtn = screen.getByRole("button", { name: "Edit" });
     expect(editBtn).not.toHaveClass("bg-indigo-600");
     expect(editBtn).toHaveClass("border");
-    const printBtn = screen.getByRole("button", { name: /Print Location Label/i });
-    expect(printBtn).not.toHaveClass("bg-indigo-600");
-    expect(printBtn).toHaveClass("border");
-    // Categories rows keep Fields inline and group Edit/Delete in the row menu.
-  });
 
-  it("groups category row Edit and destructive Delete in the row ActionMenu while keeping Fields inline", async () => {
-    const categories: Category[] = [
-      { id: 1, name: "Food", parent_id: null, hierarchy_name: "Food" },
-    ];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string, init?: RequestInit) => {
-        if (url === "/api/categories" && (!init?.method || init.method === "GET")) {
-          return new Response(JSON.stringify({ categories }), { status: 200 });
-        }
-        return new Response(JSON.stringify({}), { status: 200 });
-      })
+    // Sub-locations card renders direct children with links and counts
+    expect(screen.getByRole("heading", { name: "Sub-locations (2)" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Fridge/ })).toHaveAttribute("href", "/locations/3");
+    expect(screen.getByText("1 item")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Pantry/ })).toHaveAttribute("href", "/locations/2");
+    expect(screen.getByText("3 items")).toBeInTheDocument();
+
+    // + Add Sub-location pre-fills parent and freezer flag
+    fireEvent.click(screen.getByRole("button", { name: "Add Sub-location" }));
+    const addDialog = screen.getByRole("dialog", { name: "New Location" });
+    expect(within(addDialog).getByRole("button", { name: "Parent location" })).toHaveTextContent("Kitchen");
+    expect((within(addDialog).getByLabelText("Freezer location") as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(within(addDialog).getByLabelText("Location name"), { target: { value: "Door Bin" } });
+    fireEvent.click(within(addDialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(postBody).toEqual({ name: "Door Bin", parent_id: 1, is_freezer: true }));
+
+    // ActionMenu shows Add Sub-location, Print Label, and destructive Delete Location
+    fireEvent.click(screen.getByRole("button", { name: "Location actions" }));
+    expect(screen.getByRole("menuitem", { name: "Add Sub-location" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Print Label" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Delete Location" })).toHaveClass("text-rose-700");
+
+    // Print Label triggers API call
+    fireEvent.click(screen.getByRole("menuitem", { name: "Print Label" }));
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "/api/locations/1/print-label",
+        expect.objectContaining({ method: "POST" })
+      )
     );
+    expect(await screen.findByText("Location label sent to printer.")).toBeInTheDocument();
 
-    renderWithProviders(<CategoriesPage />);
-    expect(await screen.findByText("Food")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Manage custom fields for Food" })).toBeInTheDocument();
-    openRowMenu("Food");
-    expect(screen.getByRole("menuitem", { name: "Edit" })).toHaveClass("text-slate-800");
-    expect(screen.getByRole("menuitem", { name: "Delete" })).toHaveClass("text-rose-700");
-    // One divider separating Manage from Destructive.
-    expect(document.querySelectorAll('[role="menu"] .border-t')).toHaveLength(1);
+    // Delete Location shows 409 error in modal, then redirects on success
+    fireEvent.click(screen.getByRole("button", { name: "Location actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete Location" }));
+    const delDialog = screen.getByRole("dialog", { name: "Delete Location" });
+    fireEvent.click(within(delDialog).getByRole("button", { name: "Delete Location" }));
+    expect(await within(delDialog).findByRole("alert")).toHaveTextContent("location is in use");
+
+    allowDelete = true;
+    fireEvent.click(within(delDialog).getByRole("button", { name: "Delete Location" }));
+    expect(await screen.findByText("Locations List View")).toBeInTheDocument();
   });
 
   it("shows location print buttons only when printers are enabled", async () => {
@@ -356,7 +761,7 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
       })
     );
 
-    // 1. Printers disabled -> omit print buttons on LocationsPage and LocationDetailPage
+    // 1. Printers disabled -> omit Print Label on LocationsPage and LocationDetailPage menus
     const { unmount: unmountList1 } = renderWithProviders(<LocationsPage />);
     expect(await screen.findByText("Kitchen")).toBeInTheDocument();
     openRowMenu("Kitchen");
@@ -372,10 +777,13 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
       ["/locations/1"]
     );
     expect(await screen.findByRole("heading", { name: "Kitchen" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Print Location Label/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Location actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Print Label" })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Add Sub-location" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Delete Location" })).toBeInTheDocument();
     unmountDetail1();
 
-    // 2. Printers enabled -> show print buttons on both views
+    // 2. Printers enabled -> show Print Label on both views
     printersEnabled = true;
     const { unmount: unmountList2 } = renderWithProviders(<LocationsPage />);
     expect(await screen.findByText("Kitchen")).toBeInTheDocument();
@@ -396,10 +804,12 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
       </Routes>,
       ["/locations/1"]
     );
-    expect(await screen.findByRole("button", { name: /Print Location Label/i })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Kitchen" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Location actions" }));
+    expect(screen.getByRole("menuitem", { name: "Print Label" })).toBeInTheDocument();
   });
 
-  it("offers 1-click starter load buttons on empty Categories and Locations pages", async () => {
+  it("offers 1-click starter load buttons and New buttons on empty Categories and Locations pages", async () => {
     let categories: Category[] = [];
     let locations: Location[] = [];
     const payloads: unknown[] = [];
@@ -429,12 +839,16 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
     );
 
     const { unmount } = renderWithProviders(<CategoriesPage />);
-    fireEvent.click(await screen.findByRole("button", { name: /Load Starter Categories/i }));
+    expect(await screen.findByRole("button", { name: /Load Starter Categories/i })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /New Category/i }).length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(screen.getByRole("button", { name: /Load Starter Categories/i }));
     expect(await screen.findByText("Groceries")).toBeInTheDocument();
     unmount();
 
     renderWithProviders(<LocationsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: /Load Starter Locations/i }));
+    expect(await screen.findByRole("button", { name: /Load Starter Locations/i })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /New Location/i }).length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(screen.getByRole("button", { name: /Load Starter Locations/i }));
     expect(await screen.findByText("Kitchen")).toBeInTheDocument();
 
     expect(payloads).toEqual([
@@ -443,7 +857,7 @@ describe("LocationsPage and LocationDetailPage inline editing", () => {
     ]);
   });
 
-  it("renders freezer snowflake icons in the primary brand color on LocationsPage", async () => {
+  it("renders freezer snowflake icons in neutral slate color on LocationsPage", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
@@ -517,7 +931,6 @@ describe("Location audit freshness", () => {
     expect(screen.getByText("Audited 105d ago")).toBeInTheDocument();
     expect(screen.getByText("Audited 5d ago")).toBeInTheDocument();
     expect(screen.getByText("1 populated location is due for an audit.")).toBeInTheDocument();
-    // Kitchen is empty and never audited, so it shows neither a status nor a badge.
     expect(screen.queryByText("Never audited")).not.toBeInTheDocument();
     expect(screen.getAllByText("Overdue for audit")).toHaveLength(1);
 
@@ -633,12 +1046,12 @@ describe("Location audit freshness", () => {
   });
 });
 
-describe("CategoriesPage custom field management", () => {
+describe("CategoriesPage custom field management modal", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("displays inherited fields read-only and supports add, edit, reorder, and delete with confirmation", async () => {
+  it("opens custom fields in a modal, displays inherited fields read-only, supports add/edit/reorder/delete, and closes cleanly", async () => {
     let directFields = [
       {
         id: 10,
@@ -743,31 +1156,36 @@ describe("CategoriesPage custom field management", () => {
     );
 
     renderWithProviders(<CategoriesPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Manage custom fields for Gift Cards" }));
+    expect(await screen.findByText("Gift Cards")).toBeInTheDocument();
+    openRowMenu("Gift Cards");
+    chooseMenuItem("Custom Fields");
+
+    const dialog = await screen.findByRole("dialog", { name: "Custom fields for Gift Cards" });
+    expect(dialog).toBeInTheDocument();
 
     // Inherited field is rendered read-only (no edit/delete buttons for it).
-    expect(await screen.findByTestId("inherited-field-calories")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Delete field Calories" })).not.toBeInTheDocument();
-    expect(screen.getByTestId("direct-field-card_number")).toBeInTheDocument();
+    expect(await within(dialog).findByTestId("inherited-field-calories")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Delete field Calories" })).not.toBeInTheDocument();
+    expect(within(dialog).getByTestId("direct-field-card_number")).toBeInTheDocument();
 
     // Default placeholder uses Serial Number and boolean option is labeled Yes/No.
-    const nameInput = screen.getByLabelText("New custom field name") as HTMLInputElement;
+    const nameInput = within(dialog).getByLabelText("New custom field name") as HTMLInputElement;
     expect(nameInput.placeholder).toBe("Field name (e.g. Serial Number)");
-    const typeSelect = screen.getByLabelText("New custom field type") as HTMLSelectElement;
-    expect(screen.getByRole("option", { name: "Yes/No" })).toHaveValue("boolean");
+    const typeSelect = within(dialog).getByLabelText("New custom field type") as HTMLSelectElement;
+    expect(within(dialog).getByRole("option", { name: "Yes/No" })).toHaveValue("boolean");
     expect(typeSelect).toBeInTheDocument();
-    const reqCheckbox = screen.getByLabelText("New custom field required") as HTMLInputElement;
+    const reqCheckbox = within(dialog).getByLabelText("New custom field required") as HTMLInputElement;
     expect(reqCheckbox.checked).toBe(false);
 
     // Add PIN field (Item, Text, Required, Sensitive).
     fireEvent.change(nameInput, { target: { value: "PIN" } });
-    fireEvent.change(screen.getByLabelText("New custom field scope"), { target: { value: "item" } });
+    fireEvent.change(within(dialog).getByLabelText("New custom field scope"), { target: { value: "item" } });
     fireEvent.change(typeSelect, { target: { value: "text" } });
     fireEvent.click(reqCheckbox);
-    fireEvent.click(screen.getByLabelText("New custom field sensitive"));
-    fireEvent.click(screen.getByRole("button", { name: "Add Field" }));
+    fireEvent.click(within(dialog).getByLabelText("New custom field sensitive"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Field" }));
 
-    const pinRow = await screen.findByTestId("direct-field-pin");
+    const pinRow = await within(dialog).findByTestId("direct-field-pin");
     expect(pinRow).toBeInTheDocument();
     expect(pinRow).toHaveTextContent("Required");
     expect(
@@ -780,10 +1198,10 @@ describe("CategoriesPage custom field management", () => {
     ).toBe(true);
 
     // Edit field name and toggle required.
-    fireEvent.click(screen.getByRole("button", { name: "Edit field Issuer" }));
-    fireEvent.change(screen.getByLabelText("Edit field name Issuer"), { target: { value: "Merchant" } });
-    fireEvent.click(screen.getByLabelText("Edit required for Issuer"));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit field Issuer" }));
+    fireEvent.change(within(dialog).getByLabelText("Edit field name Issuer"), { target: { value: "Merchant" } });
+    fireEvent.click(within(dialog).getByLabelText("Edit required for Issuer"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(
         calls.some(
@@ -796,25 +1214,29 @@ describe("CategoriesPage custom field management", () => {
     );
 
     // Reorder field up.
-    fireEvent.click(await screen.findByRole("button", { name: "Move PIN up" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Move PIN up" }));
     await waitFor(() =>
       expect(calls.some((c) => c.method === "PATCH" && c.url === "/api/categories/2/fields/12")).toBe(true)
     );
 
     // Delete cancel does NOT send DELETE; confirm DOES send DELETE.
-    fireEvent.click(screen.getByRole("button", { name: "Delete field PIN" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete field PIN" }));
     expect(confirmSpy).toHaveBeenCalledTimes(1);
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete field PIN" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete field PIN" }));
     expect(confirmSpy).toHaveBeenCalledTimes(2);
     await waitFor(() =>
       expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/categories/2/fields/12")).toBe(true)
     );
-    await waitFor(() => expect(screen.queryByTestId("direct-field-pin")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(dialog).queryByTestId("direct-field-pin")).not.toBeInTheDocument());
+
+    // Done closes the modal cleanly
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog", { name: "Custom fields for Gift Cards" })).not.toBeInTheDocument();
   });
 
-  it("adds an Image custom field and displays the Image type label", async () => {
+  it("adds an Image custom field inside the modal and displays the Image type label", async () => {
     let postBody: Record<string, unknown> | null = null;
     let fields: Array<Record<string, unknown>> = [];
     vi.stubGlobal(
@@ -855,18 +1277,21 @@ describe("CategoriesPage custom field management", () => {
     );
 
     renderWithProviders(<CategoriesPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Manage custom fields for Food" }));
+    expect(await screen.findByText("Food")).toBeInTheDocument();
+    openRowMenu("Food");
+    chooseMenuItem("Custom Fields");
 
-    const typeSelect = await screen.findByLabelText("New custom field type");
-    expect(screen.getByRole("option", { name: "Image" })).toHaveValue("image");
-    fireEvent.change(screen.getByLabelText("New custom field name"), {
+    const dialog = await screen.findByRole("dialog", { name: "Custom fields for Food" });
+    const typeSelect = await within(dialog).findByLabelText("New custom field type");
+    expect(within(dialog).getByRole("option", { name: "Image" })).toHaveValue("image");
+    fireEvent.change(within(dialog).getByLabelText("New custom field name"), {
       target: { value: "Cooking Instructions" },
     });
     fireEvent.change(typeSelect, { target: { value: "image" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add Field" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Field" }));
 
     await waitFor(() =>
-      expect(screen.getByTestId("direct-field-cooking_instructions")).toHaveTextContent("Image")
+      expect(within(dialog).getByTestId("direct-field-cooking_instructions")).toHaveTextContent("Image")
     );
     expect(postBody).toMatchObject({
       name: "Cooking Instructions",
