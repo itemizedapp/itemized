@@ -1,1 +1,0 @@
-- **Consistent mobile item cards on product detail.** Moved mobile `Items in Stock` selection checkboxes to the top-right to match inventory lists and Put Away cards, expanded purchase and note sections to full card width, and moved labeled `Due` / `Overdue` and `Opened` badges into the card footer (omitting the due badge when unset).

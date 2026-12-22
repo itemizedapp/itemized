@@ -1,1 +1,0 @@
-- **Unified custom confirmation modals.** Replaced remaining native browser confirmation dialogs across inventory, product detail, and category custom fields—and aligned Store Layouts—onto a single shared `ConfirmModal` with dark mode, mobile bottom-sheet layout, `Escape` dismissal, busy states, and inline error feedback (with indigo primary styling for bulk Consume All).
