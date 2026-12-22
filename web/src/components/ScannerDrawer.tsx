@@ -18,7 +18,8 @@ import {
   usePrintersEnabled,
   Variant,
 } from "../api";
-import { BarcodeScanner, isMobileDevice, type ScanSource } from "./BarcodeScanner";
+import { BarcodeScanner, type BarcodeScannerHandle, type ScanSource } from "./BarcodeScanner";
+import { shouldAutoStartCamera } from "../utils/scannerPreferences";
 import {
   CustomFieldDraftMap,
   serializeCustomFieldsDraft,
@@ -73,6 +74,7 @@ interface InventorySummary {
 }
 
 export const SCAN_MODE_STORAGE_KEY = "itemized.scanMode";
+const SCANNER_PURCHASE_FORM_ID = "scanner-purchase-form";
 
 const MODES: Array<{ id: ScanMode; label: string; activeClass: string }> = [
   { id: "purchase", label: "Purchase", activeClass: "bg-emerald-600 text-white shadow" },
@@ -323,10 +325,13 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const PURCHASE_CAMERA_HOLD_MS = 220;
 
   // Camera control lifted from BarcodeScanner so Purchase can pause/resume it.
-  const [cameraEnabled, setCameraEnabled] = useState(() => isMobileDevice());
+  const [initialCameraEnabled] = useState(() => shouldAutoStartCamera());
+  const [cameraEnabled, setCameraEnabled] = useState(initialCameraEnabled);
   const cameraEnabledRef = useRef(cameraEnabled);
   cameraEnabledRef.current = cameraEnabled;
   const resumeCameraAfterPurchaseRef = useRef(false);
+  const scannerRef = useRef<BarcodeScannerHandle | null>(null);
+  const focusFrameRef = useRef<number | null>(null);
   const [decodeLocked, setDecodeLocked] = useState(false);
   const purchasePauseTimerRef = useRef<number | null>(null);
   const lastCameraScanAtRef = useRef<number | null>(null);
@@ -347,8 +352,23 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         window.clearTimeout(purchasePauseTimerRef.current);
         purchasePauseTimerRef.current = null;
       }
+      if (focusFrameRef.current !== null) {
+        window.cancelAnimationFrame(focusFrameRef.current);
+        focusFrameRef.current = null;
+      }
     };
   }, []);
+
+  const focusScannerInputIfCameraOff = () => {
+    if (cameraEnabledRef.current || resumeCameraAfterPurchaseRef.current) return;
+    if (focusFrameRef.current !== null) {
+      window.cancelAnimationFrame(focusFrameRef.current);
+    }
+    focusFrameRef.current = window.requestAnimationFrame(() => {
+      focusFrameRef.current = null;
+      scannerRef.current?.focusInput();
+    });
+  };
 
   const pauseCameraForPurchase = () => {
     if (!cameraEnabledRef.current) {
@@ -376,13 +396,15 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     }
   };
 
-  const restoreCameraAfterPurchase = () => {
+  const restoreCameraAfterPurchase = (): boolean => {
     clearPendingPurchasePause(true);
     lastCameraScanAtRef.current = null;
     if (resumeCameraAfterPurchaseRef.current) {
       resumeCameraAfterPurchaseRef.current = false;
       setCameraEnabled(true);
+      return true;
     }
+    return false;
   };
 
   const handleCameraEnabledChange = (next: boolean) => {
@@ -1174,9 +1196,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         const labelName = purchaseProduct && !creatingNew ? purchaseProduct.name : newProdName;
         const addedQty = purchaseQty;
         resetSubState();
-        restoreCameraAfterPurchase();
+        const resumed = restoreCameraAfterPurchase();
         setStatusMsg(`Added ${addedQty} × ${labelName} to cart.`);
         invalidateInventory();
+        if (!resumed) focusScannerInputIfCameraOff();
       } else {
         const enteredItemName = purchaseItemName.trim();
         let immediateCFPayload: Record<string, string | number | boolean> | undefined;
@@ -1226,9 +1249,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         }
         const warn = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
         resetSubState();
-        restoreCameraAfterPurchase();
+        const resumed = restoreCameraAfterPurchase();
         setStatusMsg(`Added ${res.items.length} × ${formatItemLabel(res.product.name, enteredItemName)}${warn}`);
         invalidateInventory();
+        if (!resumed) focusScannerInputIfCameraOff();
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Purchase failed");
@@ -1406,6 +1430,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setCandidateHeading(null);
       setSelectedItemIds([]);
       invalidateInventory();
+      focusScannerInputIfCameraOff();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Action failed");
     }
@@ -1475,6 +1500,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setSelectedItemIds([]);
       setStatusMsg(`Transferred ${count} item(s) to ${dest.hierarchy_name || dest.name}${warn}`);
       invalidateInventory();
+      focusScannerInputIfCameraOff();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Transfer failed");
     }
@@ -1505,6 +1531,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setCandidateItems([]);
     setCandidateHeading(null);
     setSelectedItemIds([]);
+    focusScannerInputIfCameraOff();
   };
 
   const handleTransferScan = async (raw: string, res: ScanResolution) => {
@@ -1646,6 +1673,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setStatusMsg(`Audit applied: ${res.consumed} consumed, ${res.transferred} transferred, ${res.created} created.`);
       invalidateInventory();
       void qc.invalidateQueries({ queryKey: ["locations"] });
+      focusScannerInputIfCameraOff();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Apply failed");
     }
@@ -1663,6 +1691,78 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     Boolean(classifyWarning && lookupPhase === "idle") ||
     (purchaseSearchHits.length > 0 && !purchaseProduct) ||
     Boolean(purchaseProduct || creatingNew);
+
+  const scannerFooter: React.ReactNode = (() => {
+    if (mode === "purchase" && (purchaseProduct || creatingNew)) {
+      return (
+        <button
+          type="submit"
+          form={SCANNER_PURCHASE_FORM_ID}
+          disabled={purchaseMissingRequired}
+          className="w-full rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-emerald-500"
+        >
+          {purchaseDestination === "cart"
+            ? submittingPurchase
+              ? "Adding..."
+              : `Add to Cart (${purchaseQty})`
+            : submittingPurchase
+            ? "Adding..."
+            : `Confirm & Add (${purchaseQty})`}
+        </button>
+      );
+    }
+    if ((mode === "consume" || mode === "open") && candidateItems.length > 0) {
+      return (
+        <button
+          type="button"
+          onClick={applyCandidateItems}
+          className="w-full rounded-lg bg-amber-600 py-2.5 text-sm font-semibold text-white hover:bg-amber-700 dark:hover:bg-amber-500"
+        >
+          Apply {mode} ({selectedItemIds.length})
+        </button>
+      );
+    }
+    if (mode === "transfer") {
+      if (candidateItems.length > 0) {
+        return (
+          <button
+            type="button"
+            disabled={selectedItemIds.length === 0}
+            onClick={addCandidatesToTransfer}
+            className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
+          >
+            Add to Transfer List ({selectedItemIds.length})
+          </button>
+        );
+      }
+      return (
+        <button
+          type="button"
+          disabled={transferItems.length === 0 || !transferDest}
+          onClick={() => {
+            if (transferDest) {
+              void executeTransfer(transferDest);
+            }
+          }}
+          className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
+        >
+          Complete Transfer ({transferItems.length})
+        </button>
+      );
+    }
+    if (mode === "inventory" && invSummary) {
+      return (
+        <button
+          type="button"
+          onClick={applyInventoryAudit}
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500"
+        >
+          <Check className="h-4 w-4" /> Apply Reconciliation
+        </button>
+      );
+    }
+    return null;
+  })();
 
   return (
     <ModalBackdrop onClose={onClose} ariaLabel="Scanner" className="flex items-end justify-center sm:items-center">
@@ -1693,7 +1793,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                 onClick={() => {
                   onModeChange(m.id);
                   resetSubState();
-                  restoreCameraAfterPurchase();
+                  const resumed = restoreCameraAfterPurchase();
+                  if (!resumed) focusScannerInputIfCameraOff();
                 }}
                 className={`rounded-lg py-1.5 text-xs font-medium transition ${
                   mode === m.id ? m.activeClass : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
@@ -1777,8 +1878,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         <div data-testid="scanner-body" className="flex-1 space-y-4 overflow-y-auto p-4">
           {/* Persistent single-stream scanner across all modes */}
           <BarcodeScanner
+            ref={scannerRef}
             active={true}
-            defaultCameraEnabled={isMobileDevice()}
+            defaultCameraEnabled={initialCameraEnabled}
             cameraEnabled={cameraEnabled}
             onCameraEnabledChange={handleCameraEnabledChange}
             decodeLocked={decodeLocked}
@@ -1936,6 +2038,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
 
               {(purchaseProduct || creatingNew) && (
                 <PurchaseItemForm
+                  formId={SCANNER_PURCHASE_FORM_ID}
+                  hideSubmit
                   heading={
                     creatingNew
                       ? purchaseDestination === "cart"
@@ -2222,18 +2326,6 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   ariaLabel="Destination location"
                   inlineMenu
                 />
-                <button
-                  type="button"
-                  disabled={transferItems.length === 0 || !transferDest}
-                  onClick={() => {
-                    if (transferDest) {
-                      void executeTransfer(transferDest);
-                    }
-                  }}
-                  className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Complete Transfer ({transferItems.length})
-                </button>
               </div>
             </div>
           )}
@@ -2320,24 +2412,6 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   </label>
                 );
               })}
-              {mode === "transfer" ? (
-                <button
-                  type="button"
-                  disabled={selectedItemIds.length === 0}
-                  onClick={addCandidatesToTransfer}
-                  className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Add to Transfer List ({selectedItemIds.length})
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={applyCandidateItems}
-                  className="w-full rounded-lg bg-amber-600 py-2 text-sm font-semibold text-white hover:bg-amber-700 dark:hover:bg-amber-500"
-                >
-                  Apply {mode} ({selectedItemIds.length})
-                </button>
-              )}
             </div>
           )}
 
@@ -2462,18 +2536,20 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                       ))}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={applyInventoryAudit}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 py-2 font-semibold text-white hover:bg-emerald-500"
-                  >
-                    <Check className="h-4 w-4" /> Apply Reconciliation
-                  </button>
                 </div>
               )}
             </div>
           )}
         </div>
+
+        {scannerFooter && (
+          <div
+            data-testid="scanner-modal-footer"
+            className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-950"
+          >
+            {scannerFooter}
+          </div>
+        )}
       </div>
     </ModalBackdrop>
   );

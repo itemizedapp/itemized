@@ -274,23 +274,31 @@ The system SHALL persist an optional `shopping_list_quantity` on products and ex
 - **AND** calling `DELETE /api/shopping-list/{id}` or toggling off via `POST /api/products/{id}/toggle-shopping-list` clears `shopping_list_quantity = NULL` alongside `manually_added_to_shopping_list = false`
 
 ### Requirement: Mobile auto-started live camera in Shopping Mode scanners
-Matching `Scan / Action`, opening `Scan to Cart` (`Purchase` -> `Add to Cart`) from `/shopping` or opening `Put Away` **`Set Location`** SHALL auto-start the live camera on mobile/coarse-pointer devices and keep it hidden by default on desktop. Opening the enrichment/details modal from **`Add Details`** or **`Add to Cart`** SHALL provide the integrated barcode scanner with its camera collapsed by default until toggled on.
+Matching `Scan`, `Scan to Cart` (`Purchase` -> `Add to Cart`) and `Put Away` **`Set Location`** SHALL honor `Scanner Camera`: `Auto` (on for mobile, off for desktop), `On` (always on, still toggleable off), and `Off` (always off with input focused and manual `Camera` usable). **`Add Details`** / **`Add to Cart`** enrichment modals SHALL keep their scanner camera collapsed by default.
 
 #### Scenario: Scan / Add Item auto-starts live camera on mobile devices
-- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` on a mobile viewport or coarse-pointer touch device
+- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` on a mobile viewport or coarse-pointer touch device with the device-local `Scanner Camera` preference set to `Auto`
 - **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off or type to search
 
 #### Scenario: Scan / Add Item keeps camera hidden by default on desktop
-- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` on a non-mobile desktop viewport
+- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` on a non-mobile desktop viewport with the device-local `Scanner Camera` preference set to `Auto`
 - **THEN** the live camera viewfinder remains hidden by default until the user clicks the Camera button
 
 #### Scenario: Scan Location auto-starts live camera on mobile devices
-- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` (from the mobile bottom dock or desktop action bar) on a mobile viewport or coarse-pointer touch device
+- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` (from the mobile bottom dock or desktop action bar) on a mobile viewport or coarse-pointer touch device with the device-local `Scanner Camera` preference set to `Auto`
 - **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off, enter a QR code manually, or pick a destination from the hierarchy selector
 
 #### Scenario: Scan Location keeps camera hidden by default on desktop
-- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` on a non-mobile desktop viewport
+- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` on a non-mobile desktop viewport with the device-local `Scanner Camera` preference set to `Auto`
 - **THEN** the live camera viewfinder remains hidden by default until the user clicks the Camera button
+
+#### Scenario: Shopping Mode scanners respect device-local Scanner Camera On on desktop
+- **WHEN** a user sets the device-local `Scanner Camera` preference to `On` and opens **Scan to Cart** or `Put Away` **Set Location** on a non-mobile desktop viewport
+- **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off
+
+#### Scenario: Shopping Mode scanners respect device-local Scanner Camera Off on mobile
+- **WHEN** a user sets the device-local `Scanner Camera` preference to `Off` and opens **Scan to Cart** or `Put Away` **Set Location** on a mobile viewport or coarse-pointer touch device
+- **THEN** the live camera viewfinder remains hidden by default, the scanner input receives focus automatically, and the manual `Camera` button remains available
 
 ### Requirement: Consistent modal presentation for Shopping Mode scanners
 `Scan & Action`, Cart Enrichment / Edit (single and `Review 1 of N`), and **`Set Location`** SHALL share the same cohesive `max-w-2xl` bottom-docked mobile / centered desktop sheet chrome, bordered header typography, close button sizing, inline error presentation, and unified form layout.

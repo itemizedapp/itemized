@@ -412,4 +412,17 @@ describe("PurchaseItemForm", () => {
     expect(inheritedSelect.required).toBe(false);
     expect(screen.getByRole("option", { name: "Inherit (No)" })).toHaveValue("");
   });
+
+  it("supports formId and hideSubmit for pinned modal footers", () => {
+    render(
+      <PurchaseItemForm
+        {...baseProps({
+          formId: "external-purchase-form",
+          hideSubmit: true,
+        })}
+      />
+    );
+    expect(document.getElementById("external-purchase-form")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add to Cart (1)" })).not.toBeInTheDocument();
+  });
 });

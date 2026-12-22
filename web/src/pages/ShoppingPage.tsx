@@ -48,7 +48,8 @@ import {
 } from "../api";
 import { formatMinorUnits } from "../utils/currency";
 import { formatMeasurement } from "../components/MeasurementFields";
-import { BarcodeScanner, isMobileDevice } from "../components/BarcodeScanner";
+import { BarcodeScanner } from "../components/BarcodeScanner";
+import { shouldAutoStartCamera } from "../utils/scannerPreferences";
 import { HierarchySelect } from "../components/HierarchySelect";
 import { useMobileDock, useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
@@ -2168,7 +2169,7 @@ export const ShoppingPage: React.FC = () => {
               <BarcodeScanner
                 active={locationScanOpen}
                 allowQrCodes={true}
-                defaultCameraEnabled={isMobileDevice()}
+                defaultCameraEnabled={shouldAutoStartCamera()}
                 placeholder="Scan location QR code..."
                 onScan={(code) => void handleLocationQrCapture(code)}
               />

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { Layout, MobileDockContext, ScannerControlContext } from "../components/Layout";
 import { ShoppingPage } from "./ShoppingPage";
+import { SCANNER_CAMERA_DEFAULT_STORAGE_KEY } from "../utils/scannerPreferences";
 import { StoreLayoutsPage } from "./StoreLayoutsPage";
 import { ShoppingState, StoreLayout } from "../api";
 import { resetLastInventoryUrl, setLastInventoryUrl } from "../scrollRestore";
@@ -2312,5 +2313,79 @@ describe("ShoppingPage unified workspace", () => {
         location_id: 11,
       })
     );
+  });
+
+  it("honors device-local Scanner Camera Off on mobile and On on desktop in Put Away Set Location", async () => {
+    const stubMatchMedia = (isMobile: boolean) => {
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => ({
+          matches: isMobile && (query.includes("max-width: 767px") || query.includes("pointer: coarse")),
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }))
+      );
+    };
+
+    const putAwayState = makeShoppingState({
+      groups: [],
+      cart_items: [],
+      put_away_items: [
+        {
+          item_id: 801,
+          product_id: 1,
+          product_name: "Whole Milk",
+          variant_id: null,
+          variant_name: "Default",
+          location_id: 10,
+          location_name: "Fridge",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2026-12-10",
+          going_to_freezer: false,
+          notes: null,
+        },
+      ],
+      counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 1 },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/shopping")) {
+          return new Response(JSON.stringify({ shopping: putAwayState }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ locations: [], categories: [], store_layouts: [] }), { status: 200 });
+      })
+    );
+
+    // Off on mobile: camera hidden, scanner input focused, manual toggle usable
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "off");
+    stubMatchMedia(true);
+    const { unmount } = renderShopping("/shopping?tab=put-away");
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Whole Milk" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Set Location" })[0]);
+    const mobileDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    expect(within(mobileDialog).getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+    expect(within(mobileDialog).getByLabelText("Barcode or search input")).toHaveFocus();
+    fireEvent.click(within(mobileDialog).getByRole("button", { name: "Start camera" }));
+    expect(within(mobileDialog).getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+
+    // On on desktop: camera starts enabled by default
+    unmount();
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "on");
+    stubMatchMedia(false);
+    renderShopping("/shopping?tab=put-away");
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Whole Milk" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Set Location" })[0]);
+    const desktopDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    expect(within(desktopDialog).getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
   });
 });

@@ -10,7 +10,8 @@ import {
   validateRequiredCustomFieldsDraft,
 } from "../CustomFieldsInputs";
 import { classifyUpcProduct, formatUpcHint, lookupUpcBarcode } from "../../utils/upcLookup";
-import { BarcodeScanner, isMobileDevice } from "../BarcodeScanner";
+import { BarcodeScanner } from "../BarcodeScanner";
+import { shouldAutoStartCamera } from "../../utils/scannerPreferences";
 import {
   EMPTY_MEASUREMENT,
   MeasurementDraft,
@@ -82,7 +83,8 @@ export const VariantModal: React.FC<VariantModalProps> = ({
   }, [revealedVariantCustomFields, productFields, cfDirtyKeys]);
 
   // Add-mode scanner, UPC/LLM lookup, and multi-barcode row state
-  const [cameraEnabled, setCameraEnabled] = useState(() => !isEdit && isMobileDevice());
+  const [initialCameraEnabled] = useState(() => !isEdit && shouldAutoStartCamera());
+  const [cameraEnabled, setCameraEnabled] = useState(initialCameraEnabled);
   const [barcodeRows, setBarcodeRows] = useState<BarcodeRowDraft[]>([
     { id: 1, barcode: "", default_quantity: 1 },
   ]);
@@ -383,7 +385,7 @@ export const VariantModal: React.FC<VariantModalProps> = ({
           {!isEdit && (
             <BarcodeScanner
               active={true}
-              defaultCameraEnabled={isMobileDevice()}
+              defaultCameraEnabled={initialCameraEnabled}
               cameraEnabled={cameraEnabled}
               onCameraEnabledChange={setCameraEnabled}
               allowQrCodes={false}
@@ -443,7 +445,7 @@ export const VariantModal: React.FC<VariantModalProps> = ({
               Variant Name
               <input
                 required
-                autoFocus={isEdit || !isMobileDevice()}
+                autoFocus={isEdit}
                 value={name}
                 onChange={(e) => {
                   userEditedNameRef.current = true;
@@ -564,7 +566,7 @@ export const VariantModal: React.FC<VariantModalProps> = ({
                                 setScanTargetId(null);
                               } else {
                                 setScanTargetId(row.id);
-                                if (isMobileDevice()) {
+                                if (shouldAutoStartCamera()) {
                                   setCameraEnabled(true);
                                 }
                               }

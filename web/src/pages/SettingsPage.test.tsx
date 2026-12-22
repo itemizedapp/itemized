@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SettingsPage } from "./SettingsPage";
 import { PrinterRecord, User } from "../api";
 import { ThemeProvider } from "../components/ThemeContext";
+import { SCANNER_CAMERA_DEFAULT_STORAGE_KEY } from "../utils/scannerPreferences";
 
 const MEMBER_USER: User = {
   id: 2,
@@ -62,6 +63,7 @@ function getDesktopNav() {
 describe("SettingsPage role-based visibility and navigation", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
   it("shows only Personal panels, falls back from admin tab URLs, and skips admin API calls for member users", () => {
@@ -1691,5 +1693,47 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
       "freezer_badge",
       "item_name",
     ]);
+  });
+
+  it("persists device-local Scanner Camera preference (Auto | On | Off) without calling /api/auth/account", async () => {
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ tokens: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Invalid stored value falls back cleanly to Auto
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "invalid-value");
+    const { unmount } = renderSettings(MEMBER_USER);
+
+    const group = screen.getByRole("radiogroup", { name: "Scanner camera" });
+    expect(within(group).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
+    expect(within(group).getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "false");
+    expect(within(group).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "false");
+
+    // Selecting Off persists locally without hitting /api/auth/account
+    fireEvent.click(within(group).getByRole("radio", { name: "Off" }));
+    expect(window.localStorage.getItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY)).toBe("off");
+    expect(screen.getByText("Scanner camera preference saved for this device.")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/api/auth/account"))).toBe(false);
+
+    // Persists across remount / reload
+    unmount();
+    const { unmount: unmount2 } = renderSettings(MEMBER_USER);
+    const reloadedGroup = screen.getByRole("radiogroup", { name: "Scanner camera" });
+    expect(within(reloadedGroup).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+
+    // Selecting On works in Demo Mode and Home Assistant auth mode
+    unmount2();
+    const { unmount: unmount3 } = renderSettings(MEMBER_USER, { demoMode: true });
+    const demoGroup = screen.getByRole("radiogroup", { name: "Scanner camera" });
+    fireEvent.click(within(demoGroup).getByRole("radio", { name: "On" }));
+    expect(window.localStorage.getItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY)).toBe("on");
+    expect(within(demoGroup).getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+
+    unmount3();
+    renderSettings(MEMBER_USER, { authMode: "home_assistant" });
+    const haGroup = screen.getByRole("radiogroup", { name: "Scanner camera" });
+    expect(within(haGroup).getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(haGroup).getByRole("radio", { name: "Off" }));
+    expect(window.localStorage.getItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY)).toBe("off");
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/api/auth/account"))).toBe(false);
   });
 });

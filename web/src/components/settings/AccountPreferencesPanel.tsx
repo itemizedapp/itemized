@@ -4,6 +4,11 @@ import { HelpCircle, Monitor, Moon, Sun } from "lucide-react";
 import { apiFetch, AuthStatus, ThemePreference, User } from "../../api";
 import { useHelp } from "../HelpContext";
 import { useTheme } from "../ThemeContext";
+import {
+  readScannerCameraDefault,
+  ScannerCameraDefault,
+  writeScannerCameraDefault,
+} from "../../utils/scannerPreferences";
 import { CARD_CLASS, INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps } from "./styles";
 
 interface AccountPreferencesPanelProps extends SettingsFeedbackProps {
@@ -40,6 +45,9 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
   const [savingTheme, setSavingTheme] = useState(false);
   const [quickActionsEnabled, setQuickActionsEnabled] = useState(user.quick_actions_enabled !== false);
   const [savingQuickActions, setSavingQuickActions] = useState(false);
+  const [scannerCameraDefault, setScannerCameraDefault] = useState<ScannerCameraDefault>(() =>
+    readScannerCameraDefault()
+  );
 
   useEffect(() => {
     setAccountEmail(user.email);
@@ -102,6 +110,13 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
     } finally {
       setSavingQuickActions(false);
     }
+  };
+
+  const handleSelectScannerCamera = (next: ScannerCameraDefault) => {
+    if (next === scannerCameraDefault) return;
+    writeScannerCameraDefault(next);
+    setScannerCameraDefault(next);
+    onFlash("Scanner camera preference saved for this device.");
   };
 
   const saveAccount = async (e: React.FormEvent) => {
@@ -275,6 +290,44 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
                       void handleToggleQuickActions(opt.value);
                     }
                   }}
+                  className={`inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                    selected
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-indigo-600 dark:text-white dark:shadow-none"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Scanner Camera</h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              This device only. Choose Auto (mobile on, desktop off), On (always on), or Off (always off for Bluetooth/USB hardware scanners). The Camera button remains available.
+            </p>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Scanner camera"
+            className="inline-grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-950"
+          >
+            {([
+              { value: "auto", label: "Auto" },
+              { value: "on", label: "On" },
+              { value: "off", label: "Off" },
+            ] as Array<{ value: ScannerCameraDefault; label: string }>).map((opt) => {
+              const selected = scannerCameraDefault === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => handleSelectScannerCamera(opt.value)}
                   className={`inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     selected
                       ? "bg-white text-slate-900 shadow-xs dark:bg-indigo-600 dark:text-white dark:shadow-none"

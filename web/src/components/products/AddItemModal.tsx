@@ -336,6 +336,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
           )}
 
           <PurchaseItemForm
+            formId="add-item-modal-form"
+            hideSubmit
             heading={product.name}
             destination="immediate"
             creatingNew={false}
@@ -436,6 +438,20 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             submitLabel={submitting ? "Adding..." : quantity > 1 ? `Add ${quantity} Items` : "Add Item"}
             submitDisabled={submitting || !purchaseLocId}
           />
+        </div>
+
+        <div
+          data-testid="add-item-modal-footer"
+          className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-950"
+        >
+          <button
+            type="submit"
+            form="add-item-modal-form"
+            disabled={submitting || !purchaseLocId}
+            className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
+          >
+            {submitting ? "Adding..." : quantity > 1 ? `Add ${quantity} Items` : "Add Item"}
+          </button>
         </div>
       </div>
     </ModalBackdrop>

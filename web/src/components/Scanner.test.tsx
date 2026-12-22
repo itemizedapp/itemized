@@ -19,6 +19,7 @@ vi.mock("zxing-wasm/reader/zxing_reader.wasm?url", () => ({
 import { BarcodeScanner } from "./BarcodeScanner";
 import { BarcodeScanModal } from "./BarcodeScanModal";
 import { SCAN_MODE_STORAGE_KEY, ScannerDrawer } from "./ScannerDrawer";
+import { SCANNER_CAMERA_DEFAULT_STORAGE_KEY } from "../utils/scannerPreferences";
 
 describe("BarcodeScanner and ScannerDrawer", () => {
   beforeEach(() => {
@@ -2241,7 +2242,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     expect(submitBtn).toBeDisabled();
 
     // Programmatic submit while both are unselected shows validation error and does not call API
-    fireEvent.submit(submitBtn.closest("form")!);
+    fireEvent.submit(document.getElementById("scanner-purchase-form")!);
     expect(screen.getByText("Please select a category and location.")).toBeInTheDocument();
     expect(purchaseCalls).toBe(0);
 
@@ -2249,7 +2250,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     fireEvent.click(catBtn);
     fireEvent.click(screen.getByRole("button", { name: "Snacks" }));
     expect(submitBtn).toBeDisabled();
-    fireEvent.submit(submitBtn.closest("form")!);
+    fireEvent.submit(document.getElementById("scanner-purchase-form")!);
     expect(screen.getByText("Please select a location.")).toBeInTheDocument();
     expect(purchaseCalls).toBe(0);
 
@@ -4634,6 +4635,214 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     await waitFor(() => expect(purchaseBodies).toHaveLength(2));
     expect(purchaseBodies[1].location_id).toBe(2);
     expect(purchaseBodies[1].set_as_default_location).toBe(true);
+  });
+
+  it("honors device-local Scanner Camera On on desktop and Off on mobile with input focus", () => {
+    const stubMatchMedia = (isMobile: boolean) => {
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => ({
+          matches: isMobile && (query.includes("max-width: 767px") || query.includes("pointer: coarse")),
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }))
+      );
+    };
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // On on desktop auto-starts camera and still allows manual stop
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "on");
+    stubMatchMedia(false);
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="consume"
+          onClose={() => {}}
+          categories={[]}
+          locations={[]}
+        />
+      </QueryClientProvider>
+    );
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop camera" }));
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+
+    // Off on mobile keeps camera hidden, focuses input on open, and allows manual start
+    unmount();
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "off");
+    stubMatchMedia(true);
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="consume"
+          onClose={() => {}}
+          categories={[]}
+          locations={[]}
+        />
+      </QueryClientProvider>
+    );
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Barcode or search input")).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Start camera" }));
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+  });
+
+  it("pins active workflow actions in scanner-modal-footer, omits footer when idle, and returns focus when camera is off", async () => {
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "off");
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({
+        matches: false,
+        media: "",
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }))
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/workflows/purchase/shortcuts?limit=8") {
+          return new Response(JSON.stringify({ products: [] }), { status: 200 });
+        }
+        if (url === "/api/scan/resolve") {
+          return new Response(
+            JSON.stringify({
+              kind: "barcode",
+              variant_id: 10,
+              variant_name: "1 gal",
+              barcode: { barcode: "011110416605", default_quantity: 1 },
+              product: {
+                id: 1,
+                name: "Whole Milk",
+                category_id: 1,
+                default_location_id: 1,
+                label_print_mode: "none",
+              },
+              items: [
+                { id: 101, product_id: 1, product_name: "Whole Milk", variant_id: 10, location_id: 1 },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/workflows/purchase") {
+          return new Response(
+            JSON.stringify({
+              product: { id: 1, name: "Whole Milk" },
+              items: [{ id: 201 }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/items/bulk") {
+          return new Response(JSON.stringify({ processed: 1 }), { status: 200 });
+        }
+        if (url === "/api/workflows/inventory/summary") {
+          return new Response(
+            JSON.stringify({ to_consume: [], to_transfer: [], to_confirm: [], to_create: [] }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/workflows/inventory/apply") {
+          return new Response(JSON.stringify({ consumed: 0, transferred: 0, created: 0 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ store_layouts: [], locations: [] }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ScannerDrawer
+          open={true}
+          initialMode="purchase"
+          defaultPurchaseDestination="immediate"
+          onClose={() => {}}
+          categories={[{ id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy" }]}
+          locations={[
+            { id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" },
+            { id: 2, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" },
+          ]}
+        />
+      </QueryClientProvider>
+    );
+
+    const scanInput = screen.getByLabelText("Barcode or search input");
+    const body = screen.getByTestId("scanner-body");
+
+    // Idle Purchase omits the footer
+    expect(screen.queryByTestId("scanner-modal-footer")).not.toBeInTheDocument();
+
+    // Active Purchase renders Confirm & Add in pinned footer outside scanner-body and returns focus after submit
+    fireEvent.change(scanInput, { target: { value: "011110416605" } });
+    fireEvent.submit(scanInput.closest("form")!);
+    const purchaseFooter = await screen.findByTestId("scanner-modal-footer");
+    expect(body).not.toContainElement(purchaseFooter);
+    const confirmBtn = within(purchaseFooter).getByRole("button", { name: "Confirm & Add (1)" });
+    confirmBtn.focus();
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(screen.getByText(/Added 1 × Whole Milk/)).toBeInTheDocument());
+    await waitFor(() => expect(scanInput).toHaveFocus());
+    expect(screen.queryByTestId("scanner-modal-footer")).not.toBeInTheDocument();
+
+    // Mode switch to Consume omits footer when idle and keeps focus on scanner input
+    fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+    expect(screen.queryByTestId("scanner-modal-footer")).not.toBeInTheDocument();
+    await waitFor(() => expect(scanInput).toHaveFocus());
+
+    // Consume candidate apply renders in pinned footer and returns focus after apply (distinct barcode avoids debounce)
+    fireEvent.change(scanInput, { target: { value: "011110416606" } });
+    fireEvent.submit(scanInput.closest("form")!);
+    const consumeFooter = await screen.findByTestId("scanner-modal-footer");
+    expect(body).not.toContainElement(consumeFooter);
+    const applyConsumeBtn = within(consumeFooter).getByRole("button", { name: "Apply consume (1)" });
+    applyConsumeBtn.focus();
+    fireEvent.click(applyConsumeBtn);
+    await waitFor(() => expect(screen.getByText("Updated 1 item(s).")).toBeInTheDocument());
+    await waitFor(() => expect(scanInput).toHaveFocus());
+    expect(screen.queryByTestId("scanner-modal-footer")).not.toBeInTheDocument();
+
+    // Transfer renders Add to Transfer List and Complete Transfer in pinned footer and returns focus
+    fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
+    const transferFooterIdle = screen.getByTestId("scanner-modal-footer");
+    expect(body).not.toContainElement(transferFooterIdle);
+    expect(within(transferFooterIdle).getByRole("button", { name: "Complete Transfer (0)" })).toBeDisabled();
+
+    fireEvent.change(scanInput, { target: { value: "011110416607" } });
+    fireEvent.submit(scanInput.closest("form")!);
+    const addTransferBtn = await within(screen.getByTestId("scanner-modal-footer")).findByRole("button", {
+      name: "Add to Transfer List (1)",
+    });
+    addTransferBtn.focus();
+    fireEvent.click(addTransferBtn);
+    await waitFor(() => expect(scanInput).toHaveFocus());
+
+    // Audit omits footer before review, pins Apply Reconciliation during review, and returns focus after apply
+    fireEvent.click(screen.getByRole("button", { name: "Audit" }));
+    expect(screen.queryByTestId("scanner-modal-footer")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Audit location" }));
+    fireEvent.click(await screen.findByText("Fridge"));
+    fireEvent.click(screen.getByRole("button", { name: "Review Reconciliation" }));
+    const auditFooter = await screen.findByTestId("scanner-modal-footer");
+    expect(body).not.toContainElement(auditFooter);
+    const applyAuditBtn = within(auditFooter).getByRole("button", { name: "Apply Reconciliation" });
+    applyAuditBtn.focus();
+    fireEvent.click(applyAuditBtn);
+    await waitFor(() => expect(screen.getByText(/Audit applied:/)).toBeInTheDocument());
+    await waitFor(() => expect(scanInput).toHaveFocus());
+    expect(screen.queryByTestId("scanner-modal-footer")).not.toBeInTheDocument();
   });
 });
 

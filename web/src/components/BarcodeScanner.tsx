@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { prepareZXingModule, readBarcodes, type ReaderOptions } from "zxing-wasm/reader";
 import zxingReaderWasmUrl from "zxing-wasm/reader/zxing_reader.wasm?url";
 import { Camera, Check, Flashlight, FlashlightOff, RefreshCw, Search } from "lucide-react";
+import { isMobileDevice } from "../utils/scannerPreferences";
 import {
   buildCornerBracketPaths,
   computeScanOverlayGeometry,
@@ -10,6 +11,8 @@ import {
   type NativeBarcodeHitLike,
   type ScanOverlayGeometry,
 } from "./barcodeOverlay";
+
+export { isMobileDevice };
 
 const ZXING_1D_FORMATS: NonNullable<ReaderOptions["formats"]> = [
   "UPCA",
@@ -57,14 +60,8 @@ const SCAN_FEEDBACK_DURATION_MS = 420;
 
 export type ScanSource = "camera" | "manual";
 
-export function isMobileDevice(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return false;
-  }
-  return (
-    window.matchMedia("(max-width: 767px)").matches ||
-    window.matchMedia("(pointer: coarse)").matches
-  );
+export interface BarcodeScannerHandle {
+  focusInput: () => void;
 }
 
 interface BarcodeScannerProps {
@@ -170,7 +167,7 @@ interface ScanFeedbackState {
   source: ScanSource;
 }
 
-export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
+export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScannerProps>(({
   onScan,
   onScanCapture,
   onInputChange,
@@ -181,8 +178,18 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
   onCameraEnabledChange,
   decodeLocked = false,
   allowQrCodes = true,
-}) => {
+}, ref) => {
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusInput: () => {
+        inputRef.current?.focus();
+      },
+    }),
+    []
+  );
   const streamRef = useRef<MediaStream | null>(null);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
@@ -541,6 +548,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
             />
           )}
           <input
+            ref={inputRef}
             type="text"
             value={manualInput}
             onChange={(e) => {
@@ -744,4 +752,6 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
       )}
     </div>
   );
-};
+});
+
+BarcodeScanner.displayName = "BarcodeScanner";

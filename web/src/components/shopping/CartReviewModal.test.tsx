@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CartReviewModal, CartReviewTarget } from "./CartReviewModal";
 import { ShoppingCartItem, ShoppingState } from "../../api";
@@ -666,5 +666,35 @@ describe("CartReviewModal", () => {
       barcode: "070960000112",
       variant_custom_fields: { organic: false },
     });
+  });
+
+  it("pins footer actions outside the scrollable form body in single-item and queue modes", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ shopping: EMPTY_SHOPPING, store_layouts: [] }), { status: 200 }))
+    );
+
+    const { unmount } = renderModal({ kind: "single", cartItem: makeCartItem() });
+    const singleFooter = screen.getByTestId("cart-review-modal-footer");
+    const singleForm = document.getElementById("cart-review-modal-form")!;
+    expect(singleForm).not.toContainElement(singleFooter);
+    expect(within(singleFooter).getByRole("button", { name: "Save Details" })).toHaveAttribute(
+      "form",
+      "cart-review-modal-form"
+    );
+
+    unmount();
+    renderModal({
+      kind: "queue",
+      cartItems: [makeCartItem({ id: 101 }), makeCartItem({ id: 102, product_name: "Steak" })],
+    });
+    const queueFooter = screen.getByTestId("cart-review-modal-footer");
+    const queueForm = document.getElementById("cart-review-modal-form")!;
+    expect(queueForm).not.toContainElement(queueFooter);
+    expect(within(queueFooter).getByRole("button", { name: "Skip" })).toBeInTheDocument();
+    expect(within(queueFooter).getByRole("button", { name: "Save & Next" })).toHaveAttribute(
+      "form",
+      "cart-review-modal-form"
+    );
   });
 });

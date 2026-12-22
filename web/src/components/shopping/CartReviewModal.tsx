@@ -816,6 +816,8 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
           )}
 
           <PurchaseItemForm
+            formId="cart-review-modal-form"
+            hideSubmit
             heading={activeProductName}
             destination="cart"
             creatingNew={false}
@@ -920,29 +922,43 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
             onToggleScanTarget={setScanTarget}
             submitLabel={submitLabel}
             submitDisabled={submitting}
-            footer={
-              target.kind === "queue" ? (
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleSkip}
-                    disabled={submitting}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                  >
-                    <SkipForward className="h-3.5 w-3.5" />
-                    Skip
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="inline-flex flex-1 items-center justify-center rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-                  >
-                    {submitLabel}
-                  </button>
-                </div>
-              ) : undefined
-            }
           />
+        </div>
+
+        <div
+          data-testid="cart-review-modal-footer"
+          className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-950"
+        >
+          {target.kind === "queue" ? (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleSkip}
+                disabled={submitting}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+                Skip
+              </button>
+              <button
+                type="submit"
+                form="cart-review-modal-form"
+                disabled={submitting}
+                className="inline-flex flex-1 items-center justify-center rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                {submitLabel}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="submit"
+              form="cart-review-modal-form"
+              disabled={submitting}
+              className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
+            >
+              {submitLabel}
+            </button>
+          )}
         </div>
       </div>
     </ModalBackdrop>

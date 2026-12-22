@@ -23,7 +23,7 @@ When itemized runs from the `itemized-ha-app` add-on with `AUTH_MODE=home_assist
 
 - No separate itemized sign-in, setup, logout, OIDC, user creation, role editing, or password reset is shown or accepted; those endpoints return HTTP 403.
 - The signed-in user is identified by Home Assistant's immutable user ID. **Admin** comes from the `system-admin` group and all other users are **Member**; role and display-name changes in Home Assistant apply on the next request.
-- **Account & Preferences** shows a read-only “Managed by Home Assistant” identity summary while keeping **Appearance** and **Quick Actions** editable.
+- **Account & Preferences** shows a read-only “Managed by Home Assistant” identity summary while keeping **Appearance**, **Quick Actions**, and device-local **Scanner Camera** editable.
 - **Users & SSO** hides the OIDC card, Add User form, and role dropdowns, but administrators can still delete departed or legacy accounts.
 - Personal API tokens (`itm_...`) continue to work for Home Assistant integrations, blueprints, and REST sensors, and can be approved directly in the browser via `/pair/<code>` (`POST /api/auth/pairing`). Other Bearer tokens, including legacy itemized session tokens, are rejected with HTTP 401. Forwarded host/proto headers are honored only from peers in `HA_TRUSTED_PROXIES`.
 
@@ -36,6 +36,7 @@ Every user can open **Settings → Account & Preferences** to:
 - Update their email address or change their password (enter your current password and a new password of at least 8 characters).
 - Choose an **Appearance** theme (**System**, **Light**, or **Dark**).
 - Switch **Quick Actions** between **Enabled** and **Disabled** (enabled by default, showing one-tap **Consume** and **Add to Cart** buttons; disable if you scan printed item labels and prefer marking specific units consumed).
+- Choose **Scanner Camera** (**Auto**, **On**, or **Off** — saved on this device/browser only): **Auto** starts the camera on mobile and keeps it off on desktop, **On** always starts it (including desktop webcams), and **Off** keeps it hidden and auto-focuses the barcode input for USB/Bluetooth hardware scanners while leaving the manual **Camera** button available.
 
 ## Managing household users
 

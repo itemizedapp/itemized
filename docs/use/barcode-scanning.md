@@ -41,3 +41,7 @@ Open **Scan** from the sidebar or bottom dock and pick a mode (**Purchase** in e
 ## Using a USB or Bluetooth scanner
 
 With **Scan** open, focus the manual barcode field and scan. Most HID scanners type the barcode followed by `Enter`, which resolves immediately without touching the camera.
+
+To streamline bulk scanning on a device paired with a hardware scanner (or to always auto-start a desktop webcam), open **Settings → Account & Preferences → Scanner Camera** and choose **Auto** (on for mobile, off for desktop), **On** (always on), or **Off** (always off). This preference is stored per device/browser only, so a tablet with a handheld scanner can default to **Off** while your phone stays on **Auto**.
+
+When the camera is off, **Scan** automatically focuses the barcode field on open and returns focus after each submission or mode switch (leaving the **Camera** button available whenever you need it). Primary action buttons such as **Confirm & Add**, **Add to Cart**, **Apply**, **Complete Transfer**, and **Apply Reconciliation** stay pinned in a sticky modal footer so simple transactions do not require scrolling.

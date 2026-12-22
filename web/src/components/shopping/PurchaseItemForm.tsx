@@ -132,6 +132,8 @@ export interface PurchaseItemFormProps {
   onToggleScanTarget?: (target: "primary_barcode" | "second_barcode" | null) => void;
 
   // Submit / footer
+  formId?: string;
+  hideSubmit?: boolean;
   submitLabel: string;
   submitDisabled?: boolean;
   submitTone?: "indigo" | "emerald";
@@ -232,6 +234,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   onVariantMeasurementChange,
   scanTarget = null,
   onToggleScanTarget,
+  formId,
+  hideSubmit = false,
   submitLabel,
   submitDisabled = false,
   submitTone = "indigo",
@@ -300,6 +304,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
 
   return (
     <form
+      id={formId}
       onSubmit={handleFormSubmit}
       className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/60"
     >
@@ -964,7 +969,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         </div>
       )}
 
-      {footer ? (
+      {!hideSubmit && (footer ? (
         footer
       ) : (
         <button
@@ -978,7 +983,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         >
           {submitLabel}
         </button>
-      )}
+      ))}
     </form>
   );
 };

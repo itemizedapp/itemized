@@ -2920,13 +2920,16 @@ describe("ProductDetailPage count measurements", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Add Item" }));
     const modal = await screen.findByTestId("add-item-modal");
+    const addItemFooter = within(modal).getByTestId("add-item-modal-footer");
+    const addItemForm = document.getElementById("add-item-modal-form")!;
+    expect(addItemForm).not.toContainElement(addItemFooter);
     fireEvent.click(within(modal).getByRole("button", { name: /Variant & Barcode Details/i }));
 
     const variantCal = within(modal).getByLabelText("Variant custom field Calories") as HTMLInputElement;
     expect(variantCal.placeholder).toBe("Inherit (140)");
     fireEvent.change(within(modal).getByLabelText("Variant name"), { target: { value: "Zero Sugar" } });
     fireEvent.change(variantCal, { target: { value: "0" } });
-    fireEvent.click(within(modal).getByRole("button", { name: "Add Item" }));
+    fireEvent.click(within(addItemFooter).getByRole("button", { name: "Add Item" }));
 
     await waitFor(() => expect(purchaseBody).not.toBeNull());
     expect(purchaseBody).toMatchObject({
