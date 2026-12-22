@@ -67,6 +67,8 @@ describe("CategoriesPage modal management & filtering", () => {
     fireEvent.click(screen.getByRole("button", { name: "New Category" }));
     const dialog = screen.getByRole("dialog", { name: "New Category" });
     expect(dialog).toBeInTheDocument();
+    expect(dialog.firstElementChild!.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(dialog.firstElementChild!.className).toContain("sm:pb-0");
 
     // Select Food as parent
     fireEvent.click(within(dialog).getByRole("button", { name: "Parent category" }));
@@ -402,6 +404,8 @@ describe("LocationsPage and LocationDetailPage modal management & refresh", () =
     // Clicking + on a freezer location pre-selects parent and pre-checks Freezer
     fireEvent.click(screen.getByRole("button", { name: "Add sub-location under Chest Freezer" }));
     const dialog = screen.getByRole("dialog", { name: "New Location" });
+    expect(dialog.firstElementChild!.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(dialog.firstElementChild!.className).toContain("sm:pb-0");
     expect(within(dialog).getByRole("button", { name: "Parent location" })).toHaveTextContent("Chest Freezer");
     const freezerCheckbox = within(dialog).getByLabelText("Freezer location") as HTMLInputElement;
     expect(freezerCheckbox.checked).toBe(true);
@@ -1198,6 +1202,8 @@ describe("CategoriesPage custom field management modal", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Custom fields for Gift Cards" });
     expect(dialog).toBeInTheDocument();
+    expect(dialog.firstElementChild!.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(dialog.firstElementChild!.className).toContain("sm:pb-0");
 
     // Inherited field is rendered read-only (no edit/delete buttons for it).
     expect(await within(dialog).findByTestId("inherited-field-calories")).toBeInTheDocument();

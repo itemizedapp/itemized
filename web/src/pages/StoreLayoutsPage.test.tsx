@@ -106,7 +106,15 @@ describe("StoreLayoutsPage", () => {
     expect(within(cardMenu).getByRole("menuitem", { name: "Delete" })).toHaveClass("text-rose-700");
     expect(cardMenu.querySelectorAll(".border-t")).toHaveLength(1);
     fireEvent.click(within(cardMenu).getByRole("menuitem", { name: "Edit" }));
-    const editDialog = (await screen.findAllByRole("dialog", { name: "Edit Store" }))[0];
+    const editDialogs = await screen.findAllByRole("dialog", { name: "Edit Store" });
+    expect(editDialogs).toHaveLength(1);
+    const editDialog = editDialogs[0];
+    const editSheet = editDialog.firstElementChild!;
+    expect(editSheet.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(editSheet.className).toContain("sm:pb-0");
+    expect(editSheet.className).toContain("rounded-t-2xl");
+    expect(editSheet.className).toContain("sm:rounded-2xl");
+    expect(editSheet.className).toContain("max-h-[92dvh]");
     expect(within(editDialog).getByDisplayValue("Costco")).toBeInTheDocument();
     fireEvent.click(within(editDialog).getByRole("button", { name: "Close" }));
 

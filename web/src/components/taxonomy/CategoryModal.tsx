@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { apiFetch, Category, Location } from "../../api";
 import { collectDescendantIds, HierarchySelect } from "../HierarchySelect";
-import { ModalBackdrop } from "../ModalBackdrop";
+import { ModalSheet } from "../ModalBackdrop";
 
 export interface CategoryModalProps {
   category: Category | null;
@@ -124,14 +124,15 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
   const title = isEdit ? "Edit Category" : "New Category";
 
   return (
-    <ModalBackdrop
+    <ModalSheet
       onClose={() => {
         if (!saving) onClose();
       }}
       ariaLabel={title}
-      className="flex items-end justify-center sm:items-center sm:p-4"
+      maxWidthClassName="max-w-md"
+      surface="slate-900"
+      maxHeight={false}
     >
-      <div className="flex w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl dark:border-slate-800 dark:bg-slate-900 sm:rounded-2xl sm:pb-0">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">{title}</h2>
           <button
@@ -245,7 +246,6 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
             {saving ? "Saving..." : isEdit ? "Save" : "Create"}
           </button>
         </div>
-      </div>
-    </ModalBackdrop>
+    </ModalSheet>
   );
 };

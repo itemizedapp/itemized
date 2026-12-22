@@ -38,7 +38,7 @@ import {
   measurementFromEntity,
   measurementToPayload,
 } from "../MeasurementFields";
-import { ModalBackdrop } from "../ModalBackdrop";
+import { ModalSheet } from "../ModalBackdrop";
 import { StoreSelect } from "../shopping/StoreSelect";
 
 type EditFieldKey =
@@ -407,18 +407,15 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   const mixedMeasurementUntouched = initial.measC.mixed && !dirtyFields.has("measurement");
 
   return (
-    <ModalBackdrop
+    <ModalSheet
       onClose={() => {
         if (!saving) onClose();
       }}
       ariaLabel={title}
-      className="flex items-end justify-center sm:items-center"
+      maxWidthClassName="max-w-xl"
+      testId="item-edit-modal"
+      onSubmit={(e) => void handleSubmit(e)}
     >
-      <form
-        onSubmit={(e) => void handleSubmit(e)}
-        data-testid="item-edit-modal"
-        className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl"
-      >
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div className="min-w-0">
             <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
@@ -916,7 +913,6 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
             {saving ? "Saving..." : isBulk ? `Save Changes (${items.length})` : "Save Changes"}
           </button>
         </div>
-      </form>
-    </ModalBackdrop>
+    </ModalSheet>
   );
 };

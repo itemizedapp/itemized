@@ -675,6 +675,9 @@ describe("CartReviewModal", () => {
     );
 
     const { unmount } = renderModal({ kind: "single", cartItem: makeCartItem() });
+    const singleSheet = screen.getByRole("dialog").firstElementChild!;
+    expect(singleSheet.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(singleSheet.className).toContain("sm:pb-0");
     const singleFooter = screen.getByTestId("cart-review-modal-footer");
     const singleForm = document.getElementById("cart-review-modal-form")!;
     expect(singleForm).not.toContainElement(singleFooter);

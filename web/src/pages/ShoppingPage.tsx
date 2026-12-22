@@ -52,7 +52,7 @@ import { BarcodeScanner } from "../components/BarcodeScanner";
 import { shouldAutoStartCamera } from "../utils/scannerPreferences";
 import { HierarchySelect } from "../components/HierarchySelect";
 import { useMobileDock, useScannerControl } from "../components/Layout";
-import { ModalBackdrop } from "../components/ModalBackdrop";
+import { ModalSheet } from "../components/ModalBackdrop";
 import { CartReviewModal, CartReviewTarget } from "../components/shopping/CartReviewModal";
 import { ReceiptMatchModal } from "../components/shopping/ReceiptMatchModal";
 import { ShoppingStreamEvent, useShoppingStream } from "../hooks/useShoppingSessionStream";
@@ -2088,12 +2088,13 @@ export const ShoppingPage: React.FC = () => {
 
       {/* Soft Finish & Print Confirmation Sheet */}
       {finishConfirmOpen && (
-        <ModalBackdrop
+        <ModalSheet
           onClose={() => setFinishConfirmOpen(false)}
           ariaLabel="Review items before finishing"
-          className="flex items-end justify-center sm:items-center"
+          maxWidthClassName="max-w-md"
+          padded
+          panelClassName="space-y-4"
         >
-          <div className="w-full max-w-md space-y-4 rounded-t-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
               {needsDetailsItems.length}{" "}
               {needsDetailsItems.length === 1
@@ -2128,8 +2129,7 @@ export const ShoppingPage: React.FC = () => {
                 Use defaults &amp; Print anyway
               </button>
             </div>
-          </div>
-        </ModalBackdrop>
+        </ModalSheet>
       )}
 
       {/* Cohesive Cart Review / Enrich Modal */}
@@ -2159,16 +2159,14 @@ export const ShoppingPage: React.FC = () => {
 
       {/* Set Location Modal (Scan Location QR or pick from HierarchySelect) */}
       {locationScanOpen && (
-        <ModalBackdrop
+        <ModalSheet
           onClose={() => {
             setSetAsDefaultLocation(false);
             setLocationScanError(null);
             setLocationScanOpen(false);
           }}
           ariaLabel="Set Location"
-          className="flex items-end justify-center sm:items-center"
         >
-          <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
               <div className="min-w-0">
                 <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
@@ -2279,8 +2277,7 @@ export const ShoppingPage: React.FC = () => {
                 </button>
               </div>
             </div>
-          </div>
-        </ModalBackdrop>
+        </ModalSheet>
       )}
 
       {/* Floating error & status toasts matching Inventory pages */}

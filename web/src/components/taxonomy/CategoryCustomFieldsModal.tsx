@@ -16,7 +16,7 @@ import {
 import { arrayMove, usePointerSortable } from "../../hooks/usePointerSortable";
 import { formatCustomFieldTypeLabel } from "../CustomFieldsInputs";
 import { ConfirmModal } from "../ConfirmModal";
-import { ModalBackdrop } from "../ModalBackdrop";
+import { ModalSheet } from "../ModalBackdrop";
 
 export interface CategoryCustomFieldsModalProps {
   category: Category;
@@ -186,12 +186,12 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
 
   return (
     <>
-    <ModalBackdrop
+    <ModalSheet
       onClose={onClose}
       ariaLabel={`Custom fields for ${category.name}`}
-      className="flex items-end justify-center sm:items-center sm:p-4"
+      maxWidthClassName="max-w-xl"
+      surface="slate-900"
     >
-      <div className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl dark:border-slate-800 dark:bg-slate-900 sm:rounded-2xl sm:pb-0">
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">Custom Fields</h2>
@@ -512,8 +512,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
             Done
           </button>
         </div>
-      </div>
-    </ModalBackdrop>
+    </ModalSheet>
 
     {deleteTarget && (
       <ConfirmModal

@@ -4781,15 +4781,20 @@ describe("BarcodeScanner and ScannerDrawer", () => {
 
     const scanInput = screen.getByLabelText("Barcode or search input");
     const body = screen.getByTestId("scanner-body");
+    const scannerSheet = screen.getByRole("dialog", { name: "Scanner" }).firstElementChild!;
 
-    // Idle Purchase omits the footer
+    // Idle Purchase omits the footer and still respects bottom safe area
     expect(screen.queryByTestId("scanner-modal-footer")).not.toBeInTheDocument();
+    expect(scannerSheet.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(scannerSheet.className).toContain("sm:pb-0");
 
     // Active Purchase renders Confirm & Add in pinned footer outside scanner-body and returns focus after submit
     fireEvent.change(scanInput, { target: { value: "011110416605" } });
     fireEvent.submit(scanInput.closest("form")!);
     const purchaseFooter = await screen.findByTestId("scanner-modal-footer");
     expect(body).not.toContainElement(purchaseFooter);
+    expect(scannerSheet.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(scannerSheet.className).toContain("sm:pb-0");
     const confirmBtn = within(purchaseFooter).getByRole("button", { name: "Confirm & Add (1)" });
     confirmBtn.focus();
     fireEvent.click(confirmBtn);

@@ -30,7 +30,7 @@ import {
   measurementToPayload,
   measurementToVariantWorkflowPayload,
 } from "../MeasurementFields";
-import { ModalBackdrop } from "../ModalBackdrop";
+import { ModalSheet } from "../ModalBackdrop";
 import { PurchaseItemForm } from "../shopping/PurchaseItemForm";
 
 interface AddItemModalProps {
@@ -301,17 +301,13 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   };
 
   return (
-    <ModalBackdrop
+    <ModalSheet
       onClose={() => {
         if (!submitting) onClose();
       }}
       ariaLabel={`Add item to ${product.name}`}
-      className="flex items-end justify-center sm:items-center"
+      testId="add-item-modal"
     >
-      <div
-        data-testid="add-item-modal"
-        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl"
-      >
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
             Add Item
@@ -456,7 +452,6 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             {submitting ? "Adding..." : quantity > 1 ? `Add ${quantity} Items` : "Add Item"}
           </button>
         </div>
-      </div>
-    </ModalBackdrop>
+    </ModalSheet>
   );
 };

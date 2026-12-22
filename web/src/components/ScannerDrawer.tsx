@@ -27,7 +27,7 @@ import {
 } from "./CustomFieldsInputs";
 import { useHelp } from "./HelpContext";
 import { HierarchyCreateInput, HierarchySelect } from "./HierarchySelect";
-import { ModalBackdrop } from "./ModalBackdrop";
+import { ModalSheet } from "./ModalBackdrop";
 import { NumberInput } from "./NumberInput";
 import {
   EMPTY_MEASUREMENT,
@@ -1806,8 +1806,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   })();
 
   return (
-    <ModalBackdrop onClose={onClose} ariaLabel="Scanner" className="flex items-end justify-center sm:items-center">
-      <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shadow-2xl sm:rounded-2xl">
+    <ModalSheet onClose={onClose} ariaLabel="Scanner">
         {/* Header & Mode Switcher */}
         <div className="border-b border-slate-200 dark:border-slate-800 px-4 py-3">
           <div className="mb-3 flex items-center justify-between">
@@ -2604,7 +2603,6 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             {scannerFooter}
           </div>
         )}
-      </div>
-    </ModalBackdrop>
+    </ModalSheet>
   );
 };

@@ -397,6 +397,9 @@ describe("ShoppingPage unified workspace", () => {
     fireEvent.click(within(dock).getByRole("button", { name: "Finish & Print" }));
 
     expect(await screen.findByText(/1 item still needs details/i)).toBeInTheDocument();
+    const finishSheet = screen.getByRole("dialog", { name: "Review items before finishing" }).firstElementChild!;
+    expect(finishSheet.className).toContain("pb-[calc(1.25rem+env(safe-area-inset-bottom))]");
+    expect(finishSheet.className).toContain("sm:pb-5");
     expect(commitCalled).toBe(0);
 
     // Choose Use defaults & Print anyway -> commits and transitions to Put Away tab
@@ -497,6 +500,8 @@ describe("ShoppingPage unified workspace", () => {
     fireEvent.click(within(dock).getByRole("button", { name: "Set Location" }));
 
     const locDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    expect(locDialog.firstElementChild!.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(locDialog.firstElementChild!.className).toContain("sm:pb-0");
     fireEvent.click(within(locDialog).getByRole("button", { name: "Put away location" }));
     fireEvent.click(await screen.findByText("Chest Freezer"));
     fireEvent.click(within(locDialog).getByRole("button", { name: "Move 1 Item" }));
@@ -1022,6 +1027,8 @@ describe("ShoppingPage unified workspace", () => {
     // Move only child #1 via Set Location
     fireEvent.click(setLocDockBtn);
     const locDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    expect(locDialog.firstElementChild!.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(locDialog.firstElementChild!.className).toContain("sm:pb-0");
     fireEvent.click(within(locDialog).getByRole("button", { name: "Put away location" }));
     fireEvent.click(await screen.findByText("Chest Freezer"));
     fireEvent.click(within(locDialog).getByRole("button", { name: "Move 1 Item" }));

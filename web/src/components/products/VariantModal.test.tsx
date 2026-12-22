@@ -237,6 +237,8 @@ describe("VariantModal", () => {
     });
 
     const modal = screen.getByTestId("variant-modal");
+    expect(modal.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(modal.className).toContain("sm:pb-0");
     expect(within(modal).queryByLabelText("Barcode or search input")).not.toBeInTheDocument();
     expect(within(modal).queryByLabelText("Primary barcode")).not.toBeInTheDocument();
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { BarcodeScanner, type ScanSource } from "./BarcodeScanner";
-import { ModalBackdrop } from "./ModalBackdrop";
+import { ModalSheet } from "./ModalBackdrop";
 
 const MODAL_CAPTURE_HOLD_MS = 220;
 
@@ -54,12 +54,7 @@ export const BarcodeScanModal: React.FC<BarcodeScanModalProps> = ({
   };
 
   return (
-    <ModalBackdrop
-      onClose={handleClose}
-      ariaLabel={title}
-      className="flex items-end justify-center sm:items-center"
-    >
-      <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl">
+    <ModalSheet onClose={handleClose} ariaLabel={title}>
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div className="min-w-0">
             <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
@@ -108,7 +103,6 @@ export const BarcodeScanModal: React.FC<BarcodeScanModalProps> = ({
             }}
           />
         </div>
-      </div>
-    </ModalBackdrop>
+    </ModalSheet>
   );
 };

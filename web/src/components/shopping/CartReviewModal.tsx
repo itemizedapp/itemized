@@ -36,7 +36,7 @@ import {
   measurementToPayload,
   measurementToVariantWorkflowPayload,
 } from "../MeasurementFields";
-import { ModalBackdrop } from "../ModalBackdrop";
+import { ModalSheet } from "../ModalBackdrop";
 import { computeDefaultDueISO, localTodayISO } from "../../utils/dueDate";
 import { classifyUpcProduct, formatUpcHint, lookupUpcBarcode } from "../../utils/upcLookup";
 import { PurchaseItemForm } from "./PurchaseItemForm";
@@ -745,12 +745,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
   }
 
   return (
-    <ModalBackdrop
-      onClose={onClose}
-      ariaLabel={headerTitle}
-      className="flex items-end justify-center sm:items-center"
-    >
-      <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl">
+    <ModalSheet onClose={onClose} ariaLabel={headerTitle}>
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div className="min-w-0">
@@ -970,7 +965,6 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
             </button>
           )}
         </div>
-      </div>
-    </ModalBackdrop>
+    </ModalSheet>
   );
 };

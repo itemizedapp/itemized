@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Trash2, X } from "lucide
 import { apiFetch, Category, StoreLayout, StoreLayoutCategoryRule } from "../../api";
 import { arrayMove, usePointerSortable } from "../../hooks/usePointerSortable";
 import { buildHierarchyTree, flattenHierarchyTree } from "../HierarchySelect";
-import { ModalBackdrop } from "../ModalBackdrop";
+import { ModalSheet } from "../ModalBackdrop";
 
 interface StoreLayoutEditorModalProps {
   layout: StoreLayout | null;
@@ -175,17 +175,12 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
   };
 
   return (
-    <ModalBackdrop
+    <ModalSheet
       onClose={onClose}
       ariaLabel={layout ? "Edit Store" : "New Store"}
-      className="flex items-end justify-center sm:items-center sm:p-4"
+      maxWidthClassName="max-w-xl"
+      surface="slate-900"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={layout ? "Edit Store" : "New Store"}
-        className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
-      >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -367,7 +362,6 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
             </div>
           </div>
         </form>
-      </div>
-    </ModalBackdrop>
+    </ModalSheet>
   );
 };

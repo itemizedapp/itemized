@@ -206,6 +206,8 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
 
     fireEvent.click(within(bulkBar).getByRole("button", { name: "Edit" }));
     const editDialog = screen.getByTestId("item-edit-modal");
+    expect(editDialog.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(editDialog.className).toContain("sm:pb-0");
     fireEvent.change(within(editDialog).getByLabelText("Edit variant"), { target: { value: "11" } });
     fireEvent.click(within(editDialog).getByRole("button", { name: "Save Changes" }));
     await waitFor(() =>
@@ -2920,6 +2922,8 @@ describe("ProductDetailPage count measurements", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Add Item" }));
     const modal = await screen.findByTestId("add-item-modal");
+    expect(modal.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(modal.className).toContain("sm:pb-0");
     const addItemFooter = within(modal).getByTestId("add-item-modal-footer");
     const addItemForm = document.getElementById("add-item-modal-form")!;
     expect(addItemForm).not.toContainElement(addItemFooter);
