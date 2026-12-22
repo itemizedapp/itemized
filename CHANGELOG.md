@@ -7,6 +7,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.18.0] - 2026-12-21
+
+1.18.0 is a UI polish release focused on faster editing and a more consistent experience across desktop and mobile. You can now drag-and-drop to reorder category custom fields, Store Layout categories, and Label Designer cells, Categories and Locations pages share the app's toolbar filters, modal dialogs, and action menus, and all custom confirmation prompts now use a unified dark-mode-friendly modal. Mobile item cards on product detail also match inventory lists. There are no database migrations or new required configuration.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+
+### Added
+
+- **Drag-and-drop sorting.** Reorder Store Layout categories, Category Custom Fields, and Label Designer cell elements by dragging their grip handles on desktop or mobile alongside the existing up/down buttons, backed by an atomic `PUT /api/categories/{id}/fields/reorder` endpoint.
+
+### Changed
+
+- **Consistent mobile item cards on product detail.** Moved mobile `Items in Stock` selection checkboxes to the top-right to match inventory lists and Put Away cards, expanded purchase and note sections to full card width, and moved labeled `Due` / `Overdue` and `Opened` badges into the card footer (omitting the due badge when unset).
+- **Aligned Categories and Locations pages with the rest of the app.** Categories, Locations, and Location Detail now use toolbar filtering (preserving parent rows for hierarchy context), modal dialogs for creating, editing, and managing category custom fields, confirmation dialogs that surface in-use delete errors, and 1-tap `+` add-child buttons with a **Save & Add Another** flow; Location Detail also adds back navigation, a **Sub-locations** card, and a shared actions menu.
+- **Unified custom confirmation modals.** Replaced remaining native browser confirmation dialogs across inventory, product detail, and category custom fields—and aligned Store Layouts—onto a single shared `ConfirmModal` with dark mode, mobile bottom-sheet layout, `Escape` dismissal, busy states, and inline error feedback (with indigo primary styling for bulk Consume All).
+
 ## [1.17.1] - 2026-12-19
 
 1.17.1 adds privacy-respecting update checks for standalone instances, showing an admin-only update indicator in the sidebar and an **Updates & Version** card in **Settings → Admin → General** backed by an open-source Cloudflare Worker (`workers/updates/`). Update checks are optional and can be disabled with the new `DISABLE_UPDATE_CHECK=true` environment variable; existing setups require no migration or manual changes.
@@ -601,7 +620,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.17.1...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.18.0...HEAD
+[1.18.0]: https://github.com/itemizedapp/itemized/compare/v1.17.1...v1.18.0
 [1.17.1]: https://github.com/itemizedapp/itemized/compare/v1.17.0...v1.17.1
 [1.17.0]: https://github.com/itemizedapp/itemized/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/itemizedapp/itemized/compare/v1.15.0...v1.16.0
