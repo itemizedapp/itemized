@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkDocs } from "../scripts/docs/check";
+import { checkDocs, checkDocsWithReport } from "../scripts/docs/check";
 import { loadDocs } from "../scripts/docs/lib";
 import { generateReadmeContent } from "../scripts/docs/readme";
 
@@ -23,8 +23,8 @@ describe("docs checker validation", () => {
     // Missing front matter
     fs.writeFileSync(path.join(dir, "docs/use/no-fm.md"), "Just text without front matter.\n");
 
-    // Broken anchor, missing alt text, and >600 words
-    const longWords = Array.from({ length: 610 }, () => "word").join(" ");
+    // Broken anchor, missing alt text, and >=1000 words
+    const longWords = Array.from({ length: 1010 }, () => "word").join(" ");
     fs.writeFileSync(
       path.join(dir, "docs/use/guide.md"),
       `---
@@ -88,7 +88,7 @@ NixOS steps.
     expect(errors.some((e) => e.includes("use/no-fm.md") && e.includes("title"))).toBe(true);
     expect(errors.some((e) => e.includes("use/guide.md") && e.includes("missing alt text"))).toBe(true);
     expect(errors.some((e) => e.includes("use/guide.md") && e.includes("broken anchor"))).toBe(true);
-    expect(errors.some((e) => e.includes("use/guide.md") && e.includes("600-word"))).toBe(true);
+    expect(errors.some((e) => e.includes("use/guide.md") && e.includes("1000-word"))).toBe(true);
     expect(errors.some((e) => e.includes("openspec/specs/sample-cap"))).toBe(true);
     expect(errors.some((e) => e.includes("settings/printers"))).toBe(true);
     expect(errors.some((e) => e.includes("self-hosting/nixos.md") && e.includes("orphan"))).toBe(true);
@@ -128,6 +128,63 @@ Itemized starts this sentence cleanly. However, serving Itemized mid-sentence sh
     expect(errors.some((e) => e.includes("use/casing.md") && e.includes("front matter title"))).toBe(true);
     expect(errors.some((e) => e.includes("use/casing.md") && e.includes("serving Itemized"))).toBe(true);
     expect(errors.some((e) => e.includes("Itemized starts"))).toBe(false);
+
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("warns without failing when a user guide has between 800 and 999 words", () => {
+    const dir = makeTempProject();
+    const warnWords = Array.from({ length: 850 }, () => "word").join(" ");
+    const shortWords = Array.from({ length: 50 }, () => "word").join(" ");
+
+    fs.writeFileSync(
+      path.join(dir, "docs/use/warn-guide.md"),
+      `---
+title: Warn guide
+summary: Guide approaching word limit.
+audience: user
+entry_point: use
+order: 1
+capabilities:
+  - sample-cap
+screens:
+  - inventory
+---
+
+![Shot](../assets/shot.png)
+
+${warnWords}
+`
+    );
+    fs.writeFileSync(
+      path.join(dir, "docs/use/short-guide.md"),
+      `---
+title: Short guide
+summary: Concise guide well under limit.
+audience: user
+entry_point: use
+order: 2
+capabilities: []
+screens: []
+---
+
+![Shot](../assets/shot.png)
+
+${shortWords}
+`
+    );
+
+    const result = checkDocsWithReport({
+      root: dir,
+      screenIds: ["inventory"],
+      checkStaleness: false,
+      buildSite: false,
+      checkReadme: false,
+    });
+
+    expect(result.errors).toEqual([]);
+    expect(result.warnings.some((w) => w.includes("use/warn-guide.md") && w.includes("1000-word"))).toBe(true);
+    expect(result.warnings.some((w) => w.includes("use/short-guide.md"))).toBe(false);
 
     fs.rmSync(dir, { recursive: true, force: true });
   });

@@ -6,6 +6,14 @@ import { buildAllDocs, detectDocsVersion, generateHelpFilesContent } from "./bui
 import { ParsedDoc, VALID_AUDIENCES, VALID_ENTRY_POINTS, loadDocs, repoRoot } from "./lib";
 import { generateReadmeContent } from "./readme";
 
+export const USER_GUIDE_WORD_WARNING = 800;
+export const USER_GUIDE_WORD_LIMIT = 1000;
+
+export interface CheckResult {
+  errors: string[];
+  warnings: string[];
+}
+
 export interface CheckOptions {
   root?: string;
   screenIds?: string[];
@@ -133,7 +141,7 @@ function checkReadmeFile(
   }
 }
 
-export function checkDocs(opts: CheckOptions = {}): string[] {
+export function checkDocsWithReport(opts: CheckOptions = {}): CheckResult {
   const root = opts.root ?? repoRoot();
   const docsDir = path.join(root, "docs");
   const screenIds = opts.screenIds ?? APP_SCREEN_IDS;
@@ -142,11 +150,12 @@ export function checkDocs(opts: CheckOptions = {}): string[] {
   const checkReadme = opts.checkReadme ?? true;
 
   const errors: string[] = [];
+  const warnings: string[] = [];
   const docs = loadDocs(docsDir);
 
   if (docs.length === 0) {
     errors.push("No Markdown files found under docs/");
-    return errors;
+    return { errors, warnings };
   }
 
   const byRelPath = new Map<string, ParsedDoc>(docs.map((d) => [d.relPath, d]));
@@ -179,10 +188,14 @@ export function checkDocs(opts: CheckOptions = {}): string[] {
       screenDeclarations.set(s, list);
     }
 
-    // 2. User guide rules: < 600 words and screenshot first
+    // 2. User guide rules: < 1000 words (warn at 800+) and screenshot first
     if (fm.audience === "user") {
-      if (doc.wordCount >= 600) {
-        errors.push(`${doc.relPath}: user guide exceeds 600-word limit (${doc.wordCount} words)`);
+      if (doc.wordCount >= USER_GUIDE_WORD_LIMIT) {
+        errors.push(`${doc.relPath}: user guide exceeds ${USER_GUIDE_WORD_LIMIT}-word limit (${doc.wordCount} words)`);
+      } else if (doc.wordCount >= USER_GUIDE_WORD_WARNING) {
+        warnings.push(
+          `${doc.relPath}: user guide is approaching the ${USER_GUIDE_WORD_LIMIT}-word limit (${doc.wordCount} words; consider trimming or splitting)`
+        );
       }
       const trimmedBody = doc.processedBody.trimStart();
       if (!trimmedBody.startsWith("![")) {
@@ -348,12 +361,22 @@ export function checkDocs(opts: CheckOptions = {}): string[] {
     }
   }
 
-  return errors;
+  return { errors, warnings };
+}
+
+export function checkDocs(opts: CheckOptions = {}): string[] {
+  return checkDocsWithReport(opts).errors;
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const errors = checkDocs();
+  const { errors, warnings } = checkDocsWithReport();
+  if (warnings.length > 0) {
+    console.warn("Docs check warnings:");
+    for (const warn of warnings) {
+      console.warn(`  - ${warn}`);
+    }
+  }
   if (errors.length > 0) {
     console.error("Docs check failed:");
     for (const err of errors) {
