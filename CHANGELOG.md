@@ -7,6 +7,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.18.0] - 2026-12-23
+
+1.18.0 adds an **MCP server for AI assistants**, exposing your inventory at `/mcp` with 35 tools for reading and editing products, variants, barcodes, categories, locations, and stock items. Connect Claude Desktop, Vibe, or other MCP-compatible clients using Personal API Tokens and ask natural-language questions about stock, expiration dates, and shopping lists. The server's instructions and tool descriptions explain the inventory data model so AI clients record items correctly, and item validation is stricter across REST and MCP. No manual migration steps or new required environment variables.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+
+### Added
+
+- **MCP server for AI assistants.** Connect Claude Desktop, Vibe, and other MCP-compatible clients to your itemized inventory at `/mcp` using Personal API Tokens. Ask natural-language questions about stock, expiration dates, and shopping lists.
+- **Full CRUD over MCP.** The MCP server now exposes 35 tools: create, update, and delete tools for products, variants, barcodes, categories, locations, and stock items, plus `consume_next_item`/`consume_all_items` for product-level consumption and `get_category`/`get_location` reads. Update tools change only the fields provided, and an explicit `null` clears a nullable field. All mutating tools are disabled in demo mode (stricter than the REST API). `purchase_item` now enforces required item custom fields and accepts optional `custom_fields`.
+
+### Changed
+
+- **Clearer MCP guidance.** The MCP server instructions and tool descriptions now explain the inventory data model: an item is one unit (8 loose lemons are `quantity: 8`, not `count_value: 8`), `count_unit` accepts only `ct`, `count_value` means pieces per item, `purchase_item` vs `create_items` is clarified, freeze days are not applied on item creation, shopping list clearing behaviour is documented, and destructive tool descriptions warn about what they delete.
+
+### Fixed
+
+- **Stricter item checks.** Creating or editing an item now rejects dates that are not `YYYY-MM-DD` and variants that belong to another product, and a used-up item can no longer be opened or moved (REST and MCP).
+
 ## [1.17.1] - 2026-12-19
 
 1.17.1 adds privacy-respecting update checks for standalone instances, showing an admin-only update indicator in the sidebar and an **Updates & Version** card in **Settings → Admin → General** backed by an open-source Cloudflare Worker (`workers/updates/`). Update checks are optional and can be disabled with the new `DISABLE_UPDATE_CHECK=true` environment variable; existing setups require no migration or manual changes.
@@ -601,7 +622,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.17.1...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.18.0...HEAD
+[1.18.0]: https://github.com/itemizedapp/itemized/compare/v1.17.1...v1.18.0
 [1.17.1]: https://github.com/itemizedapp/itemized/compare/v1.17.0...v1.17.1
 [1.17.0]: https://github.com/itemizedapp/itemized/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/itemizedapp/itemized/compare/v1.15.0...v1.16.0

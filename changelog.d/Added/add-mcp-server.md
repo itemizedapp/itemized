@@ -1,1 +1,0 @@
-- **MCP server for AI assistants.** Connect Claude Desktop, Vibe, and other MCP-compatible clients to your itemized inventory at `/mcp` using Personal API Tokens. Ask natural-language questions about stock, expiration dates, and shopping lists.

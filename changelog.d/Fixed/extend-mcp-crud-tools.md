@@ -1,1 +1,0 @@
-- **Stricter item checks.** Creating or editing an item now rejects dates that are not `YYYY-MM-DD` and variants that belong to another product, and a used-up item can no longer be opened or moved (REST and MCP).
