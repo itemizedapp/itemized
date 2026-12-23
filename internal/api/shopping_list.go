@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
 	"strings"
 
 	"itemized/internal/auth"
@@ -136,37 +135,11 @@ func (s *Server) loadPendingForProduct(ctx context.Context, productID int64) (sh
 }
 
 func (s *Server) handleListShoppingList(w http.ResponseWriter, r *http.Request) {
-	products, err := s.loadProducts(r.Context(), "")
+	items, err := s.ListShoppingList(r.Context())
 	if err != nil {
-		writeInternalError(w, "shopping list load products", err)
+		writeInternalError(w, "shopping list load", err)
 		return
 	}
-	pending, err := s.loadPendingShoppingList(r.Context())
-	if err != nil {
-		writeInternalError(w, "shopping list load cart", err)
-		return
-	}
-
-	items := make([]ShoppingListItem, 0)
-	for _, p := range products {
-		pendingRow := pending[p.ID]
-		if !p.ManuallyAddedToShoppingList && !p.LowStock && pendingRow.Quantity == 0 {
-			continue
-		}
-		items = append(items, buildShoppingListItem(p, pendingRow))
-	}
-
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].Checked != items[j].Checked {
-			return !items[i].Checked
-		}
-		a, b := strings.ToLower(items[i].Name), strings.ToLower(items[j].Name)
-		if a != b {
-			return a < b
-		}
-		return items[i].ID < items[j].ID
-	})
-
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -800,49 +773,18 @@ func (s *Server) handleRemoveShoppingListProduct(w http.ResponseWriter, r *http.
 		return
 	}
 
-	ctx := r.Context()
-	tx, err := s.DB.BeginTx(ctx, nil)
+	result, err := s.RemoveFromShoppingList(r.Context(), productID)
 	if err != nil {
-		writeInternalError(w, "shopping list remove begin tx", err)
-		return
-	}
-	defer tx.Rollback()
-
-	var exists int64
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM products WHERE id = ?`, productID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "product not found")
-		return
-	} else if err != nil {
-		writeInternalError(w, "shopping list remove load product", err)
-		return
-	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM shopping_cart_items WHERE product_id = ?`, productID); err != nil {
-		writeInternalError(w, "shopping list remove delete cart", err)
-		return
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE products SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ?
-		WHERE id = ?
-	`, db.NowUTC(), productID); err != nil {
-		writeInternalError(w, "shopping list remove clear manual", err)
-		return
-	}
-
-	if err := tx.Commit(); err != nil {
-		writeInternalError(w, "shopping list remove commit", err)
-		return
-	}
-
-	s.publishShoppingChanged("shopping_updated")
-	item, err := s.shoppingListItem(ctx, productID)
-	if err != nil {
-		writeInternalError(w, "shopping list remove reload", err)
+		if errors.Is(err, sql.ErrNoRows) || err.Error() == "product not found" {
+			writeError(w, http.StatusNotFound, "product not found")
+			return
+		}
+		writeInternalError(w, "shopping list remove", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":            true,
-		"still_on_list": item.OnShoppingList,
-		"reason":        item.Reason,
+		"still_on_list": result.StillOnList,
+		"reason":        result.Reason,
 	})
 }

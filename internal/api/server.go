@@ -76,6 +76,9 @@ type Server struct {
 	HAAppSlug              string
 	AppVersion             string
 	UpdateChecker          *updates.Checker
+	// MCPHandler is the MCP server handler, set externally to avoid a
+	// circular import between api and mcp packages.
+	MCPHandler http.Handler
 
 	// OnNotificationPrefsChanged is an optional embedder hook invoked after
 	// notification preferences or the household timezone change.
@@ -299,6 +302,11 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /api/labels/{entityType}/{id}/pdf", s.handleRenderLabelPDF)
 
 	mux.Handle("/api/", s.requireAuthMiddleware(authed))
+
+	// MCP server endpoint (streamable HTTP), behind the same auth middleware.
+	if s.MCPHandler != nil {
+		mux.Handle("/mcp", s.requireAuthMiddleware(s.MCPHandler))
+	}
 
 	// SPA static file fallback
 	if s.StaticFS != nil {

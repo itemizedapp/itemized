@@ -16,6 +16,7 @@ import (
 	"itemized/internal/db"
 	"itemized/internal/demo"
 	"itemized/internal/media"
+	"itemized/internal/mcp"
 	"itemized/internal/notify"
 	"itemized/internal/updates"
 	"itemized/web"
@@ -43,6 +44,7 @@ func main() {
 	}
 
 	srv := api.NewServer(conn, staticFS)
+	srv.MCPHandler = mcp.NewHandler(srv)
 	if v := web.AppVersion(); v != "" {
 		srv.AppVersion = v
 	}

@@ -182,13 +182,10 @@ func collectDescendantCategoryIDs(rootID int64, list []Category) map[int64]bool 
 }
 
 func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
-	cats, _, err := s.listAllCategories(r.Context())
+	cats, err := s.ListCategories(r.Context())
 	if err != nil {
 		writeInternalError(w, "catalog internal error", err)
 		return
-	}
-	if cats == nil {
-		cats = []Category{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"categories": cats})
 }
@@ -434,22 +431,10 @@ func collectDescendantLocationIDs(rootID int64, list []Location) map[int64]bool 
 }
 
 func (s *Server) handleListLocations(w http.ResponseWriter, r *http.Request) {
-	locs, _, err := s.listAllLocations(r.Context())
+	locs, err := s.ListLocations(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
 		writeInternalError(w, "catalog internal error", err)
 		return
-	}
-	if q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))); q != "" {
-		var filtered []Location
-		for _, l := range locs {
-			if strings.Contains(strings.ToLower(l.HierarchyName), q) {
-				filtered = append(filtered, l)
-			}
-		}
-		locs = filtered
-	}
-	if locs == nil {
-		locs = []Location{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"locations": locs})
 }
@@ -987,179 +972,30 @@ func scanProduct(r rowScanner) (Product, error) {
 
 func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	q := r.URL.Query().Get("q")
-	status := r.URL.Query().Get("status")
-	if status == "" {
-		status = "in_stock"
+	q := r.URL.Query()
+
+	var categoryID, locationID int64
+	if rawCat := q.Get("category_id"); rawCat != "" {
+		categoryID, _ = strconv.ParseInt(rawCat, 10, 64)
+	}
+	if rawLoc := q.Get("location_id"); rawLoc != "" {
+		locationID, _ = strconv.ParseInt(rawLoc, 10, 64)
 	}
 
-	allProducts, err := s.loadProducts(ctx, q)
+	result, err := s.ListProducts(ctx, ListProductsParams{
+		Query:      q.Get("q"),
+		Status:     q.Get("status"),
+		CategoryID: categoryID,
+		LocationID: locationID,
+		Sort:       q.Get("sort"),
+	})
 	if err != nil {
 		writeInternalError(w, "catalog internal error", err)
 		return
 	}
-
-	// Optional category / location hierarchy filters
-	var allowedCats map[int64]bool
-	if rawCat := r.URL.Query().Get("category_id"); rawCat != "" {
-		if cid, err := strconv.ParseInt(rawCat, 10, 64); err == nil {
-			cats, _, _ := s.listAllCategories(ctx)
-			allowedCats = collectDescendantCategoryIDs(cid, cats)
-		}
-	}
-
-	var allowedLocProducts map[int64]bool
-	var allowedLocs map[int64]bool
-	if rawLoc := r.URL.Query().Get("location_id"); rawLoc != "" {
-		if lid, err := strconv.ParseInt(rawLoc, 10, 64); err == nil {
-			locs, _, _ := s.listAllLocations(ctx)
-			allowedLocs = collectDescendantLocationIDs(lid, locs)
-			allowedLocProducts = make(map[int64]bool)
-			rows, _ := s.DB.QueryContext(ctx, `SELECT DISTINCT product_id, location_id FROM items WHERE consumed_on_date IS NULL`)
-			if rows != nil {
-				for rows.Next() {
-					var pid int64
-					var ilid sql.NullInt64
-					if rows.Scan(&pid, &ilid) == nil && ilid.Valid && allowedLocs[ilid.Int64] {
-						allowedLocProducts[pid] = true
-					}
-				}
-				rows.Close()
-			}
-		}
-	}
-
-	statusCounts := map[string]int{
-		"in_stock":      0,
-		"shopping_list": 0,
-		"due_soon":      0,
-		"overdue":       0,
-		"all":           0,
-	}
-
-	var filtered []Product
-	for _, p := range allProducts {
-		if allowedCats != nil && !allowedCats[p.CategoryID] {
-			continue
-		}
-		if allowedLocs != nil && !allowedLocs[p.DefaultLocationID] && !allowedLocProducts[p.ID] {
-			continue
-		}
-		statusCounts["all"]++
-		if p.InStockCount > 0 {
-			statusCounts["in_stock"]++
-		}
-		if p.OnShoppingList {
-			statusCounts["shopping_list"]++
-		}
-		if p.DueSoon {
-			statusCounts["due_soon"]++
-		}
-		if p.Overdue {
-			statusCounts["overdue"]++
-		}
-
-		match := false
-		switch status {
-		case "in_stock":
-			match = p.InStockCount > 0
-		case "shopping_list":
-			match = p.OnShoppingList
-		case "due_soon":
-			match = p.DueSoon
-		case "overdue":
-			match = p.Overdue
-		case "all":
-			match = true
-		default:
-			match = p.InStockCount > 0
-		}
-		if match {
-			filtered = append(filtered, p)
-		}
-	}
-
-	compareName := func(a, b Product) bool {
-		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
-	}
-	switch r.URL.Query().Get("sort") {
-	case "category":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			a, b := strings.ToLower(filtered[i].CategoryName), strings.ToLower(filtered[j].CategoryName)
-			if a == b {
-				return compareName(filtered[i], filtered[j])
-			}
-			if a == "" {
-				return false
-			}
-			if b == "" {
-				return true
-			}
-			return a < b
-		})
-	case "location":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			a, b := strings.ToLower(filtered[i].NextLocationName), strings.ToLower(filtered[j].NextLocationName)
-			if a == b {
-				return compareName(filtered[i], filtered[j])
-			}
-			if a == "" {
-				return false
-			}
-			if b == "" {
-				return true
-			}
-			return a < b
-		})
-	case "stock":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			if filtered[i].InStockCount != filtered[j].InStockCount {
-				return filtered[i].InStockCount > filtered[j].InStockCount
-			}
-			return compareName(filtered[i], filtered[j])
-		})
-	case "due_date":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			a, b := filtered[i].NextDueOnDate, filtered[j].NextDueOnDate
-			if a == nil && b == nil {
-				return compareName(filtered[i], filtered[j])
-			}
-			if a == nil {
-				return false
-			}
-			if b == nil {
-				return true
-			}
-			if *a != *b {
-				return *a < *b
-			}
-			return compareName(filtered[i], filtered[j])
-		})
-	case "shopping_list":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			if filtered[i].OnShoppingList != filtered[j].OnShoppingList {
-				return filtered[i].OnShoppingList
-			}
-			var aAmt, bAmt int
-			if filtered[i].LowStockAmount != nil {
-				aAmt = *filtered[i].LowStockAmount
-			}
-			if filtered[j].LowStockAmount != nil {
-				bAmt = *filtered[j].LowStockAmount
-			}
-			if aAmt != bAmt {
-				return aAmt > bAmt
-			}
-			return compareName(filtered[i], filtered[j])
-		})
-	}
-
-	if filtered == nil {
-		filtered = []Product{}
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"products":      filtered,
-		"status_counts": statusCounts,
+		"products":      result.Products,
+		"status_counts": result.StatusCounts,
 	})
 }
 

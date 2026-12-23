@@ -25,6 +25,7 @@ Itemized compiles into a single Go binary (`cmd/itemized`) that embeds the built
 | `internal/domain` | Core inventory business logic, due-date calculation rules, and FTS5 trigram search | None |
 | `internal/llm` | Optional AI product normalization and reclassification clients (Anthropic, OpenAI, Gemini, Ollama) | None |
 | `internal/media` | Opaque blob storage interface, sharded local-disk and in-memory stores, and byte-size parsing for custom field images | None |
+| `internal/mcp` | Model Context Protocol (MCP) server exposing inventory tools over streamable HTTP at `/mcp` | None |
 | `internal/notify` | Channel-agnostic notification dispatcher, VAPID Web Push delivery, per-user preferences/targets, and daily digest scheduler | None |
 | `internal/printer` | Direct LAN Zebra label printing (IPP ZPL and Raw TCP `:9100`) and Go `text/template` ZPL layouts | `internal/printer/templates` |
 | `internal/upc` | Open Facts retail barcode (UPC/EAN) lookup client covering OpenFoodFacts, OpenProductsFacts, OpenBeautyFacts, and OpenPetFoodFacts, with bounded allowlisted redirects | None |

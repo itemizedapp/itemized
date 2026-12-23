@@ -979,32 +979,20 @@ func (s *Server) handleConsumeItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	prev, err := s.getItemByID(r.Context(), id)
+	result, err := s.ConsumeItem(r.Context(), id, reason)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "item not found")
 		return
 	}
 	if err != nil {
-		writeInternalError(w, "consume item load", err)
+		writeInternalError(w, "consume item", err)
 		return
 	}
-	if prev.ConsumedOnDate != nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"item":             prev,
-			"previous":         prev,
-			"already_consumed": true,
-		})
-		return
-	}
-	today := todayUTC().Format(domain.DateLayout)
-	now := db.NowUTC()
-	if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ? WHERE id = ?`, today, reason, now, id); err != nil {
-		writeInternalError(w, "consume item update", err)
-		return
-	}
-	updated, _ := s.getItemByID(r.Context(), id)
-	s.publishInventoryChanged()
-	writeJSON(w, http.StatusOK, map[string]any{"item": updated, "previous": prev, "already_consumed": false})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"item":             result.Item,
+		"previous":         result.Previous,
+		"already_consumed": result.AlreadyConsumed,
+	})
 }
 
 func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Request) {

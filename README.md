@@ -51,6 +51,7 @@ Itemized is designed to make tracking everything in your pantry, fridge, freezer
 - **[Home Assistant integration](docs/configure/home-assistant.md)**: Connect itemized to Home Assistant via HACS with one-click pairing, live updates, sensors, calendar, two-way shopping list, native actions, and blueprints.
 - **[API tokens and external integrations](docs/configure/api-tokens-and-integrations.md)**: Create long-lived Personal API Tokens and connect itemized to Home Assistant REST sensors, iOS Shortcuts, and custom scripts.
 - **[Home Assistant blueprints](docs/configure/home-assistant-blueprints.md)**: Import zero-HACS itemized automation blueprints for actionable expiration alerts and grocery-trip shopping reminders using the REST command package.
+- **[MCP server](docs/configure/mcp-server.md)**: Connect AI assistants (Claude, Vibe, etc.) to your itemized inventory using the Model Context Protocol.
 
 ---
 

@@ -14,6 +14,7 @@ import (
 	"itemized/internal/api"
 	"itemized/internal/db"
 	"itemized/internal/llm"
+	"itemized/internal/mcp"
 	"itemized/internal/media"
 	"itemized/internal/notify"
 	"itemized/web"
@@ -137,6 +138,7 @@ func New(cfg Config) (*Instance, error) {
 	}
 
 	srv := api.NewServer(cfg.DB, staticFS)
+	srv.MCPHandler = mcp.NewHandler(srv)
 	srv.BaseURLOverride = cfg.BaseURL
 	srv.DisableEnvFallback = cfg.DisableEnvFallback
 	srv.TrustProxy = cfg.TrustProxy

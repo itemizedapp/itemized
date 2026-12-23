@@ -210,7 +210,7 @@ Each user account SHALL persist a boolean `quick_actions_enabled` preference def
 - **THEN** the system persists `quick_actions_enabled = false` without requiring email, password, or theme fields and returns HTTP 200 with the updated user record
 
 ### Requirement: Personal API tokens for Bearer authentication
-Each authenticated user SHALL be able to create, list, and revoke named Personal API Tokens (`itm_...`) via `GET /api/auth/tokens`, `POST /api/auth/tokens`, and `DELETE /api/auth/tokens/{id}` (disabled with HTTP 403 in demo mode). Tokens SHALL be stored as SHA-256 hashes with a short visible prefix, optional `expires_at`, and `last_used_at` tracking, returned in plaintext only once upon creation, and accepted as `Authorization: Bearer <token>` on all protected `/api/*` endpoints.
+Each authenticated user SHALL be able to create, list, and revoke named Personal API Tokens (`itm_...`) via `GET /api/auth/tokens`, `POST /api/auth/tokens`, and `DELETE /api/auth/tokens/{id}` (disabled with HTTP 403 in demo mode). Tokens SHALL be stored as SHA-256 hashes with a short visible prefix, optional `expires_at`, and `last_used_at` tracking, returned in plaintext only once upon creation, and accepted as `Authorization: Bearer <token>` on all protected `/api/*` endpoints and the MCP endpoint at `/mcp`.
 
 #### Scenario: Creating a Personal API Token reveals the secret once
 - **WHEN** an authenticated user sends `POST /api/auth/tokens` with `{"name": "Home Assistant"}` (and optional `expires_in_days`)
@@ -219,6 +219,10 @@ Each authenticated user SHALL be able to create, list, and revoke named Personal
 #### Scenario: Authenticating API requests with a Personal API Token
 - **WHEN** a client sends a protected `/api/*` request with `Authorization: Bearer <itm_token>` for a non-expired token
 - **THEN** the system authenticates the request as the owning user (enforcing that user's `admin`/`member` role), updates `last_used_at`, and serves the request normally
+
+#### Scenario: API token authenticates MCP endpoint
+- **WHEN** a client sends a request to `/mcp` with `Authorization: Bearer <itm_token>` for a non-expired token
+- **THEN** the system authenticates the request as the owning user (enforcing that user's `admin`/`member` role) and serves the MCP request
 
 #### Scenario: Revoking or expiring a Personal API Token rejects further use
 - **WHEN** the owning user deletes a token via `DELETE /api/auth/tokens/{id}` or the token passes its `expires_at` timestamp

@@ -15,6 +15,10 @@ screens: []
 
 Itemized exposes a JSON HTTP API under `/api/*` using either browser session cookies (`itemized_session`) or Personal API Tokens via `Authorization: Bearer itm_...` headers (created in **Settings → API Tokens**). All request and response bodies use `application/json`.
 
+## MCP server
+
+In addition to the REST API, itemized includes an **MCP (Model Context Protocol) server** at `/mcp` using streamable HTTP transport. AI assistants (Claude Desktop, Vibe, etc.) can connect using the same `Authorization: Bearer itm_...` Personal API Tokens. See [MCP server](configure/mcp-server.md) for setup instructions and the available tool list.
+
 ## Error responses
 
 Every error response returns a JSON object `{"error": "<message>"}` with one of the following HTTP status codes:
