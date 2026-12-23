@@ -26,10 +26,10 @@ Itemized home inventory management. Mutating tools are disabled in demo mode.
 | `delete_product` | Delete a product with its variants, barcodes and all items, including consumption and price history. Cannot be undone: confirm with the user first. |
 | `consume_item` | Consume one specific item. An already consumed item is left unchanged. |
 | `consume_next_item` | Consume one item of a product when it doesn't matter which: earliest due date first, undated items last. Opened items get no priority. |
-| `consume_all_items` | Consume every in-stock item of a product, only when none are left. |
+| `consume_all_items` | Consume every in-stock item of a product. Fails when none are in stock. |
 | `open_item` | Mark an item as opened. If the product has default_due_days_on_open, the due date becomes today plus those days, unless it is already earlier. An opened item is left unchanged. Does not print labels. |
 | `transfer_item` | Move an item to another location. Into a freezer, the due date becomes today plus the product's default_due_days_on_freeze; out of one, today plus default_due_days_on_thaw. This replaces the old date, even an earlier one. Otherwise, or without that limit, the date is unchanged. Does not print labels. |
-| `create_items` | Create stock items for an existing product. Does not print labels. |
+| `create_items` | Create stock items for an existing product. Supports quantity, location, dates, measurements, price, and custom fields. Does not print labels. |
 | `purchase_item` | Create stock items for an existing product (simple purchase). |
 | `delete_category` | Existing text, plus: Fails if products use it. |
 | `delete_location` | Existing text, plus: Fails if it is a product's default location. |

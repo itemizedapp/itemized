@@ -26,7 +26,15 @@ func NewHandler(s *api.Server) http.Handler {
 		Name:    "itemized",
 		Version: s.AppVersion,
 	}, &mcp.ServerOptions{
-		Instructions: "Itemized home inventory management. Query products, stock items, categories, locations, shopping lists, and inventory summaries; create, update, and delete products, variants, barcodes, categories, locations, and stock items; consume items; and record purchases. Mutating tools are disabled in demo mode. Update tools change only the fields provided; an explicit null clears a nullable field.",
+		Instructions: `Itemized home inventory management. Mutating tools are disabled in demo mode.
+
+- Use search_products before create_product, to avoid duplicates.
+- An item is one unit and is consumed whole: 8 loose lemons are quantity 8, not count_value 8. count, weight, volume and length give the size of one unit or pack.
+- purchase_item takes only quantity, location, notes and custom fields. Use create_items for anything else, such as a due date or price.
+- Neither create_items nor purchase_item applies freeze days: when adding to a freezer, use create_items with due_on_date.
+- create_items and purchase_item clear the product's manual and in-cart shopping list entries, whatever the quantity, so don't call remove_from_shopping_list afterwards. A product below its minimum stock stays listed.
+- Barcodes belong to a variant. Don't save in-store weighing labels: they encode weight or price.
+- Ask the user before creating a category or location; duplicate names are not rejected.`,
 	})
 
 	registerTools(server, s)
@@ -87,8 +95,8 @@ func registerTools(server *mcp.Server, s *api.Server) {
 				"weight_unit":                     map[string]any{"type": []any{"string", "null"}, "description": "Weight unit, e.g. kg, g (null clears)"},
 				"length_value":                    map[string]any{"type": []any{"number", "null"}, "description": "Length value (null clears)"},
 				"length_unit":                     map[string]any{"type": []any{"string", "null"}, "description": "Length unit, e.g. cm, m (null clears)"},
-				"count_value":                     map[string]any{"type": []any{"number", "null"}, "description": "Count value (null clears)"},
-				"count_unit":                      map[string]any{"type": []any{"string", "null"}, "description": "Count unit, e.g. pcs (null clears)"},
+				"count_value":                     map[string]any{"type": []any{"number", "null"}, "description": "Pieces per item (null clears)"},
+				"count_unit":                      map[string]any{"type": []any{"string", "null"}, "description": "Count unit: ct (null clears)"},
 				"custom_fields":                   map[string]any{"type": []any{"object", "null"}, "description": "Custom field values keyed by field key; passed only as sent"},
 			},
 			"required":             []any{"id"},
@@ -98,7 +106,7 @@ func registerTools(server *mcp.Server, s *api.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "delete_product",
-		Description: "Delete a product by ID. This also deletes its variants, barcodes and all items including history.",
+		Description: "Delete a product with its variants, barcodes and all items, including consumption and price history. Cannot be undone: confirm with the user first.",
 	}, d.deleteProduct)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -133,7 +141,7 @@ func registerTools(server *mcp.Server, s *api.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "delete_category",
-		Description: "Delete a category by ID. Subcategories become top-level, and the category's custom field definitions and their values are deleted.",
+		Description: "Delete a category by ID. Subcategories become top-level, and the category's custom field definitions and their values are deleted. Fails if products use it.",
 	}, d.deleteCategory)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -169,7 +177,7 @@ func registerTools(server *mcp.Server, s *api.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "delete_location",
-		Description: "Delete a location by ID. Items stored there are left without a location, and sublocations become top-level.",
+		Description: "Delete a location by ID. Items stored there are left without a location, and sublocations become top-level. Fails if it is a product's default location.",
 	}, d.deleteLocation)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -196,8 +204,8 @@ func registerTools(server *mcp.Server, s *api.Server) {
 				"weight_unit":   map[string]any{"type": []any{"string", "null"}, "description": "Weight unit, e.g. kg, g (null clears; clear weight_value together)"},
 				"length_value":  map[string]any{"type": []any{"number", "null"}, "description": "Length value (null clears; clear length_unit together)"},
 				"length_unit":   map[string]any{"type": []any{"string", "null"}, "description": "Length unit, e.g. cm, m (null clears; clear length_value together)"},
-				"count_value":   map[string]any{"type": []any{"number", "null"}, "description": "Count value (null clears; clear count_unit together)"},
-				"count_unit":    map[string]any{"type": []any{"string", "null"}, "description": "Count unit, e.g. ct (null clears; clear count_value together)"},
+				"count_value":   map[string]any{"type": []any{"number", "null"}, "description": "Pieces per item (null clears; clear count_unit together)"},
+				"count_unit":    map[string]any{"type": []any{"string", "null"}, "description": "Count unit: ct (null clears; clear count_value together)"},
 				"custom_fields": map[string]any{"type": []any{"object", "null"}, "description": "Custom field values keyed by field key; passed only as sent"},
 			},
 			"required":             []any{"id"},
@@ -219,7 +227,7 @@ func registerTools(server *mcp.Server, s *api.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "create_items",
-		Description: "Create stock items for an existing product. Requires product_id; quantity defaults to 1. Optionally set location, dates, measurements, price, and custom fields. Does not print labels.",
+		Description: "Create stock items for an existing product. Supports quantity, location, dates, measurements, price, and custom fields. Does not print labels.",
 	}, d.createItems)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -231,14 +239,14 @@ func registerTools(server *mcp.Server, s *api.Server) {
 				"id":                map[string]any{"type": "integer", "description": "Item ID"},
 				"name":              map[string]any{"type": []any{"string", "null"}, "description": "Item name (null clears)"},
 				"variant_id":        map[string]any{"type": []any{"integer", "null"}, "description": "Variant ID (null clears)"},
-				"location_id":       map[string]any{"type": []any{"integer", "null"}, "description": "Location ID (null clears)"},
+				"location_id":       map[string]any{"type": []any{"integer", "null"}, "description": "Location ID (null clears). Does not recalculate the due date; use transfer_item to move"},
 				"store_id":          map[string]any{"type": []any{"integer", "null"}, "description": "Store layout ID (null clears)"},
 				"price_cents":       map[string]any{"type": []any{"integer", "null"}, "description": "Price in cents (null clears)"},
 				"purchased_on_date": map[string]any{"type": []any{"string", "null"}, "description": "Purchase date YYYY-MM-DD (null clears)"},
-				"opened_on_date":    map[string]any{"type": []any{"string", "null"}, "description": "Opened date YYYY-MM-DD (null clears)"},
+				"opened_on_date":    map[string]any{"type": []any{"string", "null"}, "description": "Opened date YYYY-MM-DD (null clears). Does not recalculate the due date; use open_item"},
 				"due_on_date":       map[string]any{"type": []any{"string", "null"}, "description": "Due date YYYY-MM-DD (null clears)"},
 				"consumed_on_date":  map[string]any{"type": []any{"string", "null"}, "description": "Consumed date YYYY-MM-DD (null clears)"},
-				"consumed_reason":   map[string]any{"type": []any{"string", "null"}, "description": "Consumption reason: used or spoiled (null clears)"},
+				"consumed_reason":   map[string]any{"type": []any{"string", "null"}, "description": "Consumption reason: used, spoiled or missing (null clears). Kept only when consumed_on_date is set; to consume an item, use consume_item"},
 				"notes":             map[string]any{"type": []any{"string", "null"}, "description": "Notes (null clears)"},
 				"volume_value":      map[string]any{"type": []any{"number", "null"}, "description": "Volume value (null clears)"},
 				"volume_unit":       map[string]any{"type": []any{"string", "null"}, "description": "Volume unit, e.g. l, ml (null clears)"},
@@ -246,8 +254,8 @@ func registerTools(server *mcp.Server, s *api.Server) {
 				"weight_unit":       map[string]any{"type": []any{"string", "null"}, "description": "Weight unit, e.g. kg, g (null clears)"},
 				"length_value":      map[string]any{"type": []any{"number", "null"}, "description": "Length value (null clears)"},
 				"length_unit":       map[string]any{"type": []any{"string", "null"}, "description": "Length unit, e.g. cm, m (null clears)"},
-				"count_value":       map[string]any{"type": []any{"number", "null"}, "description": "Count value (null clears)"},
-				"count_unit":        map[string]any{"type": []any{"string", "null"}, "description": "Count unit, e.g. pcs (null clears)"},
+				"count_value":       map[string]any{"type": []any{"number", "null"}, "description": "Pieces per item (null clears)"},
+				"count_unit":        map[string]any{"type": []any{"string", "null"}, "description": "Count unit: ct (null clears)"},
 				"custom_fields":     map[string]any{"type": []any{"object", "null"}, "description": "Custom field values keyed by field key; applied only when sent"},
 			},
 			"required":             []string{"id"},
@@ -257,37 +265,37 @@ func registerTools(server *mcp.Server, s *api.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "delete_item",
-		Description: "Delete a stock item by ID.",
+		Description: "Permanently delete a stock item and its history. Only for mistakes; use consume_item for items that were used or spoiled.",
 	}, d.deleteItem)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "open_item",
-		Description: "Mark a stock item as opened and recalculate its due date. Does not print labels.",
+		Description: "Mark an item as opened. If the product has default_due_days_on_open, the due date becomes today plus those days, unless it is already earlier. An opened item is left unchanged. Does not print labels.",
 	}, d.openItem)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "transfer_item",
-		Description: "Move a stock item to another location, recalculating its due date for freezer changes. Does not print labels.",
+		Description: "Move an item to another location. Into a freezer, the due date becomes today plus the product's default_due_days_on_freeze; out of one, today plus default_due_days_on_thaw. This replaces the old date, even an earlier one. Otherwise, or without that limit, the date is unchanged. Does not print labels.",
 	}, d.transferItem)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "consume_item",
-		Description: "Mark a stock item as consumed (used or spoiled). Requires the item ID.",
+		Description: "Consume one specific item. An already consumed item is left unchanged.",
 	}, d.consumeItem)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "consume_next_item",
-		Description: "Consume the next-due in-stock item of a product. Requires the product ID; reason defaults to used.",
+		Description: "Consume one item of a product when it doesn't matter which: earliest due date first, undated items last. Opened items get no priority.",
 	}, d.consumeNextItem)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "consume_all_items",
-		Description: "Consume all in-stock items of a product. Requires the product ID; reason defaults to used. Returns the consumed items and count.",
+		Description: "Consume every in-stock item of a product. Fails when none are in stock.",
 	}, d.consumeAllItems)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "purchase_item",
-		Description: "Record a purchase: create new in-stock items for an existing product. Specify product ID, quantity, and optionally location and notes.",
+		Description: "Create stock items for an existing product (simple purchase).",
 	}, d.purchaseItem)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -547,8 +555,8 @@ type createProductInput struct {
 	WeightUnit                  *string        `json:"weight_unit,omitempty" jsonschema:"Weight unit, e.g. kg, g"`
 	LengthValue                 *float64       `json:"length_value,omitempty" jsonschema:"Length value"`
 	LengthUnit                  *string        `json:"length_unit,omitempty" jsonschema:"Length unit, e.g. cm, m"`
-	CountValue                  *float64       `json:"count_value,omitempty" jsonschema:"Count value"`
-	CountUnit                   *string        `json:"count_unit,omitempty" jsonschema:"Count unit, e.g. pcs"`
+	CountValue                  *float64       `json:"count_value,omitempty" jsonschema:"Pieces per item"`
+	CountUnit                   *string        `json:"count_unit,omitempty" jsonschema:"Count unit: ct"`
 	CustomFields                map[string]any `json:"custom_fields,omitempty" jsonschema:"Custom field values keyed by field key"`
 }
 
@@ -925,8 +933,8 @@ type createVariantInput struct {
 	WeightUnit   *string            `json:"weight_unit,omitempty" jsonschema:"Weight unit, e.g. kg, g (requires weight_value)"`
 	LengthValue  *float64           `json:"length_value,omitempty" jsonschema:"Length value (requires length_unit)"`
 	LengthUnit   *string            `json:"length_unit,omitempty" jsonschema:"Length unit, e.g. cm, m (requires length_value)"`
-	CountValue   *float64           `json:"count_value,omitempty" jsonschema:"Count value (requires count_unit)"`
-	CountUnit    *string            `json:"count_unit,omitempty" jsonschema:"Count unit, e.g. ct (requires count_value)"`
+	CountValue   *float64           `json:"count_value,omitempty" jsonschema:"Pieces per item (requires count_unit)"`
+	CountUnit    *string            `json:"count_unit,omitempty" jsonschema:"Count unit: ct (requires count_value)"`
 	Barcodes     []api.BarcodeInput `json:"barcodes,omitempty" jsonschema:"Optional barcodes for the variant"`
 	CustomFields map[string]any     `json:"custom_fields,omitempty" jsonschema:"Custom field values keyed by field key"`
 }
@@ -1055,8 +1063,8 @@ type createItemsInput struct {
 	WeightUnit           *string        `json:"weight_unit,omitempty" jsonschema:"Weight unit, e.g. kg, g (requires weight_value)"`
 	LengthValue          *float64       `json:"length_value,omitempty" jsonschema:"Length value (requires length_unit)"`
 	LengthUnit           *string        `json:"length_unit,omitempty" jsonschema:"Length unit, e.g. cm, m (requires length_value)"`
-	CountValue           *float64       `json:"count_value,omitempty" jsonschema:"Count value (requires count_unit)"`
-	CountUnit            *string        `json:"count_unit,omitempty" jsonschema:"Count unit, e.g. pcs (requires count_value)"`
+	CountValue           *float64       `json:"count_value,omitempty" jsonschema:"Pieces per item (requires count_unit)"`
+	CountUnit            *string        `json:"count_unit,omitempty" jsonschema:"Count unit: ct (requires count_value)"`
 	CustomFields         map[string]any `json:"custom_fields,omitempty" jsonschema:"Custom field values for the new items (required when the product's category defines required item custom fields)"`
 }
 
