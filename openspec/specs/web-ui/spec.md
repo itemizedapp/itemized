@@ -1245,15 +1245,15 @@ All responsive mobile bottom-sheet modals rendered inside `ModalBackdrop` SHALL 
 - **THEN** `PATCH /api/auth/account` is called with `{"language": ""}`, `localStorage["itemized_language"]` is cleared or updated to reflect auto/default, and the UI resolves via the instance default and browser fallback chain
 
 ### Requirement: Default Language selector in Admin General Settings
-**Settings -> Admin -> General** SHALL include a **Default Language** selector with `Auto (Browser language)` (`""`) and Tier 1 languages labeled in native autonyms. When `default_language_source === "env"`, it SHALL be disabled and display `"Managed by DEFAULT_LANGUAGE environment variable"`; otherwise saving SHALL persist via `PATCH /api/settings` and refresh settings and auth status caches.
+**Settings -> Admin -> General** SHALL include a **Household Language** selector with `Auto (Browser language)` (`""`) and Tier 1 languages labeled in native autonyms. When `default_language_source === "env"`, it SHALL be disabled and display `"Managed by DEFAULT_LANGUAGE environment variable"`; otherwise saving SHALL persist via `PATCH /api/settings` (`default_language`) and refresh settings and auth status caches.
 
 #### Scenario: Admin configures instance default language
-- **WHEN** `default_language_source` is not `"env"` and an admin selects `Français` and saves General Settings
+- **WHEN** `default_language_source` is not `"env"` and an admin selects `Français` under **Household Language** and saves General Settings
 - **THEN** `PATCH /api/settings` sends `{"default_language": "fr"}` and users with no personal language preference resolve to French
 
 #### Scenario: Env-managed default language locks the selector
 - **WHEN** `DEFAULT_LANGUAGE=nl` is set and an admin views **Settings -> Admin -> General**
-- **THEN** the **Default Language** selector displays `Nederlands`, is disabled/read-only, and displays `"Managed by DEFAULT_LANGUAGE environment variable"`
+- **THEN** the **Household Language** selector displays `Nederlands`, is disabled/read-only, and displays `"Managed by DEFAULT_LANGUAGE environment variable"`
 
 ### Requirement: Localized React UI chrome and accessible labels
 All user-visible React UI text—navigation links, headers, page content, modals, buttons, status badges, flash/error banners, unit labels, empty states, form labels, placeholders, tooltips, and `aria-label` attributes—SHALL be sourced from the translation catalogs rather than hardcoded English literals, with English loaded synchronously by default so existing unit tests and initial renders remain stable.

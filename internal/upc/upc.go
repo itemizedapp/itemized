@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"itemized/internal/domain"
 )
 
 const DefaultOpenFoodFactsURL = "https://world.openfoodfacts.org"
@@ -122,20 +124,39 @@ func sourceFromHost(host string) string {
 }
 
 type offResponse struct {
-	Status  int `json:"status"`
-	Product struct {
-		ProductName string `json:"product_name"`
-		Brands      string `json:"brands"`
-		GenericName string `json:"generic_name"`
-		Quantity    string `json:"quantity"`
-		Categories  string `json:"categories"`
-		ProductType string `json:"product_type"`
-	} `json:"product"`
+	Status  int             `json:"status"`
+	Product json.RawMessage `json:"product"`
 }
 
-// Lookup queries OpenFoodFacts for the given retail barcode.
+type offProduct struct {
+	ProductName string `json:"product_name"`
+	Brands      string `json:"brands"`
+	GenericName string `json:"generic_name"`
+	Quantity    string `json:"quantity"`
+	Categories  string `json:"categories"`
+	ProductType string `json:"product_type"`
+}
+
+func localizedString(raw map[string]any, key string) string {
+	if raw == nil {
+		return ""
+	}
+	if s, ok := raw[key].(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
+}
+
+// Lookup queries OpenFoodFacts for the given retail barcode using default fields.
 // Returns (nil, nil) when the barcode is not found.
 func (c *Client) Lookup(ctx context.Context, barcode string) (*LookupResult, error) {
+	return c.LookupWithLanguage(ctx, barcode, "")
+}
+
+// LookupWithLanguage queries OpenFoodFacts for the given retail barcode,
+// preferring localized product_name_<lang> and generic_name_<lang> fields when
+// lang normalizes to a supported Tier 1 language code.
+func (c *Client) LookupWithLanguage(ctx context.Context, barcode, lang string) (*LookupResult, error) {
 	barcode = strings.TrimSpace(barcode)
 	if barcode == "" {
 		return nil, nil
@@ -180,8 +201,31 @@ func (c *Client) Lookup(ctx context.Context, barcode string) (*LookupResult, err
 		return nil, nil
 	}
 
-	title := strings.TrimSpace(parsed.Product.ProductName)
-	brands := strings.TrimSpace(parsed.Product.Brands)
+	var prod offProduct
+	if len(parsed.Product) > 0 {
+		if err := json.Unmarshal(parsed.Product, &prod); err != nil {
+			return nil, err
+		}
+	}
+	var rawProd map[string]any
+	normLang := ""
+	if strings.TrimSpace(lang) != "" {
+		if code, err := domain.NormalizeLanguageCode(lang); err == nil {
+			normLang = code
+		}
+	}
+	if normLang != "" && len(parsed.Product) > 0 {
+		_ = json.Unmarshal(parsed.Product, &rawProd)
+	}
+
+	title := ""
+	if normLang != "" {
+		title = localizedString(rawProd, "product_name_"+normLang)
+	}
+	if title == "" {
+		title = strings.TrimSpace(prod.ProductName)
+	}
+	brands := strings.TrimSpace(prod.Brands)
 	if brands != "" && title != "" && !strings.Contains(strings.ToLower(title), strings.ToLower(brands)) {
 		title = brands + " " + title
 	} else if title == "" {
@@ -191,12 +235,18 @@ func (c *Client) Lookup(ctx context.Context, barcode string) (*LookupResult, err
 		return nil, nil
 	}
 
-	desc := strings.TrimSpace(parsed.Product.GenericName)
+	desc := ""
+	if normLang != "" {
+		desc = localizedString(rawProd, "generic_name_"+normLang)
+	}
 	if desc == "" {
-		desc = strings.TrimSpace(parsed.Product.Categories)
+		desc = strings.TrimSpace(prod.GenericName)
+	}
+	if desc == "" {
+		desc = strings.TrimSpace(prod.Categories)
 	}
 
-	source := sourceFromProductType(parsed.Product.ProductType)
+	source := sourceFromProductType(prod.ProductType)
 	if source == "" && resp.Request != nil && resp.Request.URL != nil {
 		source = sourceFromHost(resp.Request.URL.Hostname())
 	}
@@ -205,7 +255,7 @@ func (c *Client) Lookup(ctx context.Context, barcode string) (*LookupResult, err
 		Barcode:     barcode,
 		Title:       title,
 		Description: desc,
-		Measurement: strings.TrimSpace(parsed.Product.Quantity),
+		Measurement: strings.TrimSpace(prod.Quantity),
 		Source:      source,
 	}, nil
 }

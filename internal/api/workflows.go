@@ -952,7 +952,8 @@ func (s *Server) handleUPCLookup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "barcode is required")
 		return
 	}
-	res, err := s.UPC.Lookup(r.Context(), req.Barcode)
+	lang := s.resolveDefaultLanguage(r.Context()).Language
+	res, err := s.UPC.LookupWithLanguage(r.Context(), req.Barcode, lang)
 	if err != nil {
 		log.Printf("upc lookup warning: %v", err)
 		// Graceful degradation so Purchase workflow can continue manually.
@@ -1000,10 +1001,12 @@ func (s *Server) handleUPCClassify(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "upc classify catalog context", err)
 		return
 	}
+	lang := s.resolveDefaultLanguage(r.Context()).Language
 	out, err := s.LLM.ClassifyWithContext(r.Context(), cfg, req.Title, req.Quantity, opts, llm.ClassifyContext{
 		Description:      strings.TrimSpace(req.Description),
 		ExistingProducts: candidates,
 		CommonPrefixes:   prefixes,
+		Language:         lang,
 	})
 	if err != nil {
 		log.Printf("upc classify warning (provider=%s model=%s): %v", cfg.Provider, cfg.Model, err)

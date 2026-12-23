@@ -99,7 +99,7 @@
       "scannerCameraSaved": "Voorkeur voor scannercamera opgeslagen voor dit apparaat."
     },
     "general": {
-      "defaultLanguage": "Standaardtaal",
+      "defaultLanguage": "Huishoudtaal",
       "defaultLanguageAuto": "Auto (browsertaal)",
       "defaultLanguageManaged": "Beheerd via omgevingsvariabele DEFAULT_LANGUAGE",
       "title": "Instantieconfiguratie",

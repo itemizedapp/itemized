@@ -41,6 +41,7 @@ type ReceiptCartItem struct {
 // ReceiptParseInput is the household context for a receipt parse.
 type ReceiptParseInput struct {
 	CurrencyCode string            `json:"currency_code"`
+	Language     string            `json:"language,omitempty"`
 	Stores       []ReceiptStore    `json:"stores,omitempty"`
 	CartItems    []ReceiptCartItem `json:"cart_items,omitempty"`
 }
@@ -225,14 +226,14 @@ func parseFlexibleString(raw json.RawMessage) (string, bool) {
 }
 
 var receiptMeasurementUnitAliases = map[string]string{
-	"mg": "mg", "milligram": "mg", "milligrams": "mg",
-	"g": "g", "gram": "g", "grams": "g", "gr": "g",
-	"kg": "kg", "kilogram": "kg", "kilograms": "kg",
+	"mg": "mg", "milligram": "mg", "milligrams": "mg", "milligramm": "mg", "milligramme": "mg", "milligrammes": "mg", "miligramo": "mg", "miligramos": "mg",
+	"g": "g", "gram": "g", "grams": "g", "gr": "g", "gramm": "g", "gramo": "g", "gramos": "g", "gramme": "g", "grammes": "g",
+	"kg": "kg", "kilogram": "kg", "kilograms": "kg", "kilogramm": "kg", "kilogramo": "kg", "kilogramos": "kg", "kilogramme": "kg", "kilogrammes": "kg", "kilo": "kg", "kilos": "kg",
 	"oz": "oz", "ounce": "oz", "ounces": "oz",
 	"lb": "lb", "lbs": "lb", "#": "lb", "pound": "lb", "pounds": "lb",
 	"t": "t", "ton": "short_ton", "tons": "short_ton", "short ton": "short_ton", "short_ton": "short_ton",
-	"ml": "ml", "milliliter": "ml", "milliliters": "ml",
-	"l": "l", "liter": "l", "liters": "l", "litre": "l", "litres": "l",
+	"ml": "ml", "milliliter": "ml", "milliliters": "ml", "millilitre": "ml", "millilitres": "ml", "mililitro": "ml", "mililitros": "ml",
+	"l": "l", "liter": "l", "liters": "l", "litre": "l", "litres": "l", "litro": "l", "litros": "l",
 	"fl oz": "fl_oz", "floz": "fl_oz", "fl_oz": "fl_oz", "fluid ounce": "fl_oz", "fluid ounces": "fl_oz",
 	"tsp": "tsp", "teaspoon": "tsp", "teaspoons": "tsp",
 	"tbsp": "tbsp", "tablespoon": "tbsp", "tablespoons": "tbsp",
@@ -240,15 +241,23 @@ var receiptMeasurementUnitAliases = map[string]string{
 	"pt": "pt", "pint": "pt", "pints": "pt",
 	"qt": "qt", "quart": "qt", "quarts": "qt",
 	"gal": "gal", "gallon": "gal", "gallons": "gal",
-	"mm": "mm", "cm": "cm", "m": "m", "meter": "m", "meters": "m",
+	"mm": "mm",
+	"cm": "cm", "centimeter": "cm", "zentimeter": "cm", "centímetro": "cm", "centímetros": "cm", "centimètre": "cm", "centimètres": "cm",
+	"m": "m", "meter": "m", "meters": "m", "metro": "m", "metros": "m", "mètre": "m", "mètres": "m",
 	"km": "km", "in": "in", "inch": "in", "inches": "in",
 	"ft": "ft", "foot": "ft", "feet": "ft", "yd": "yd", "yard": "yd", "yards": "yd", "mi": "mi",
 	"ct": "ct", "count": "ct", "counts": "ct", "ea": "ct", "each": "ct",
+	"stk": "ct", "st": "ct", "stück": "ct", "stueck": "ct", "stck": "ct", "stuk": "ct", "stuks": "ct",
+	"pc": "ct", "pcs": "ct", "pce": "ct", "pces": "ct", "piece": "ct", "pieces": "ct", "pièce": "ct", "pièces": "ct",
+	"ud": "ct", "uds": "ct", "unidad": "ct", "unidades": "ct",
 }
 
 func normalizeReceiptMeasurementUnit(raw string) string {
-	key := strings.ToLower(strings.TrimSpace(raw))
-	key = strings.Join(strings.Fields(key), " ")
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(raw)))
+	for i := range fields {
+		fields[i] = strings.TrimRight(fields[i], ".")
+	}
+	key := strings.Join(fields, " ")
 	if mapped, ok := receiptMeasurementUnitAliases[key]; ok {
 		return mapped
 	}
@@ -407,6 +416,10 @@ func parseReceiptJSON(raw string) (ReceiptParseResult, error) {
 func buildReceiptPrompt(input ReceiptParseInput) string {
 	storesJSON, _ := json.Marshal(input.Stores)
 	cartJSON, _ := json.Marshal(input.CartItems)
+	langLine := ""
+	if code, name, ok := languageDisplayName(input.Language); ok {
+		langLine = fmt.Sprintf("\nHousehold language: %s (%s)", name, code)
+	}
 	return fmt.Sprintf(`You are a grocery receipt parser. Read the attached receipt photo(s) and match each purchased line to the household's current In Cart items.
 
 Return a single JSON object with keys:
@@ -426,6 +439,7 @@ Return a single JSON object with keys:
 - Copy quantity only from text printed on the receipt. Do not infer it from the matching cart item or from the line total.
 - For weighed or measured lines such as "ROMA TOMATOES 1.44 LB @ 1.99/LB 2.87", set "measurement_value": 1.44, "measurement_unit": "lb", "quantity": null, "total_price_cents": 287, and "item_price_cents": null. Never misclassify the decimal weight 1.44 as quantity.
 - Cart items include use_item_measurements, default_measurement_unit, and any staged measurement_value/measurement_unit to help identify which items may be sold by weight or volume.
+- Non-English receipts may use comma decimals (e.g., "10,99" means 1099 minor units; "1,44 kg" means "measurement_value": 1.44, "measurement_unit": "kg") and trailing-minus rebates. Always output standard JSON dot floats for numeric measurements/quantities and non-negative integers in minor units for prices/discounts.
 - When the receipt shows a single price with no printed quantity (for example "571542 LEMON JUICE 9.99"), treat that price as the line total: set "total_price_cents", leave "quantity" and "item_price_cents" null. Do NOT put it in item_price_cents.
 - When the receipt prints an explicit quantity and per-item price (for example "2x LEMON JUICE 4.99 9.98"), return the printed quantity, the explicit item price, and the line total.
 - Keep "total_price_cents" (and explicit "item_price_cents", if printed) as the PRE-discount printed price. Put any item-level rebate, coupon, or instant savings (including trailing-minus notation like "5.00-") in "discount_cents" as a positive integer. Do NOT subtract the discount yourself and do NOT emit item-level rebate or coupon lines as separate entries in "lines".
@@ -434,10 +448,10 @@ Return a single JSON object with keys:
 - Prices and discounts MUST be non-negative integers in minor units of currency %s (never dollars as decimals).
 - Match abbreviations and OCR noise to the most plausible In Cart item. Never invent cart_item_id or matched_store_id values that are not in the provided lists.
 - If two photos overlap, deduplicate repeated lines.
-- Do not create new products, stores, or categories.
+- Do not create new products, stores, or categories.%s
 
 Stores: %s
-In Cart items: %s`, input.CurrencyCode, string(storesJSON), string(cartJSON))
+In Cart items: %s`, input.CurrencyCode, langLine, string(storesJSON), string(cartJSON))
 }
 
 // probePNGBytes is a minimal valid 1x1 transparent PNG used for fail-fast

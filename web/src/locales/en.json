@@ -99,7 +99,7 @@
       "scannerCameraSaved": "Scanner camera preference saved for this device."
     },
     "general": {
-      "defaultLanguage": "Default Language",
+      "defaultLanguage": "Household Language",
       "defaultLanguageAuto": "Auto (Browser language)",
       "defaultLanguageManaged": "Managed by DEFAULT_LANGUAGE environment variable",
       "title": "Instance Configuration",

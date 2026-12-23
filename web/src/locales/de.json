@@ -99,7 +99,7 @@
       "scannerCameraSaved": "Scanner-Kamera-Einstellung für dieses Gerät gespeichert."
     },
     "general": {
-      "defaultLanguage": "Standardsprache",
+      "defaultLanguage": "Haushaltssprache",
       "defaultLanguageAuto": "Auto (Browsersprache)",
       "defaultLanguageManaged": "Verwaltet über Umgebungsvariable DEFAULT_LANGUAGE",
       "title": "Instanzkonfiguration",

@@ -30,6 +30,10 @@ Out of the box, the Open Facts databases provide raw product titles and brands. 
 
 You can also configure these via environment variables (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_RECEIPT_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`). Clearing `LLM_MODEL` disables classification only, clearing `LLM_RECEIPT_MODEL` disables receipt matching only, and clearing `LLM_PROVIDER` disables both. See the [Configuration reference](../self-hosting/configuration.md).
 
+## Household language behavior
+
+OpenFoodFacts localized title lookup, LLM product naming and reclassification, and receipt matching follow the **Household Language** setting (`DEFAULT_LANGUAGE` or **Settings → General**) rather than individual user language preferences, keeping shared household catalog names consistent. When set to a supported language, OpenFoodFacts prefers localized titles (`product_name_<lang>` / `generic_name_<lang>`) and AI prompts standardize names in that language; receipt matching also handles European comma decimals (such as `10,99` and `1,44 kg`) and localized unit abbreviations. When set to **Auto**, itemized preserves the language of existing catalog items (or the scanned product title when the catalog is empty) rather than translating names into English.
+
 ## Bulk reclassifying existing products
 
 When an LLM provider is configured:

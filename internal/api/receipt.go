@@ -308,7 +308,10 @@ func (s *Server) handleApplyReceipt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loadReceiptInput(ctx context.Context) (llm.ReceiptParseInput, error) {
-	out := llm.ReceiptParseInput{CurrencyCode: s.currencyCode(ctx)}
+	out := llm.ReceiptParseInput{
+		CurrencyCode: s.currencyCode(ctx),
+		Language:     s.resolveDefaultLanguage(ctx).Language,
+	}
 
 	storeRows, err := s.DB.QueryContext(ctx, `SELECT id, name FROM store_layouts ORDER BY name COLLATE NOCASE ASC`)
 	if err != nil {

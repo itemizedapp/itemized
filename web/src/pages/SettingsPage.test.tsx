@@ -1847,7 +1847,7 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const { unmount } = renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
-    const envSelect = await screen.findByRole("combobox", { name: "Default Language" });
+    const envSelect = await screen.findByRole("combobox", { name: "Household Language" });
     await waitFor(() => expect(envSelect).toHaveValue("nl"));
     expect(envSelect).toBeDisabled();
     expect(screen.getByText("Managed by DEFAULT_LANGUAGE environment variable")).toBeInTheDocument();
@@ -1855,7 +1855,7 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     unmount();
     settingsPayload = { ...settingsPayload, default_language: "", default_language_source: "auto" };
     renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
-    const select = await screen.findByRole("combobox", { name: "Default Language" });
+    const select = await screen.findByRole("combobox", { name: "Household Language" });
     expect(select).not.toBeDisabled();
     fireEvent.change(select, { target: { value: "fr" } });
     fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));

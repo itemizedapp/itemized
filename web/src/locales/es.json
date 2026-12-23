@@ -99,7 +99,7 @@
       "scannerCameraSaved": "Preferencia de cámara del escáner guardada en este dispositivo."
     },
     "general": {
-      "defaultLanguage": "Idioma predeterminado",
+      "defaultLanguage": "Idioma del hogar",
       "defaultLanguageAuto": "Auto (idioma del navegador)",
       "defaultLanguageManaged": "Gestionado por la variable de entorno DEFAULT_LANGUAGE",
       "title": "Configuración de la instancia",

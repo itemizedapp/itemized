@@ -315,3 +315,10 @@ The repository SHALL include a root `PRIVACY.md` documenting exact metadata tran
 #### Scenario: Automated docs checks pass with DEFAULT_LANGUAGE and capability coverage
 - **WHEN** `make docs-check` and `go test ./internal/docsverify/...` run after implementation
 - **THEN** `DEFAULT_LANGUAGE` is verified in `docs/self-hosting/configuration.md`, `ui-internationalization` is listed in at least one `docs/` page's `capabilities:` front matter, and lowercase `itemized` brand-casing checks pass outside sentence starts
+
+### Requirement: Document household language behavior for UPC lookup and AI
+`docs/configure/upc-and-ai.md`, `docs/configure/settings.md`, and `docs/self-hosting/configuration.md` SHALL refer to the instance setting as **Household Language** (keeping `DEFAULT_LANGUAGE` and `default_language`). `docs/configure/upc-and-ai.md` SHALL explain that OpenFoodFacts lookup, LLM naming/reclassification, and receipt parsing follow **Household Language** rather than user preferences, preserving catalog/input language on **Auto**.
+
+#### Scenario: Docs checks pass with updated Household Language guides
+- **WHEN** `make docs-check` runs after updating `docs/configure/upc-and-ai.md`, `docs/configure/settings.md`, and `docs/self-hosting/configuration.md`
+- **THEN** all three guides refer to **Household Language**, stay within word limits with lowercase `itemized` outside sentence starts, and pass all docs checks

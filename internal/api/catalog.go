@@ -2149,7 +2149,8 @@ func (s *Server) handleReclassifySuggest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	suggestions, err := s.LLM.ReclassifyNames(ctx, cfg, inputs, candidates, prefixes)
+	lang := s.resolveDefaultLanguage(ctx).Language
+	suggestions, err := s.LLM.ReclassifyNamesWithLanguage(ctx, cfg, inputs, candidates, prefixes, lang)
 	if err != nil {
 		log.Printf("reclassify suggest warning (provider=%s model=%s): %v", cfg.Provider, cfg.Model, err)
 		writeError(w, http.StatusBadGateway, "classification unavailable")
