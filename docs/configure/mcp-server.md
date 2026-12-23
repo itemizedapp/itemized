@@ -81,53 +81,29 @@ Once connected, you can talk to your inventory naturally:
 - **"How many eggs do I have?"** — counts in-stock egg items
 - **"What's on my shopping list?"** — lists shopping list items
 
-## Available tools (v1)
+## Available tools
 
-### Inventory (read-only)
+The server exposes 35 tools. Read tools cover products, categories, locations,
+stock items, the shopping list, and inventory summaries. Write tools create,
+update, and delete products, variants, barcodes, categories, locations, and
+stock items, and cover consuming and purchasing. Update tools change only the
+fields you provide; an explicit `null` clears a nullable field.
 
-| Tool | Description |
-|------|-------------|
-| `list_products` | List products with filters (status, category, location, search query) |
-| `get_product` | Get detailed info about a single product including variants and items |
-| `list_categories` | List all product categories with hierarchy |
-| `list_locations` | List all storage locations with hierarchy |
-| `search_products` | Search products by name, barcode, or keywords |
-
-### Stock (read/write)
-
-| Tool | Description |
-|------|-------------|
-| `list_items` | List individual stock items with filters (status, product, location, due dates) |
-| `consume_item` | Mark an item as consumed (used or spoiled) |
-| `purchase_item` | Record a purchase: create new in-stock items for a product |
-
-### Shopping list (read/write)
-
-| Tool | Description |
-|------|-------------|
-| `list_shopping_list` | List items on the shopping list |
-| `add_to_shopping_list` | Add a product to the shopping list |
-| `remove_from_shopping_list` | Remove a product from the shopping list |
-
-### Summary (read-only)
-
-| Tool | Description |
-|------|-------------|
-| `get_summary` | Get inventory summary with counts (in-stock, due soon, overdue, low stock, shopping list) |
+See the [MCP tools reference](../mcp-tools.md) for the full list with
+descriptions.
 
 ## Demo mode
 
 When itemized runs in **demo mode** (`DEMO_MODE=true`), read-only tools work
-normally (auto-authenticated as the demo user). Mutating tools (`consume_item`,
-`purchase_item`, `add_to_shopping_list`, `remove_from_shopping_list`) return an
-error indicating the operation is disabled in demo mode—matching the behavior
-of the REST API.
+normally (auto-authenticated as the demo user). All mutating tools return an
+error saying the operation is disabled in demo mode—deliberately stricter than
+the REST API, which still allows catalog writes in demo mode.
 
 ## Role-based access
 
 MCP tools enforce the same **admin**/**member** role checks as the REST API.
-Tokens inherit the owning user's role. In v1, all available tools are
-accessible to both admin and member roles.
+Tokens inherit the owning user's role. All available tools are accessible to
+both admin and member roles.
 
 ## Security
 

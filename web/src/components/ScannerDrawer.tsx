@@ -1465,7 +1465,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       for (const pdfUrl of res.pdf_urls || []) {
         await openPDFForPrint(pdfUrl);
       }
-      const count = transferItems.length;
+      const count = res.processed ?? transferItems.length;
       const warn = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
       setTransferItems([]);
       setTransferDest(null);

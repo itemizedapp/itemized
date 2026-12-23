@@ -44,7 +44,6 @@ func main() {
 	}
 
 	srv := api.NewServer(conn, staticFS)
-	srv.MCPHandler = mcp.NewHandler(srv)
 	if v := web.AppVersion(); v != "" {
 		srv.AppVersion = v
 	}
@@ -133,6 +132,9 @@ func main() {
 		srv.UpdateChecker = checker
 		checker.Start(bgCtx)
 	}
+
+	// After all configuration: the handler reads the app version when built.
+	srv.MCPHandler = mcp.NewHandler(srv)
 
 	httpServer := &http.Server{
 		Addr:              ":" + port,

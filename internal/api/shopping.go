@@ -1194,7 +1194,7 @@ func consumeUnreviewedCartRowsTx(ctx context.Context, tx *sql.Tx, productID int6
 func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ProductID           *int64         `json:"product_id"`
-		NewProduct          *productInput  `json:"new_product"`
+		NewProduct          *ProductInput  `json:"new_product"`
 		VariantID           *int64         `json:"variant_id"`
 		VariantName         string         `json:"variant_name"`
 		VariantVolumeValue  *float64       `json:"variant_volume_value"`

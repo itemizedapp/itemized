@@ -1552,7 +1552,8 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       }
       if (url === "/api/items/bulk") {
         bulkCalls.push(JSON.parse(String(init?.body || "{}")));
-        return new Response(JSON.stringify({ processed: 2, print_warnings: [] }), { status: 200 });
+        // The second transfer's item was used up meanwhile, so the server skips it.
+        return new Response(JSON.stringify({ processed: bulkCalls.length === 1 ? 2 : 0, print_warnings: [] }), { status: 200 });
       }
       return new Response("{}", { status: 200 });
     });
@@ -1639,7 +1640,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Freezer" }));
     fireEvent.click(screen.getByRole("button", { name: /Complete Transfer \(1\)/i }));
     await waitFor(() =>
-      expect(screen.getByText(/Transferred 1 item\(s\) to Freezer/i)).toBeInTheDocument()
+      expect(screen.getByText(/Transferred 0 item\(s\) to Freezer/i)).toBeInTheDocument()
     );
     expect(bulkCalls[1]).toEqual({
       action: "transfer",

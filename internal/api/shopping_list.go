@@ -474,7 +474,7 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 				return
 			}
 
-			product := productInput{
+			product := ProductInput{
 				Name:                        req.Name,
 				CategoryID:                  req.CategoryID,
 				DefaultLocationID:           req.DefaultLocation,
@@ -775,8 +775,7 @@ func (s *Server) handleRemoveShoppingListProduct(w http.ResponseWriter, r *http.
 
 	result, err := s.RemoveFromShoppingList(r.Context(), productID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) || err.Error() == "product not found" {
-			writeError(w, http.StatusNotFound, "product not found")
+		if writeApiError(w, err) {
 			return
 		}
 		writeInternalError(w, "shopping list remove", err)
