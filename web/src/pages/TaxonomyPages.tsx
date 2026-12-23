@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Loader2, Pencil, Plus, Printer, Search, SlidersHorizontal, Snowflake, Sparkles, Trash2, X } from "lucide-react";
@@ -13,6 +14,7 @@ import {
   useAuditIntervalDays,
   usePrintersEnabled,
 } from "../api";
+import { i18n } from "../i18n";
 import { ActionMenu } from "../components/ActionMenu";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { useScannerControl } from "../components/Layout";
@@ -37,7 +39,9 @@ export function daysSinceAudit(iso: string): number {
 export function auditFreshnessLabel(lastAuditedAt: string | null | undefined): string | null {
   if (!lastAuditedAt) return null;
   const days = daysSinceAudit(lastAuditedAt);
-  return days <= 0 ? "Audited today" : `Audited ${days}d ago`;
+  return days <= 0
+    ? i18n.t("taxonomy.locations.auditedToday")
+    : i18n.t("taxonomy.locations.auditedDaysAgo", { count: days });
 }
 
 /** A populated location is overdue when never audited or audited longer ago than the interval. */
@@ -56,6 +60,7 @@ function parentPathBreadcrumb(location: Location): string | null {
 }
 
 export const CategoriesPage: React.FC = () => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [filterQuery, setFilterQuery] = useState("");
   const [modalTarget, setModalTarget] = useState<null | {
@@ -99,7 +104,7 @@ export const CategoriesPage: React.FC = () => {
       });
       refreshCategories();
     } catch (err) {
-      setStarterError(err instanceof Error ? err.message : "Failed to load starter categories");
+      setStarterError(err instanceof Error ? err.message : t("taxonomy.categories.starterError"));
     } finally {
       setSeedingStarter(false);
     }
@@ -114,7 +119,7 @@ export const CategoriesPage: React.FC = () => {
       setDeleteTarget(null);
       refreshCategories();
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Failed to delete category");
+      setDeleteError(err instanceof Error ? err.message : t("taxonomy.categories.deleteError"));
     } finally {
       setDeleting(false);
     }
@@ -129,15 +134,15 @@ export const CategoriesPage: React.FC = () => {
             type="text"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
-            placeholder="Filter categories..."
-            aria-label="Filter categories"
+            placeholder={t("taxonomy.categories.filterPlaceholder")}
+            aria-label={t("taxonomy.categories.filterAria")}
             className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-9 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-white dark:placeholder-slate-500"
           />
           {filterQuery && (
             <button
               type="button"
               onClick={() => setFilterQuery("")}
-              aria-label="Clear category filter"
+              aria-label={t("taxonomy.categories.clearFilterAria")}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
@@ -151,18 +156,18 @@ export const CategoriesPage: React.FC = () => {
           className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
         >
           <Plus className="h-4 w-4 shrink-0" />
-          <span>New Category</span>
+          <span>{t("taxonomy.categories.newCategory")}</span>
         </button>
       </div>
 
       {isLoading ? (
         <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
-          Loading categories...
+          {t("taxonomy.categories.loading")}
         </div>
       ) : categories.length === 0 ? (
         <div className="space-y-4 rounded-2xl border border-dashed border-slate-200 px-6 py-14 text-center dark:border-slate-800">
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            No categories yet. Create one or load a ready-to-use grocery-store category list.
+            {t("taxonomy.categories.empty")}
           </p>
           {starterError && (
             <div role="alert" className="mx-auto max-w-md rounded-lg bg-rose-50 px-3 py-1.5 text-xs text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
@@ -176,7 +181,7 @@ export const CategoriesPage: React.FC = () => {
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
             >
               <Plus className="h-4 w-4" />
-              New Category
+              {t("taxonomy.categories.newCategory")}
             </button>
             <button
               type="button"
@@ -185,21 +190,21 @@ export const CategoriesPage: React.FC = () => {
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               {seedingStarter ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-              {seedingStarter ? "Loading..." : "Load Starter Categories"}
+              {seedingStarter ? t("taxonomy.categories.loadingStarter") : t("taxonomy.categories.loadStarter")}
             </button>
           </div>
         </div>
       ) : filteredCategories.length === 0 ? (
         <div className="space-y-3 rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center dark:border-slate-800 dark:bg-slate-900/60">
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            No categories match &ldquo;{filterQuery.trim()}&rdquo;.
+            {t("taxonomy.categories.noMatches", { query: filterQuery.trim() })}
           </p>
           <button
             type="button"
             onClick={() => setFilterQuery("")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            Clear filter
+            {t("taxonomy.categories.clearFilter")}
           </button>
         </div>
       ) : (
@@ -233,16 +238,16 @@ export const CategoriesPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setModalTarget({ category: null, defaultParentId: c.id })}
-                  aria-label={`Add subcategory under ${c.name}`}
-                  title={`Add subcategory under ${c.name}`}
+                  aria-label={t("taxonomy.categories.addSubcategoryAria", { name: c.name })}
+                  title={t("taxonomy.categories.addSubcategoryAria", { name: c.name })}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
                 >
                   <Plus className="h-4 w-4" />
                 </button>
                 <ActionMenu
-                  triggerAriaLabel={`Actions for ${c.name}`}
-                  sheetTitle="Category actions"
-                  menuAriaLabel={`Actions for ${c.name}`}
+                  triggerAriaLabel={t("taxonomy.categories.actionsForAria", { name: c.name })}
+                  sheetTitle={t("taxonomy.categories.actionsSheetTitle")}
+                  menuAriaLabel={t("taxonomy.categories.actionsForAria", { name: c.name })}
                   triggerClassName="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
                   groups={[
                     {
@@ -250,13 +255,13 @@ export const CategoriesPage: React.FC = () => {
                       items: [
                         {
                           key: "edit",
-                          label: "Edit",
+                          label: t("common.edit"),
                           icon: Pencil,
                           onClick: () => setModalTarget({ category: c, defaultParentId: null }),
                         },
                         {
                           key: "custom_fields",
-                          label: "Custom Fields",
+                          label: t("taxonomy.categories.customFields"),
                           icon: SlidersHorizontal,
                           onClick: () => setFieldsTarget(c),
                         },
@@ -267,7 +272,7 @@ export const CategoriesPage: React.FC = () => {
                       items: [
                         {
                           key: "delete",
-                          label: "Delete",
+                          label: t("common.delete"),
                           icon: Trash2,
                           destructive: true,
                           onClick: () => {
@@ -305,13 +310,16 @@ export const CategoriesPage: React.FC = () => {
 
       {deleteTarget && (
         <ConfirmModal
-          title="Delete Category"
+          title={t("taxonomy.categories.deleteTitle")}
           description={
-            <>
-              Delete <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong>? Any custom fields defined directly on this category will also be removed.
-            </>
+            <Trans
+              t={t}
+              i18nKey="taxonomy.categories.deleteDescription"
+              values={{ name: deleteTarget.name }}
+              components={{ strong: <strong className="text-slate-900 dark:text-white" /> }}
+            />
           }
-          confirmLabel="Delete Category"
+          confirmLabel={t("taxonomy.categories.deleteConfirm")}
           busy={deleting}
           error={deleteError}
           onCancel={() => {
@@ -326,6 +334,7 @@ export const CategoriesPage: React.FC = () => {
 };
 
 export const LocationsPage: React.FC = () => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
   const auditIntervalDays = useAuditIntervalDays();
@@ -369,7 +378,7 @@ export const LocationsPage: React.FC = () => {
       });
       refreshLocations();
     } catch (err) {
-      setStarterError(err instanceof Error ? err.message : "Failed to load starter locations");
+      setStarterError(err instanceof Error ? err.message : t("taxonomy.locations.starterError"));
     } finally {
       setSeedingStarter(false);
     }
@@ -384,7 +393,7 @@ export const LocationsPage: React.FC = () => {
       setDeleteTarget(null);
       refreshLocations();
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Failed to delete location");
+      setDeleteError(err instanceof Error ? err.message : t("taxonomy.locations.deleteError"));
     } finally {
       setDeleting(false);
     }
@@ -399,15 +408,15 @@ export const LocationsPage: React.FC = () => {
             type="text"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
-            placeholder="Filter locations..."
-            aria-label="Filter locations"
+            placeholder={t("taxonomy.locations.filterPlaceholder")}
+            aria-label={t("taxonomy.locations.filterAria")}
             className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-9 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-white dark:placeholder-slate-500"
           />
           {filterQuery && (
             <button
               type="button"
               onClick={() => setFilterQuery("")}
-              aria-label="Clear location filter"
+              aria-label={t("taxonomy.locations.clearFilterAria")}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
@@ -423,7 +432,7 @@ export const LocationsPage: React.FC = () => {
           className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
         >
           <Plus className="h-4 w-4 shrink-0" />
-          <span>New Location</span>
+          <span>{t("taxonomy.locations.newLocation")}</span>
         </button>
       </div>
 
@@ -431,21 +440,19 @@ export const LocationsPage: React.FC = () => {
         <div className="flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <span aria-hidden="true">⚠</span>
           <span>
-            {overdueCount === 1
-              ? "1 populated location is due for an audit."
-              : `${overdueCount} populated locations are due for an audit.`}
+            {t("taxonomy.locations.overdueBanner", { count: overdueCount })}
           </span>
         </div>
       )}
 
       {isLoading ? (
         <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
-          Loading locations...
+          {t("taxonomy.locations.loading")}
         </div>
       ) : locations.length === 0 ? (
         <div className="space-y-4 rounded-2xl border border-dashed border-slate-200 px-6 py-14 text-center dark:border-slate-800">
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            No locations yet. Create one or load a starter set of household storage areas.
+            {t("taxonomy.locations.empty")}
           </p>
           {starterError && (
             <div role="alert" className="mx-auto max-w-md rounded-lg bg-rose-50 px-3 py-1.5 text-xs text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
@@ -461,7 +468,7 @@ export const LocationsPage: React.FC = () => {
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
             >
               <Plus className="h-4 w-4" />
-              New Location
+              {t("taxonomy.locations.newLocation")}
             </button>
             <button
               type="button"
@@ -470,21 +477,21 @@ export const LocationsPage: React.FC = () => {
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               {seedingStarter ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-              {seedingStarter ? "Loading..." : "Load Starter Locations"}
+              {seedingStarter ? t("taxonomy.locations.loadingStarter") : t("taxonomy.locations.loadStarter")}
             </button>
           </div>
         </div>
       ) : filteredLocations.length === 0 ? (
         <div className="space-y-3 rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center dark:border-slate-800 dark:bg-slate-900/60">
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            No locations match &ldquo;{filterQuery.trim()}&rdquo;.
+            {t("taxonomy.locations.noMatches", { query: filterQuery.trim() })}
           </p>
           <button
             type="button"
             onClick={() => setFilterQuery("")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            Clear filter
+            {t("taxonomy.locations.clearFilter")}
           </button>
         </div>
       ) : (
@@ -510,12 +517,12 @@ export const LocationsPage: React.FC = () => {
                 {(auditFreshnessLabel(l.last_audited_at) || (!l.last_audited_at && (l.item_count ?? 0) > 0)) && (
                   <span className="text-xs text-slate-500 dark:text-slate-400">
                     {auditFreshnessLabel(l.last_audited_at) ??
-                      ((l.item_count ?? 0) > 0 ? "Never audited" : "")}
+                      ((l.item_count ?? 0) > 0 ? t("taxonomy.locations.neverAudited") : "")}
                   </span>
                 )}
                 {isAuditOverdue(l, auditIntervalDays) && (
                   <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
-                    Overdue for audit
+                    {t("taxonomy.locations.overdueForAudit")}
                   </span>
                 )}
               </div>
@@ -529,8 +536,8 @@ export const LocationsPage: React.FC = () => {
                       defaultIsFreezer: l.is_freezer,
                     })
                   }
-                  aria-label={`Add sub-location under ${l.name}`}
-                  title={`Add sub-location under ${l.name}`}
+                  aria-label={t("taxonomy.locations.addSubLocationAria", { name: l.name })}
+                  title={t("taxonomy.locations.addSubLocationAria", { name: l.name })}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
                 >
                   <Plus className="h-4 w-4" />
@@ -539,16 +546,16 @@ export const LocationsPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => openScanner("inventory", { defaultLocationId: l.id })}
-                    aria-label={`Audit ${l.name}`}
+                    aria-label={t("taxonomy.locations.auditAria", { name: l.name })}
                     className="rounded-lg border border-indigo-200 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500/40 dark:text-indigo-300 dark:hover:bg-indigo-500/15"
                   >
-                    Audit
+                    {t("taxonomy.locations.audit")}
                   </button>
                 )}
                 <ActionMenu
-                  triggerAriaLabel={`Actions for ${l.name}`}
-                  sheetTitle="Location actions"
-                  menuAriaLabel={`Actions for ${l.name}`}
+                  triggerAriaLabel={t("taxonomy.locations.actionsForAria", { name: l.name })}
+                  sheetTitle={t("taxonomy.locations.actionsSheetTitle")}
+                  menuAriaLabel={t("taxonomy.locations.actionsForAria", { name: l.name })}
                   triggerClassName="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
                   groups={[
                     {
@@ -556,7 +563,7 @@ export const LocationsPage: React.FC = () => {
                       items: [
                         {
                           key: "edit",
-                          label: "Edit",
+                          label: t("common.edit"),
                           icon: Pencil,
                           onClick: () =>
                             setModalTarget({
@@ -573,7 +580,7 @@ export const LocationsPage: React.FC = () => {
                         ? [
                             {
                               key: "print_label",
-                              label: "Print Label",
+                              label: t("taxonomy.locations.printLabel"),
                               icon: Printer,
                               onClick: async () => {
                                 const res = await apiFetch<PrintLabelResponse>(`/api/locations/${l.id}/print-label`, { method: "POST" });
@@ -590,7 +597,7 @@ export const LocationsPage: React.FC = () => {
                       items: [
                         {
                           key: "delete",
-                          label: "Delete",
+                          label: t("common.delete"),
                           icon: Trash2,
                           destructive: true,
                           onClick: () => {
@@ -621,13 +628,16 @@ export const LocationsPage: React.FC = () => {
 
       {deleteTarget && (
         <ConfirmModal
-          title="Delete Location"
+          title={t("taxonomy.locations.deleteTitle")}
           description={
-            <>
-              Delete <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong>? Locations referenced by products, items, or sub-locations cannot be deleted until cleared.
-            </>
+            <Trans
+              t={t}
+              i18nKey="taxonomy.locations.deleteDescription"
+              values={{ name: deleteTarget.name }}
+              components={{ strong: <strong className="text-slate-900 dark:text-white" /> }}
+            />
           }
-          confirmLabel="Delete Location"
+          confirmLabel={t("taxonomy.locations.deleteConfirm")}
           busy={deleting}
           error={deleteError}
           onCancel={() => {
@@ -642,6 +652,7 @@ export const LocationsPage: React.FC = () => {
 };
 
 export const LocationDetailPage: React.FC = () => {
+  const { t } = useTranslation();
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -676,7 +687,7 @@ export const LocationDetailPage: React.FC = () => {
   if (!data) {
     return (
       <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
-        Loading location...
+        {t("taxonomy.locationDetail.loading")}
       </div>
     );
   }
@@ -703,7 +714,7 @@ export const LocationDetailPage: React.FC = () => {
       invalidateInventoryQueries(qc);
       navigate("/locations", { replace: true });
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Failed to delete location");
+      setDeleteError(err instanceof Error ? err.message : t("taxonomy.locationDetail.deleteError"));
     } finally {
       setDeleting(false);
     }
@@ -715,7 +726,7 @@ export const LocationDetailPage: React.FC = () => {
         <div className="flex min-w-0 max-w-full items-start gap-3">
           <Link
             to="/locations"
-            aria-label="Back to Locations"
+            aria-label={t("taxonomy.locationDetail.backToLocationsAria")}
             className="mt-0.5 shrink-0 rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -734,18 +745,18 @@ export const LocationDetailPage: React.FC = () => {
             )}
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               {data.location.is_freezer && (
-                <span className="text-indigo-700 dark:text-indigo-400">Freezer location</span>
+                <span className="text-indigo-700 dark:text-indigo-400">{t("taxonomy.locationDetail.freezerLocation")}</span>
               )}
               {(auditFreshnessLabel(data.location.last_audited_at) ||
                 (data.location.item_count ?? 0) > 0) && (
                 <span>
                   {auditFreshnessLabel(data.location.last_audited_at) ??
-                    ((data.location.item_count ?? 0) > 0 ? "Never audited" : "")}
+                    ((data.location.item_count ?? 0) > 0 ? t("taxonomy.locations.neverAudited") : "")}
                 </span>
               )}
               {isAuditOverdue(data.location, auditIntervalDays) && (
                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
-                  Overdue for audit
+                  {t("taxonomy.locations.overdueForAudit")}
                 </span>
               )}
             </div>
@@ -758,22 +769,22 @@ export const LocationDetailPage: React.FC = () => {
             onClick={() => openScanner("inventory", { defaultLocationId: data.location.id })}
             className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
           >
-            Audit
+            {t("taxonomy.locationDetail.audit")}
           </button>
           <button
             type="button"
             onClick={() => setModalTarget({ mode: "edit" })}
-            aria-label="Edit"
-            title="Edit"
+            aria-label={t("common.edit")}
+            title={t("common.edit")}
             className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white p-2 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 sm:px-3 sm:py-2"
           >
             <Pencil className="h-4 w-4 shrink-0" />
-            <span className="hidden sm:inline">Edit</span>
+            <span className="hidden sm:inline">{t("common.edit")}</span>
           </button>
           <ActionMenu
-            triggerAriaLabel="Location actions"
-            sheetTitle="Location actions"
-            menuAriaLabel="Location actions"
+            triggerAriaLabel={t("taxonomy.locationDetail.actionsAria")}
+            sheetTitle={t("taxonomy.locations.actionsSheetTitle")}
+            menuAriaLabel={t("taxonomy.locationDetail.actionsAria")}
             triggerClassName="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-slate-100 p-2 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             groups={[
               {
@@ -781,7 +792,7 @@ export const LocationDetailPage: React.FC = () => {
                 items: [
                   {
                     key: "add_sub_location",
-                    label: "Add Sub-location",
+                    label: t("taxonomy.locationDetail.addSubLocation"),
                     icon: Plus,
                     onClick: () => setModalTarget({ mode: "add-child" }),
                   },
@@ -793,14 +804,20 @@ export const LocationDetailPage: React.FC = () => {
                   ? [
                       {
                         key: "print_label",
-                        label: "Print Label",
+                        label: t("taxonomy.locationDetail.printLabel"),
                         icon: Printer,
                         onClick: async () => {
                           const res = await apiFetch<PrintLabelResponse>(`/api/locations/${data.location.id}/print-label`, { method: "POST" });
                           for (const pdfUrl of res.pdf_urls || []) {
                             await openPDFForPrint(pdfUrl);
                           }
-                          setNotice(res.print_warnings?.length ? `Warning: ${res.print_warnings.join("; ")}` : "Location label sent to printer.");
+                          setNotice(
+                            res.print_warnings?.length
+                              ? t("taxonomy.locationDetail.printWarning", {
+                                  warnings: res.print_warnings.join("; "),
+                                })
+                              : t("taxonomy.locationDetail.labelSent")
+                          );
                         },
                       },
                     ]
@@ -811,7 +828,7 @@ export const LocationDetailPage: React.FC = () => {
                 items: [
                   {
                     key: "delete_location",
-                    label: "Delete Location",
+                    label: t("taxonomy.locationDetail.deleteLocation"),
                     icon: Trash2,
                     destructive: true,
                     onClick: () => {
@@ -835,19 +852,19 @@ export const LocationDetailPage: React.FC = () => {
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/60">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold text-slate-900 dark:text-white">
-            Sub-locations ({subLocations.length})
+            {t("taxonomy.locationDetail.subLocationsHeading", { count: subLocations.length })}
           </h3>
           <button
             type="button"
             onClick={() => setModalTarget({ mode: "add-child" })}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
           >
-            <Plus className="h-3.5 w-3.5" /> Add Sub-location
+            <Plus className="h-3.5 w-3.5" /> {t("taxonomy.locationDetail.addSubLocation")}
           </button>
         </div>
         {subLocations.length === 0 ? (
           <div className="py-2 text-center text-xs text-slate-600 dark:text-slate-400">
-            No sub-locations yet.
+            {t("taxonomy.locationDetail.noSubLocations")}
           </div>
         ) : (
           <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
@@ -866,7 +883,7 @@ export const LocationDetailPage: React.FC = () => {
                     )}
                   </span>
                   <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
-                    {count} {count === 1 ? "item" : "items"}
+                    {t("taxonomy.locationDetail.itemCount", { count })}
                   </span>
                 </Link>
               );
@@ -877,11 +894,11 @@ export const LocationDetailPage: React.FC = () => {
 
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/60">
         <h3 className="font-semibold text-slate-900 dark:text-white">
-          Items Stored Here ({data.items.length})
+          {t("taxonomy.locationDetail.itemsStoredHeading", { count: data.items.length })}
         </h3>
         {data.items.length === 0 ? (
           <div className="py-4 text-center text-xs text-slate-600 dark:text-slate-400">
-            No items stored here.
+            {t("taxonomy.locationDetail.noItemsStored")}
           </div>
         ) : (
           <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
@@ -900,7 +917,9 @@ export const LocationDetailPage: React.FC = () => {
                   )}
                 </span>
                 <span className="shrink-0 text-xs text-slate-600 dark:text-slate-400">
-                  {it.due_on_date ? `Due ${it.due_on_date}` : "No due date"}
+                  {it.due_on_date
+                    ? t("taxonomy.locationDetail.dueDate", { date: it.due_on_date })
+                    : t("taxonomy.locationDetail.noDueDate")}
                 </span>
               </Link>
             ))}
@@ -921,13 +940,16 @@ export const LocationDetailPage: React.FC = () => {
 
       {deleteOpen && (
         <ConfirmModal
-          title="Delete Location"
+          title={t("taxonomy.locations.deleteTitle")}
           description={
-            <>
-              Delete <strong className="text-slate-900 dark:text-white">{data.location.name}</strong>? Locations referenced by products, items, or sub-locations cannot be deleted until cleared.
-            </>
+            <Trans
+              t={t}
+              i18nKey="taxonomy.locations.deleteDescription"
+              values={{ name: data.location.name }}
+              components={{ strong: <strong className="text-slate-900 dark:text-white" /> }}
+            />
           }
-          confirmLabel="Delete Location"
+          confirmLabel={t("taxonomy.locations.deleteConfirm")}
           busy={deleting}
           error={deleteError}
           onCancel={() => {

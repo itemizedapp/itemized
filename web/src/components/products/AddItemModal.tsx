@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import {
@@ -58,6 +59,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   onClose,
   onAdded,
 }) => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
   const currencyCode = useCurrencyCode();
@@ -159,7 +161,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     setErrorMsg(null);
 
     if (!purchaseLocId) {
-      setErrorMsg("Please select a location.");
+      setErrorMsg(t("items.addModal.selectLocationError"));
       return;
     }
 
@@ -167,10 +169,10 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     if (parsedPriceInput === "invalid") {
       setErrorMsg(
         priceMode === "total"
-          ? "Enter a valid non-negative total price."
+          ? t("items.addModal.invalidTotalPrice")
           : priceMode === "unit"
-            ? "Enter a valid non-negative unit price."
-            : "Enter a valid non-negative item price."
+            ? t("items.addModal.invalidUnitPrice")
+            : t("items.addModal.invalidItemPrice")
       );
       return;
     }
@@ -184,7 +186,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       parsedPriceInput !== null &&
       measurementValue == null
     ) {
-      setErrorMsg("Enter a positive measurement value for Unit price.");
+      setErrorMsg(t("items.addModal.invalidUnitMeasurement"));
       return;
     }
     const parsedPrice = computeItemPriceMinorUnits(
@@ -294,7 +296,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       onAdded({ count: res.items?.length ?? quantity, printWarnings: res.print_warnings });
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to add item");
+      setErrorMsg(err instanceof Error ? err.message : t("items.addModal.failed"));
     } finally {
       setSubmitting(false);
     }
@@ -305,18 +307,18 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       onClose={() => {
         if (!submitting) onClose();
       }}
-      ariaLabel={`Add item to ${product.name}`}
+      ariaLabel={t("items.addModal.ariaLabel", { name: product.name })}
       testId="add-item-modal"
     >
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
-            Add Item
+            {t("items.addModal.title")}
           </h2>
           <button
             type="button"
             disabled={submitting}
             onClick={onClose}
-            aria-label="Close add item modal"
+            aria-label={t("items.addModal.closeAria")}
             className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -434,7 +436,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             onSecondBarcodeQtyChange={setSecondBarcodeQty}
             variantMeasurement={variantMeasurement}
             onVariantMeasurementChange={setVariantMeasurement}
-            submitLabel={submitting ? "Adding..." : quantity > 1 ? `Add ${quantity} Items` : "Add Item"}
+            submitLabel={submitting ? t("items.addModal.adding") : t("items.addModal.submit", { count: quantity })}
             submitDisabled={submitting || !purchaseLocId}
           />
         </div>
@@ -449,7 +451,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             disabled={submitting || !purchaseLocId}
             className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
           >
-            {submitting ? "Adding..." : quantity > 1 ? `Add ${quantity} Items` : "Add Item"}
+            {submitting ? t("items.addModal.adding") : t("items.addModal.submit", { count: quantity })}
           </button>
         </div>
     </ModalSheet>

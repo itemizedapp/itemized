@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Sparkles, X } from "lucide-react";
 import {
@@ -76,13 +77,13 @@ interface InventorySummary {
 export const SCAN_MODE_STORAGE_KEY = "itemized.scanMode";
 const SCANNER_PURCHASE_FORM_ID = "scanner-purchase-form";
 
-const MODES: Array<{ id: ScanMode; label: string; activeClass: string }> = [
-  { id: "purchase", label: "Purchase", activeClass: "bg-emerald-600 text-white shadow" },
-  { id: "consume", label: "Consume", activeClass: "bg-amber-600 text-white shadow" },
-  { id: "open", label: "Open", activeClass: "bg-amber-600 text-white shadow" },
-  { id: "transfer", label: "Transfer", activeClass: "bg-indigo-600 text-white shadow" },
-  { id: "inventory", label: "Audit", activeClass: "bg-indigo-600 text-white shadow" },
-];
+const MODES = [
+  { id: "purchase", labelKey: "scanner.modes.purchase", activeClass: "bg-emerald-600 text-white shadow" },
+  { id: "consume", labelKey: "scanner.modes.consume", activeClass: "bg-amber-600 text-white shadow" },
+  { id: "open", labelKey: "scanner.modes.open", activeClass: "bg-amber-600 text-white shadow" },
+  { id: "transfer", labelKey: "scanner.modes.transfer", activeClass: "bg-indigo-600 text-white shadow" },
+  { id: "inventory", labelKey: "scanner.modes.inventory", activeClass: "bg-indigo-600 text-white shadow" },
+] as const;
 
 function isValidScanMode(value: string | null): value is ScanMode {
   return value !== null && MODES.some((m) => m.id === value);
@@ -192,6 +193,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   categories,
   locations,
 }) => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
   const currencyCode = useCurrencyCode();
@@ -652,11 +654,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         method: "PATCH",
         body: JSON.stringify(toast.patch),
       });
-      setStatusMsg("Action undone.");
+      setStatusMsg(t("scanner.actionUndone"));
       setToast(null);
       invalidateInventory();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Undo failed");
+      setErrorMsg(err instanceof Error ? err.message : t("scanner.undoFailed"));
     }
   };
 
@@ -667,14 +669,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     if (scanTarget === "primary_barcode") {
       setPurchaseBarcode(raw.trim());
       setScanTarget(null);
-      setStatusMsg(`Captured primary barcode: ${raw.trim()}`);
+      setStatusMsg(t("scanner.capturedPrimaryBarcode", { code: raw.trim() }));
       if (mode === "purchase") pauseCameraForPurchase();
       return;
     }
     if (scanTarget === "second_barcode") {
       setSecondBarcode(raw.trim());
       setScanTarget(null);
-      setStatusMsg(`Captured second barcode: ${raw.trim()}`);
+      setStatusMsg(t("scanner.capturedSecondBarcode", { code: raw.trim() }));
       if (mode === "purchase") pauseCameraForPurchase();
       return;
     }
@@ -697,7 +699,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     } catch (err) {
       clearPendingPurchasePause(true);
       lastCameraScanAtRef.current = null;
-      setErrorMsg(err instanceof Error ? err.message : "Scan failed");
+      setErrorMsg(err instanceof Error ? err.message : t("scanner.scanFailed"));
     }
   };
 
@@ -860,7 +862,12 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         barcode: res.barcode.barcode,
         suggestedQty: res.barcode.default_quantity || 1,
       });
-      setStatusMsg(`Matched ${res.product.name} (${res.variant_name})`);
+      setStatusMsg(
+        t("scanner.matchedProductVariant", {
+          product: res.product.name,
+          variant: res.variant_name,
+        })
+      );
       return;
     }
     if (res.kind === "product" || res.kind === "item") {
@@ -871,7 +878,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setPurchaseSearchHits([]);
       setPurchaseExistingQuery("");
       applyPurchaseProduct(res.product);
-      setStatusMsg(`Selected ${res.product.name}`);
+      setStatusMsg(t("scanner.selectedProduct", { name: res.product.name }));
       return;
     }
 
@@ -982,11 +989,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             }
           } catch (err) {
             if (lookupSeqRef.current === seq) {
-              setClassifyWarning(err instanceof Error ? err.message : "Classification failed");
+              setClassifyWarning(err instanceof Error ? err.message : t("scanner.classificationFailed"));
             }
           }
         } else {
-          setUpcHint("Barcode not found in Open Facts databases. Pick an existing product or create a new one.");
+          setUpcHint(t("scanner.upcNotFound"));
           setCreatingNew(true);
         }
 
@@ -1079,25 +1086,25 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         ? !purchaseLocId
         : creatingNew && !effectiveNewLocId;
     if (missingCat && missingLoc) {
-      setErrorMsg("Please select a category and location.");
+      setErrorMsg(t("scanner.errors.selectCategoryAndLocation"));
       return;
     }
     if (missingCat) {
-      setErrorMsg("Please select a category.");
+      setErrorMsg(t("scanner.errors.selectCategory"));
       return;
     }
     if (missingLoc) {
-      setErrorMsg("Please select a location.");
+      setErrorMsg(t("scanner.errors.selectLocation"));
       return;
     }
     const parsedPriceInput = parsePriceInputToMinorUnits(itemPriceInput, currencyCode);
     if (parsedPriceInput === "invalid") {
       setErrorMsg(
         priceMode === "total"
-          ? "Enter a valid non-negative total price."
+          ? t("scanner.errors.invalidTotalPrice")
           : priceMode === "unit"
-            ? "Enter a valid non-negative unit price."
-            : "Enter a valid non-negative item price."
+            ? t("scanner.errors.invalidUnitPrice")
+            : t("scanner.errors.invalidItemPrice")
       );
       return;
     }
@@ -1108,7 +1115,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       return Number.isFinite(n) && n > 0 ? n : null;
     })();
     if (priceMode === "unit" && parsedPriceInput !== null && measurementValue == null) {
-      setErrorMsg("Enter a positive measurement value for Unit price.");
+      setErrorMsg(t("scanner.errors.unitPriceRequiresMeasurement"));
       return;
     }
     const parsedPrice = computeItemPriceMinorUnits(
@@ -1238,7 +1245,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         const addedQty = purchaseQty;
         resetSubState();
         const resumed = restoreCameraAfterPurchase();
-        setStatusMsg(`Added ${addedQty} × ${labelName} to cart.`);
+        setStatusMsg(t("scanner.notices.addedToCart", { count: addedQty, name: labelName }));
         invalidateInventory();
         if (!resumed) focusScannerInputIfCameraOff();
       } else {
@@ -1288,15 +1295,23 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         for (const pdfUrl of res.pdf_urls || []) {
           await openPDFForPrint(pdfUrl);
         }
-        const warn = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
+        const warn = res.print_warnings?.length
+          ? t("scanner.notices.printWarningSuffix", { warnings: res.print_warnings.join("; ") })
+          : "";
         resetSubState();
         const resumed = restoreCameraAfterPurchase();
-        setStatusMsg(`Added ${res.items.length} × ${formatItemLabel(res.product.name, enteredItemName)}${warn}`);
+        setStatusMsg(
+          t("scanner.notices.addedItems", {
+            count: res.items.length,
+            name: formatItemLabel(res.product.name, enteredItemName),
+            warning: warn,
+          })
+        );
         invalidateInventory();
         if (!resumed) focusScannerInputIfCameraOff();
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Purchase failed");
+      setErrorMsg(err instanceof Error ? err.message : t("scanner.errors.purchaseFailed"));
     } finally {
       setSubmittingPurchase(false);
     }
@@ -1313,7 +1328,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setCandidateItems([]);
         setCandidateHeading(null);
         setSelectedItemIds([]);
-        setStatusMsg(`No in-stock items found for ${product.name}.`);
+        setStatusMsg(t("scanner.notices.noInStockItems", { name: product.name }));
         return;
       }
       const eligibleItems = targetMode === "open" ? items.filter((it) => !it.opened_on_date) : items;
@@ -1324,12 +1339,12 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setToast(null);
         setErrorMsg(
           items.length === 1 && items[0].opened_on_date
-            ? `${product.name} was already opened (${items[0].opened_on_date}).`
-            : `All in-stock items of ${product.name} were already opened.`
+            ? t("scanner.errors.alreadyOpened", { item: product.name, date: items[0].opened_on_date })
+            : t("scanner.errors.allOpenedProduct", { name: product.name })
         );
         return;
       }
-      setCandidateHeading(`Select items of ${product.name}`);
+      setCandidateHeading(t("scanner.candidates.selectItemsOf", { name: product.name }));
       setCandidateItems(eligibleItems);
       if (targetMode === "transfer") {
         const firstUnstaged = eligibleItems.find((it) => !transferItems.some((t) => t.id === it.id));
@@ -1338,7 +1353,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setSelectedItemIds([eligibleItems[0].id]);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to load product items");
+      setErrorMsg(err instanceof Error ? err.message : t("scanner.errors.loadProductItems"));
     }
   };
 
@@ -1350,7 +1365,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setActionSearchHits([]);
     const search = await apiFetch<{ products: Product[] }>(`/api/products?status=in_stock&q=${encodeURIComponent(query)}`);
     if (search.products.length === 0) {
-      setStatusMsg(`No in-stock products matching "${query}".`);
+      setStatusMsg(t("scanner.notices.noInStockMatching", { query }));
       return;
     }
     if (search.products.length === 1) {
@@ -1364,15 +1379,21 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setActionSearchHits([]);
     if (res.kind === "item") {
       if (res.item.consumed_on_date) {
-        const itemLabel = formatItemLabel(res.item.product_name || res.product?.name || `Item #${res.item.id}`, res.item.name);
+        const itemLabel = formatItemLabel(
+          res.item.product_name || res.product?.name || t("scanner.fallbacks.itemId", { id: res.item.id }),
+          res.item.name
+        );
         setToast(null);
-        setErrorMsg(`${itemLabel} was already consumed (${res.item.consumed_on_date}).`);
+        setErrorMsg(t("scanner.errors.alreadyConsumed", { item: itemLabel, date: res.item.consumed_on_date }));
         return;
       }
       if (action === "open" && res.item.opened_on_date) {
-        const itemLabel = formatItemLabel(res.item.product_name || res.product?.name || `Item #${res.item.id}`, res.item.name);
+        const itemLabel = formatItemLabel(
+          res.item.product_name || res.product?.name || t("scanner.fallbacks.itemId", { id: res.item.id }),
+          res.item.name
+        );
         setToast(null);
-        setErrorMsg(`${itemLabel} was already opened (${res.item.opened_on_date}).`);
+        setErrorMsg(t("scanner.errors.alreadyOpened", { item: itemLabel, date: res.item.opened_on_date }));
         return;
       }
       const resp = await apiFetch<{ item: Item; previous: Item; already_opened?: boolean; already_consumed?: boolean; pdf_urls?: string[] }>(`/api/items/${res.item.id}/${action}`, {
@@ -1383,15 +1404,21 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             : undefined,
       });
       if (action === "consume" && resp.already_consumed) {
-        const itemLabel = formatItemLabel(resp.item.product_name || res.product?.name || `Item #${resp.item.id}`, resp.item.name);
+        const itemLabel = formatItemLabel(
+          resp.item.product_name || res.product?.name || t("scanner.fallbacks.itemId", { id: resp.item.id }),
+          resp.item.name
+        );
         setToast(null);
-        setErrorMsg(`${itemLabel} was already consumed (${resp.item.consumed_on_date}).`);
+        setErrorMsg(t("scanner.errors.alreadyConsumed", { item: itemLabel, date: resp.item.consumed_on_date }));
         return;
       }
       if (action === "open" && resp.already_opened) {
-        const itemLabel = formatItemLabel(resp.item.product_name || res.product?.name || `Item #${resp.item.id}`, resp.item.name);
+        const itemLabel = formatItemLabel(
+          resp.item.product_name || res.product?.name || t("scanner.fallbacks.itemId", { id: resp.item.id }),
+          resp.item.name
+        );
         setToast(null);
-        setErrorMsg(`${itemLabel} was already opened (${resp.item.opened_on_date}).`);
+        setErrorMsg(t("scanner.errors.alreadyOpened", { item: itemLabel, date: resp.item.opened_on_date }));
         return;
       }
       for (const pdfUrl of resp.pdf_urls || []) {
@@ -1401,8 +1428,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setToast({
         message:
           action === "consume"
-            ? `${consumeReason === "spoiled" ? "Marked spoiled" : "Consumed"} ${actionLabel}`
-            : `Opened ${actionLabel}`,
+            ? consumeReason === "spoiled"
+              ? t("scanner.toast.markedSpoiled", { item: actionLabel })
+              : t("scanner.toast.consumed", { item: actionLabel })
+            : t("scanner.toast.opened", { item: actionLabel }),
         itemId: resp.item.id,
         patch: action === "consume"
           ? { consumed_on_date: resp.previous.consumed_on_date }
@@ -1416,7 +1445,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       if (res.items.length === 0) {
         setCandidateItems([]);
         setSelectedItemIds([]);
-        setStatusMsg("No unconsumed items found.");
+        setStatusMsg(t("scanner.notices.noUnconsumedItems"));
         return;
       }
       const eligibleItems = action === "open" ? res.items.filter((it) => !it.opened_on_date) : res.items;
@@ -1425,14 +1454,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setSelectedItemIds([]);
         setToast(null);
         if (res.kind === "location") {
-          const locName = res.location?.hierarchy_name || res.location?.name || "this location";
-          setErrorMsg(`All in-stock items in ${locName} were already opened.`);
+          const locName = res.location?.hierarchy_name || res.location?.name || t("scanner.fallbacks.thisLocation");
+          setErrorMsg(t("scanner.errors.allOpenedLocation", { name: locName }));
         } else {
-          const prodName = res.product?.name || res.items[0]?.product_name || "This product";
+          const prodName = res.product?.name || res.items[0]?.product_name || t("scanner.fallbacks.thisProduct");
           setErrorMsg(
             res.items.length === 1 && res.items[0].opened_on_date
-              ? `${prodName} was already opened (${res.items[0].opened_on_date}).`
-              : `All in-stock items of ${prodName} were already opened.`
+              ? t("scanner.errors.alreadyOpened", { item: prodName, date: res.items[0].opened_on_date })
+              : t("scanner.errors.allOpenedProduct", { name: prodName })
           );
         }
         return;
@@ -1443,7 +1472,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     }
     if (/^\d{6,14}$/.test(raw.trim())) {
       setUnknownBarcodeForAssoc(raw.trim());
-      setStatusMsg(`Unrecognized barcode ${raw.trim()} — link it to a product below.`);
+      setStatusMsg(t("scanner.notices.unrecognizedBarcodeAssoc", { code: raw.trim() }));
       return;
     }
     await searchInStockProducts(raw, action);
@@ -1465,7 +1494,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       for (const pdfUrl of res.pdf_urls || []) {
         await openPDFForPrint(pdfUrl);
       }
-      setStatusMsg(`Updated ${selectedItemIds.length} item(s).`);
+      setStatusMsg(t("scanner.notices.updatedItems", { count: selectedItemIds.length }));
       setActionSearchHits([]);
       setCandidateItems([]);
       setCandidateHeading(null);
@@ -1473,7 +1502,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       invalidateInventory();
       focusScannerInputIfCameraOff();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Action failed");
+      setErrorMsg(err instanceof Error ? err.message : t("scanner.errors.actionFailed"));
     }
   };
 
@@ -1498,25 +1527,25 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       if (mode === "open" && detail.items.length > 0 && eligibleItems.length === 0) {
         setCandidateItems([]);
         setSelectedItemIds([]);
-        setStatusMsg(`Linked barcode to ${product.name}`);
+        setStatusMsg(t("scanner.notices.linkedBarcode", { name: product.name }));
         setErrorMsg(
           detail.items.length === 1 && detail.items[0].opened_on_date
-            ? `${product.name} was already opened (${detail.items[0].opened_on_date}).`
-            : `All in-stock items of ${product.name} were already opened.`
+            ? t("scanner.errors.alreadyOpened", { item: product.name, date: detail.items[0].opened_on_date })
+            : t("scanner.errors.allOpenedProduct", { name: product.name })
         );
         return;
       }
       setCandidateItems(eligibleItems);
       setSelectedItemIds(eligibleItems.length > 0 ? [eligibleItems[0].id] : []);
-      setStatusMsg(`Linked barcode to ${product.name}`);
+      setStatusMsg(t("scanner.notices.linkedBarcode", { name: product.name }));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Association failed");
+      setErrorMsg(err instanceof Error ? err.message : t("scanner.errors.associationFailed"));
     }
   };
 
   const executeTransfer = async (dest: Location) => {
     if (transferItems.length === 0) {
-      setErrorMsg("Scan one or more items to transfer first.");
+      setErrorMsg(t("scanner.errors.scanItemsFirst"));
       return;
     }
     try {
@@ -1532,18 +1561,26 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         await openPDFForPrint(pdfUrl);
       }
       const count = transferItems.length;
-      const warn = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
+      const warn = res.print_warnings?.length
+        ? t("scanner.notices.printWarningSuffix", { warnings: res.print_warnings.join("; ") })
+        : "";
       setTransferItems([]);
       setTransferDest(null);
       setActionSearchHits([]);
       setCandidateItems([]);
       setCandidateHeading(null);
       setSelectedItemIds([]);
-      setStatusMsg(`Transferred ${count} item(s) to ${dest.hierarchy_name || dest.name}${warn}`);
+      setStatusMsg(
+        t("scanner.notices.transferredItems", {
+          count,
+          location: dest.hierarchy_name || dest.name,
+          warning: warn,
+        })
+      );
       invalidateInventory();
       focusScannerInputIfCameraOff();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Transfer failed");
+      setErrorMsg(err instanceof Error ? err.message : t("scanner.errors.transferFailed"));
     }
   };
 
@@ -1564,9 +1601,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         }
         return next;
       });
-      setStatusMsg(`Added ${newlyAdded.length} item(s) to transfer list.`);
+      setStatusMsg(t("scanner.notices.addedToTransferList", { count: newlyAdded.length }));
     } else {
-      setStatusMsg("Selected item(s) are already in the transfer list.");
+      setStatusMsg(t("scanner.notices.alreadyInTransferListSelected"));
     }
     setActionSearchHits([]);
     setCandidateItems([]);
@@ -1587,17 +1624,22 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     }
     if (res.kind === "item") {
       if (res.item.consumed_on_date) {
-        const itemLabel = formatItemLabel(res.item.product_name || res.product?.name || `Item #${res.item.id}`, res.item.name);
-        setErrorMsg(`${itemLabel} was already consumed (${res.item.consumed_on_date}).`);
+        const itemLabel = formatItemLabel(
+          res.item.product_name || res.product?.name || t("scanner.fallbacks.itemId", { id: res.item.id }),
+          res.item.name
+        );
+        setErrorMsg(t("scanner.errors.alreadyConsumed", { item: itemLabel, date: res.item.consumed_on_date }));
         return;
       }
       const transferLabel = formatItemLabel(res.item.product_name, res.item.name);
       if (transferItems.some((it) => it.id === res.item.id)) {
-        setStatusMsg(`${transferLabel} (#${res.item.id}) is already in the transfer list.`);
+        setStatusMsg(
+          t("scanner.notices.alreadyInTransferListItem", { item: transferLabel, id: res.item.id })
+        );
         return;
       }
       setTransferItems((prev) => (prev.some((it) => it.id === res.item.id) ? prev : [...prev, res.item]));
-      setStatusMsg(`Added ${transferLabel} to transfer list.`);
+      setStatusMsg(t("scanner.notices.addedItemToTransferList", { item: transferLabel }));
       return;
     }
     if (res.kind === "product") {
@@ -1606,11 +1648,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setCandidateItems([]);
         setCandidateHeading(null);
         setSelectedItemIds([]);
-        setStatusMsg(`No in-stock items found for ${res.product.name}.`);
+        setStatusMsg(t("scanner.notices.noInStockItems", { name: res.product.name }));
         return;
       }
       const firstUnstaged = items.find((it) => !transferItems.some((t) => t.id === it.id));
-      setCandidateHeading(`Select items of ${res.product.name}`);
+      setCandidateHeading(t("scanner.candidates.selectItemsOf", { name: res.product.name }));
       setCandidateItems(items);
       setSelectedItemIds(firstUnstaged ? [firstUnstaged.id] : []);
       return;
@@ -1621,17 +1663,27 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setCandidateItems([]);
         setCandidateHeading(null);
         setSelectedItemIds([]);
-        setStatusMsg(`No in-stock items found for ${res.product.name} (${res.variant_name}).`);
+        setStatusMsg(
+          t("scanner.notices.noInStockItemsVariant", {
+            product: res.product.name,
+            variant: res.variant_name,
+          })
+        );
         return;
       }
       const firstUnstaged = variantItems.find((it) => !transferItems.some((t) => t.id === it.id));
-      setCandidateHeading(`Select items of ${res.product.name} (${res.variant_name})`);
+      setCandidateHeading(
+        t("scanner.candidates.selectItemsOfVariant", {
+          product: res.product.name,
+          variant: res.variant_name,
+        })
+      );
       setCandidateItems(variantItems);
       setSelectedItemIds(firstUnstaged ? [firstUnstaged.id] : []);
       return;
     }
     if (/^\d{6,14}$/.test(raw.trim())) {
-      setErrorMsg("Unrecognized barcode or QR code.");
+      setErrorMsg(t("scanner.errors.unrecognizedCode"));
       return;
     }
     await searchInStockProducts(raw, "transfer");
@@ -1641,15 +1693,20 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     if (!invLocation) {
       if (res.kind === "location") {
         setInvLocation(res.location);
-        setStatusMsg(`Auditing ${res.location.hierarchy_name}`);
+        setStatusMsg(t("scanner.notices.auditingLocation", { name: res.location.hierarchy_name }));
       } else {
-        setErrorMsg("Select or scan a location to audit first.");
+        setErrorMsg(t("scanner.errors.selectAuditLocationFirst"));
       }
       return;
     }
     if (res.kind === "item") {
       setInvScannedItemIds((prev) => (prev.includes(res.item.id) ? prev : [...prev, res.item.id]));
-      setStatusMsg(`Scanned item #${res.item.id} (${formatItemLabel(res.product.name, res.item.name)})`);
+      setStatusMsg(
+        t("scanner.notices.scannedItem", {
+          id: res.item.id,
+          item: formatItemLabel(res.product.name, res.item.name),
+        })
+      );
       return;
     }
     if (res.kind === "product" || res.kind === "barcode") {
@@ -1661,7 +1718,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         }
         return [...prev, { product_id: p.id, product_name: p.name, quantity: 1 }];
       });
-      setStatusMsg(`Counted ${p.name}`);
+      setStatusMsg(t("scanner.notices.countedProduct", { name: p.name }));
     }
   };
 
@@ -1685,7 +1742,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       });
       setInvCreateMap(cMap);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Summary failed");
+      setErrorMsg(err instanceof Error ? err.message : t("scanner.errors.summaryFailed"));
     }
   };
 
@@ -1711,12 +1768,18 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setInvSummary(null);
       setInvScannedItemIds([]);
       setInvScannedProducts([]);
-      setStatusMsg(`Audit applied: ${res.consumed} consumed, ${res.transferred} transferred, ${res.created} created.`);
+      setStatusMsg(
+        t("scanner.notices.auditApplied", {
+          consumed: res.consumed,
+          transferred: res.transferred,
+          created: res.created,
+        })
+      );
       invalidateInventory();
       void qc.invalidateQueries({ queryKey: ["locations"] });
       focusScannerInputIfCameraOff();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Apply failed");
+      setErrorMsg(err instanceof Error ? err.message : t("scanner.errors.applyFailed"));
     }
   };
 
@@ -1744,11 +1807,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         >
           {purchaseDestination === "cart"
             ? submittingPurchase
-              ? "Adding..."
-              : `Add to Cart (${purchaseQty})`
+              ? t("scanner.footer.adding")
+              : t("scanner.footer.addToCart", { count: purchaseQty })
             : submittingPurchase
-            ? "Adding..."
-            : `Confirm & Add (${purchaseQty})`}
+            ? t("scanner.footer.adding")
+            : t("scanner.footer.confirmAndAdd", { count: purchaseQty })}
         </button>
       );
     }
@@ -1759,7 +1822,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           onClick={applyCandidateItems}
           className="w-full rounded-lg bg-amber-600 py-2.5 text-sm font-semibold text-white hover:bg-amber-700 dark:hover:bg-amber-500"
         >
-          Apply {mode} ({selectedItemIds.length})
+          {mode === "consume"
+            ? t("scanner.footer.applyConsume", { count: selectedItemIds.length })
+            : t("scanner.footer.applyOpen", { count: selectedItemIds.length })}
         </button>
       );
     }
@@ -1772,7 +1837,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             onClick={addCandidatesToTransfer}
             className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
           >
-            Add to Transfer List ({selectedItemIds.length})
+            {t("scanner.footer.addToTransferList", { count: selectedItemIds.length })}
           </button>
         );
       }
@@ -1787,7 +1852,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           }}
           className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
         >
-          Complete Transfer ({transferItems.length})
+          {t("scanner.footer.completeTransfer", { count: transferItems.length })}
         </button>
       );
     }
@@ -1798,7 +1863,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           onClick={applyInventoryAudit}
           className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500"
         >
-          <Check className="h-4 w-4" /> Apply Reconciliation
+          <Check className="h-4 w-4" /> {t("scanner.footer.applyReconciliation")}
         </button>
       );
     }
@@ -1806,21 +1871,21 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   })();
 
   return (
-    <ModalSheet onClose={onClose} ariaLabel="Scanner">
+    <ModalSheet onClose={onClose} ariaLabel={t("scanner.drawerAria")}>
         {/* Header & Mode Switcher */}
         <div className="border-b border-slate-200 dark:border-slate-800 px-4 py-3">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Scan</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("scanner.title")}</h2>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => openHelpForScreen("dialog/scanner")}
-                aria-label="Help for Scan"
+                aria-label={t("scanner.helpAria")}
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-200"
               >
-                <HelpCircle className="h-4 w-4" /> Help
+                <HelpCircle className="h-4 w-4" /> {t("scanner.help")}
               </button>
-              <button type="button" onClick={onClose} aria-label="Close scanner" className="rounded-lg p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white">
+              <button type="button" onClick={onClose} aria-label={t("scanner.closeAria")} className="rounded-lg p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white">
                 <X className="h-5 w-5" />
               </button>
             </div>
@@ -1840,14 +1905,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   mode === m.id ? m.activeClass : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
-                {m.label}
+                {t(m.labelKey)}
               </button>
             ))}
           </div>
           {mode === "purchase" && (
             <div
               role="radiogroup"
-              aria-label="Purchase destination"
+              aria-label={t("scanner.purchaseDestinationAria")}
               className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900"
             >
               <button
@@ -1861,7 +1926,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
                 }`}
               >
-                Put Away Immediately
+                {t("scanner.putAwayImmediately")}
               </button>
               <button
                 type="button"
@@ -1874,14 +1939,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
                 }`}
               >
-                Add to Cart
+                {t("scanner.addToCart")}
               </button>
             </div>
           )}
           {mode === "consume" && (
             <div
               role="radiogroup"
-              aria-label="Consume disposition"
+              aria-label={t("scanner.consumeDispositionAria")}
               className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900"
             >
               <button
@@ -1895,7 +1960,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
                 }`}
               >
-                Used
+                {t("scanner.used")}
               </button>
               <button
                 type="button"
@@ -1908,7 +1973,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
                 }`}
               >
-                Spoiled
+                {t("scanner.spoiled")}
               </button>
             </div>
           )}
@@ -1944,7 +2009,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                 onClick={handleUndo}
                 className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500"
               >
-                <RotateCcw className="h-3.5 w-3.5" /> Undo
+                <RotateCcw className="h-3.5 w-3.5" /> {t("scanner.undo")}
               </button>
             </div>
           )}
@@ -1955,7 +2020,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           {mode === "purchase" && !hasPurchaseContent && purchaseShortcuts.length > 0 && (
             <div data-testid="purchase-quick-add" className="space-y-1.5">
               <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Quick Add
+                {t("scanner.quickAdd")}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {purchaseShortcuts.map((p) => (
@@ -1982,7 +2047,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   className="flex items-center gap-2 rounded-lg border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/10 px-3 py-2 text-xs text-indigo-800 dark:text-indigo-200"
                 >
                   <Loader2 className="h-4 w-4 animate-spin text-indigo-600 dark:text-indigo-400" />
-                  <span>Looking up barcode in Open Facts...</span>
+                  <span>{t("scanner.lookingUpOpenFacts")}</span>
                 </div>
               )}
 
@@ -1999,13 +2064,13 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   className="flex items-center gap-2 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
                 >
                   <Loader2 className="h-4 w-4 animate-spin text-amber-700 dark:text-amber-400" />
-                  <span>Classifying product...</span>
+                  <span>{t("scanner.classifyingProduct")}</span>
                 </div>
               )}
 
               {classifyWarning && lookupPhase === "idle" && (
                 <div className="rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
-                  Product classifier warning: {classifyWarning}
+                  {t("scanner.classifierWarning", { warning: classifyWarning })}
                 </div>
               )}
 
@@ -2015,7 +2080,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200"
                 >
                   <span>
-                    Matched existing product: <strong className="font-semibold text-slate-900 dark:text-white">{llmMatchedProduct.name}</strong>
+                    <Trans
+                      t={t}
+                      i18nKey="scanner.llmMatchedBanner"
+                      values={{ name: llmMatchedProduct.name }}
+                      components={{
+                        strong: <strong className="font-semibold text-slate-900 dark:text-white" />,
+                      }}
+                    />
                   </span>
                   <button
                     type="button"
@@ -2030,7 +2102,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     }}
                     className="rounded-md border border-emerald-200 dark:border-emerald-400/40 bg-emerald-100 dark:bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-900 dark:text-emerald-100 hover:bg-emerald-100 dark:hover:bg-emerald-500/30"
                   >
-                    Create new product instead
+                    {t("scanner.createNewInstead")}
                   </button>
                 </div>
               )}
@@ -2040,8 +2112,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   <input
                     value={purchaseExistingQuery}
                     onChange={(e) => setPurchaseExistingQuery(e.target.value)}
-                    placeholder="Search existing products to attach this barcode..."
-                    aria-label="Search existing products"
+                    placeholder={t("scanner.searchExistingPlaceholder")}
+                    aria-label={t("scanner.searchExistingAria")}
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
                   />
                 </div>
@@ -2052,13 +2124,18 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   data-testid="unreviewed-cart-match-banner"
                   className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
                 >
-                  Matching <strong className="font-semibold">{purchaseProduct.name}</strong> in cart ({unreviewedCartQtyForProduct} needing details) — submitting will enrich and replace instead of duplicating.
+                  <Trans
+                    t={t}
+                    i18nKey="scanner.unreviewedCartMatchBanner"
+                    values={{ name: purchaseProduct.name, count: unreviewedCartQtyForProduct }}
+                    components={{ strong: <strong className="font-semibold" /> }}
+                  />
                 </div>
               )}
 
               {purchaseSearchHits.length > 0 && !purchaseProduct && (
                 <div className="space-y-1.5">
-                  <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">Matching Products</div>
+                  <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">{t("scanner.matchingProducts")}</div>
                   {purchaseSearchHits.map((p) => (
                     <button
                       key={p.id}
@@ -2085,14 +2162,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   heading={
                     creatingNew
                       ? purchaseDestination === "cart"
-                        ? "Create Product & Add to Cart"
-                        : "Create Product & Add Items"
-                      : `Confirm & Add: ${purchaseProduct?.name}`
+                        ? t("scanner.headingCreateAndCart")
+                        : t("scanner.headingCreateAndAdd")
+                      : t("scanner.headingConfirmAndAdd", { name: purchaseProduct?.name })
                   }
                   headerRight={
                     creatingNew && purchaseSearchHits.length > 0 ? (
                       <span className="text-xs text-slate-600 dark:text-slate-400">
-                        Or pick a match above
+                        {t("scanner.pickMatchAbove")}
                       </span>
                     ) : undefined
                   }
@@ -2278,11 +2355,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   submitLabel={
                     purchaseDestination === "cart"
                       ? submittingPurchase
-                        ? "Adding..."
-                        : `Add to Cart (${purchaseQty})`
+                        ? t("scanner.footer.adding")
+                        : t("scanner.footer.addToCart", { count: purchaseQty })
                       : submittingPurchase
-                      ? "Adding..."
-                      : `Confirm & Add (${purchaseQty})`
+                      ? t("scanner.footer.adding")
+                      : t("scanner.footer.confirmAndAdd", { count: purchaseQty })
                   }
                   submitDisabled={purchaseMissingRequired}
                   submitTone="emerald"
@@ -2294,7 +2371,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           {/* MATCHING PRODUCTS (Consume / Open / Transfer) */}
           {actionSearchHits.length > 0 && (mode === "consume" || mode === "open" || mode === "transfer") && (
             <div className="space-y-1.5">
-              <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">Matching Products</div>
+              <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">{t("scanner.matchingProducts")}</div>
               {actionSearchHits.map((p) => (
                 <button
                   key={p.id}
@@ -2315,7 +2392,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
               <div className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3">
                 <div className="flex items-center justify-between">
                   <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                    Items to Transfer ({transferItems.length})
+                    {t("scanner.transfer.itemsHeading", { count: transferItems.length })}
                   </div>
                   {transferItems.length > 0 && (
                     <button
@@ -2323,13 +2400,13 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                       onClick={() => setTransferItems([])}
                       className="text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                     >
-                      Clear
+                      {t("common.clear")}
                     </button>
                   )}
                 </div>
                 {transferItems.length === 0 ? (
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    Scan item, product, or UPC barcodes to add items to the transfer list.
+                    {t("scanner.transfer.empty")}
                   </p>
                 ) : (
                   <div className="space-y-1.5" data-testid="transfer-staged-list">
@@ -2349,13 +2426,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                             ) : null}
                           </div>
                           <div className="text-xs text-slate-600 dark:text-slate-400">
-                            {it.location_name || "No location"} {it.due_on_date ? `• Due ${it.due_on_date}` : ""}
+                            {it.location_name || t("scanner.transfer.noLocation")}{" "}
+                            {it.due_on_date ? t("scanner.transfer.due", { date: it.due_on_date }) : ""}
                           </div>
                         </div>
                         <button
                           type="button"
                           onClick={() => setTransferItems((prev) => prev.filter((x) => x.id !== it.id))}
-                          aria-label={`Remove ${it.product_name} #${it.id}`}
+                          aria-label={t("scanner.transfer.removeItemAria", { name: it.product_name, id: it.id })}
                           className="ml-2 rounded p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-rose-700 dark:hover:text-rose-300"
                         >
                           <X className="h-4 w-4" />
@@ -2368,15 +2446,15 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
 
               <div className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3">
                 <div className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Destination Location (scan location QR or select to complete transfer)
+                  {t("scanner.transfer.destinationLabel")}
                 </div>
                 <HierarchySelect
                   items={locations}
                   value={transferDest?.id ?? null}
                   onChange={(v) => setTransferDest(locations.find((l) => l.id === v) || null)}
                   allowEmpty
-                  emptyLabel="-- Choose destination --"
-                  ariaLabel="Destination location"
+                  emptyLabel={t("scanner.transfer.chooseDestination")}
+                  ariaLabel={t("scanner.transfer.destinationAria")}
                   inlineMenu
                 />
               </div>
@@ -2387,13 +2465,18 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           {unknownBarcodeForAssoc && (mode === "consume" || mode === "open") && (
             <div className="space-y-2 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3">
               <div className="text-xs font-medium text-amber-900 dark:text-amber-200">
-                Link barcode <code>{unknownBarcodeForAssoc}</code> to an existing product:
+                <Trans
+                  t={t}
+                  i18nKey="scanner.assoc.prompt"
+                  values={{ code: unknownBarcodeForAssoc }}
+                  components={{ code: <code /> }}
+                />
               </div>
               <div className="flex gap-2">
                 <input
                   value={assocQuery}
                   onChange={(e) => setAssocQuery(e.target.value)}
-                  placeholder="Search product name..."
+                  placeholder={t("scanner.assoc.placeholder")}
                   className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm text-slate-900 dark:text-white"
                 />
                 <button
@@ -2404,7 +2487,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   }}
                   className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white"
                 >
-                  Find
+                  {t("scanner.assoc.find")}
                 </button>
               </div>
               {assocMatches.map((p) => (
@@ -2415,7 +2498,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   className="flex w-full items-center justify-between rounded-lg bg-white dark:bg-slate-900 px-3 py-2 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   <span>{p.name}</span>
-                  <span className="text-xs text-indigo-600 dark:text-indigo-400">Link</span>
+                  <span className="text-xs text-indigo-600 dark:text-indigo-400">{t("scanner.assoc.link")}</span>
                 </button>
               ))}
             </div>
@@ -2425,7 +2508,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           {candidateItems.length > 0 && mode !== "purchase" && mode !== "inventory" && (
             <div className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3">
               <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                {candidateHeading || "Select items (soonest due first)"}
+                {candidateHeading || t("scanner.candidates.defaultHeading")}
               </div>
               {candidateItems.map((it) => {
                 const checked = selectedItemIds.includes(it.id);
@@ -2453,13 +2536,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                           ) : null}
                         </div>
                         <div className="text-xs text-slate-600 dark:text-slate-400">
-                          {it.location_name || "No location"} {it.due_on_date ? `• Due ${it.due_on_date}` : ""}
+                          {it.location_name || t("scanner.candidates.noLocation")}{" "}
+                          {it.due_on_date ? t("scanner.transfer.due", { date: it.due_on_date }) : ""}
                         </div>
                       </div>
                     </div>
                     {alreadyStaged && (
                       <span className="rounded bg-indigo-50 dark:bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
-                        In list
+                        {t("scanner.candidates.inList")}
                       </span>
                     )}
                   </label>
@@ -2472,7 +2556,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           {mode === "inventory" && (
             <div className="space-y-3">
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3">
-                <div className="mb-1 text-xs font-medium text-slate-600 dark:text-slate-400">Location to Audit</div>
+                <div className="mb-1 text-xs font-medium text-slate-600 dark:text-slate-400">{t("scanner.inventory.locationLabel")}</div>
                 <HierarchySelect
                   items={locations}
                   value={invLocation?.id ?? null}
@@ -2484,8 +2568,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     setInvScannedProducts([]);
                   }}
                   allowEmpty
-                  emptyLabel="-- Choose location --"
-                  ariaLabel="Audit location"
+                  emptyLabel={t("scanner.inventory.chooseLocation")}
+                  ariaLabel={t("scanner.inventory.locationAria")}
                   inlineMenu
                 />
               </div>
@@ -2493,13 +2577,18 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
               {invLocation && !invSummary && (
                 <div className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3">
                   <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
-                    <span>Scanned: {invScannedItemIds.length} items, {invScannedProducts.reduce((s, p) => s + p.quantity, 0)} product units</span>
+                    <span>
+                      {t("scanner.inventory.scannedSummary", {
+                        items: invScannedItemIds.length,
+                        units: invScannedProducts.reduce((s, p) => s + p.quantity, 0),
+                      })}
+                    </span>
                     <button
                       type="button"
                       onClick={buildInventorySummary}
                       className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
                     >
-                      Review Reconciliation
+                      {t("scanner.inventory.reviewReconciliation")}
                     </button>
                   </div>
                   {invScannedProducts.map((sp) => (
@@ -2522,9 +2611,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
 
               {invSummary && (
                 <div className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3 text-sm">
-                  <h3 className="font-semibold text-slate-900 dark:text-white">Reconciliation Summary</h3>
+                  <h3 className="font-semibold text-slate-900 dark:text-white">{t("scanner.inventory.reconciliationSummary")}</h3>
                   <div>
-                    <div className="text-xs font-semibold text-rose-700 dark:text-rose-300">Consume Missing ({invSummary.to_consume.length})</div>
+                    <div className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                      {t("scanner.inventory.consumeMissing", { count: invSummary.to_consume.length })}
+                    </div>
                     {invSummary.to_consume.map((it) => (
                       <label key={it.id} className="mt-1 flex items-center gap-2 text-xs">
                         <input
@@ -2539,7 +2630,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     ))}
                   </div>
                   <div>
-                    <div className="text-xs font-semibold text-amber-800 dark:text-amber-300">Transfer Here ({invSummary.to_transfer.length})</div>
+                    <div className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                      {t("scanner.inventory.transferHere", { count: invSummary.to_transfer.length })}
+                    </div>
                     {invSummary.to_transfer.map((it) => (
                       <label key={it.id} className="mt-1 flex items-center gap-2 text-xs">
                         <input
@@ -2549,16 +2642,26 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                             setInvTransferIds((prev) => (prev.includes(it.id) ? prev.filter((x) => x !== it.id) : [...prev, it.id]))
                           }
                         />
-                        <span>{formatItemLabel(it.product_name, it.name)} (from {it.location_name || "unknown"})</span>
+                        <span>
+                          {formatItemLabel(it.product_name, it.name)} (
+                          {t("scanner.inventory.fromLocation", {
+                            location: it.location_name || t("scanner.fallbacks.unknownLocation"),
+                          })}
+                          )
+                        </span>
                       </label>
                     ))}
                   </div>
                   <div>
-                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">Confirmed ({invSummary.to_confirm.length})</div>
+                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                      {t("scanner.inventory.confirmed", { count: invSummary.to_confirm.length })}
+                    </div>
                   </div>
                   {invSummary.to_create.length > 0 && (
                     <div>
-                      <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">Create New ({invSummary.to_create.length})</div>
+                      <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                        {t("scanner.inventory.createNew", { count: invSummary.to_create.length })}
+                      </div>
                       {invSummary.to_create.map((c) => (
                         <div key={c.product_id} className="mt-1 flex items-center justify-between gap-2 text-xs">
                           <label className="flex items-center gap-2">

@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"itemized/internal/db"
+	"itemized/internal/domain"
 )
 
 const (
@@ -43,6 +44,7 @@ var (
 	ErrDuplicateEmail     = errors.New("email already in use")
 	ErrInvalidRole        = errors.New("invalid role")
 	ErrInvalidTheme       = errors.New("invalid theme")
+	ErrInvalidLanguage    = errors.New("invalid language")
 	ErrLastAdmin          = errors.New("cannot demote the last administrator")
 )
 
@@ -56,6 +58,7 @@ type User struct {
 	Role                string  `json:"role"`
 	Theme               string  `json:"theme"`
 	QuickActionsEnabled bool    `json:"quick_actions_enabled"`
+	Language            string  `json:"language"`
 	DisplayName         *string `json:"display_name,omitempty"`
 	Username            *string `json:"username,omitempty"`
 	OIDCIssuer          *string `json:"oidc_issuer,omitempty"`
@@ -225,7 +228,7 @@ func (s *Service) CreateUser(ctx context.Context, email, password, role string) 
 
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, email, role, theme, quick_actions_enabled, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, role, theme, quick_actions_enabled, language, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users
 		ORDER BY id ASC
 	`)
@@ -239,7 +242,7 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 		var u User
 		var quickActions int
 		var dn, un, iss, sub sql.NullString
-		if err := rows.Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
 		u.QuickActionsEnabled = quickActions != 0
@@ -265,9 +268,9 @@ func (s *Service) GetUser(ctx context.Context, id int64) (*User, error) {
 	var quickActions int
 	var dn, un, iss, sub sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, email, role, theme, quick_actions_enabled, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, role, theme, quick_actions_enabled, language, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users WHERE id = ?
-	`, id).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
+	`, id).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -295,9 +298,9 @@ func (s *Service) GetUserByEmail(ctx context.Context, email string) (*User, erro
 	var quickActions int
 	var dn, un, iss, sub sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, email, role, theme, quick_actions_enabled, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, role, theme, quick_actions_enabled, language, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users WHERE email = ?
-	`, normalizeEmail(email)).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
+	`, normalizeEmail(email)).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -397,16 +400,16 @@ func (s *Service) DeleteUser(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID int64, email, currentPassword, newPassword, theme string, quickActionsEnabled *bool) (*User, error) {
+func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID int64, email, currentPassword, newPassword, theme string, quickActionsEnabled *bool, language *string) (*User, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 
-	var existingEmail, existingHash, existingTheme string
+	var existingEmail, existingHash, existingTheme, existingLanguage string
 	var existingQuickActions int
-	err = tx.QueryRowContext(ctx, `SELECT email, password_hash, theme, quick_actions_enabled FROM users WHERE id = ?`, userID).Scan(&existingEmail, &existingHash, &existingTheme, &existingQuickActions)
+	err = tx.QueryRowContext(ctx, `SELECT email, password_hash, theme, quick_actions_enabled, language FROM users WHERE id = ?`, userID).Scan(&existingEmail, &existingHash, &existingTheme, &existingQuickActions, &existingLanguage)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -448,6 +451,20 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID in
 		}
 	}
 
+	nextLanguage := existingLanguage
+	if language != nil {
+		trimmed := strings.TrimSpace(*language)
+		if trimmed == "" {
+			nextLanguage = ""
+		} else {
+			normalizedLang, err := domain.NormalizeLanguageCode(trimmed)
+			if err != nil {
+				return nil, ErrInvalidLanguage
+			}
+			nextLanguage = normalizedLang
+		}
+	}
+
 	nextHash := existingHash
 	if newPassword != "" {
 		if !CheckPassword(existingHash, currentPassword) {
@@ -462,8 +479,8 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID in
 
 	now := db.NowUTC()
 	_, err = tx.ExecContext(ctx, `
-		UPDATE users SET email = ?, password_hash = ?, theme = ?, quick_actions_enabled = ?, updated_at = ? WHERE id = ?
-	`, nextEmail, nextHash, nextTheme, nextQuickActions, now, userID)
+		UPDATE users SET email = ?, password_hash = ?, theme = ?, quick_actions_enabled = ?, language = ?, updated_at = ? WHERE id = ?
+	`, nextEmail, nextHash, nextTheme, nextQuickActions, nextLanguage, now, userID)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return nil, ErrDuplicateEmail
@@ -636,9 +653,9 @@ func (s *Service) Authenticate(ctx context.Context, email, password string) (*Us
 	var quickActions int
 	var dn, un, iss, sub sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, email, password_hash, role, theme, quick_actions_enabled, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, password_hash, role, theme, quick_actions_enabled, language, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users WHERE email = ?
-	`, email).Scan(&u.ID, &u.Email, &hash, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
+	`, email).Scan(&u.ID, &u.Email, &hash, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrInvalidCredentials
 	}
@@ -715,13 +732,13 @@ func (s *Service) ValidateToken(ctx context.Context, rawToken string) (*User, *S
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			s.id, s.user_id, s.kind, s.user_agent, s.ip_address, s.expires_at, s.created_at,
-			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.display_name, u.username, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
+			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.language, u.display_name, u.username, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ?
 	`, HashToken(rawToken)).Scan(
 		&sess.ID, &sess.UserID, &sess.Kind, &ua, &ip, &sess.ExpiresAt, &sess.CreatedAt,
-		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
+		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrUnauthorized

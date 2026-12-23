@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Loader2, Plus, ReceiptText, Trash2, X } from "lucide-react";
 import {
   applyReceipt,
@@ -163,6 +164,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
   onApplied,
   currencyCode: currencyCodeProp,
 }) => {
+  const { t } = useTranslation();
   const detectedCurrency = useCurrencyCode();
   const currencyCode = currencyCodeProp ?? detectedCurrency;
 
@@ -239,7 +241,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
     if (!files || files.length === 0) return;
     const available = Math.max(0, 4 - photos.length);
     if (available === 0) {
-      setError("You can attach up to 4 receipt photos.");
+      setError(t("receipt.maxPhotosError"));
       return;
     }
     const selected = Array.from(files).slice(0, available);
@@ -266,7 +268,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
       const parsed = await matchReceipt(photos.map((p) => p.file));
       initializeReview(parsed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Receipt matching failed");
+      setError(err instanceof Error ? err.message : t("receipt.matchFailed"));
     } finally {
       setMatching(false);
     }
@@ -332,15 +334,15 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
         if (parsed === "invalid") {
           setError(
             draft.mode === "unit"
-              ? `Enter a valid non-negative unit price for ${item.product_name}.`
-              : `Enter a valid price for ${item.product_name}.`
+              ? t("receipt.invalidUnitPrice", { name: item.product_name })
+              : t("receipt.invalidPrice", { name: item.product_name })
           );
           return;
         }
         const measurementDraft = measurementDrafts[item.id] ?? { ...EMPTY_MEASUREMENT };
         const measurementValue = measurementNumericValue(measurementDraft);
         if (draft.mode === "unit" && parsed !== null && measurementValue == null) {
-          setError(`Enter a positive measurement value for Unit price on ${item.product_name}.`);
+          setError(t("receipt.unitPriceRequiresMeasurement", { name: item.product_name }));
           return;
         }
         const quantity = line.quantity != null && line.quantity > 0 ? line.quantity : item.quantity;
@@ -369,38 +371,40 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
       onApplied(res.shopping);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to apply receipt prices");
+      setError(err instanceof Error ? err.message : t("receipt.applyError"));
     } finally {
       setApplying(false);
     }
   };
 
   const lineLabel = (line: ReceiptMatchLine, index: number) =>
-    line.description ? `Line ${index + 1}: ${line.description}` : `Line ${index + 1}`;
+    line.description
+      ? t("receipt.lineLabelWithDesc", { index: index + 1, description: line.description })
+      : t("receipt.lineLabel", { index: index + 1 });
 
   return (
-    <ModalSheet onClose={onClose} ariaLabel="Match Receipt">
+    <ModalSheet onClose={onClose} ariaLabel={t("receipt.title")}>
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              {phase === "select" ? "Match Receipt" : "Review Receipt"}
+              {phase === "select" ? t("receipt.title") : t("receipt.reviewTitle")}
               <span
                 aria-hidden="true"
                 className="ml-2 inline-flex align-middle rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
               >
-                Beta
+                {t("receipt.beta")}
               </span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {phase === "select"
-                ? "Attach 1–4 photos of your receipt to match prices onto In Cart items."
-                : "Review matched items and adjust prices before applying."}
+                ? t("receipt.selectSubtitle")
+                : t("receipt.reviewSubtitle")}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close receipt matching"
+            aria-label={t("receipt.closeAria")}
             className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
@@ -422,17 +426,17 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
               <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900/50 dark:hover:bg-slate-900">
                 <ReceiptText className="h-7 w-7 text-indigo-600 dark:text-indigo-400" />
                 <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                  Add receipt photos
+                  {t("receipt.addPhotos")}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                  1–4 images, JPEG/PNG/WebP. Photos stay on this device until analyzed.
+                  {t("receipt.addPhotosHint")}
                 </span>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   multiple
                   className="sr-only"
-                  aria-label="Receipt photos"
+                  aria-label={t("receipt.photosAria")}
                   onChange={(e) => {
                     void handleFiles(e.target.files);
                     e.target.value = "";
@@ -450,7 +454,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                       {photo.url ? (
                         <img
                           src={photo.url}
-                          alt={`Receipt photo ${index + 1}`}
+                          alt={t("receipt.photoAlt", { index: index + 1 })}
                           className="h-24 w-full object-cover"
                         />
                       ) : (
@@ -461,7 +465,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                       <button
                         type="button"
                         onClick={() => removePhoto(index)}
-                        aria-label={`Remove receipt photo ${index + 1}`}
+                        aria-label={t("receipt.removePhotoAria", { index: index + 1 })}
                         className="absolute right-1 top-1 rounded-full bg-slate-950/70 p-1 text-white hover:bg-rose-600"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -477,7 +481,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Detected store
+                  {t("receipt.detectedStore")}
                 </div>
                 {result.store_name && (
                   <p className="text-sm text-slate-700 dark:text-slate-300">{result.store_name}</p>
@@ -489,13 +493,13 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                     setSelectedStoreId(id);
                     setClearStore(id === null);
                   }}
-                  placeholder="No store"
+                  placeholder={t("receipt.noStore")}
                 />
               </div>
 
               <div className="space-y-2">
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Cart items
+                  {t("receipt.cartItems")}
                 </div>
                 <div className="space-y-2">
                   {cartItems.map((item) => {
@@ -516,7 +520,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                       draft.mode === "unit";
                     const unitLabel = measurementDraft.unit
                       ? formatUnitLabel(measurementDraft.unit)
-                      : "unit";
+                      : t("receipt.unitFallback");
                     return (
                       <div
                         key={item.id}
@@ -527,7 +531,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                           <div className="flex min-w-0 items-start gap-2">
                             <input
                               type="checkbox"
-                              aria-label={`Include ${item.product_name}`}
+                              aria-label={t("receipt.includeItemAria", { name: item.product_name })}
                               checked={included[item.id] ?? false}
                               onChange={(e) =>
                                 setIncluded((prev) => ({ ...prev, [item.id]: e.target.checked }))
@@ -549,24 +553,26 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                                     data-testid={`receipt-confidence-${item.id}`}
                                     className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
                                   >
-                                    {Math.round(line.confidence * 100)}% match
+                                    {t("receipt.confidenceMatch", {
+                                      percent: Math.round(line.confidence * 100),
+                                    })}
                                   </span>
                                 )}
                               </div>
                               <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                                {line ? line.description : "No receipt line assigned"}
+                                {line ? line.description : t("receipt.noLineAssigned")}
                               </div>
                             </div>
                           </div>
                           <select
-                            aria-label={`Receipt line for ${item.product_name}`}
+                            aria-label={t("receipt.lineForAria", { name: item.product_name })}
                             value={lineIndex != null ? String(lineIndex) : ""}
                             onChange={(e) =>
                               assignLine(item.id, e.target.value === "" ? null : Number(e.target.value))
                             }
                             className="max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                           >
-                            <option value="">No match</option>
+                            <option value="">{t("receipt.noMatch")}</option>
                             {result.lines.map((candidate, index) => (
                               <option key={index} value={String(index)}>
                                 {lineLabel(candidate, index)}
@@ -577,7 +583,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
 
                         <div className="mt-2 flex flex-wrap items-center gap-2">
                           <input
-                            aria-label={`Price for ${item.product_name}`}
+                            aria-label={t("receipt.priceForAria", { name: item.product_name })}
                             value={draft.input}
                             onChange={(e) => updateDraft(item.id, { input: e.target.value })}
                             onBlur={(e) =>
@@ -585,7 +591,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                                 input: resolvePriceDraftOnBlur(e.target.value, currencyCode),
                               })
                             }
-                            placeholder="Price"
+                            placeholder={t("receipt.pricePlaceholder")}
                             inputMode="decimal"
                             className="w-28 rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                           />
@@ -605,24 +611,33 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                                     : "bg-white text-slate-600 hover:bg-slate-50 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-900"
                                 }`}
                               >
-                                {mode === "each" ? "Each" : mode === "total" ? "Total" : "Unit"}
+                                {mode === "each"
+                                  ? t("receipt.priceModeEach")
+                                  : mode === "total"
+                                    ? t("receipt.priceModeTotal")
+                                    : t("receipt.priceModeUnit")}
                               </button>
                             ))}
                           </div>
                           {draft.mode === "unit" && (
                             <span className="text-xs text-slate-500 dark:text-slate-400">
-                              {`Unit Price (${currencyCode} / ${unitLabel})`}
+                              {t("receipt.unitPriceLabel", {
+                                currency: currencyCode,
+                                unit: unitLabel,
+                              })}
                             </span>
                           )}
                           <span className="text-xs text-slate-500 dark:text-slate-400">
-                            Qty {item.quantity}
+                            {t("receipt.qty", { count: item.quantity })}
                           </span>
                           {line?.discount_cents != null && line.discount_cents > 0 && (
                             <span
                               data-testid={`receipt-discount-${item.id}`}
                               className="text-xs font-medium text-emerald-700 dark:text-emerald-400"
                             >
-                              Includes -{formatMinorUnits(line.discount_cents, currencyCode)} discount
+                              {t("receipt.includesDiscount", {
+                                amount: formatMinorUnits(line.discount_cents, currencyCode),
+                              })}
                             </span>
                           )}
                         </div>
@@ -631,8 +646,10 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                             <MeasurementFields
                               value={measurementDraft}
                               onChange={(next) => updateMeasurementDraft(item.id, next)}
-                              label="Measurement"
-                              ariaPrefix={`Measurement for ${item.product_name}`}
+                              label={t("receipt.measurementLabel")}
+                              ariaPrefix={t("receipt.measurementAriaPrefix", {
+                                name: item.product_name,
+                              })}
                               defaultOpen
                             />
                           </div>
@@ -656,7 +673,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                       ) : (
                         <ChevronRight className="h-4 w-4" />
                       )}
-                      Unmatched Receipt Lines ({unmatchedIndices.length})
+                      {t("receipt.unmatchedLines", { count: unmatchedIndices.length })}
                     </span>
                   </button>
                   {unmatchedOpen && (
@@ -674,18 +691,22 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                                 ? ` · ${minorUnitsToInputString(line.total_price_cents, currencyCode)}`
                                 : ""}
                               {line.discount_cents != null && line.discount_cents > 0
-                                ? ` (-${formatMinorUnits(line.discount_cents, currencyCode)} discount)`
+                                ? ` ${t("receipt.unmatchedDiscount", {
+                                    amount: formatMinorUnits(line.discount_cents, currencyCode),
+                                  })}`
                                 : ""}
                             </span>
                             <select
-                              aria-label={`Assign ${lineLabel(line, index)}`}
+                              aria-label={t("receipt.assignLineAria", {
+                                line: lineLabel(line, index),
+                              })}
                               value=""
                               onChange={(e) => {
                                 if (e.target.value) assignLine(Number(e.target.value), index);
                               }}
                               className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                             >
-                              <option value="">Assign to cart item…</option>
+                              <option value="">{t("receipt.assignToCartItem")}</option>
                               {cartItems.map((item) => (
                                 <option key={item.id} value={String(item.id)}>
                                   {item.product_name}
@@ -707,7 +728,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
           {phase === "select" ? (
             <>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                {photos.length}/4 photos
+                {t("receipt.photoCount", { count: photos.length })}
               </span>
               <button
                 type="button"
@@ -716,7 +737,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {matching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
-                {matching ? "Analyzing…" : "Analyze Receipt"}
+                {matching ? t("receipt.analyzing") : t("receipt.analyzeReceipt")}
               </button>
             </>
           ) : (
@@ -730,7 +751,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <Plus className="h-4 w-4" />
-                Photos
+                {t("receipt.photosButton")}
               </button>
               <button
                 type="button"
@@ -739,7 +760,7 @@ export const ReceiptMatchModal: React.FC<ReceiptMatchModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {applying && <Loader2 className="h-4 w-4 animate-spin" />}
-                {applying ? "Applying…" : "Apply Prices"}
+                {applying ? t("receipt.applying") : t("receipt.applyPrices")}
               </button>
             </>
           )}

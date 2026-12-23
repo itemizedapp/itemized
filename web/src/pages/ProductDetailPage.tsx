@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, PackageOpen, PackageX, Pencil, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, Trash2, X } from "lucide-react";
@@ -36,10 +37,10 @@ import { VariantModal } from "../components/products/VariantModal";
 import { formatMinorUnits } from "../utils/currency";
 import { localTodayISO } from "../utils/dueDate";
 
-const LABEL_MODE_LABELS: Record<string, string> = {
-  per_item: "One label per item",
-  single: "Single product label",
-  none: "No label",
+const LABEL_MODE_KEYS: Record<string, "productForm.labelModes.per_item" | "productForm.labelModes.single" | "productForm.labelModes.none"> = {
+  per_item: "productForm.labelModes.per_item",
+  single: "productForm.labelModes.single",
+  none: "productForm.labelModes.none",
 };
 
 type ProductDetailConfirm =
@@ -71,6 +72,7 @@ function formatItemMeasurement(it: {
 }
 
 export const ProductDetailPage: React.FC = () => {
+  const { t } = useTranslation();
   const { id } = useParams();
   const [searchParams] = useSearchParams();
   const location = useLocation();
@@ -80,10 +82,10 @@ export const ProductDetailPage: React.FC = () => {
   const currencyCode = useCurrencyCode();
   const backTo = (location.state as { from?: string } | null)?.from || "/";
   const backLabel = backTo.startsWith("/search")
-    ? "Back to search results"
+    ? t("productDetail.backToSearch")
     : backTo.startsWith("/locations/")
-      ? "Back to location"
-      : "Back to inventory";
+      ? t("productDetail.backToLocation")
+      : t("productDetail.backToInventory");
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkBusyAction, setBulkBusyAction] = useState<ItemBulkBusyAction>(null);
@@ -103,7 +105,7 @@ export const ProductDetailPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(() =>
     searchParams.get("notice") === "item_already_consumed"
-      ? "The scanned item was already consumed."
+      ? t("productDetail.alreadyConsumedNotice")
       : null
   );
   const [undoToast, setUndoToast] = useState<{ itemIds: number[]; message: string; undoing?: boolean } | null>(null);
@@ -242,7 +244,7 @@ export const ProductDetailPage: React.FC = () => {
       const res = await apiFetch<ProductDetailResponse>(`/api/products/${id}?include_sensitive=true`);
       setRevealedDetail(res);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to reveal sensitive values");
+      setErrorMsg(err instanceof Error ? err.message : t("productDetail.revealSensitiveError"));
     } finally {
       setRevealingSensitive(false);
     }
@@ -263,7 +265,7 @@ export const ProductDetailPage: React.FC = () => {
   };
 
   if (isLoading || !data) {
-    return <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">Loading product...</div>;
+    return <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">{t("productDetail.loading")}</div>;
   }
 
   const { product, variants } = data;
@@ -387,14 +389,14 @@ export const ProductDetailPage: React.FC = () => {
         const firstErr = failed[0] as PromiseRejectedResult;
         setUndoToast((prev) => (prev ? { ...prev, undoing: false } : null));
         setErrorMsg(
-          firstErr.reason instanceof Error ? firstErr.reason.message : "Failed to undo consume"
+          firstErr.reason instanceof Error ? firstErr.reason.message : t("productDetail.toasts.undoError")
         );
       } else {
         dismissUndoToast();
       }
     } catch (err) {
       setUndoToast((prev) => (prev ? { ...prev, undoing: false } : null));
-      setErrorMsg(err instanceof Error ? err.message : "Failed to undo consume");
+      setErrorMsg(err instanceof Error ? err.message : t("productDetail.toasts.undoError"));
     }
   };
 
@@ -404,9 +406,9 @@ export const ProductDetailPage: React.FC = () => {
       await apiFetch(`/api/items/${itemId}/consume`, { method: "POST" });
       setSelectedIds((prev) => prev.filter((x) => x !== itemId));
       refresh();
-      showUndoToast([itemId], `Consumed 1 ${product.name}`);
+      showUndoToast([itemId], t("productDetail.toasts.consumedSingle", { name: product.name }));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to consume item");
+      setErrorMsg(err instanceof Error ? err.message : t("productDetail.toasts.consumeError"));
     }
   };
 
@@ -419,7 +421,7 @@ export const ProductDetailPage: React.FC = () => {
       }
       refresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to open item");
+      setErrorMsg(err instanceof Error ? err.message : t("productDetail.toasts.openError"));
     }
   };
 
@@ -432,11 +434,11 @@ export const ProductDetailPage: React.FC = () => {
       }
       showStatusToast(
         res.print_warnings?.length
-          ? `Print warning: ${res.print_warnings.join("; ")}`
-          : `Printed label for item #${it.id}`
+          ? t("productDetail.printWarning", { warnings: res.print_warnings.join("; ") })
+          : t("productDetail.toasts.printedItemLabel", { id: it.id })
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to print item label");
+      setErrorMsg(err instanceof Error ? err.message : t("productDetail.toasts.printItemLabelError"));
     }
   };
 
@@ -453,9 +455,9 @@ export const ProductDetailPage: React.FC = () => {
       });
       setSelectedIds((prev) => prev.filter((x) => x !== itemId));
       refresh();
-      showUndoToast([itemId], `Marked spoiled: ${product.name}`);
+      showUndoToast([itemId], t("productDetail.toasts.markedSpoiledSingle", { name: product.name }));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to mark item spoiled");
+      setErrorMsg(err instanceof Error ? err.message : t("productDetail.toasts.markSpoiledError"));
     }
   };
 
@@ -473,9 +475,9 @@ export const ProductDetailPage: React.FC = () => {
       setSelectedIds((prev) => prev.filter((x) => x !== itemId));
       setConfirmState(null);
       refresh();
-      showStatusToast("Deleted 1 item.");
+      showStatusToast(t("productDetail.toasts.deletedSingle"));
     } catch (err) {
-      setConfirmError(err instanceof Error ? err.message : "Failed to delete item");
+      setConfirmError(err instanceof Error ? err.message : t("productDetail.toasts.deleteItemError"));
     } finally {
       setConfirmBusy(false);
     }
@@ -491,7 +493,7 @@ export const ProductDetailPage: React.FC = () => {
       setConfirmState(null);
       navigate("/");
     } catch (err) {
-      setConfirmError(err instanceof Error ? err.message : "Failed to delete product");
+      setConfirmError(err instanceof Error ? err.message : t("productDetail.deleteProductError"));
     } finally {
       setConfirmBusy(false);
     }
@@ -505,9 +507,9 @@ export const ProductDetailPage: React.FC = () => {
         body: JSON.stringify({ consumed_on_date: null }),
       });
       refresh();
-      showStatusToast(`Restored ${item.product_name || product.name} to stock.`);
+      showStatusToast(t("productDetail.restoredToast", { name: item.product_name || product.name }));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to restore item");
+      setErrorMsg(err instanceof Error ? err.message : t("productDetail.restoreError"));
     }
   };
 
@@ -536,21 +538,23 @@ export const ProductDetailPage: React.FC = () => {
           targetIds,
           targetIds.length === 1
             ? spoiled
-              ? `Marked spoiled: ${product.name}`
-              : `Consumed 1 ${product.name}`
+              ? t("productDetail.toasts.markedSpoiledSingle", { name: product.name })
+              : t("productDetail.toasts.consumedSingle", { name: product.name })
             : spoiled
-              ? `Marked ${targetIds.length} items spoiled`
-              : `Consumed ${targetIds.length} items`
+              ? t("productDetail.toasts.markedSpoiledMany", { count: targetIds.length })
+              : t("productDetail.toasts.consumedMany", { count: targetIds.length })
         );
       } else {
         showStatusToast(
           res.print_warnings?.length
-            ? `Print warning: ${res.print_warnings.join("; ")}`
-            : `Applied ${action} to ${targetIds.length} item(s).`
+            ? t("productDetail.printWarning", { warnings: res.print_warnings.join("; ") })
+            : t("productDetail.toasts.appliedAction", { action, count: targetIds.length })
         );
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : `Failed to ${action} selected items`);
+      setErrorMsg(
+        err instanceof Error ? err.message : t("productDetail.toasts.bulkActionError", { action })
+      );
     } finally {
       setBulkBusyAction(null);
     }
@@ -581,9 +585,18 @@ export const ProductDetailPage: React.FC = () => {
       setSelectedIds(failedIds);
       refresh();
       if (failedIds.length > 0) {
-        setErrorMsg(`Failed to delete ${failedIds.length} of ${idsToDelete.length} item(s).`);
+        setErrorMsg(
+          t("productDetail.toasts.bulkDeleteError", {
+            failed: failedIds.length,
+            total: idsToDelete.length,
+          })
+        );
       } else {
-        showStatusToast(count === 1 ? "Deleted 1 item." : `Deleted ${count} items.`);
+        showStatusToast(
+          count === 1
+            ? t("productDetail.toasts.deletedSingle")
+            : t("productDetail.toasts.deletedMany", { count })
+        );
       }
     } finally {
       setBulkBusyAction(null);
@@ -596,10 +609,10 @@ export const ProductDetailPage: React.FC = () => {
     setErrorMsg(null);
     try {
       await apiFetch(`/api/variants/${variantId}`, { method: "DELETE" });
-      showStatusToast("Variant deleted.");
+      showStatusToast(t("variants.deleted"));
       refresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to delete variant");
+      setErrorMsg(err instanceof Error ? err.message : t("variants.deleteError"));
     }
   };
 
@@ -617,10 +630,10 @@ export const ProductDetailPage: React.FC = () => {
         }),
       });
       setDraft(variantId, { barcode: "", qty: 1 });
-      showStatusToast("Barcode added.");
+      showStatusToast(t("variants.barcodeAdded"));
       refresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to add barcode");
+      setErrorMsg(err instanceof Error ? err.message : t("variants.barcodeAddError"));
     }
   };
 
@@ -628,10 +641,10 @@ export const ProductDetailPage: React.FC = () => {
     setErrorMsg(null);
     try {
       await apiFetch(`/api/barcodes/${barcodeId}`, { method: "DELETE" });
-      showStatusToast("Barcode removed.");
+      showStatusToast(t("variants.barcodeRemoved"));
       refresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to delete barcode");
+      setErrorMsg(err instanceof Error ? err.message : t("variants.barcodeDeleteError"));
     }
   };
 
@@ -643,7 +656,7 @@ export const ProductDetailPage: React.FC = () => {
           ? [
               {
                 key: "open",
-                label: "Open",
+                label: t("items.open"),
                 icon: PackageOpen,
                 onClick: () => void handleOpenItem(it.id),
               },
@@ -651,13 +664,13 @@ export const ProductDetailPage: React.FC = () => {
           : []),
         {
           key: "edit",
-          label: "Edit",
+          label: t("common.edit"),
           icon: Pencil,
           onClick: () => setEditingItems([it]),
         },
         {
           key: "mark_spoiled",
-          label: "Mark Spoiled",
+          label: t("items.markSpoiled"),
           icon: PackageX,
           onClick: () => void handleSingleMarkSpoiled(it.id),
         },
@@ -669,7 +682,7 @@ export const ProductDetailPage: React.FC = () => {
         ? [
             {
               key: "print_label",
-              label: "Print Label",
+              label: t("items.printLabel"),
               icon: Printer,
               onClick: () => void handlePrintItemLabel(it),
             },
@@ -681,7 +694,7 @@ export const ProductDetailPage: React.FC = () => {
       items: [
         {
           key: "delete",
-          label: "Delete Item",
+          label: t("items.deleteItem"),
           icon: Trash2,
           destructive: true,
           onClick: () => void handleSingleDelete(it.id),
@@ -727,8 +740,8 @@ export const ProductDetailPage: React.FC = () => {
         >
           <button
             type="button"
-            aria-label={product.manually_added_to_shopping_list ? "Remove from Shopping List" : "Add to Shopping List"}
-            title={product.manually_added_to_shopping_list ? "Remove from Shopping List" : "Add to Shopping List"}
+            aria-label={product.manually_added_to_shopping_list ? t("productDetail.removeFromList") : t("productDetail.addToList")}
+            title={product.manually_added_to_shopping_list ? t("productDetail.removeFromList") : t("productDetail.addToList")}
             onClick={async () => {
               await apiFetch(`/api/products/${product.id}/toggle-shopping-list`, { method: "POST" });
               refresh();
@@ -740,22 +753,22 @@ export const ProductDetailPage: React.FC = () => {
             }`}
           >
             <ShoppingCart className="h-4 w-4 shrink-0" />
-            <span className="hidden sm:inline">{product.manually_added_to_shopping_list ? "On List" : "Add to List"}</span>
+            <span className="hidden sm:inline">{product.manually_added_to_shopping_list ? t("productDetail.onListShort") : t("productDetail.addToListShort")}</span>
           </button>
           <Link
             to={`/products/${product.id}/edit`}
             state={{ from: backTo }}
-            aria-label="Edit Product"
-            title="Edit Product"
+            aria-label={t("productDetail.editProduct")}
+            title={t("productDetail.editProduct")}
             className="flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 sm:px-3 sm:py-2"
           >
             <Pencil className="h-4 w-4 shrink-0" />
-            <span className="hidden sm:inline">Edit</span>
+            <span className="hidden sm:inline">{t("common.edit")}</span>
           </Link>
           <ActionMenu
-            triggerAriaLabel="Product actions"
-            sheetTitle="Product actions"
-            menuAriaLabel="Product actions"
+            triggerAriaLabel={t("productDetail.productActions")}
+            sheetTitle={t("productDetail.productActions")}
+            menuAriaLabel={t("productDetail.productActions")}
             triggerClassName="inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-2 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
             groups={[
               {
@@ -764,14 +777,18 @@ export const ProductDetailPage: React.FC = () => {
                   ? [
                       {
                         key: "print_label",
-                        label: "Print Label",
+                        label: t("productDetail.printLabel"),
                         icon: Printer,
                         onClick: async () => {
                           const res = await apiFetch<PrintLabelResponse>(`/api/products/${product.id}/print-label`, { method: "POST" });
                           for (const pdfUrl of res.pdf_urls || []) {
                             await openPDFForPrint(pdfUrl);
                           }
-                          showStatusToast(res.print_warnings?.length ? `Print warning: ${res.print_warnings.join("; ")}` : "Product label sent to printer.");
+                          showStatusToast(
+                            res.print_warnings?.length
+                              ? t("productDetail.printWarning", { warnings: res.print_warnings.join("; ") })
+                              : t("productDetail.labelSent")
+                          );
                         },
                       },
                     ]
@@ -782,7 +799,7 @@ export const ProductDetailPage: React.FC = () => {
                 items: [
                   {
                     key: "delete_product",
-                    label: "Delete Product",
+                    label: t("productDetail.deleteProduct"),
                     icon: Trash2,
                     destructive: true,
                     onClick: () => {
@@ -825,11 +842,11 @@ export const ProductDetailPage: React.FC = () => {
             className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4"
           >
             <div className={`grid grid-cols-2 gap-3 ${gridCols}`}>
-              <div><div className="text-xs text-slate-600 dark:text-slate-400">In Stock</div><div className="text-lg font-semibold text-slate-900 dark:text-white">{product.in_stock_count}</div></div>
-              <div><div className="text-xs text-slate-600 dark:text-slate-400">Min Stock</div><div className="text-lg font-semibold text-slate-900 dark:text-white">{product.minimum_value ?? "—"}</div></div>
+              <div><div className="text-xs text-slate-600 dark:text-slate-400">{t("productDetail.inStock")}</div><div className="text-lg font-semibold text-slate-900 dark:text-white">{product.in_stock_count}</div></div>
+              <div><div className="text-xs text-slate-600 dark:text-slate-400">{t("productDetail.minStock")}</div><div className="text-lg font-semibold text-slate-900 dark:text-white">{product.minimum_value ?? "—"}</div></div>
               {showDueDate && (
                 <div>
-                  <div className="text-xs text-slate-600 dark:text-slate-400">Default Due Days</div>
+                  <div className="text-xs text-slate-600 dark:text-slate-400">{t("productDetail.defaultDueDays")}</div>
                   <div className="text-lg font-semibold text-slate-900 dark:text-white" data-testid="default-due-days-value">
                     {product.use_average_for_due_date
                       ? product.calculated_due_days != null
@@ -841,14 +858,16 @@ export const ProductDetailPage: React.FC = () => {
               )}
               {printersEnabled && (
                 <div>
-                  <div className="text-xs text-slate-600 dark:text-slate-400">Label Mode</div>
+                  <div className="text-xs text-slate-600 dark:text-slate-400">{t("productDetail.labelMode")}</div>
                   <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                    {LABEL_MODE_LABELS[product.label_print_mode] ?? product.label_print_mode}
+                    {LABEL_MODE_KEYS[product.label_print_mode]
+                      ? t(LABEL_MODE_KEYS[product.label_print_mode])
+                      : product.label_print_mode}
                   </div>
                 </div>
               )}
               {productMeas && (
-                <div><div className="text-xs text-slate-600 dark:text-slate-400">Measurement</div><div className="text-sm font-semibold text-slate-900 dark:text-white">{productMeas}</div></div>
+                <div><div className="text-xs text-slate-600 dark:text-slate-400">{t("productDetail.measurement")}</div><div className="text-sm font-semibold text-slate-900 dark:text-white">{productMeas}</div></div>
               )}
             </div>
             {populatedProductFields.length > 0 && (
@@ -905,18 +924,20 @@ export const ProductDetailPage: React.FC = () => {
       {/* Items in Stock: Cards on mobile (md:hidden), Table on desktop (hidden md:block) */}
       <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-semibold text-slate-900 dark:text-white">Items in Stock ({items.length})</h3>
+          <h3 className="font-semibold text-slate-900 dark:text-white">
+            {t("productDetail.itemsInStockHeading", { count: items.length })}
+          </h3>
           <button
             type="button"
             onClick={() => setAddItemModalOpen(true)}
             className="flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
           >
-            <Plus className="h-3.5 w-3.5" /> Add Item
+            <Plus className="h-3.5 w-3.5" /> {t("productDetail.addItem")}
           </button>
         </div>
 
         {items.length === 0 ? (
-          <div className="py-4 text-center text-xs text-slate-600 dark:text-slate-400">No items currently in stock.</div>
+          <div className="py-4 text-center text-xs text-slate-600 dark:text-slate-400">{t("productDetail.noItemsInStock")}</div>
         ) : (
           <>
             {/* Mobile stacked cards (no horizontal scroll) */}
@@ -931,7 +952,7 @@ export const ProductDetailPage: React.FC = () => {
                   purchaseParts.push(formatMinorUnits(it.price_cents, currencyCode));
                 }
                 if (it.store_name) purchaseParts.push(it.store_name);
-                if (it.purchased_on_date) purchaseParts.push(`Purchased ${it.purchased_on_date}`);
+                if (it.purchased_on_date) purchaseParts.push(t("items.purchasedOn", { date: it.purchased_on_date }));
                 const customFieldsNode = renderFieldEntries(
                   itemCustomFields,
                   it.custom_fields,
@@ -974,14 +995,14 @@ export const ProductDetailPage: React.FC = () => {
                           </span>
                         )}
                         <div className="break-words text-xs text-slate-600 dark:text-slate-400">
-                          {it.location_name || "No location"}
+                          {it.location_name || t("items.noLocation")}
                         </div>
                       </div>
                       <label className="-m-2 inline-flex shrink-0 cursor-pointer items-center justify-center p-2">
                         <input
                           type="checkbox"
                           checked={checked}
-                          aria-label={`Select item #${it.id}`}
+                          aria-label={t("items.selectItemAria", { id: it.id })}
                           onChange={() => toggleItemSelection(it.id)}
                           className="h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
                         />
@@ -1012,11 +1033,15 @@ export const ProductDetailPage: React.FC = () => {
                         <div className="flex flex-wrap items-center gap-1.5">
                           {showDueDate && it.due_on_date && (
                             <span className={mobileDueBadgeClass(overdue)}>
-                              {overdue ? `Overdue ${it.due_on_date}` : `Due ${it.due_on_date}`}
+                              {overdue
+                                ? t("items.overdueWithDate", { date: it.due_on_date })
+                                : t("items.dueWithDate", { date: it.due_on_date })}
                             </span>
                           )}
                           {it.opened_on_date && (
-                            <span className={openedBadgeClass}>Opened {it.opened_on_date}</span>
+                            <span className={openedBadgeClass}>
+                              {t("items.openedWithDate", { date: it.opened_on_date })}
+                            </span>
                           )}
                         </div>
                       )}
@@ -1027,12 +1052,12 @@ export const ProductDetailPage: React.FC = () => {
                           className={quietConsumeButtonClass}
                         >
                           <Check className="h-3 w-3" />
-                          <span>Consume</span>
+                          <span>{t("items.consume")}</span>
                         </button>
                         <ActionMenu
-                          triggerAriaLabel={`Mobile actions for item #${it.id}`}
-                          sheetTitle="Item actions"
-                          menuAriaLabel={`Actions for item #${it.id}`}
+                          triggerAriaLabel={t("items.mobileActionsForItemAria", { id: it.id })}
+                          sheetTitle={t("items.itemActions")}
+                          menuAriaLabel={t("items.actionsForItemAria", { id: it.id })}
                           triggerClassName="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                           groups={buildItemActionGroups(it)}
                         />
@@ -1052,19 +1077,19 @@ export const ProductDetailPage: React.FC = () => {
                       <input
                         ref={selectAllRef}
                         type="checkbox"
-                        aria-label="Select all items"
+                        aria-label={t("items.selectAllAria")}
                         checked={allSelected}
                         onChange={toggleSelectAll}
                         className="cursor-pointer rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950"
                       />
                     </th>
-                    <th className="py-2 pr-3 font-semibold">Item / Variant</th>
-                    <th className="py-2 pr-3 font-semibold">Location</th>
-                    <th className="py-2 pr-3 font-semibold">Purchase</th>
+                    <th className="py-2 pr-3 font-semibold">{t("items.colItemVariant")}</th>
+                    <th className="py-2 pr-3 font-semibold">{t("items.colLocation")}</th>
+                    <th className="py-2 pr-3 font-semibold">{t("items.colPurchase")}</th>
                     {!product.disable_due_date && (
-                      <th className="py-2 pr-3 font-semibold">Due</th>
+                      <th className="py-2 pr-3 font-semibold">{t("items.colDue")}</th>
                     )}
-                    <th className="py-2 text-right font-semibold">Actions</th>
+                    <th className="py-2 text-right font-semibold">{t("common.actions")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
@@ -1091,7 +1116,7 @@ export const ProductDetailPage: React.FC = () => {
                           <input
                             type="checkbox"
                             checked={checked}
-                            aria-label={`Desktop select item #${it.id}`}
+                            aria-label={t("items.desktopSelectItemAria", { id: it.id })}
                             onChange={() => toggleItemSelection(it.id)}
                             className="cursor-pointer rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950"
                           />
@@ -1127,7 +1152,9 @@ export const ProductDetailPage: React.FC = () => {
                               <span className="text-slate-500">—</span>
                             )}
                             {!showDueDate && it.opened_on_date && (
-                              <span className={openedBadgeClass}>Opened {it.opened_on_date}</span>
+                              <span className={openedBadgeClass}>
+                                {t("items.openedWithDate", { date: it.opened_on_date })}
+                              </span>
                             )}
                           </div>
                           {it.notes && (
@@ -1162,7 +1189,7 @@ export const ProductDetailPage: React.FC = () => {
                               )}
                               {it.purchased_on_date && (
                                 <div className="text-slate-500 dark:text-slate-400">
-                                  Purchased {it.purchased_on_date}
+                                  {t("items.purchasedOn", { date: it.purchased_on_date })}
                                 </div>
                               )}
                             </div>
@@ -1176,13 +1203,15 @@ export const ProductDetailPage: React.FC = () => {
                               {it.due_on_date ? (
                                 <span className={dueStatusClass(overdue)}>
                                   {it.due_on_date}
-                                  {overdue ? " · Overdue" : ""}
+                                  {overdue ? t("items.overdueTag") : ""}
                                 </span>
                               ) : (
                                 <span className="text-xs text-slate-500">—</span>
                               )}
                               {it.opened_on_date && (
-                                <span className={openedBadgeClass}>Opened {it.opened_on_date}</span>
+                                <span className={openedBadgeClass}>
+                                  {t("items.openedWithDate", { date: it.opened_on_date })}
+                                </span>
                               )}
                             </div>
                           </td>
@@ -1195,12 +1224,12 @@ export const ProductDetailPage: React.FC = () => {
                               className={quietConsumeButtonClass}
                             >
                               <Check className="h-3 w-3" />
-                              <span>Consume</span>
+                              <span>{t("items.consume")}</span>
                             </button>
                             <ActionMenu
-                              triggerAriaLabel={`Actions for item #${it.id}`}
-                              sheetTitle="Item actions"
-                              menuAriaLabel={`Actions for item #${it.id}`}
+                              triggerAriaLabel={t("items.actionsForItemAria", { id: it.id })}
+                              sheetTitle={t("items.itemActions")}
+                              menuAriaLabel={t("items.actionsForItemAria", { id: it.id })}
                               triggerClassName="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                               groups={buildItemActionGroups(it)}
                             />
@@ -1226,18 +1255,18 @@ export const ProductDetailPage: React.FC = () => {
       {/* Inline Variant & Barcode Management */}
       <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="font-semibold text-slate-900 dark:text-white">Variants &amp; Barcodes</h3>
+          <h3 className="font-semibold text-slate-900 dark:text-white">{t("productDetail.variantsHeading")}</h3>
           <button
             type="button"
             onClick={() => setVariantModalTarget({ variant: null })}
             className="flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
           >
-            <Plus className="h-3.5 w-3.5" /> Add Variant
+            <Plus className="h-3.5 w-3.5" /> {t("productDetail.addVariant")}
           </button>
         </div>
 
         {variants.length === 0 ? (
-          <div className="text-xs text-slate-600 dark:text-slate-400">No variants yet.</div>
+          <div className="text-xs text-slate-600 dark:text-slate-400">{t("productDetail.noVariants")}</div>
         ) : (
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {variants.map((v) => {
@@ -1253,9 +1282,9 @@ export const ProductDetailPage: React.FC = () => {
                       )}
                     </div>
                     <ActionMenu
-                      triggerAriaLabel={`Actions for variant ${v.name}`}
-                      sheetTitle="Variant actions"
-                      menuAriaLabel={`Actions for variant ${v.name}`}
+                      triggerAriaLabel={t("variants.actionsForAria", { name: v.name })}
+                      sheetTitle={t("variants.sheetTitle")}
+                      menuAriaLabel={t("variants.actionsForAria", { name: v.name })}
                       triggerClassName="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                       groups={[
                         {
@@ -1263,7 +1292,7 @@ export const ProductDetailPage: React.FC = () => {
                           items: [
                             {
                               key: "edit",
-                              label: "Edit Variant",
+                              label: t("variants.editVariant"),
                               icon: Pencil,
                               onClick: () => setVariantModalTarget({ variant: v }),
                             },
@@ -1274,7 +1303,7 @@ export const ProductDetailPage: React.FC = () => {
                           items: [
                             {
                               key: "delete",
-                              label: "Delete Variant",
+                              label: t("variants.deleteVariant"),
                               icon: Trash2,
                               destructive: true,
                               onClick: () => void handleDeleteVariant(v.id),
@@ -1299,7 +1328,7 @@ export const ProductDetailPage: React.FC = () => {
                         <span>{b.barcode} (×{b.default_quantity})</span>
                         <button
                           type="button"
-                          aria-label={`Delete barcode ${b.barcode}`}
+                          aria-label={t("variants.deleteBarcodeAria", { barcode: b.barcode })}
                           onClick={() => void handleDeleteBarcode(b.id)}
                           className="text-slate-600 dark:text-slate-400 hover:text-rose-700 dark:hover:text-rose-300"
                         >
@@ -1317,14 +1346,14 @@ export const ProductDetailPage: React.FC = () => {
                           <input
                             value={draft.barcode}
                             onChange={(e) => setDraft(v.id, { barcode: e.target.value })}
-                            placeholder="Add barcode..."
-                            aria-label={`Barcode for ${v.name}`}
+                            placeholder={t("variants.addBarcodePlaceholder")}
+                            aria-label={t("variants.barcodeForAria", { name: v.name })}
                             className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 py-1.5 pl-2.5 pr-8 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
                           />
                           <button
                             type="button"
-                            aria-label={`Scan barcode for ${v.name}`}
-                            title="Scan barcode"
+                            aria-label={t("variants.scanBarcodeForAria", { name: v.name })}
+                            title={t("variants.scanBarcodeTitle")}
                             onClick={() => setScanModalVariantId(v.id)}
                             className="absolute right-1.5 rounded p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-300"
                           >
@@ -1335,21 +1364,21 @@ export const ProductDetailPage: React.FC = () => {
                           min={1}
                           value={draft.qty}
                           onChange={(qty) => setDraft(v.id, { qty })}
-                          aria-label={`Pack quantity for ${v.name}`}
-                          title="Pack quantity"
+                          aria-label={t("variants.packQuantityForAria", { name: v.name })}
+                          title={t("variants.packQuantityTitle")}
                           className="w-16 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-center text-xs text-slate-900 dark:text-white"
                         />
                         <button
                           type="submit"
                           className="shrink-0 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-indigo-600 hover:text-white"
                         >
-                          Add
+                          {t("common.add")}
                         </button>
                       </form>
                       <button
                         type="button"
-                        aria-label={`Hide add barcode for ${v.name}`}
-                        title="Cancel"
+                        aria-label={t("variants.hideAddBarcodeAria", { name: v.name })}
+                        title={t("common.cancel")}
                         onClick={() =>
                           setExpandedBarcodeVariantIds((prev) => ({ ...prev, [v.id]: false }))
                         }
@@ -1367,7 +1396,7 @@ export const ProductDetailPage: React.FC = () => {
                       }
                       className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/15"
                     >
-                      <span>+ Add barcode</span>
+                      <span>{t("variants.addBarcodeToggle")}</span>
                     </button>
                   )}
                 </div>
@@ -1390,10 +1419,10 @@ export const ProductDetailPage: React.FC = () => {
             className="flex w-full items-center justify-between gap-2 text-left"
           >
             <h3 className="font-semibold text-slate-900 dark:text-white">
-              Consumed History ({recentConsumed.length})
+              {t("productDetail.consumedHistoryHeading", { count: recentConsumed.length })}
             </h3>
             <span className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
-              {consumedHistoryOpen ? "Hide" : "Show"}
+              {consumedHistoryOpen ? t("productDetail.hide") : t("productDetail.show")}
             </span>
           </button>
           {consumedHistoryOpen && (
@@ -1407,7 +1436,11 @@ export const ProductDetailPage: React.FC = () => {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900 dark:text-white">
                       {it.name && <span className="font-semibold">{it.name}</span>}
-                      <span>{it.name ? `· ${it.consumed_on_date || "Unknown date"}` : it.consumed_on_date || "Unknown date"}</span>
+                      <span>
+                        {it.name
+                          ? `· ${it.consumed_on_date || t("productDetail.unknownDate")}`
+                          : it.consumed_on_date || t("productDetail.unknownDate")}
+                      </span>
                       {it.variant_name && (
                         <span className="text-xs text-slate-600 dark:text-slate-400">· {it.variant_name}</span>
                       )}
@@ -1418,27 +1451,27 @@ export const ProductDetailPage: React.FC = () => {
                       )}
                       {it.consumed_reason === "spoiled" && (
                         <span className="rounded-full bg-rose-100 dark:bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                          Spoiled
+                          {t("items.reasons.spoiled")}
                         </span>
                       )}
                       {it.consumed_reason === "missing" && (
                         <span className="rounded-full bg-slate-200 dark:bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                          Missing
+                          {t("items.reasons.missing")}
                         </span>
                       )}
                     </div>
                     <div className="text-xs text-slate-600 dark:text-slate-400">
-                      {it.location_name || "No location"}
+                      {it.location_name || t("items.noLocation")}
                       {it.store_name ? ` · ${it.store_name}` : ""}
                     </div>
                   </div>
                   <button
                     type="button"
-                    aria-label={`Restore item #${it.id}`}
+                    aria-label={t("productDetail.restoreItemAria", { id: it.id })}
                     onClick={() => void handleRestoreConsumed(it)}
                     className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-indigo-300 dark:border-indigo-500/40 bg-indigo-50 dark:bg-indigo-500/15 px-2.5 py-1 text-xs font-semibold text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-500/25"
                   >
-                    <RotateCcw className="h-3 w-3" /> Restore
+                    <RotateCcw className="h-3 w-3" /> {t("productDetail.restore")}
                   </button>
                 </div>
               ))}
@@ -1484,10 +1517,13 @@ export const ProductDetailPage: React.FC = () => {
           onAdded={({ count, printWarnings }) => {
             showStatusToast(
               printWarnings?.length
-                ? `Added ${count} item(s). Print warning: ${printWarnings.join("; ")}`
+                ? t("productDetail.toasts.addedWithWarnings", {
+                    count,
+                    warnings: printWarnings.join("; "),
+                  })
                 : count === 1
-                  ? "Added 1 item."
-                  : `Added ${count} items.`
+                  ? t("productDetail.toasts.addedSingle")
+                  : t("productDetail.toasts.addedMany", { count })
             );
           }}
         />
@@ -1521,10 +1557,10 @@ export const ProductDetailPage: React.FC = () => {
             }
             showStatusToast(
               printWarnings?.length
-                ? `Print warning: ${printWarnings.join("; ")}`
+                ? t("productDetail.printWarning", { warnings: printWarnings.join("; ") })
                 : count === 1
-                  ? "Item updated."
-                  : `Updated ${count} items.`
+                  ? t("productDetail.toasts.itemUpdated")
+                  : t("productDetail.toasts.itemsUpdated", { count })
             );
           }}
         />
@@ -1551,7 +1587,7 @@ export const ProductDetailPage: React.FC = () => {
 
       <BarcodeScanModal
         open={scanModalVariantId !== null}
-        title="Scan Variant Barcode"
+        title={t("productDetail.scanVariantBarcode")}
         allowQrCodes={false}
         onCapture={(code) => {
           if (scanModalVariantId !== null) {
@@ -1563,14 +1599,15 @@ export const ProductDetailPage: React.FC = () => {
 
       {confirmState?.kind === "delete_product" && (
         <ConfirmModal
-          title="Delete Product"
+          title={t("productDetail.confirm.deleteProductTitle")}
           description={
-            <>
-              Delete <strong className="text-slate-900 dark:text-white">{product.name}</strong> and
-              all its items?
-            </>
+            <Trans
+              i18nKey="productDetail.confirm.deleteProductDescription"
+              values={{ name: product.name }}
+              components={{ strong: <strong className="text-slate-900 dark:text-white" /> }}
+            />
           }
-          confirmLabel="Delete Product"
+          confirmLabel={t("productDetail.deleteProduct")}
           busy={confirmBusy}
           error={confirmError}
           onCancel={() => {
@@ -1583,9 +1620,9 @@ export const ProductDetailPage: React.FC = () => {
 
       {confirmState?.kind === "delete_item" && (
         <ConfirmModal
-          title="Delete Item"
-          description="Delete this item?"
-          confirmLabel="Delete Item"
+          title={t("productDetail.confirm.deleteItemTitle")}
+          description={t("productDetail.confirm.deleteItemDescription")}
+          confirmLabel={t("items.deleteItem")}
           busy={confirmBusy}
           error={confirmError}
           onCancel={() => {
@@ -1598,9 +1635,9 @@ export const ProductDetailPage: React.FC = () => {
 
       {confirmState?.kind === "bulk_delete_items" && (
         <ConfirmModal
-          title={confirmState.itemIds.length === 1 ? "Delete Item" : "Delete Items"}
-          description={`Delete ${confirmState.itemIds.length} selected item${confirmState.itemIds.length === 1 ? "" : "s"}?`}
-          confirmLabel={confirmState.itemIds.length === 1 ? "Delete Item" : "Delete Items"}
+          title={t("productDetail.confirm.bulkDeleteTitle", { count: confirmState.itemIds.length })}
+          description={t("productDetail.confirm.bulkDeleteDescription", { count: confirmState.itemIds.length })}
+          confirmLabel={t("productDetail.confirm.bulkDeleteConfirm", { count: confirmState.itemIds.length })}
           busy={confirmBusy || bulkBusyAction === "delete"}
           error={null}
           onCancel={() => {
@@ -1621,7 +1658,7 @@ export const ProductDetailPage: React.FC = () => {
           <span>{errorMsg}</span>
           <button
             type="button"
-            aria-label="Dismiss error"
+            aria-label={t("productDetail.toasts.dismissErrorAria")}
             onClick={() => setErrorMsg(null)}
             className="rounded p-0.5 hover:bg-rose-200/60 dark:hover:bg-rose-900"
           >
@@ -1645,11 +1682,11 @@ export const ProductDetailPage: React.FC = () => {
               className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
             >
               <RotateCcw className="h-3 w-3" />
-              {undoToast.undoing ? "Undoing..." : "Undo"}
+              {undoToast.undoing ? t("productDetail.toasts.undoing") : t("productDetail.toasts.undo")}
             </button>
             <button
               type="button"
-              aria-label="Dismiss toast"
+              aria-label={t("productDetail.toasts.dismissToastAria")}
               onClick={dismissUndoToast}
               className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
             >
@@ -1668,7 +1705,7 @@ export const ProductDetailPage: React.FC = () => {
           <span className="truncate font-medium">{statusToast}</span>
           <button
             type="button"
-            aria-label="Dismiss status toast"
+            aria-label={t("productDetail.toasts.dismissStatusAria")}
             onClick={dismissStatusToast}
             className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
           >

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { CheckCircle2, ExternalLink, HelpCircle, Loader2, Sparkles, XCircle } from "lucide-react";
 import { apiFetch, AppSettings } from "../../api";
 import { useHelp } from "../HelpContext";
@@ -12,54 +13,54 @@ interface AiClassificationPanelProps extends SettingsFeedbackProps {
 interface AiPreset {
   id: "gemini" | "groq" | "ollama";
   name: string;
-  badge: string;
-  summary: string;
+  badgeKey: "settings.ai.presets.gemini.badge" | "settings.ai.presets.groq.badge" | "settings.ai.presets.ollama.badge";
+  summaryKey: "settings.ai.presets.gemini.summary" | "settings.ai.presets.groq.summary" | "settings.ai.presets.ollama.summary";
   provider: string;
   model: string;
   receiptModel: string;
   baseUrl: string;
   keyUrl?: string;
-  keyLabel?: string;
-  note: string;
+  keyLabelKey?: "settings.ai.presets.gemini.keyLabel" | "settings.ai.presets.groq.keyLabel";
+  noteKey: "settings.ai.presets.gemini.note" | "settings.ai.presets.groq.note" | "settings.ai.presets.ollama.note";
 }
 
 const AI_PRESETS: AiPreset[] = [
   {
     id: "gemini",
     name: "Google Gemini",
-    badge: "Recommended · Free tier",
-    summary: "Product naming + receipt matching",
+    badgeKey: "settings.ai.presets.gemini.badge",
+    summaryKey: "settings.ai.presets.gemini.summary",
     provider: "gemini",
     model: "gemini-flash-lite-latest",
     receiptModel: "gemini-flash-lite-latest",
     baseUrl: "",
     keyUrl: "https://aistudio.google.com/apikey",
-    keyLabel: "Get a free API key at Google AI Studio",
-    note: "No credit card required. Free-tier requests may be used by Google to improve its models.",
+    keyLabelKey: "settings.ai.presets.gemini.keyLabel",
+    noteKey: "settings.ai.presets.gemini.note",
   },
   {
     id: "groq",
     name: "Groq",
-    badge: "Free tier · Fast naming",
-    summary: "OpenAI-compatible fast text",
+    badgeKey: "settings.ai.presets.groq.badge",
+    summaryKey: "settings.ai.presets.groq.summary",
     provider: "openai-compatible",
     model: "openai/gpt-oss-20b",
     receiptModel: "",
     baseUrl: "https://api.groq.com/openai/v1",
     keyUrl: "https://console.groq.com/keys",
-    keyLabel: "Get a free API key at Groq Console",
-    note: "No credit card required. Best for fast product classification; leave Receipt Matching Model blank unless using a vision-capable model.",
+    keyLabelKey: "settings.ai.presets.groq.keyLabel",
+    noteKey: "settings.ai.presets.groq.note",
   },
   {
     id: "ollama",
     name: "Ollama",
-    badge: "Local · Private",
-    summary: "Self-hosted, no API key",
+    badgeKey: "settings.ai.presets.ollama.badge",
+    summaryKey: "settings.ai.presets.ollama.summary",
     provider: "openai-compatible",
     model: "",
     receiptModel: "",
     baseUrl: "http://ollama:11434/v1",
-    note: "Runs locally on your network with no API key required. Enter your installed Ollama model name(s) below.",
+    noteKey: "settings.ai.presets.ollama.note",
   },
 ];
 
@@ -82,6 +83,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
   onError,
 }) => {
   const qc = useQueryClient();
+  const { t } = useTranslation();
   const { openHelpForScreen } = useHelp();
 
   const [llmProvider, setLlmProvider] = useState("");
@@ -132,9 +134,9 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
       setLlmApiKey("");
       void qc.invalidateQueries({ queryKey: ["settings"] });
       void qc.invalidateQueries({ queryKey: ["auth-status"] });
-      onFlash("AI settings saved.");
+      onFlash(t("settings.ai.saved"));
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to save AI settings");
+      onError(err instanceof Error ? err.message : t("settings.ai.saveError"));
     }
   };
 
@@ -155,7 +157,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
       });
       setTestResult(res);
     } catch (err) {
-      setTestError(err instanceof Error ? err.message : "Connection test failed");
+      setTestError(err instanceof Error ? err.message : t("settings.ai.testError"));
     } finally {
       setTesting(false);
     }
@@ -168,39 +170,39 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
 
   const envConfigured = demoMode && Boolean(settings?.llm_provider);
   const statusLabel = llmManaged
-    ? "Managed by operator"
+    ? t("settings.managedByOperator")
     : envConfigured
-      ? "Configured via environment (read-only in demo mode)"
-      : "Disabled in demo mode";
+      ? t("settings.ai.envConfiguredReadOnly")
+      : t("settings.disabledInDemoMode");
   const apiKeyPlaceholder = llmManaged
-    ? "Managed by operator"
+    ? t("settings.managedByOperator")
     : demoMode
       ? settings?.llm_has_api_key
-        ? "Configured via environment"
-        : "Not configured"
+        ? t("settings.ai.apiKeyEnvPlaceholder")
+        : t("settings.ai.apiKeyNotConfiguredPlaceholder")
       : settings?.llm_has_api_key
-        ? "API key saved"
+        ? t("settings.ai.apiKeySavedPlaceholder")
         : llmProvider === "openai-compatible" && llmBaseUrl.includes("ollama")
-          ? "Optional for local Ollama"
-          : "API Key";
+          ? t("settings.ai.apiKeyOllamaPlaceholder")
+          : t("settings.ai.apiKeyPlaceholder");
 
   return (
     <form onSubmit={handleSave} className={CARD_CLASS}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-3">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">LLM Classification & Receipt Matching (Optional)</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("settings.ai.title")}</h2>
             <button
               type="button"
               data-help-screen="settings/llm"
               onClick={() => openHelpForScreen("settings/llm")}
               className={LEARN_MORE_CLASS}
             >
-              <HelpCircle className="h-3.5 w-3.5" /> Learn more
+              <HelpCircle className="h-3.5 w-3.5" /> {t("common.learnMore")}
             </button>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Normalize scanned UPC names and match receipt photos to cart prices. Leave a model blank to disable that feature.
+            {t("settings.ai.description")}
           </p>
         </div>
         {(demoMode || llmManaged) && (
@@ -211,7 +213,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
       <div className="space-y-2.5">
         <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
           <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-          <span>Quick setup presets (populates fields below without saving):</span>
+          <span>{t("settings.ai.presetsLabel")}</span>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {AI_PRESETS.map((preset) => {
@@ -229,8 +231,8 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
                 }`}
               >
                 <span className="text-xs font-semibold text-slate-900 dark:text-white">{preset.name}</span>
-                <span className="mt-0.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">{preset.badge}</span>
-                <span className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{preset.summary}</span>
+                <span className="mt-0.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">{t(preset.badgeKey)}</span>
+                <span className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{t(preset.summaryKey)}</span>
               </button>
             );
           })}
@@ -242,27 +244,27 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
             className="rounded-xl border border-indigo-200 bg-indigo-50/60 px-3.5 py-2.5 text-xs text-slate-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-slate-200"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium">{activePreset.name} setup</span>
-              {activePreset.keyUrl && activePreset.keyLabel && (
+              <span className="font-medium">{t("settings.ai.presetSetupTitle", { name: activePreset.name })}</span>
+              {activePreset.keyUrl && activePreset.keyLabelKey && (
                 <a
                   href={activePreset.keyUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline dark:text-indigo-300"
                 >
-                  {activePreset.keyLabel}
+                  {t(activePreset.keyLabelKey)}
                   <ExternalLink className="h-3 w-3" />
                 </a>
               )}
             </div>
-            <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">{activePreset.note}</p>
+            <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">{t(activePreset.noteKey)}</p>
           </div>
         )}
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="flex flex-col text-xs text-slate-600 dark:text-slate-400">
-          <label htmlFor="llm-provider">LLM Provider</label>
+          <label htmlFor="llm-provider">{t("settings.ai.providerLabel")}</label>
           <select
             id="llm-provider"
             disabled={disabled}
@@ -274,16 +276,16 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
             }}
             className={INPUT_CLASS}
           >
-            <option value="">Disabled</option>
-            <option value="anthropic">Anthropic</option>
-            <option value="openai">OpenAI</option>
-            <option value="gemini">Gemini</option>
-            <option value="openai-compatible">OpenAI-Compatible (Ollama / Groq)</option>
+            <option value="">{t("common.disabled")}</option>
+            <option value="anthropic">{t("settings.ai.providerAnthropic")}</option>
+            <option value="openai">{t("settings.ai.providerOpenAI")}</option>
+            <option value="gemini">{t("settings.ai.providerGemini")}</option>
+            <option value="openai-compatible">{t("settings.ai.providerOpenAICompatible")}</option>
           </select>
         </div>
 
         <div className="flex flex-col text-xs text-slate-600 dark:text-slate-400">
-          <label htmlFor="llm-model">Product Classification Model</label>
+          <label htmlFor="llm-model">{t("settings.ai.modelLabel")}</label>
           <input
             id="llm-model"
             disabled={disabled}
@@ -292,16 +294,16 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
               setLlmModel(e.target.value);
               clearTestFeedback();
             }}
-            placeholder="Model name"
+            placeholder={t("settings.ai.modelPlaceholder")}
             className={INPUT_CLASS}
           />
           <span className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-            Normalizes scanned UPC names and suggests categories.
+            {t("settings.ai.modelHelp")}
           </span>
         </div>
 
         <div className="flex flex-col text-xs text-slate-600 dark:text-slate-400">
-          <label htmlFor="llm-receipt-model">Receipt Matching Model</label>
+          <label htmlFor="llm-receipt-model">{t("settings.ai.receiptModelLabel")}</label>
           <input
             id="llm-receipt-model"
             disabled={disabled}
@@ -310,16 +312,16 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
               setLlmReceiptModel(e.target.value);
               clearTestFeedback();
             }}
-            placeholder="Vision model name"
+            placeholder={t("settings.ai.receiptModelPlaceholder")}
             className={INPUT_CLASS}
           />
           <span className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-            Requires a vision-capable model; leave blank to disable receipt matching.
+            {t("settings.ai.receiptModelHelp")}
           </span>
         </div>
 
         <div className="flex flex-col text-xs text-slate-600 dark:text-slate-400">
-          <label htmlFor="llm-base-url">Base URL (optional)</label>
+          <label htmlFor="llm-base-url">{t("settings.ai.baseUrlLabel")}</label>
           <input
             id="llm-base-url"
             disabled={disabled}
@@ -328,16 +330,16 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
               setLlmBaseUrl(e.target.value);
               clearTestFeedback();
             }}
-            placeholder={llmManaged ? "Managed by operator" : demoMode ? "Managed by environment" : "Base URL (optional)"}
+            placeholder={llmManaged ? t("settings.managedByOperator") : demoMode ? t("settings.ai.baseUrlEnvPlaceholder") : t("settings.ai.baseUrlPlaceholder")}
             className={INPUT_CLASS}
           />
           <span className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-            Leave blank for default cloud endpoints; required for Groq or Ollama.
+            {t("settings.ai.baseUrlHelp")}
           </span>
         </div>
 
         <div className="flex flex-col text-xs text-slate-600 dark:text-slate-400 sm:col-span-2">
-          <label htmlFor="llm-api-key">API Key</label>
+          <label htmlFor="llm-api-key">{t("settings.ai.apiKeyLabel")}</label>
           <input
             id="llm-api-key"
             disabled={disabled}
@@ -381,8 +383,11 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
                 <XCircle className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-300" />
               )}
               <span>
-                Product classification:{" "}
-                {testResult.classification.ok ? "Connected" : testResult.classification.error || "Failed"}
+                {testResult.classification.ok
+                  ? t("settings.ai.testClassificationConnected")
+                  : t("settings.ai.testClassificationFailed", {
+                      error: testResult.classification.error || t("settings.ai.testStatusFailed"),
+                    })}
               </span>
             </div>
           )}
@@ -394,8 +399,11 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
                 <XCircle className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-300" />
               )}
               <span>
-                Receipt vision:{" "}
-                {testResult.receipt.ok ? "Connected" : testResult.receipt.error || "Failed"}
+                {testResult.receipt.ok
+                  ? t("settings.ai.testReceiptConnected")
+                  : t("settings.ai.testReceiptFailed", {
+                      error: testResult.receipt.error || t("settings.ai.testStatusFailed"),
+                    })}
               </span>
             </div>
           )}
@@ -410,7 +418,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-900"
         >
           {testing && <Loader2 className="h-4 w-4 animate-spin" />}
-          {testing ? "Testing..." : "Test Connection"}
+          {testing ? t("settings.ai.testing") : t("settings.ai.testConnection")}
         </button>
 
         <button
@@ -418,7 +426,7 @@ export const AiClassificationPanel: React.FC<AiClassificationPanelProps> = ({
           disabled={disabled}
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
         >
-          Save AI Settings
+          {t("settings.ai.saveSettings")}
         </button>
       </div>
     </form>

@@ -1,4 +1,5 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { prepareZXingModule, readBarcodes, type ReaderOptions } from "zxing-wasm/reader";
 import zxingReaderWasmUrl from "zxing-wasm/reader/zxing_reader.wasm?url";
 import { Camera, Check, Flashlight, FlashlightOff, RefreshCw, Search } from "lucide-react";
@@ -171,7 +172,7 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
   onScan,
   onScanCapture,
   onInputChange,
-  placeholder = "Scan barcode or type to search...",
+  placeholder,
   active = true,
   defaultCameraEnabled = false,
   cameraEnabled: controlledCameraEnabled,
@@ -179,6 +180,8 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
   decodeLocked = false,
   allowQrCodes = true,
 }, ref) => {
+  const { t } = useTranslation();
+  const resolvedPlaceholder = placeholder ?? t("scanner.inputPlaceholder");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   useImperativeHandle(
@@ -282,8 +285,8 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
         if (!navigator.mediaDevices?.getUserMedia) {
           setCameraError(
             window.isSecureContext === false
-              ? "Camera requires HTTPS. Access itemized over HTTPS (e.g., via a reverse proxy) to use live barcode scanning."
-              : "Camera API unavailable in this browser."
+              ? t("scanner.cameraRequiresHttps")
+              : t("scanner.cameraUnavailable")
           );
           return;
         }
@@ -409,7 +412,9 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
         } catch (err) {
           if (!cancelled) {
             setCameraError(
-              `Barcode decoder failed to initialize: ${err instanceof Error ? err.message : "unknown error"}`
+              t("scanner.decoderInitFailed", {
+                error: err instanceof Error ? err.message : t("scanner.unknownError"),
+              })
             );
           }
           return;
@@ -461,7 +466,7 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
         }, WASM_DECODE_INTERVAL_MS);
       } catch (err) {
         if (!cancelled) {
-          setCameraError(err instanceof Error ? err.message : "Unable to start camera");
+          setCameraError(err instanceof Error ? err.message : t("scanner.unableToStartCamera"));
         }
       }
     }
@@ -555,8 +560,8 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
               setManualInput(e.target.value);
               onInputChange?.(e.target.value);
             }}
-            placeholder={placeholder}
-            aria-label="Barcode or search input"
+            placeholder={resolvedPlaceholder}
+            aria-label={t("scanner.inputAria")}
             autoFocus={!defaultCameraEnabled}
             className={`w-full rounded-lg border bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 placeholder-slate-400 transition-colors duration-150 focus:outline-none dark:bg-slate-900 dark:text-slate-100 dark:placeholder-slate-500 ${
               inputHighlightActive
@@ -569,12 +574,12 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
           type="submit"
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
         >
-          Go
+          {t("scanner.go")}
         </button>
         <button
           type="button"
           onClick={toggleCamera}
-          aria-label={cameraEnabled ? "Stop camera" : "Start camera"}
+          aria-label={cameraEnabled ? t("scanner.stopCamera") : t("scanner.startCamera")}
           className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium ${
             cameraEnabled
               ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/60 dark:bg-emerald-500/15 dark:text-emerald-300"
@@ -582,7 +587,7 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
           }`}
         >
           <Camera className="h-4 w-4" />
-          <span className="hidden sm:inline">{cameraEnabled ? "Camera On" : "Camera"}</span>
+          <span className="hidden sm:inline">{cameraEnabled ? t("scanner.cameraOn") : t("scanner.camera")}</span>
         </button>
       </form>
 
@@ -728,7 +733,7 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
               <button
                 type="button"
                 onClick={toggleTorch}
-                aria-label="Toggle torch"
+                aria-label={t("scanner.toggleTorch")}
                 className="rounded-full bg-slate-900/80 p-2 text-slate-100 hover:bg-slate-800"
               >
                 {torchOn ? <Flashlight className="h-4 w-4 text-amber-400" /> : <FlashlightOff className="h-4 w-4" />}
@@ -738,7 +743,7 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
               <button
                 type="button"
                 onClick={switchCamera}
-                aria-label="Switch camera"
+                aria-label={t("scanner.switchCamera")}
                 className="rounded-full bg-slate-900/80 p-2 text-slate-100 hover:bg-slate-800"
               >
                 <RefreshCw className="h-4 w-4" />

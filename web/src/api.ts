@@ -2,6 +2,7 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import { withBase } from "./basePath";
 
 export type ThemePreference = "system" | "light" | "dark";
+export type { LanguagePreference, SupportedLanguage } from "./i18n/languages";
 
 export interface User {
   id: number;
@@ -9,6 +10,7 @@ export interface User {
   role: "admin" | "member";
   theme?: ThemePreference;
   quick_actions_enabled?: boolean;
+  language?: string;
   display_name?: string | null;
   username?: string | null;
   oidc_issuer?: string;
@@ -42,6 +44,7 @@ export interface AuthStatus {
   printers_enabled?: boolean;
   network_printers_enabled?: boolean;
   currency_code?: string;
+  default_language?: string;
   audit_interval_days?: number;
   pairing_enabled?: boolean;
   ha_app_slug?: string;
@@ -531,6 +534,9 @@ export interface AppSettings {
   timezone_configured: string;
   due_date_average_count: number;
   currency_code?: string;
+  default_language?: string;
+  default_language_source?: "env" | "db" | "auto";
+  default_language_configured?: string;
   audit_interval_days?: number;
   app_version?: string;
   update_check_enabled?: boolean;

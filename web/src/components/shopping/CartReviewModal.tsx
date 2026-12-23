@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, SkipForward, X } from "lucide-react";
 import {
@@ -71,6 +72,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
   onShoppingUpdated,
   onFinishAndPrint,
 }) => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
   const currencyCode = useCurrencyCode();
@@ -117,7 +119,10 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     target.kind === "add_from_list" ? target.item : null;
 
   const activeProductId = activeCartItem?.product_id ?? activeListItem?.product_id ?? 0;
-  const activeProductName = activeCartItem?.product_name ?? activeListItem?.name ?? "Item";
+  const activeProductName =
+    activeCartItem?.product_name ??
+    activeListItem?.name ??
+    t("shopping.review.fallbackItemName");
   const activePriceHint = activeCartItem?.price_hint ?? activeListItem?.price_hint ?? null;
   const activeMeta = useMemo(() => {
     if (activeCartItem) {
@@ -419,14 +424,14 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       setPrimaryBarcode(trimmed);
       setScanTarget(null);
       setShowVariantSection(true);
-      setStatusMsg(`Captured barcode ${trimmed}`);
+      setStatusMsg(t("shopping.review.capturedBarcode", { code: trimmed }));
       return;
     }
     if (scanTarget === "second_barcode") {
       setSecondBarcode(trimmed);
       setScanTarget(null);
       setShowVariantSection(true);
-      setStatusMsg(`Captured second barcode ${trimmed}`);
+      setStatusMsg(t("shopping.review.capturedSecondBarcode", { code: trimmed }));
       return;
     }
 
@@ -441,7 +446,10 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       if (res.kind === "barcode") {
         if (res.product.id !== activeProductId) {
           setErrorMsg(
-            `Scanned barcode belongs to ${res.product.name}, not ${activeProductName}.`
+            t("shopping.review.wrongProductBarcode", {
+              actual: res.product.name,
+              expected: activeProductName,
+            })
           );
           return;
         }
@@ -459,18 +467,21 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         }
         setShowVariantSection(true);
         setUpcHint(null);
-        setStatusMsg(`Matched variant: ${res.variant_name}`);
+        setStatusMsg(t("shopping.review.matchedVariant", { name: res.variant_name }));
         return;
       }
 
       if (res.kind === "product" || res.kind === "item") {
         if (res.product.id !== activeProductId) {
           setErrorMsg(
-            `Scanned code belongs to ${res.product.name}, not ${activeProductName}.`
+            t("shopping.review.wrongProductCode", {
+              actual: res.product.name,
+              expected: activeProductName,
+            })
           );
           return;
         }
-        setStatusMsg(`Confirmed ${res.product.name}`);
+        setStatusMsg(t("shopping.review.confirmedProduct", { name: res.product.name }));
         return;
       }
 
@@ -517,10 +528,10 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               setVariantName(classified.classification.product_name);
             }
           }
-          setStatusMsg(`Captured barcode ${trimmed} — ready to save variant details.`);
+          setStatusMsg(t("shopping.review.capturedBarcodeReady", { code: trimmed }));
         } catch {
           if (lookupSeqRef.current === seq) {
-            setStatusMsg(`Captured barcode ${trimmed}`);
+            setStatusMsg(t("shopping.review.capturedBarcode", { code: trimmed }));
           }
         } finally {
           if (lookupSeqRef.current === seq) {
@@ -530,11 +541,11 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         return;
       }
 
-      setStatusMsg(`No barcode match for "${trimmed}"`);
+      setStatusMsg(t("shopping.review.noBarcodeMatch", { code: trimmed }));
     } catch (err) {
       if (lookupSeqRef.current === seq) {
         setLookupPhase("idle");
-        setErrorMsg(err instanceof Error ? err.message : "Scan lookup failed");
+        setErrorMsg(err instanceof Error ? err.message : t("shopping.review.scanLookupFailed"));
       }
     }
   };
@@ -547,10 +558,10 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     if (parsedPriceInput === "invalid") {
       setErrorMsg(
         priceMode === "total"
-          ? "Enter a valid non-negative total price."
+          ? t("shopping.review.invalidTotalPrice")
           : priceMode === "unit"
-            ? "Enter a valid non-negative unit price."
-            : "Enter a valid non-negative item price."
+            ? t("shopping.review.invalidUnitPrice")
+            : t("shopping.review.invalidItemPrice")
       );
       return;
     }
@@ -561,7 +572,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       return Number.isFinite(n) && n > 0 ? n : null;
     })();
     if (priceMode === "unit" && parsedPriceInput !== null && measurementValue == null) {
-      setErrorMsg("Enter a positive measurement value for Unit price.");
+      setErrorMsg(t("shopping.review.unitPriceRequiresMeasurement"));
       return;
     }
     const parsedItemPrice = computeItemPriceMinorUnits(
@@ -703,7 +714,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         onClose();
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to save item details");
+      setErrorMsg(err instanceof Error ? err.message : t("shopping.review.saveFailed"));
     } finally {
       setSubmitting(false);
     }
@@ -723,22 +734,22 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
 
   const headerTitle =
     target.kind === "queue"
-      ? `Review ${queueIndex + 1} of ${queueItems.length}`
+      ? t("shopping.review.titleQueue", { current: queueIndex + 1, total: queueItems.length })
       : target.kind === "add_from_list"
-        ? `Add ${activeProductName} to Cart`
+        ? t("shopping.review.titleAddFromList", { name: activeProductName })
         : activeCartItem && !activeCartItem.details_confirmed
-          ? `Review ${activeProductName}`
-          : `Edit ${activeProductName}`;
+          ? t("shopping.review.titleReview", { name: activeProductName })
+          : t("shopping.review.titleEdit", { name: activeProductName });
 
   const submitLabel = submitting
-    ? "Saving..."
+    ? t("common.saving")
     : target.kind === "queue"
       ? isQueueLast
-        ? "Save & Finish & Print"
-        : "Save & Next"
+        ? t("shopping.review.submitSaveFinishPrint")
+        : t("shopping.review.submitSaveNext")
       : target.kind === "add_from_list"
-        ? `Add to Cart (${quantity})`
-        : "Save Details";
+        ? t("shopping.review.submitAddToCart", { count: quantity })
+        : t("shopping.review.submitSaveDetails");
 
   if (target.kind === "queue" && !activeCartItem) {
     return null;
@@ -755,12 +766,12 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               </h2>
               {activeCartItem && !activeCartItem.details_confirmed && (
                 <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                  Needs details
+                  {t("shopping.review.needsDetailsBadge")}
                 </span>
               )}
               {activeCartItem && activeCartItem.details_confirmed && (
                 <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                  Confirmed
+                  {t("shopping.review.confirmedBadge")}
                 </span>
               )}
             </div>
@@ -773,7 +784,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close review modal"
+            aria-label={t("shopping.review.closeAria")}
             className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -786,7 +797,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
             active={true}
             defaultCameraEnabled={false}
             allowQrCodes={false}
-            placeholder="Scan package barcode to enrich variant & dates..."
+            placeholder={t("shopping.review.scannerPlaceholder")}
             onScan={handleBarcodeScan}
           />
 
@@ -795,8 +806,8 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               <span>
                 {lookupPhase === "upc"
-                  ? "Looking up barcode..."
-                  : "Extracting variant details..."}
+                  ? t("shopping.review.lookingUpBarcode")
+                  : t("shopping.review.extractingVariant")}
               </span>
             </div>
           )}
@@ -943,7 +954,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <SkipForward className="h-3.5 w-3.5" />
-                Skip
+                {t("shopping.review.skip")}
               </button>
               <button
                 type="submit"

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SettingsPage } from "./SettingsPage";
 import { PrinterRecord, User } from "../api";
 import { ThemeProvider } from "../components/ThemeContext";
+import { LanguageProvider, LANGUAGE_STORAGE_KEY } from "../components/LanguageContext";
 import { SCANNER_CAMERA_DEFAULT_STORAGE_KEY } from "../utils/scannerPreferences";
 
 const MEMBER_USER: User = {
@@ -1735,5 +1736,137 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     fireEvent.click(within(haGroup).getByRole("radio", { name: "Off" }));
     expect(window.localStorage.getItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY)).toBe("off");
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/api/auth/account"))).toBe(false);
+  });
+
+  it("persists account language preference, resets to default, and handles demo mode locally", async () => {
+    window.localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
+
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes("/api/auth/account") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        return Promise.resolve(
+          new Response(JSON.stringify({ user: { ...MEMBER_USER, language: body.language } }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <LanguageProvider>
+          <MemoryRouter initialEntries={["/settings"]}>
+            <SettingsPage user={MEMBER_USER} />
+          </MemoryRouter>
+        </LanguageProvider>
+      </QueryClientProvider>
+    );
+
+    const select = screen.getByRole("combobox", { name: "Language" });
+    expect(select).toHaveValue("");
+    fireEvent.change(select, { target: { value: "de" } });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/auth/account"),
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ language: "de" }),
+        })
+      )
+    );
+    expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("de");
+
+    fireEvent.change(select, { target: { value: "" } });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/auth/account"),
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ language: "" }),
+        })
+      )
+    );
+    expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBeNull();
+
+    unmount();
+    fetchMock.mockClear();
+    render(
+      <QueryClientProvider client={qc}>
+        <LanguageProvider>
+          <MemoryRouter initialEntries={["/settings"]}>
+            <SettingsPage user={MEMBER_USER} demoMode />
+          </MemoryRouter>
+        </LanguageProvider>
+      </QueryClientProvider>
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "es" } });
+    expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("es");
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/api/auth/account"))).toBe(false);
+  });
+
+  it("saves admin default language and locks selector when env-managed", async () => {
+    let settingsPayload = {
+      base_url: "https://itemized.example.com",
+      base_url_source: "db",
+      base_url_configured: "https://itemized.example.com",
+      timezone: "UTC",
+      timezone_configured: "",
+      due_date_average_count: 3,
+      currency_code: "USD",
+      default_language: "nl",
+      default_language_source: "env",
+      default_language_configured: "",
+      oidc_issuer: "",
+      oidc_client_id: "",
+      oidc_has_secret: false,
+      oidc_auto_provision: false,
+      oidc_force: false,
+      llm_provider: "",
+      llm_model: "",
+      llm_receipt_model: "",
+      llm_base_url: "",
+      llm_has_api_key: false,
+    };
+
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes("/api/settings") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        settingsPayload = { ...settingsPayload, ...body };
+        return Promise.resolve(new Response(JSON.stringify(settingsPayload), { status: 200 }));
+      }
+      if (url.includes("/api/settings")) {
+        return Promise.resolve(new Response(JSON.stringify(settingsPayload), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { unmount } = renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+    const envSelect = await screen.findByRole("combobox", { name: "Default Language" });
+    await waitFor(() => expect(envSelect).toHaveValue("nl"));
+    expect(envSelect).toBeDisabled();
+    expect(screen.getByText("Managed by DEFAULT_LANGUAGE environment variable")).toBeInTheDocument();
+
+    unmount();
+    settingsPayload = { ...settingsPayload, default_language: "", default_language_source: "auto" };
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+    const select = await screen.findByRole("combobox", { name: "Default Language" });
+    expect(select).not.toBeDisabled();
+    fireEvent.change(select, { target: { value: "fr" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/settings"),
+        expect.objectContaining({
+          method: "PATCH",
+          body: expect.stringContaining('"default_language":"fr"'),
+        })
+      )
+    );
   });
 });

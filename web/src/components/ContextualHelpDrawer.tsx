@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { BookOpen, ExternalLink, X } from "lucide-react";
 import type { HelpPage } from "../generated/help";
 import { withBaseInHTML, withoutBase } from "../basePath";
@@ -21,6 +22,7 @@ export const ContextualHelpDrawer: React.FC<ContextualHelpDrawerProps> = ({
   onNavigateSlug,
   onClose,
 }) => {
+  const { t } = useTranslation();
   const [bundle, setBundle] = useState<HelpBundle | null>(null);
 
   useEffect(() => {
@@ -75,7 +77,7 @@ export const ContextualHelpDrawer: React.FC<ContextualHelpDrawerProps> = ({
   return (
     <aside
       role="complementary"
-      aria-label="Contextual Help"
+      aria-label={t("help.drawer.ariaLabel")}
       data-testid="contextual-help-drawer"
       className="fixed inset-x-0 bottom-0 z-[70] flex max-h-[82dvh] flex-col rounded-t-2xl border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] text-slate-800 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 lg:inset-y-0 lg:left-auto lg:right-0 lg:max-h-none lg:w-[26rem] lg:rounded-none lg:border-l lg:border-t-0 lg:pb-0"
     >
@@ -83,7 +85,7 @@ export const ContextualHelpDrawer: React.FC<ContextualHelpDrawerProps> = ({
         <div className="flex min-w-0 items-center gap-2">
           <BookOpen className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
           <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-            {page ? page.title : "Help"}
+            {page ? page.title : t("help.drawer.fallbackTitle")}
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -93,13 +95,13 @@ export const ContextualHelpDrawer: React.FC<ContextualHelpDrawerProps> = ({
               onClick={onClose}
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-slate-100 hover:text-indigo-800 dark:text-indigo-300 dark:hover:bg-slate-800 dark:hover:text-indigo-200"
             >
-              Full view <ExternalLink className="h-3 w-3" />
+              {t("help.drawer.fullView")} <ExternalLink className="h-3 w-3" />
             </Link>
           )}
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close contextual help"
+            aria-label={t("help.drawer.closeAriaLabel")}
             className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-4 w-4" />
@@ -109,7 +111,7 @@ export const ContextualHelpDrawer: React.FC<ContextualHelpDrawerProps> = ({
 
       <div tabIndex={0} className="flex-1 overflow-y-auto px-4 py-4">
         {!bundle || !page ? (
-          <p className="text-sm text-slate-600 dark:text-slate-400">Loading help guide...</p>
+          <p className="text-sm text-slate-600 dark:text-slate-400">{t("help.drawer.loading")}</p>
         ) : (
           <article className="help-prose space-y-3 text-sm leading-relaxed text-slate-700 dark:text-slate-200">
             <p className="text-xs text-slate-600 dark:text-slate-300">{page.summary}</p>
@@ -122,9 +124,9 @@ export const ContextualHelpDrawer: React.FC<ContextualHelpDrawerProps> = ({
       </div>
 
       <div className="flex items-center justify-between border-t border-slate-800 px-4 py-2.5 text-xs text-slate-400">
-        <span>Offline User Guide {bundle ? `(${bundle.HELP_VERSION})` : ""}</span>
+        <span>{bundle ? t("help.drawer.offlineGuideVersion", { version: bundle.HELP_VERSION }) : t("help.drawer.offlineGuide")}</span>
         <Link to="/help" onClick={onClose} className="font-medium text-indigo-300 hover:underline">
-          Open User Guide
+          {t("help.drawer.openUserGuide")}
         </Link>
       </div>
     </aside>

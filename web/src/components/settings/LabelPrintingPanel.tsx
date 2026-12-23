@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import {
   AlignCenter,
   AlignLeft,
@@ -56,43 +57,29 @@ const LABEL_PRESETS: LabelPreset[] = [
 // Ordered by expected self-hosted network popularity, putting model first and Browser Print last.
 const DRIVER_OPTIONS: {
   value: PrinterDriver;
-  label: string;
   defaultDPI: number;
   kind: "ipp" | "tcp" | "browser";
   supportsMediaType: boolean;
 }[] = [
-  { value: "brother_ql_tcp", label: "Brother QL — QL-720NW / 810W / 820NWB (TCP :9100)", defaultDPI: 300, kind: "tcp", supportsMediaType: true },
-  { value: "ipp_pdf", label: "CUPS / AirPrint / IPP Everywhere (IPP PDF)", defaultDPI: 300, kind: "ipp", supportsMediaType: false },
-  { value: "raw_tcp_zpl", label: "Zebra / ZPL Compatible (Raw TCP :9100)", defaultDPI: 203, kind: "tcp", supportsMediaType: false },
-  { value: "ipp_zpl", label: "Zebra ZSB Series (IPP ZPL)", defaultDPI: 300, kind: "ipp", supportsMediaType: false },
-  { value: "tspl_tcp", label: "Rollo / Munbyn / TSC / iDPRT (TSPL :9100)", defaultDPI: 203, kind: "tcp", supportsMediaType: true },
-  { value: "browser_pdf", label: "Browser Print / PDF (Local Printer)", defaultDPI: 300, kind: "browser", supportsMediaType: false },
+  { value: "brother_ql_tcp", defaultDPI: 300, kind: "tcp", supportsMediaType: true },
+  { value: "ipp_pdf", defaultDPI: 300, kind: "ipp", supportsMediaType: false },
+  { value: "raw_tcp_zpl", defaultDPI: 203, kind: "tcp", supportsMediaType: false },
+  { value: "ipp_zpl", defaultDPI: 300, kind: "ipp", supportsMediaType: false },
+  { value: "tspl_tcp", defaultDPI: 203, kind: "tcp", supportsMediaType: true },
+  { value: "browser_pdf", defaultDPI: 300, kind: "browser", supportsMediaType: false },
 ];
 
-const ANCHOR_POSITIONS: { value: AnchorPosition; label: string }[] = [
-  { value: "top_left", label: "Top Left" },
-  { value: "top_center", label: "Top Center" },
-  { value: "top_right", label: "Top Right" },
-  { value: "middle_left", label: "Middle Left" },
-  { value: "middle_center", label: "Middle Center" },
-  { value: "middle_right", label: "Middle Right" },
-  { value: "bottom_left", label: "Bottom Left" },
-  { value: "bottom_center", label: "Bottom Center" },
-  { value: "bottom_right", label: "Bottom Right" },
+const ANCHOR_POSITIONS: AnchorPosition[] = [
+  "top_left",
+  "top_center",
+  "top_right",
+  "middle_left",
+  "middle_center",
+  "middle_right",
+  "bottom_left",
+  "bottom_center",
+  "bottom_right",
 ];
-
-const FIELD_LABELS: Record<LabelTemplateField["field"], string> = {
-  product_name: "Product Name",
-  item_name: "Item Name",
-  due_date: "Due Date",
-  purchased_date: "Purchased Date",
-  location_name: "Location Name",
-  parent_location_name: "Parent Location",
-  category_name: "Category Name",
-  freezer_badge: "Freezer Badge",
-  barcode_text: "Barcode / URL",
-  custom_text: "Custom Text",
-};
 
 const ALL_FIELDS: LabelTemplateField["field"][] = [
   "product_name",
@@ -122,20 +109,12 @@ function driverKind(driver: PrinterDriver): "ipp" | "tcp" | "browser" {
   return DRIVER_OPTIONS.find((d) => d.value === driver)?.kind ?? "ipp";
 }
 
-function driverLabel(driver: PrinterDriver): string {
-  return DRIVER_OPTIONS.find((d) => d.value === driver)?.label ?? driver;
-}
-
 function defaultDPIForDriver(driver: PrinterDriver): number {
   return DRIVER_OPTIONS.find((d) => d.value === driver)?.defaultDPI ?? 300;
 }
 
 function driverSupportsMediaType(driver: PrinterDriver): boolean {
   return DRIVER_OPTIONS.find((d) => d.value === driver)?.supportsMediaType ?? false;
-}
-
-function cellLabel(pos: AnchorPosition): string {
-  return ANCHOR_POSITIONS.find((p) => p.value === pos)?.label ?? pos;
 }
 
 function defaultAlignForCell(pos: AnchorPosition): TextAlign {
@@ -175,10 +154,11 @@ const AlignPicker: React.FC<{
   value: TextAlign;
   onChange: (align: TextAlign) => void;
 }> = ({ label, value, onChange }) => {
+  const { t } = useTranslation();
   const opts: { val: TextAlign; icon: React.ReactNode; title: string }[] = [
-    { val: "left", icon: <AlignLeft className="h-3.5 w-3.5" />, title: "Align left" },
-    { val: "center", icon: <AlignCenter className="h-3.5 w-3.5" />, title: "Align center" },
-    { val: "right", icon: <AlignRight className="h-3.5 w-3.5" />, title: "Align right" },
+    { val: "left", icon: <AlignLeft className="h-3.5 w-3.5" />, title: t("settings.printing.alignLeft") },
+    { val: "center", icon: <AlignCenter className="h-3.5 w-3.5" />, title: t("settings.printing.alignCenter") },
+    { val: "right", icon: <AlignRight className="h-3.5 w-3.5" />, title: t("settings.printing.alignRight") },
   ];
   return (
     <div
@@ -191,7 +171,10 @@ const AlignPicker: React.FC<{
           key={opt.val}
           type="button"
           title={opt.title}
-          aria-label={`${label}: ${opt.val}`}
+          aria-label={t("settings.printing.alignOptionAria", {
+            label,
+            align: t(`settings.printing.alignValue.${opt.val}`),
+          })}
           aria-pressed={value === opt.val}
           onClick={() => onChange(opt.val)}
           className={`rounded-md p-1 transition ${
@@ -214,7 +197,17 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
   onError,
 }) => {
   const qc = useQueryClient();
+  const { t } = useTranslation();
   const { openHelpForScreen } = useHelp();
+
+  const driverLabel = (driver: PrinterDriver): string =>
+    t(`settings.printing.drivers.${driver}`, { defaultValue: driver });
+  const cellLabel = (pos: AnchorPosition): string =>
+    t(`settings.printing.positions.${pos}`, { defaultValue: pos });
+  const fieldLabel = (field: LabelTemplateField["field"]): string =>
+    t(`settings.printing.fields.${field}`, { defaultValue: field });
+  const presetLabel = (preset: LabelPreset): string =>
+    t(`settings.printing.presets.${preset.id.replace(/\./g, "_")}`, { defaultValue: preset.label });
 
   const { data: printersData } = useQuery({
     queryKey: ["printers"],
@@ -317,7 +310,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
   const [previewError, setPreviewError] = useState<string | null>(null);
 
   useEffect(() => {
-    const found = tmplData?.templates?.find((t) => t.entity_type === activeEntity);
+    const found = tmplData?.templates?.find((tmpl) => tmpl.entity_type === activeEntity);
     if (found) {
       setSpec(parseTemplateSpec(found.content));
     }
@@ -362,7 +355,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
           }),
         });
         if (!res.ok) {
-          if (!cancelled) setPreviewError("Preview unavailable");
+          if (!cancelled) setPreviewError(t("settings.printing.previewUnavailable"));
           return;
         }
         const blob = await res.blob();
@@ -376,14 +369,14 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
         }
         setPreviewError(null);
       } catch {
-        if (!cancelled) setPreviewError("Preview unavailable");
+        if (!cancelled) setPreviewError(t("settings.printing.previewUnavailable"));
       }
     }, 200);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeEntity, spec, previewDimensions]);
+  }, [activeEntity, spec, previewDimensions, t]);
 
   const updateField = (idx: number, patch: Partial<LabelTemplateField>) => {
     setSpec((prev) => ({
@@ -491,14 +484,14 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
     <div className="min-w-0 space-y-6">
       <section className={`${CARD_CLASS} min-w-0 overflow-x-hidden`}>
         <div className="flex items-center gap-3">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">Label Printers</h2>
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("settings.printing.title")}</h2>
           <button
             type="button"
             data-help-screen="settings/printers"
             onClick={() => openHelpForScreen("settings/printers")}
             className={LEARN_MORE_CLASS}
           >
-            <HelpCircle className="h-3.5 w-3.5" /> Learn more
+            <HelpCircle className="h-3.5 w-3.5" /> {t("common.learnMore")}
           </button>
         </div>
 
@@ -536,22 +529,26 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   await apiFetch(`/api/printers/${savedId}/detect-media`, {
                     method: "POST",
                   });
-                  onFlash(isUpdate ? "Printer updated and label size detected." : "Printer added and label size detected.");
+                  onFlash(
+                    isUpdate
+                      ? t("settings.printing.printerUpdatedDetected")
+                      : t("settings.printing.printerAddedDetected")
+                  );
                 } catch (detectErr) {
                   onError(
                     detectErr instanceof Error
-                      ? `Printer saved, but ${detectErr.message}`
-                      : "Printer saved, but could not auto-detect label size."
+                      ? t("settings.printing.printerSavedDetectErrorWithMsg", { message: detectErr.message })
+                      : t("settings.printing.printerSavedDetectError")
                   );
                 }
               } else {
-                onFlash(isUpdate ? "Printer updated." : "Printer added.");
+                onFlash(isUpdate ? t("settings.printing.printerUpdated") : t("settings.printing.printerAdded"));
               }
               resetPrinterForm();
               void qc.invalidateQueries({ queryKey: ["printers"] });
               void qc.invalidateQueries({ queryKey: ["auth-status"] });
             } catch (err) {
-              onError(err instanceof Error ? err.message : "Failed to save printer");
+              onError(err instanceof Error ? err.message : t("settings.printing.printerSaveError"));
             }
           }}
           className="space-y-3"
@@ -561,11 +558,11 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               required
               value={pName}
               onChange={(e) => setPName(e.target.value)}
-              placeholder="Printer name"
+              placeholder={t("settings.printing.printerNamePlaceholder")}
               className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 sm:col-span-4`}
             />
             <select
-              aria-label="Printer driver"
+              aria-label={t("settings.printing.printerDriverAriaLabel")}
               value={pDriver}
               onChange={(e) => {
                 const next = e.target.value as PrinterDriver;
@@ -588,7 +585,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
             >
               {availableDriverOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
-                  {opt.label}
+                  {driverLabel(opt.value)}
                 </option>
               ))}
             </select>
@@ -599,25 +596,29 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               required
               value={pEndpoint}
               onChange={(e) => setPEndpoint(e.target.value)}
-              placeholder={kind === "tcp" ? "192.168.1.50:9100" : "http://192.168.1.50:631/ipp/print"}
+              placeholder={
+                kind === "tcp"
+                  ? t("settings.printing.endpointTcpPlaceholder")
+                  : t("settings.printing.endpointIppPlaceholder")
+              }
               className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0`}
             />
           )}
 
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <select
-              aria-label="Label size preset"
+              aria-label={t("settings.printing.labelSizePresetAriaLabel")}
               value={pPreset}
               onChange={(e) => applyPreset(e.target.value)}
               className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 sm:w-auto sm:min-w-52 sm:flex-1`}
             >
-              {kind === "ipp" && <option value="auto">Auto-detect...</option>}
+              {kind === "ipp" && <option value="auto">{t("settings.printing.autoDetect")}</option>}
               {LABEL_PRESETS.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.label}
+                  {presetLabel(p)}
                 </option>
               ))}
-              <option value="custom">Custom size...</option>
+              <option value="custom">{t("settings.printing.customSize")}</option>
             </select>
 
             {pPreset !== "auto" && (
@@ -627,7 +628,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   step="0.01"
                   min={minDim}
                   max={maxDim}
-                  aria-label="Label width"
+                  aria-label={t("settings.printing.labelWidthAriaLabel")}
                   value={displayWidth}
                   onChange={(e) => {
                     const val = Number(e.target.value);
@@ -645,7 +646,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   step="0.01"
                   min={minDim}
                   max={maxDim}
-                  aria-label="Label height"
+                  aria-label={t("settings.printing.labelHeightAriaLabel")}
                   value={displayHeight}
                   onChange={(e) => {
                     const val = Number(e.target.value);
@@ -658,37 +659,37 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   className={`${INLINE_INPUT_CLASS} w-20`}
                 />
                 <select
-                  aria-label="Dimension unit"
+                  aria-label={t("settings.printing.dimensionUnitAriaLabel")}
                   value={pUnit}
                   onChange={(e) => setPUnit(e.target.value as "mm" | "in")}
                   className={`${INLINE_INPUT_CLASS} w-18`}
                 >
-                  <option value="mm">mm</option>
-                  <option value="in">in</option>
+                  <option value="mm">{t("units.mm")}</option>
+                  <option value="in">{t("units.in")}</option>
                 </select>
               </div>
             )}
 
             <div className="flex max-w-full flex-wrap items-center gap-2">
               <select
-                aria-label="Printer DPI"
+                aria-label={t("settings.printing.printerDpiAriaLabel")}
                 value={pDPI}
                 onChange={(e) => setPDPI(Number(e.target.value))}
                 className={`${INLINE_INPUT_CLASS} w-28`}
               >
-                <option value={203}>203 DPI</option>
-                <option value={300}>300 DPI</option>
+                <option value={203}>{t("settings.printing.dpiOption", { dpi: 203 })}</option>
+                <option value={300}>{t("settings.printing.dpiOption", { dpi: 300 })}</option>
               </select>
 
               {supportsMediaType && (
                 <select
-                  aria-label="Media type"
+                  aria-label={t("settings.printing.mediaTypeAriaLabel")}
                   value={pMediaType}
                   onChange={(e) => setPMediaType(e.target.value as PrinterMediaType)}
                   className={`${INLINE_INPUT_CLASS} w-32`}
                 >
-                  <option value="die_cut">Die-Cut</option>
-                  <option value="continuous">Continuous</option>
+                  <option value="die_cut">{t("settings.printing.mediaDieCut")}</option>
+                  <option value="continuous">{t("settings.printing.mediaContinuous")}</option>
                 </select>
               )}
             </div>
@@ -701,14 +702,14 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                 onClick={resetPrinterForm}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
-                <X className="h-3.5 w-3.5" /> Cancel
+                <X className="h-3.5 w-3.5" /> {t("common.cancel")}
               </button>
             )}
             <button
               type="submit"
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
             >
-              {editingId != null ? "Save Printer" : "Add Printer"}
+              {editingId != null ? t("settings.printing.savePrinter") : t("settings.printing.addPrinter")}
             </button>
           </div>
         </form>
@@ -724,17 +725,24 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-400">
-                  <span className="break-all font-mono">{pr.driver === "browser_pdf" ? "Client-side PDF" : pr.endpoint}</span>
+                  <span className="break-all font-mono">{pr.driver === "browser_pdf" ? t("settings.printing.clientSidePdf") : pr.endpoint}</span>
                   <span>·</span>
                   <span>
-                    {(pr.label_width_mm ?? 57.15).toFixed(1)} × {(pr.label_height_mm ?? 31.75).toFixed(1)} mm
+                    {t("settings.printing.dimensionsMm", {
+                      width: (pr.label_width_mm ?? 57.15).toFixed(1),
+                      height: (pr.label_height_mm ?? 31.75).toFixed(1),
+                    })}
                   </span>
                   <span>·</span>
-                  <span>{pr.dpi ?? defaultDPIForDriver(pr.driver)} DPI</span>
+                  <span>{t("settings.printing.dpiOption", { dpi: pr.dpi ?? defaultDPIForDriver(pr.driver) })}</span>
                   {driverSupportsMediaType(pr.driver) && (
                     <>
                       <span>·</span>
-                      <span>{pr.media_type === "continuous" ? "Continuous" : "Die-Cut"}</span>
+                      <span>
+                        {pr.media_type === "continuous"
+                          ? t("settings.printing.mediaContinuous")
+                          : t("settings.printing.mediaDieCut")}
+                      </span>
                     </>
                   )}
                 </div>
@@ -742,7 +750,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  aria-label={`Edit ${pr.name}`}
+                  aria-label={t("settings.printing.editPrinterAriaLabel", { name: pr.name })}
                   onClick={() => startEditPrinter(pr)}
                   className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
@@ -754,22 +762,22 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                     try {
                       if (pr.driver === "browser_pdf") {
                         await openPDFForPrint(`/api/printers/${pr.id}/test?format=pdf`, { method: "POST" });
-                        onFlash(`Opened test label PDF for ${pr.name}`);
+                        onFlash(t("settings.printing.testPdfOpened", { name: pr.name }));
                       } else {
                         await apiFetch(`/api/printers/${pr.id}/test`, { method: "POST" });
-                        onFlash(`Test label sent to ${pr.name}`);
+                        onFlash(t("settings.printing.testSent", { name: pr.name }));
                       }
                     } catch (err) {
-                      onError(err instanceof Error ? err.message : "Test print failed");
+                      onError(err instanceof Error ? err.message : t("settings.printing.testFailed"));
                     }
                   }}
                   className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
-                  <Printer className="h-3.5 w-3.5" /> Test Print
+                  <Printer className="h-3.5 w-3.5" /> {t("settings.printing.testPrint")}
                 </button>
                 <button
                   type="button"
-                  aria-label={`Delete ${pr.name}`}
+                  aria-label={t("settings.printing.deletePrinterAriaLabel", { name: pr.name })}
                   onClick={async () => {
                     await apiFetch(`/api/printers/${pr.id}`, { method: "DELETE" });
                     void qc.invalidateQueries({ queryKey: ["printers"] });
@@ -788,14 +796,14 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
       <section className="min-w-0 space-y-4 overflow-x-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/60 dark:shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Label Designer</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("settings.printing.designerTitle")}</h2>
             <button
               type="button"
               data-help-screen="settings/label-templates"
               onClick={() => openHelpForScreen("settings/label-templates")}
               className={LEARN_MORE_CLASS}
             >
-              <HelpCircle className="h-3.5 w-3.5" /> Learn more
+              <HelpCircle className="h-3.5 w-3.5" /> {t("common.learnMore")}
             </button>
           </div>
           <div className="flex gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 text-xs dark:border-slate-800 dark:bg-slate-950">
@@ -808,7 +816,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   activeEntity === et ? "bg-indigo-600 text-white" : "text-slate-600 dark:text-slate-400"
                 }`}
               >
-                {et}
+                {t(`settings.printing.entityTypes.${et}`)}
               </button>
             ))}
           </div>
@@ -818,28 +826,36 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/60">
           <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              Live Preview ({previewDimensions.width_mm.toFixed(1)} × {previewDimensions.height_mm.toFixed(1)} mm @{" "}
-              {previewDimensions.dpi} DPI)
+              {t("settings.printing.livePreview", {
+                width: previewDimensions.width_mm.toFixed(1),
+                height: previewDimensions.height_mm.toFixed(1),
+                dpi: previewDimensions.dpi,
+              })}
             </span>
             <select
-              aria-label="Preview label size"
+              aria-label={t("settings.printing.previewLabelSizeAriaLabel")}
               value={previewTarget}
               onChange={(e) => setPreviewTarget(e.target.value)}
               className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 text-xs sm:w-auto`}
             >
               {printers.length > 0 && (
-                <optgroup label="Configured Printers">
+                <optgroup label={t("settings.printing.configuredPrintersGroup")}>
                   {printers.map((pr) => (
                     <option key={pr.id} value={`printer:${pr.id}`}>
-                      {pr.name} ({(pr.label_width_mm ?? 57.15).toFixed(1)} × {(pr.label_height_mm ?? 31.75).toFixed(1)} mm)
+                      {pr.name} (
+                      {t("settings.printing.dimensionsMm", {
+                        width: (pr.label_width_mm ?? 57.15).toFixed(1),
+                        height: (pr.label_height_mm ?? 31.75).toFixed(1),
+                      })}
+                      )
                     </option>
                   ))}
                 </optgroup>
               )}
-              <optgroup label="Size Presets">
+              <optgroup label={t("settings.printing.sizePresetsGroup")}>
                 {LABEL_PRESETS.map((p) => (
                   <option key={p.id} value={`preset:${p.id}`}>
-                    {p.label}
+                    {presetLabel(p)}
                   </option>
                 ))}
               </optgroup>
@@ -849,12 +865,12 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
             {previewUrl ? (
               <img
                 src={previewUrl}
-                alt={`Live ${activeEntity} label preview`}
+                alt={t("settings.printing.previewAlt", { entity: t(`settings.printing.entityTypes.${activeEntity}`) })}
                 className="max-h-48 max-w-full rounded border border-slate-300 bg-white shadow-sm"
                 style={{ imageRendering: "pixelated" }}
               />
             ) : (
-              <span className="text-xs text-slate-500">{previewError || "Rendering preview..."}</span>
+              <span className="text-xs text-slate-500">{previewError || t("settings.printing.renderingPreview")}</span>
             )}
           </div>
         </div>
@@ -863,16 +879,16 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-slate-600 dark:text-slate-400">
-              Select a section of the label grid to view, edit, add, or remove its elements.
+              {t("settings.printing.gridHelp")}
             </span>
             <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
-              <span>Padding (mm)</span>
+              <span>{t("settings.printing.paddingMm")}</span>
               <input
                 type="number"
                 step="0.5"
                 min="0"
                 max="10"
-                aria-label="Label padding"
+                aria-label={t("settings.printing.labelPaddingAriaLabel")}
                 value={spec.padding_mm}
                 onChange={(e) =>
                   setSpec((prev) => ({ ...prev, padding_mm: Math.max(0, Math.min(10, Number(e.target.value) || 0)) }))
@@ -884,21 +900,21 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
 
           <div
             role="grid"
-            aria-label="Label layout grid"
+            aria-label={t("settings.printing.layoutGridAriaLabel")}
             className="grid grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-100/80 p-2.5 dark:border-slate-800 dark:bg-slate-950/60"
           >
             {ANCHOR_POSITIONS.map((cell) => {
-              const hasQRHere = spec.qr.enabled && spec.qr.position === cell.value;
-              const cellFields = spec.fields.filter((f) => f.enabled && f.position === cell.value);
-              const isSelected = selectedCell === cell.value;
+              const hasQRHere = spec.qr.enabled && spec.qr.position === cell;
+              const cellFields = spec.fields.filter((f) => f.enabled && f.position === cell);
+              const isSelected = selectedCell === cell;
 
               return (
                 <button
-                  key={cell.value}
+                  key={cell}
                   type="button"
-                  aria-label={`Select ${cell.label} cell`}
+                  aria-label={t("settings.printing.selectCellAriaLabel", { cell: cellLabel(cell) })}
                   aria-pressed={isSelected}
-                  onClick={() => setSelectedCell(cell.value)}
+                  onClick={() => setSelectedCell(cell)}
                   className={`flex min-h-16 min-w-0 flex-col items-start gap-1.5 overflow-hidden rounded-lg border p-2 text-left transition ${
                     isSelected
                       ? "border-indigo-500 bg-indigo-50/80 ring-1 ring-indigo-500 dark:border-indigo-400 dark:bg-indigo-950/40"
@@ -910,12 +926,12 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                       isSelected ? "text-indigo-700 dark:text-indigo-300" : "text-slate-400 dark:text-slate-500"
                     }`}
                   >
-                    {cell.label}
+                    {cellLabel(cell)}
                   </span>
                   <div className="flex max-w-full flex-wrap gap-1">
                     {hasQRHere && (
                       <span className="inline-flex max-w-full items-center gap-1 break-words rounded bg-slate-200/90 px-1.5 py-0.5 text-[11px] font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                        <QrCode className="h-3 w-3 shrink-0" /> QR Code
+                        <QrCode className="h-3 w-3 shrink-0" /> {t("settings.printing.qrCode")}
                       </span>
                     )}
                     {cellFields.map((f, i) => (
@@ -923,7 +939,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                         key={`${f.field}-${i}`}
                         className="inline-flex max-w-full items-center break-words rounded bg-slate-200/90 px-1.5 py-0.5 text-[11px] font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200"
                       >
-                        {FIELD_LABELS[f.field]}
+                        {fieldLabel(f.field)}
                       </span>
                     ))}
                   </div>
@@ -940,19 +956,19 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
         >
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <h3 className="font-semibold text-slate-900 dark:text-white">
-              {cellLabel(selectedCell)} Elements
+              {t("settings.printing.cellElementsTitle", { cell: cellLabel(selectedCell) })}
             </h3>
             <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
               <select
-                aria-label={`Element to add to ${cellLabel(selectedCell)}`}
+                aria-label={t("settings.printing.addElementToCellAriaLabel", { cell: cellLabel(selectedCell) })}
                 value={addChoice}
                 onChange={(e) => setAddChoice(e.target.value as AddChoice)}
                 className={`${INLINE_INPUT_CLASS} min-w-0 max-w-full flex-1 text-xs sm:flex-initial`}
               >
-                {!spec.qr.enabled && <option value="qr">QR Code</option>}
+                {!spec.qr.enabled && <option value="qr">{t("settings.printing.qrCode")}</option>}
                 {ALL_FIELDS.map((fk) => (
                   <option key={fk} value={fk}>
-                    {FIELD_LABELS[fk]}
+                    {fieldLabel(fk)}
                   </option>
                 ))}
               </select>
@@ -961,14 +977,14 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                 onClick={handleAddToSelectedCell}
                 className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
-                <Plus className="h-3.5 w-3.5" /> Add
+                <Plus className="h-3.5 w-3.5" /> {t("common.add")}
               </button>
             </div>
           </div>
 
           {!selectedCellHasQR && selectedCellFields.length === 0 ? (
             <p className="py-2 text-slate-500 dark:text-slate-400">
-              No elements in {cellLabel(selectedCell)}. Use Add above to place one here.
+              {t("settings.printing.noElementsInCell", { cell: cellLabel(selectedCell) })}
             </p>
           ) : (
             <>
@@ -978,11 +994,11 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900/70">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 font-medium text-slate-900 dark:text-white">
-                        <QrCode className="h-3.5 w-3.5 text-indigo-600" /> QR Code
+                        <QrCode className="h-3.5 w-3.5 text-indigo-600" /> {t("settings.printing.qrCode")}
                       </span>
                       <button
                         type="button"
-                        aria-label="Delete QR Code"
+                        aria-label={t("settings.printing.deleteQrAriaLabel")}
                         onClick={() => {
                           setSpec((prev) => ({ ...prev, qr: { ...prev.qr, enabled: false } }));
                           setAddChoice("qr");
@@ -994,10 +1010,10 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        Size
+                        {t("settings.printing.size")}
                       </span>
                       <select
-                        aria-label="QR size"
+                        aria-label={t("settings.printing.qrSizeAriaLabel")}
                         value={spec.qr.size}
                         onChange={(e) =>
                           setSpec((prev) => ({
@@ -1007,9 +1023,9 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                         }
                         className={`${INLINE_INPUT_CLASS} min-w-0 max-w-full flex-1 text-xs`}
                       >
-                        <option value="sm">Small</option>
-                        <option value="md">Medium</option>
-                        <option value="lg">Large</option>
+                        <option value="sm">{t("settings.printing.qrSizes.sm")}</option>
+                        <option value="md">{t("settings.printing.qrSizes.md")}</option>
+                        <option value="lg">{t("settings.printing.qrSizes.lg")}</option>
                       </select>
                     </div>
                   </div>
@@ -1036,17 +1052,17 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1">
                         <button
-                          {...mobileSortable.getHandleProps(posInCell, `Drag to reorder ${FIELD_LABELS[f.field]}`)}
+                          {...mobileSortable.getHandleProps(posInCell, t("settings.printing.dragToReorderAriaLabel", { field: fieldLabel(f.field) }))}
                           className="shrink-0 cursor-grab select-none rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing disabled:cursor-default disabled:opacity-30 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300"
                         >
                           <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
-                        <span className="truncate font-medium text-slate-900 dark:text-white">{FIELD_LABELS[f.field]}</span>
+                        <span className="truncate font-medium text-slate-900 dark:text-white">{fieldLabel(f.field)}</span>
                       </div>
                       <div className="inline-flex shrink-0 items-center gap-1">
                         <button
                           type="button"
-                          aria-label={`Move ${FIELD_LABELS[f.field]} up`}
+                          aria-label={t("settings.printing.moveUpAriaLabel", { field: fieldLabel(f.field) })}
                           disabled={posInCell === 0}
                           onClick={() => moveCellField(index, -1)}
                           className="rounded p-1 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-slate-800"
@@ -1055,7 +1071,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                         </button>
                         <button
                           type="button"
-                          aria-label={`Move ${FIELD_LABELS[f.field]} down`}
+                          aria-label={t("settings.printing.moveDownAriaLabel", { field: fieldLabel(f.field) })}
                           disabled={posInCell === selectedCellFields.length - 1}
                           onClick={() => moveCellField(index, 1)}
                           className="rounded p-1 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-slate-800"
@@ -1064,7 +1080,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                         </button>
                         <button
                           type="button"
-                          aria-label={`Delete ${FIELD_LABELS[f.field]}`}
+                          aria-label={t("settings.printing.deleteFieldAriaLabel", { field: fieldLabel(f.field) })}
                           onClick={() => updateField(index, { enabled: false })}
                           className="rounded p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/20"
                         >
@@ -1075,22 +1091,22 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
 
                     <div className="flex flex-wrap items-center gap-2">
                       <AlignPicker
-                        label={`${FIELD_LABELS[f.field]} alignment`}
+                        label={t("settings.printing.fieldAlignmentAriaLabel", { field: fieldLabel(f.field) })}
                         value={f.align}
                         onChange={(align) => updateField(index, { align })}
                       />
                       <select
-                        aria-label={`${FIELD_LABELS[f.field]} font size`}
+                        aria-label={t("settings.printing.fieldFontSizeAriaLabel", { field: fieldLabel(f.field) })}
                         value={f.size}
                         onChange={(e) => updateField(index, { size: e.target.value as LabelTemplateField["size"] })}
                         className={`${INLINE_INPUT_CLASS} min-w-0 text-xs`}
                       >
-                        <option value="xs">XS</option>
-                        <option value="sm">SM</option>
-                        <option value="md">MD</option>
-                        <option value="lg">LG</option>
-                        <option value="xl">XL</option>
-                        <option value="auto">Auto</option>
+                        <option value="xs">{t("settings.printing.fontSizes.xs")}</option>
+                        <option value="sm">{t("settings.printing.fontSizes.sm")}</option>
+                        <option value="md">{t("settings.printing.fontSizes.md")}</option>
+                        <option value="lg">{t("settings.printing.fontSizes.lg")}</option>
+                        <option value="xl">{t("settings.printing.fontSizes.xl")}</option>
+                        <option value="auto">{t("settings.printing.fontSizes.auto")}</option>
                       </select>
                       <label className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
                         <input
@@ -1099,29 +1115,29 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                           onChange={(e) => updateField(index, { bold: e.target.checked })}
                           className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                         />
-                        Bold
+                        {t("settings.printing.bold")}
                       </label>
                     </div>
 
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <select
-                        aria-label={`${FIELD_LABELS[f.field]} icon`}
+                        aria-label={t("settings.printing.fieldIconAriaLabel", { field: fieldLabel(f.field) })}
                         value={f.icon || "none"}
                         onChange={(e) => updateField(index, { icon: e.target.value as LabelTemplateField["icon"] })}
                         className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 text-xs`}
                       >
-                        <option value="none">No Icon</option>
-                        <option value="hourglass">Hourglass</option>
-                        <option value="snowflake">Snowflake</option>
-                        <option value="calendar">Calendar</option>
-                        <option value="box">Box</option>
-                        <option value="pin">Pin</option>
+                        <option value="none">{t("settings.printing.icons.none")}</option>
+                        <option value="hourglass">{t("settings.printing.icons.hourglass")}</option>
+                        <option value="snowflake">{t("settings.printing.icons.snowflake")}</option>
+                        <option value="calendar">{t("settings.printing.icons.calendar")}</option>
+                        <option value="box">{t("settings.printing.icons.box")}</option>
+                        <option value="pin">{t("settings.printing.icons.pin")}</option>
                       </select>
                       <input
                         type="text"
                         value={f.prefix || ""}
                         onChange={(e) => updateField(index, { prefix: e.target.value })}
-                        placeholder={f.field === "custom_text" ? "Custom text" : "Prefix"}
+                        placeholder={f.field === "custom_text" ? t("settings.printing.customTextPlaceholder") : t("settings.printing.prefixPlaceholder")}
                         className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 text-xs`}
                       />
                     </div>
@@ -1135,12 +1151,12 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                    <th className="py-1.5 pr-2 font-medium">Element</th>
-                    <th className="py-1.5 pr-2 font-medium">Alignment</th>
-                    <th className="py-1.5 pr-2 font-medium">Size</th>
-                    <th className="py-1.5 pr-2 font-medium">Style</th>
-                    <th className="py-1.5 pr-2 font-medium">Prefix</th>
-                    <th className="py-1.5 text-right font-medium">Actions</th>
+                    <th className="py-1.5 pr-2 font-medium">{t("settings.printing.colElement")}</th>
+                    <th className="py-1.5 pr-2 font-medium">{t("settings.printing.colAlignment")}</th>
+                    <th className="py-1.5 pr-2 font-medium">{t("settings.printing.colSize")}</th>
+                    <th className="py-1.5 pr-2 font-medium">{t("settings.printing.colStyle")}</th>
+                    <th className="py-1.5 pr-2 font-medium">{t("settings.printing.colPrefix")}</th>
+                    <th className="py-1.5 text-right font-medium">{t("common.actions")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -1148,13 +1164,13 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                     <tr>
                       <td className="py-2 pr-2 font-medium text-slate-900 dark:text-white">
                         <span className="inline-flex items-center gap-1.5">
-                          <QrCode className="h-3.5 w-3.5 text-indigo-600" /> QR Code
+                          <QrCode className="h-3.5 w-3.5 text-indigo-600" /> {t("settings.printing.qrCode")}
                         </span>
                       </td>
                       <td className="py-2 pr-2 text-slate-400">—</td>
                       <td className="py-2 pr-2">
                         <select
-                          aria-label="QR size"
+                          aria-label={t("settings.printing.qrSizeAriaLabel")}
                           value={spec.qr.size}
                           onChange={(e) =>
                             setSpec((prev) => ({
@@ -1164,9 +1180,9 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                           }
                           className={`${INLINE_INPUT_CLASS} px-2 py-1.5 text-xs`}
                         >
-                          <option value="sm">Small</option>
-                          <option value="md">Medium</option>
-                          <option value="lg">Large</option>
+                          <option value="sm">{t("settings.printing.qrSizes.sm")}</option>
+                          <option value="md">{t("settings.printing.qrSizes.md")}</option>
+                          <option value="lg">{t("settings.printing.qrSizes.lg")}</option>
                         </select>
                       </td>
                       <td className="py-2 pr-2 text-slate-400">—</td>
@@ -1174,7 +1190,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                       <td className="py-2 text-right">
                         <button
                           type="button"
-                          aria-label="Delete QR Code"
+                          aria-label={t("settings.printing.deleteQrAriaLabel")}
                           onClick={() => {
                             setSpec((prev) => ({ ...prev, qr: { ...prev.qr, enabled: false } }));
                             setAddChoice("qr");
@@ -1205,34 +1221,34 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                       <td className="py-2 pr-2 font-medium whitespace-nowrap text-slate-900 dark:text-white">
                         <div className="inline-flex items-center gap-1">
                           <button
-                            {...desktopSortable.getHandleProps(posInCell, `Drag to reorder ${FIELD_LABELS[f.field]}`)}
+                            {...desktopSortable.getHandleProps(posInCell, t("settings.printing.dragToReorderAriaLabel", { field: fieldLabel(f.field) }))}
                             className="shrink-0 cursor-grab select-none rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing disabled:cursor-default disabled:opacity-30 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300"
                           >
                             <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
-                          <span>{FIELD_LABELS[f.field]}</span>
+                          <span>{fieldLabel(f.field)}</span>
                         </div>
                       </td>
                       <td className="py-2 pr-2">
                         <AlignPicker
-                          label={`${FIELD_LABELS[f.field]} alignment`}
+                          label={t("settings.printing.fieldAlignmentAriaLabel", { field: fieldLabel(f.field) })}
                           value={f.align}
                           onChange={(align) => updateField(index, { align })}
                         />
                       </td>
                       <td className="py-2 pr-2">
                         <select
-                          aria-label={`${FIELD_LABELS[f.field]} font size`}
+                          aria-label={t("settings.printing.fieldFontSizeAriaLabel", { field: fieldLabel(f.field) })}
                           value={f.size}
                           onChange={(e) => updateField(index, { size: e.target.value as LabelTemplateField["size"] })}
                           className={`${INLINE_INPUT_CLASS} px-2 py-1.5 text-xs`}
                         >
-                          <option value="xs">XS</option>
-                          <option value="sm">SM</option>
-                          <option value="md">MD</option>
-                          <option value="lg">LG</option>
-                          <option value="xl">XL</option>
-                          <option value="auto">Auto</option>
+                          <option value="xs">{t("settings.printing.fontSizes.xs")}</option>
+                          <option value="sm">{t("settings.printing.fontSizes.sm")}</option>
+                          <option value="md">{t("settings.printing.fontSizes.md")}</option>
+                          <option value="lg">{t("settings.printing.fontSizes.lg")}</option>
+                          <option value="xl">{t("settings.printing.fontSizes.xl")}</option>
+                          <option value="auto">{t("settings.printing.fontSizes.auto")}</option>
                         </select>
                       </td>
                       <td className="py-2 pr-2">
@@ -1244,20 +1260,20 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                               onChange={(e) => updateField(index, { bold: e.target.checked })}
                               className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                             />
-                            Bold
+                            {t("settings.printing.bold")}
                           </label>
                           <select
-                            aria-label={`${FIELD_LABELS[f.field]} icon`}
+                            aria-label={t("settings.printing.fieldIconAriaLabel", { field: fieldLabel(f.field) })}
                             value={f.icon || "none"}
                             onChange={(e) => updateField(index, { icon: e.target.value as LabelTemplateField["icon"] })}
                             className={`${INLINE_INPUT_CLASS} px-2 py-1.5 text-xs`}
                           >
-                            <option value="none">No Icon</option>
-                            <option value="hourglass">Hourglass</option>
-                            <option value="snowflake">Snowflake</option>
-                            <option value="calendar">Calendar</option>
-                            <option value="box">Box</option>
-                            <option value="pin">Pin</option>
+                            <option value="none">{t("settings.printing.icons.none")}</option>
+                            <option value="hourglass">{t("settings.printing.icons.hourglass")}</option>
+                            <option value="snowflake">{t("settings.printing.icons.snowflake")}</option>
+                            <option value="calendar">{t("settings.printing.icons.calendar")}</option>
+                            <option value="box">{t("settings.printing.icons.box")}</option>
+                            <option value="pin">{t("settings.printing.icons.pin")}</option>
                           </select>
                         </div>
                       </td>
@@ -1266,7 +1282,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                           type="text"
                           value={f.prefix || ""}
                           onChange={(e) => updateField(index, { prefix: e.target.value })}
-                          placeholder={f.field === "custom_text" ? "Custom text" : "Prefix"}
+                          placeholder={f.field === "custom_text" ? t("settings.printing.customTextPlaceholder") : t("settings.printing.prefixPlaceholder")}
                           className={`${INLINE_INPUT_CLASS} w-24 px-2 py-1.5 text-xs`}
                         />
                       </td>
@@ -1274,7 +1290,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            aria-label={`Move ${FIELD_LABELS[f.field]} up`}
+                            aria-label={t("settings.printing.moveUpAriaLabel", { field: fieldLabel(f.field) })}
                             disabled={posInCell === 0}
                             onClick={() => moveCellField(index, -1)}
                             className="rounded p-1 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-slate-800"
@@ -1283,7 +1299,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                           </button>
                           <button
                             type="button"
-                            aria-label={`Move ${FIELD_LABELS[f.field]} down`}
+                            aria-label={t("settings.printing.moveDownAriaLabel", { field: fieldLabel(f.field) })}
                             disabled={posInCell === selectedCellFields.length - 1}
                             onClick={() => moveCellField(index, 1)}
                             className="rounded p-1 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-slate-800"
@@ -1292,7 +1308,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                           </button>
                           <button
                             type="button"
-                            aria-label={`Delete ${FIELD_LABELS[f.field]}`}
+                            aria-label={t("settings.printing.deleteFieldAriaLabel", { field: fieldLabel(f.field) })}
                             onClick={() => updateField(index, { enabled: false })}
                             className="rounded p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/20"
                           >
@@ -1320,14 +1336,14 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   body: JSON.stringify({ content: JSON.stringify(spec, null, 2) }),
                 });
                 void qc.invalidateQueries({ queryKey: ["label-templates"] });
-                onFlash(`Saved custom ${activeEntity} template.`);
+                onFlash(t("settings.printing.templateSaved", { entity: t(`settings.printing.entityTypes.${activeEntity}`) }));
               } catch (err) {
-                onError(err instanceof Error ? err.message : "Invalid template");
+                onError(err instanceof Error ? err.message : t("settings.printing.invalidTemplate"));
               }
             }}
             className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
           >
-            Save Template
+            {t("settings.printing.saveTemplate")}
           </button>
           <button
             type="button"
@@ -1337,11 +1353,11 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               });
               setSpec(parseTemplateSpec(res.content));
               void qc.invalidateQueries({ queryKey: ["label-templates"] });
-              onFlash(`Reset ${activeEntity} template to built-in default.`);
+              onFlash(t("settings.printing.templateReset", { entity: t(`settings.printing.entityTypes.${activeEntity}`) }));
             }}
             className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
-            <RotateCcw className="h-3.5 w-3.5" /> Reset to Default
+            <RotateCcw className="h-3.5 w-3.5" /> {t("settings.printing.resetToDefault")}
           </button>
         </div>
       </section>

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Trans, useTranslation } from "react-i18next";
 import { ArrowLeft, Pencil, Plus, Trash2 } from "lucide-react";
 import { apiFetch, Category, StoreLayout } from "../api";
 import { ActionMenu } from "../components/ActionMenu";
@@ -20,6 +21,7 @@ function clearStoredLayoutIfMatches(deletedId: number) {
 }
 
 export const StoreLayoutsPage: React.FC = () => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [editorTarget, setEditorTarget] = useState<null | { layout: StoreLayout | null }>(null);
   const [deleteTarget, setDeleteTarget] = useState<StoreLayout | null>(null);
@@ -57,7 +59,7 @@ export const StoreLayoutsPage: React.FC = () => {
       setDeleteTarget(null);
       refreshStoreQueries(deletedId);
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Failed to delete store");
+      setDeleteError(err instanceof Error ? err.message : t("stores.deleteError"));
     } finally {
       setDeleting(false);
     }
@@ -69,17 +71,17 @@ export const StoreLayoutsPage: React.FC = () => {
         <div className="flex min-w-0 items-center gap-3">
           <Link
             to="/shopping"
-            aria-label="Back to Shopping"
+            aria-label={t("stores.backToShoppingAria")}
             className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-slate-900 dark:text-white sm:text-xl">
-              Stores
+              {t("stores.title")}
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Manage household stores for price tracking and optional Shopping aisle order.
+              {t("stores.subtitle")}
             </p>
           </div>
         </div>
@@ -90,13 +92,13 @@ export const StoreLayoutsPage: React.FC = () => {
           className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
         >
           <Plus className="h-4 w-4" />
-          New Store
+          {t("stores.newStore")}
         </button>
       </div>
 
       {isLoading ? (
         <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
-          Loading stores...
+          {t("stores.loading")}
         </div>
       ) : layouts.length === 0 ? (
         <div
@@ -104,7 +106,7 @@ export const StoreLayoutsPage: React.FC = () => {
           className="rounded-2xl border border-dashed border-slate-200 px-6 py-16 text-center dark:border-slate-800"
         >
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            No stores yet. Create one to track item prices or customize your aisle order.
+            {t("stores.empty")}
           </p>
           <button
             type="button"
@@ -112,7 +114,7 @@ export const StoreLayoutsPage: React.FC = () => {
             className="mt-3 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
           >
             <Plus className="h-4 w-4" />
-            New Store
+            {t("stores.newStore")}
           </button>
         </div>
       ) : (
@@ -120,12 +122,16 @@ export const StoreLayoutsPage: React.FC = () => {
           {layouts.map((layout) => {
             const orderedCount = layout.categories.filter((c) => !c.excluded).length;
             const excludedCount = layout.categories.filter((c) => c.excluded).length;
+            const catCountLabel = t("stores.aisleCategoryCount", { count: orderedCount });
             const summary =
               layout.categories.length === 0
-                ? "Default category order"
-                : `${orderedCount} aisle ${orderedCount === 1 ? "category" : "categories"}${
-                    excludedCount > 0 ? ` · ${excludedCount} excluded` : ""
-                  }`;
+                ? t("stores.defaultCategoryOrder")
+                : excludedCount > 0
+                  ? t("stores.aisleCategorySummaryWithExcluded", {
+                      categories: catCountLabel,
+                      excluded: excludedCount,
+                    })
+                  : catCountLabel;
             return (
               <div
                 key={layout.id}
@@ -143,9 +149,9 @@ export const StoreLayoutsPage: React.FC = () => {
 
                 <div className="flex shrink-0 items-center gap-2">
                   <ActionMenu
-                    triggerAriaLabel={`Actions for ${layout.name}`}
-                    sheetTitle="Store actions"
-                    menuAriaLabel={`Actions for ${layout.name}`}
+                    triggerAriaLabel={t("stores.actionsForAria", { name: layout.name })}
+                    sheetTitle={t("stores.actionsSheetTitle")}
+                    menuAriaLabel={t("stores.actionsForAria", { name: layout.name })}
                     triggerClassName="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     groups={[
                       {
@@ -153,7 +159,7 @@ export const StoreLayoutsPage: React.FC = () => {
                         items: [
                           {
                             key: "edit",
-                            label: "Edit",
+                            label: t("common.edit"),
                             icon: Pencil,
                             onClick: () => setEditorTarget({ layout }),
                           },
@@ -164,7 +170,7 @@ export const StoreLayoutsPage: React.FC = () => {
                         items: [
                           {
                             key: "delete",
-                            label: "Delete",
+                            label: t("common.delete"),
                             icon: Trash2,
                             destructive: true,
                             onClick: () => {
@@ -201,13 +207,16 @@ export const StoreLayoutsPage: React.FC = () => {
 
       {deleteTarget && (
         <ConfirmModal
-          title="Delete Store"
+          title={t("stores.deleteTitle")}
           description={
-            <>
-              Delete <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong>? Historical prices stay intact, and any client using it will fall back to All Stores without changing items in your list or cart.
-            </>
+            <Trans
+              t={t}
+              i18nKey="stores.deleteDescription"
+              values={{ name: deleteTarget.name }}
+              components={{ strong: <strong className="text-slate-900 dark:text-white" /> }}
+            />
           }
-          confirmLabel="Delete Store"
+          confirmLabel={t("stores.deleteConfirm")}
           busy={deleting}
           error={deleteError}
           onCancel={() => {

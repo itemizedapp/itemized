@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { CheckSquare, Loader2, MoreHorizontal, X } from "lucide-react";
 import {
   ActionMenuGroup,
@@ -52,12 +53,14 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
   entityLabel,
   busy,
   testIds,
-  mobileSheetAriaLabel = "Bulk actions",
+  mobileSheetAriaLabel,
   primaryActions,
   overflowGroups,
   onClearSelection,
   onToggleSelectAll,
 }) => {
+  const { t } = useTranslation();
+  const resolvedMobileSheetAriaLabel = mobileSheetAriaLabel ?? t("bulk.ariaLabel");
   const { setMobileDock } = useMobileDock();
   const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
   const [desktopMorePlacement, setDesktopMorePlacement] = useState<"up" | "down">("up");
@@ -186,12 +189,12 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
         <button
           type="button"
           disabled={busy}
-          aria-label="Clear selection"
+          aria-label={t("bulk.clearSelection")}
           onClick={() => onClearSelectionRef.current()}
           className="flex flex-col items-center justify-center gap-0.5 border-r border-slate-200 px-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
         >
           <X className="h-5 w-5 shrink-0" />
-          <span className="truncate">Clear ({selectedCount})</span>
+          <span className="truncate">{t("bulk.clearCount", { count: selectedCount })}</span>
         </button>
 
         {actions.map((action, idx) => {
@@ -222,19 +225,19 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
         <button
           type="button"
           disabled={busy}
-          aria-label="More bulk actions"
+          aria-label={t("bulk.moreActions")}
           aria-expanded={mobileSheetOpen}
           onClick={() => setMobileSheetOpen((open) => !open)}
           className="flex flex-col items-center justify-center gap-0.5 border-l border-slate-200 px-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
         >
           <MoreHorizontal className="h-5 w-5 shrink-0" />
-          <span>More</span>
+          <span>{t("bulk.more")}</span>
         </button>
       </div>
     );
 
     return () => setMobileDock(null);
-  }, [selectedCount, busy, mobileSheetOpen, primaryKeysSignature, testIds.mobileDock, setMobileDock]);
+  }, [selectedCount, busy, mobileSheetOpen, primaryKeysSignature, testIds.mobileDock, setMobileDock, t]);
 
   if (selectedCount === 0) return null;
 
@@ -250,15 +253,15 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
         <button
           type="button"
           disabled={busy}
-          aria-label="Clear selection"
-          title="Clear selection"
+          aria-label={t("bulk.clearSelection")}
+          title={t("bulk.clearSelection")}
           onClick={onClearSelection}
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
         >
           <X className="h-4 w-4" />
         </button>
         <span className="pr-1 font-semibold text-indigo-800 dark:text-indigo-200">
-          {selectedCount} selected:
+          {t("bulk.selectedCount", { count: selectedCount })}
         </span>
 
         {primaryActions.map((action) => {
@@ -294,7 +297,7 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-2.5 font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
-              <span>More</span>
+              <span>{t("bulk.more")}</span>
             </button>
 
             {desktopMoreOpen && (
@@ -302,7 +305,7 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
                 ref={desktopMoreMenuRef}
                 role="menu"
                 data-testid={testIds.desktopMoreMenu}
-                aria-label="More bulk actions"
+                aria-label={t("bulk.moreActions")}
                 style={desktopMoreMaxHeight !== undefined ? { maxHeight: desktopMoreMaxHeight } : undefined}
                 className={`absolute right-0 w-48 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl dark:border-slate-700 dark:bg-slate-900 ${
                   desktopMorePlacement === "up" ? "bottom-full mb-2" : "top-full mt-2"
@@ -323,9 +326,9 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
       {/* Mobile & tablet upward More action sheet (< 1024px) */}
       {mobileSheetOpen && (
         <ActionMenuSheet
-          title={`Actions for ${selectedCount} selected ${entityText}`}
-          ariaLabel={mobileSheetAriaLabel}
-          closeAriaLabel="Close bulk actions"
+          title={t("bulk.sheetTitle", { count: selectedCount, entity: entityText })}
+          ariaLabel={resolvedMobileSheetAriaLabel}
+          closeAriaLabel={t("bulk.closeActions")}
           testId={testIds.mobileSheet}
           busy={busy}
           groups={overflowGroups}
@@ -338,7 +341,7 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
               className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <CheckSquare className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
-              <span>{allSelected ? "Deselect all" : `Select all (${totalCount})`}</span>
+              <span>{allSelected ? t("bulk.deselectAll") : t("bulk.selectAllCount", { count: totalCount })}</span>
             </button>
           }
         />

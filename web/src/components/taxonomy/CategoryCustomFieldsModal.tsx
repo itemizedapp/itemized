@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, GripVertical, Lock, Pencil, Trash2, X } from "lucide-react";
 import {
@@ -27,6 +28,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
   category,
   onClose,
 }) => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [newName, setNewName] = useState("");
   const [newKey, setNewKey] = useState("");
@@ -93,7 +95,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
       setNewSensitive(false);
       invalidate();
     } catch (err) {
-      setPanelError(err instanceof Error ? err.message : "Failed to create custom field");
+      setPanelError(err instanceof Error ? err.message : t("taxonomy.customFields.createError"));
     } finally {
       setSubmitting(false);
     }
@@ -112,7 +114,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
       setEditingFieldId(null);
       invalidate();
     } catch (err) {
-      setPanelError(err instanceof Error ? err.message : "Failed to update custom field");
+      setPanelError(err instanceof Error ? err.message : t("taxonomy.customFields.updateError"));
     }
   };
 
@@ -147,7 +149,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
       if (previousData) {
         qc.setQueryData<{ fields: CategoryCustomField[] }>(queryKey, previousData);
       }
-      setPanelError(err instanceof Error ? err.message : "Failed to reorder custom fields");
+      setPanelError(err instanceof Error ? err.message : t("taxonomy.customFields.reorderError"));
       void qc.invalidateQueries({ queryKey });
     }
   };
@@ -178,7 +180,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
       setDeleteTarget(null);
       invalidate();
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Failed to delete custom field");
+      setDeleteError(err instanceof Error ? err.message : t("taxonomy.customFields.deleteError"));
     } finally {
       setDeleting(false);
     }
@@ -188,13 +190,13 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
     <>
     <ModalSheet
       onClose={onClose}
-      ariaLabel={`Custom fields for ${category.name}`}
+      ariaLabel={t("taxonomy.customFields.modalAria", { name: category.name })}
       maxWidthClassName="max-w-xl"
       surface="slate-900"
     >
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div className="min-w-0">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Custom Fields</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("taxonomy.customFields.title")}</h2>
             <p className="truncate text-xs text-slate-500 dark:text-slate-400">
               {category.hierarchy_name || category.name}
             </p>
@@ -202,7 +204,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close custom fields"
+            aria-label={t("taxonomy.customFields.closeAria")}
             className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -220,13 +222,13 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
           )}
 
           {isLoading ? (
-            <div className="text-slate-500">Loading custom fields...</div>
+            <div className="text-slate-500">{t("taxonomy.customFields.loading")}</div>
           ) : (
             <>
               {inheritedFields.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                    Inherited (read-only)
+                    {t("taxonomy.customFields.inheritedHeading")}
                   </div>
                   <div className="space-y-1">
                     {inheritedFields.map((f) => (
@@ -248,17 +250,19 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                           </span>
                           {f.required && (
                             <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
-                              Required
+                              {t("taxonomy.customFields.required")}
                             </span>
                           )}
                           {f.sensitive && (
                             <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
-                              <Lock className="h-2.5 w-2.5" /> Sensitive
+                              <Lock className="h-2.5 w-2.5" /> {t("taxonomy.customFields.sensitive")}
                             </span>
                           )}
                         </div>
                         <span className="text-[10px] text-slate-500">
-                          from {f.category_name || "parent"}
+                          {t("taxonomy.customFields.fromCategory", {
+                            name: f.category_name || t("taxonomy.customFields.parentFallback"),
+                          })}
                         </span>
                       </div>
                     ))}
@@ -268,10 +272,10 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
 
               <div className="space-y-1.5">
                 <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                  Direct Fields
+                  {t("taxonomy.customFields.directFieldsHeading")}
                 </div>
                 {directFields.length === 0 ? (
-                  <div className="text-slate-500">No direct custom fields defined on this category yet.</div>
+                  <div className="text-slate-500">{t("taxonomy.customFields.noDirectFields")}</div>
                 ) : (
                   <div className="space-y-1.5">
                     {directFields.map((f, idx) =>
@@ -285,7 +289,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                             required
                             value={editFieldName}
                             onChange={(e) => setEditFieldName(e.target.value)}
-                            aria-label={`Edit field name ${f.name}`}
+                            aria-label={t("taxonomy.customFields.editFieldNameAria", { name: f.name })}
                             className="min-w-[140px] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                           />
                           <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
@@ -296,32 +300,32 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                               type="checkbox"
                               checked={editFieldRequired}
                               onChange={(e) => setEditFieldRequired(e.target.checked)}
-                              aria-label={`Edit required for ${f.name}`}
+                              aria-label={t("taxonomy.customFields.editRequiredAria", { name: f.name })}
                             />
-                            Required
+                            {t("taxonomy.customFields.required")}
                           </label>
                           <label className="inline-flex items-center gap-1 text-xs text-slate-700 dark:text-slate-300">
                             <input
                               type="checkbox"
                               checked={editFieldSensitive}
                               onChange={(e) => setEditFieldSensitive(e.target.checked)}
-                              aria-label={`Edit sensitive for ${f.name}`}
+                              aria-label={t("taxonomy.customFields.editSensitiveAria", { name: f.name })}
                             />
-                            Sensitive
+                            {t("taxonomy.customFields.sensitive")}
                           </label>
                           <div className="flex items-center gap-1">
                             <button
                               type="submit"
                               className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white"
                             >
-                              Save
+                              {t("common.save")}
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingFieldId(null)}
                               className="rounded border border-slate-300 px-2.5 py-1 text-[11px] text-slate-700 dark:border-slate-700 dark:text-slate-300"
                             >
-                              Cancel
+                              {t("common.cancel")}
                             </button>
                           </div>
                         </form>
@@ -346,7 +350,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                             >
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <button
-                                  {...sortable.getHandleProps(idx, `Drag to reorder ${f.name}`)}
+                                  {...sortable.getHandleProps(idx, t("taxonomy.customFields.dragToReorderAria", { name: f.name }))}
                                   className="shrink-0 cursor-grab select-none rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing disabled:cursor-default disabled:opacity-30 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300"
                                 >
                                   <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
@@ -363,12 +367,12 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                             </span>
                             {f.required && (
                               <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
-                                Required
+                                {t("taxonomy.customFields.required")}
                               </span>
                             )}
                             {f.sensitive && (
                               <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
-                                <Lock className="h-2.5 w-2.5" /> Sensitive
+                                <Lock className="h-2.5 w-2.5" /> {t("taxonomy.customFields.sensitive")}
                               </span>
                             )}
                           </div>
@@ -376,7 +380,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                             <button
                               type="button"
                               disabled={idx === 0}
-                              aria-label={`Move ${f.name} up`}
+                              aria-label={t("taxonomy.customFields.moveUpAria", { name: f.name })}
                               onClick={() => void handleMove(idx, -1)}
                               className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30 dark:hover:bg-slate-800"
                             >
@@ -385,7 +389,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                             <button
                               type="button"
                               disabled={idx === directFields.length - 1}
-                              aria-label={`Move ${f.name} down`}
+                              aria-label={t("taxonomy.customFields.moveDownAria", { name: f.name })}
                               onClick={() => void handleMove(idx, 1)}
                               className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30 dark:hover:bg-slate-800"
                             >
@@ -393,7 +397,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                             </button>
                             <button
                               type="button"
-                              aria-label={`Edit field ${f.name}`}
+                              aria-label={t("taxonomy.customFields.editFieldAria", { name: f.name })}
                               onClick={() => {
                                 setEditingFieldId(f.id);
                                 setEditFieldName(f.name);
@@ -407,7 +411,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                             </button>
                             <button
                               type="button"
-                              aria-label={`Delete field ${f.name}`}
+                              aria-label={t("taxonomy.customFields.deleteFieldAria", { name: f.name })}
                               onClick={() => void handleDelete(f)}
                               className="rounded p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                             >
@@ -427,43 +431,43 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
 
           <form onSubmit={(e) => void handleAdd(e)} className="space-y-2.5 border-t border-slate-200 pt-3 dark:border-slate-800">
             <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
-              Add Field
+              {t("taxonomy.customFields.addFieldHeading")}
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 required
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="Field name (e.g. Serial Number)"
-                aria-label="New custom field name"
+                placeholder={t("taxonomy.customFields.fieldNamePlaceholder")}
+                aria-label={t("taxonomy.customFields.fieldNameAria")}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               />
               <input
                 value={newKey}
                 onChange={(e) => setNewKey(e.target.value)}
-                placeholder="Key (optional, auto)"
-                aria-label="New custom field key"
+                placeholder={t("taxonomy.customFields.fieldKeyPlaceholder")}
+                aria-label={t("taxonomy.customFields.fieldKeyAria")}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               />
               <select
                 value={newScope}
                 onChange={(e) => setNewScope(e.target.value as CustomFieldScope)}
-                aria-label="New custom field scope"
+                aria-label={t("taxonomy.customFields.fieldScopeAria")}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
-                <option value="product">Product (variant override)</option>
-                <option value="item">Item</option>
+                <option value="product">{t("taxonomy.customFields.scopeProduct")}</option>
+                <option value="item">{t("taxonomy.customFields.scopeItem")}</option>
               </select>
               <select
                 value={newType}
                 onChange={(e) => setNewType(e.target.value as CustomFieldType)}
-                aria-label="New custom field type"
+                aria-label={t("taxonomy.customFields.fieldTypeAria")}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
-                <option value="text">Text</option>
-                <option value="number">Number</option>
-                <option value="boolean">Yes/No</option>
-                <option value="image">Image</option>
+                <option value="text">{t("taxonomy.customFields.typeText")}</option>
+                <option value="number">{t("taxonomy.customFields.typeNumber")}</option>
+                <option value="boolean">{t("taxonomy.customFields.typeBoolean")}</option>
+                <option value="image">{t("taxonomy.customFields.typeImage")}</option>
               </select>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -474,22 +478,22 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                       type="checkbox"
                       checked={newRequired}
                       onChange={(e) => setNewRequired(e.target.checked)}
-                      aria-label="New custom field required"
+                      aria-label={t("taxonomy.customFields.newRequiredAria")}
                     />
-                    Required
+                    {t("taxonomy.customFields.required")}
                   </label>
                   <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300">
                     <input
                       type="checkbox"
                       checked={newSensitive}
                       onChange={(e) => setNewSensitive(e.target.checked)}
-                      aria-label="New custom field sensitive"
+                      aria-label={t("taxonomy.customFields.newSensitiveAria")}
                     />
-                    Sensitive (mask in UI &amp; omit from list/API-token responses)
+                    {t("taxonomy.customFields.sensitiveLabel")}
                   </label>
                 </div>
                 <p className="text-[10px] text-slate-500">
-                  Sensitive prevents accidental exposure in lists and API polling; values are not encrypted at rest.
+                  {t("taxonomy.customFields.sensitiveHint")}
                 </p>
               </div>
               <button
@@ -497,7 +501,7 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
                 disabled={submitting}
                 className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
               >
-                {submitting ? "Adding..." : "Add Field"}
+                {submitting ? t("taxonomy.customFields.adding") : t("taxonomy.customFields.addField")}
               </button>
             </div>
           </form>
@@ -509,22 +513,23 @@ export const CategoryCustomFieldsModal: React.FC<CategoryCustomFieldsModalProps>
             onClick={onClose}
             className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            Done
+            {t("taxonomy.customFields.done")}
           </button>
         </div>
     </ModalSheet>
 
     {deleteTarget && (
       <ConfirmModal
-        title="Delete Custom Field"
+        title={t("taxonomy.customFields.deleteTitle")}
         description={
-          <>
-            Delete custom field{" "}
-            <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong>? This
-            also deletes all stored values for this field.
-          </>
+          <Trans
+            t={t}
+            i18nKey="taxonomy.customFields.deleteDescription"
+            values={{ name: deleteTarget.name }}
+            components={{ strong: <strong className="text-slate-900 dark:text-white" /> }}
+          />
         }
-        confirmLabel="Delete Field"
+        confirmLabel={t("taxonomy.customFields.deleteConfirm")}
         busy={deleting}
         error={deleteError}
         zIndexClassName="z-[60]"

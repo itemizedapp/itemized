@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { apiFetch, Category, Location } from "../../api";
 import { collectDescendantIds, HierarchySelect } from "../HierarchySelect";
@@ -21,6 +22,7 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
   onClose,
   onSaved,
 }) => {
+  const { t } = useTranslation();
   const isEdit = category !== null;
   const [name, setName] = useState(category?.name ?? "");
   const [parentId, setParentId] = useState<number | null>(
@@ -41,16 +43,19 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
   }, [categories, category, isEdit]);
 
   const inheritedDefaultLabel = useMemo(() => {
-    if (parentId == null) return "None";
+    if (parentId == null) return t("common.none");
     const parent = categories.find((c) => c.id === parentId);
     if (!parent?.effective_default_location_id || !parent.effective_default_location_name) {
-      return "None";
+      return t("common.none");
     }
     const sourceName = parent.default_location_inherited
       ? parent.default_location_source_category_name || parent.name
       : parent.name;
-    return `Inherit from ${sourceName} (${parent.effective_default_location_name})`;
-  }, [categories, parentId]);
+    return t("taxonomy.categoryModal.inheritFrom", {
+      source: sourceName,
+      location: parent.effective_default_location_name,
+    });
+  }, [categories, parentId, t]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -69,7 +74,7 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
     if (saving) return;
     const trimmed = name.trim();
     if (!trimmed) {
-      setError("Category name is required.");
+      setError(t("taxonomy.categoryModal.nameRequired"));
       nameInputRef.current?.focus();
       return;
     }
@@ -102,7 +107,7 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
         if (addAnother) {
           setName("");
           setDefaultLocationId(null);
-          setAddedNotice(`Added "${trimmed}".`);
+          setAddedNotice(t("taxonomy.categoryModal.addedNotice", { name: trimmed }));
           requestAnimationFrame(() => nameInputRef.current?.focus());
         } else {
           onClose();
@@ -113,15 +118,17 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
         err instanceof Error
           ? err.message
           : isEdit
-            ? "Failed to update category"
-            : "Failed to create category"
+            ? t("taxonomy.categoryModal.updateError")
+            : t("taxonomy.categoryModal.createError")
       );
     } finally {
       setSaving(false);
     }
   };
 
-  const title = isEdit ? "Edit Category" : "New Category";
+  const title = isEdit
+    ? t("taxonomy.categoryModal.editTitle")
+    : t("taxonomy.categoryModal.newTitle");
 
   return (
     <ModalSheet
@@ -139,7 +146,7 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
             type="button"
             disabled={saving}
             onClick={onClose}
-            aria-label="Close category modal"
+            aria-label={t("taxonomy.categoryModal.closeAria")}
             className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -173,7 +180,7 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
           )}
 
           <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-            Name
+            {t("common.name")}
             <input
               ref={nameInputRef}
               required
@@ -183,29 +190,37 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
                 setName(e.target.value);
                 if (error) setError(null);
               }}
-              placeholder="e.g. Produce"
-              aria-label={isEdit ? "Edit category name" : "Category name"}
+              placeholder={t("taxonomy.categoryModal.namePlaceholder")}
+              aria-label={
+                isEdit
+                  ? t("taxonomy.categoryModal.editNameAria")
+                  : t("taxonomy.categoryModal.nameAria")
+              }
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           </label>
 
           <div className="space-y-1">
             <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Parent
+              {t("taxonomy.categoryModal.parent")}
             </span>
             <HierarchySelect
               items={parentOptions}
               value={parentId}
               onChange={setParentId}
               allowEmpty
-              emptyLabel="Top-level"
-              ariaLabel={isEdit ? "Edit parent category" : "Parent category"}
+              emptyLabel={t("taxonomy.categoryModal.topLevel")}
+              ariaLabel={
+                isEdit
+                  ? t("taxonomy.categoryModal.editParentAria")
+                  : t("taxonomy.categoryModal.parentAria")
+              }
             />
           </div>
 
           <div className="space-y-1">
             <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Default Location
+              {t("taxonomy.categoryModal.defaultLocation")}
             </span>
             <HierarchySelect
               items={locations}
@@ -213,7 +228,11 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
               onChange={setDefaultLocationId}
               allowEmpty
               emptyLabel={inheritedDefaultLabel}
-              ariaLabel={isEdit ? "Edit default location" : "Default location"}
+              ariaLabel={
+                isEdit
+                  ? t("taxonomy.categoryModal.editDefaultLocationAria")
+                  : t("taxonomy.categoryModal.defaultLocationAria")
+              }
             />
           </div>
         </form>
@@ -225,7 +244,7 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
             onClick={onClose}
             className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           {!isEdit && (
             <button
@@ -234,7 +253,7 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
               onClick={() => void submit(true)}
               className="rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
             >
-              Save &amp; Add Another
+              {t("taxonomy.categoryModal.saveAndAddAnother")}
             </button>
           )}
           <button
@@ -243,7 +262,11 @@ export const CategoryModal: React.FC<CategoryModalProps> = ({
             disabled={saving}
             className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
           >
-            {saving ? "Saving..." : isEdit ? "Save" : "Create"}
+            {saving
+              ? t("common.saving")
+              : isEdit
+                ? t("common.save")
+                : t("taxonomy.categoryModal.create")}
           </button>
         </div>
     </ModalSheet>

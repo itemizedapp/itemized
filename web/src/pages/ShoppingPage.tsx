@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -46,6 +47,7 @@ import {
   usePrintersEnabled,
   useReceiptMatchEnabled,
 } from "../api";
+import { i18n } from "../i18n";
 import { formatMinorUnits } from "../utils/currency";
 import { formatMeasurement } from "../components/MeasurementFields";
 import { BarcodeScanner } from "../components/BarcodeScanner";
@@ -114,11 +116,12 @@ function writeStoredLayoutId(id: number | null): void {
 }
 
 function formatShortDate(iso: string | null | undefined): string {
-  if (!iso) return "No due date";
+  if (!iso) return i18n.t("shopping.noDueDate");
   return iso;
 }
 
 export const ShoppingPage: React.FC = () => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const { openScanner } = useScannerControl();
@@ -424,7 +427,7 @@ export const ShoppingPage: React.FC = () => {
       void qc.invalidateQueries({ queryKey: ["shopping-list"] });
       invalidateInventoryQueries(qc);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to add item to list");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.addToList"));
     } finally {
       setAddingToList(false);
     }
@@ -438,7 +441,7 @@ export const ShoppingPage: React.FC = () => {
       return;
     }
     if (!newProdCatId || !newProdLocId) {
-      setPageError("Select a category and default location for the new product.");
+      setPageError(t("shopping.errors.missingCategoryAndLocation"));
       return;
     }
     setAddingToList(true);
@@ -461,7 +464,7 @@ export const ShoppingPage: React.FC = () => {
       void qc.invalidateQueries({ queryKey: ["shopping-list"] });
       invalidateInventoryQueries(qc);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to create product");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.createProduct"));
     } finally {
       setAddingToList(false);
     }
@@ -486,12 +489,14 @@ export const ShoppingPage: React.FC = () => {
         applyShoppingUpdate(res.shopping);
       }
       showStatusNotice(
-        qty > 1 ? `Added ${qty} × ${item.name} to cart.` : `Added ${item.name} to cart.`
+        qty > 1
+          ? t("shopping.notices.addedToCartMany", { count: qty, name: item.name })
+          : t("shopping.notices.addedToCartOne", { name: item.name })
       );
       void qc.invalidateQueries({ queryKey: ["shopping"] });
       void qc.invalidateQueries({ queryKey: ["shopping-list"] });
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to add item to cart");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.addToCart"));
     }
   };
 
@@ -504,7 +509,7 @@ export const ShoppingPage: React.FC = () => {
       });
       applyShoppingUpdate(res.shopping);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to hide item");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.hideItem"));
     }
   };
 
@@ -527,18 +532,16 @@ export const ShoppingPage: React.FC = () => {
         applyShoppingUpdate(res.shopping);
       }
       if (res.removed) {
-        showStatusNotice(`Removed ${item.name} from shopping list.`);
+        showStatusNotice(t("shopping.notices.removedFromList", { name: item.name }));
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 422) {
         void qc.invalidateQueries({ queryKey: ["shopping"] });
         void qc.invalidateQueries({ queryKey: ["shopping-list"] });
-        showStatusNotice(
-          `${item.name} requires at least its minimum-stock replenishment quantity.`
-        );
+        showStatusNotice(t("shopping.notices.minStockRequired", { name: item.name }));
       } else {
         setPageError(
-          err instanceof Error ? err.message : "Failed to update needed quantity"
+          err instanceof Error ? err.message : t("shopping.errors.updateNeededQty")
         );
       }
     } finally {
@@ -557,7 +560,7 @@ export const ShoppingPage: React.FC = () => {
       );
       applyShoppingUpdate(res.shopping);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to restore item");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.restoreItem"));
     }
   };
 
@@ -579,7 +582,7 @@ export const ShoppingPage: React.FC = () => {
       );
       applyShoppingUpdate(res.shopping);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to update quantity");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.updateQty"));
     }
   };
 
@@ -592,7 +595,7 @@ export const ShoppingPage: React.FC = () => {
       );
       applyShoppingUpdate(res.shopping);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to remove item");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.removeItem"));
     }
   };
 
@@ -605,9 +608,9 @@ export const ShoppingPage: React.FC = () => {
         method: "DELETE",
       });
       applyShoppingUpdate(res.shopping);
-      showStatusNotice("Cart cleared.");
+      showStatusNotice(t("shopping.notices.cartCleared"));
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to clear cart");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.clearCart"));
     } finally {
       setClearingCart(false);
     }
@@ -628,14 +631,14 @@ export const ShoppingPage: React.FC = () => {
       for (const url of res.pdf_urls || []) {
         await openPDFForPrint(url);
       }
-      showStatusNotice(`Created ${res.created_count} inventory item(s).`);
+      showStatusNotice(t("shopping.notices.createdItems", { count: res.created_count }));
       setActiveTab("put-away");
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to finish shopping");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.finishShopping"));
     } finally {
       setCommitting(false);
     }
-  }, [applyShoppingUpdate, committing, qc, setActiveTab]);
+  }, [applyShoppingUpdate, committing, qc, setActiveTab, showStatusNotice, t]);
 
   const handleFinishAndPrintClick = useCallback(() => {
     if (cartItems.length === 0) return;
@@ -711,11 +714,11 @@ export const ShoppingPage: React.FC = () => {
       const defaultUpdated = (res.default_location_updated ?? 0) > 0 || updateDefaultLocation;
       showStatusNotice(
         defaultUpdated
-          ? `Placed ${res.transferred} item(s) and updated default location.`
-          : `Placed ${res.transferred} item(s).`
+          ? t("shopping.notices.placedItemsUpdatedDefault", { count: res.transferred })
+          : t("shopping.notices.placedItems", { count: res.transferred })
       );
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to put away items");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.putAway"));
     } finally {
       setTransferring(false);
     }
@@ -730,7 +733,7 @@ export const ShoppingPage: React.FC = () => {
         body: JSON.stringify({ input: code.trim() }),
       });
       if (res.kind !== "location") {
-        setLocationScanError("Scanned code is not a recognized location QR.");
+        setLocationScanError(t("shopping.errors.notLocationQr"));
         return;
       }
       setPutAwayLocId(res.location.id);
@@ -740,13 +743,15 @@ export const ShoppingPage: React.FC = () => {
         setLocationScanError(null);
         setLocationScanOpen(false);
       } else {
-        showStatusNotice(`Selected location ${res.location.hierarchy_name}`);
+        showStatusNotice(
+          t("shopping.notices.selectedLocation", { name: res.location.hierarchy_name })
+        );
         setLocationScanError(null);
         setLocationScanOpen(false);
       }
     } catch (err) {
       setLocationScanError(
-        err instanceof Error ? err.message : "Failed to resolve location QR"
+        err instanceof Error ? err.message : t("shopping.errors.resolveLocationQr")
       );
     }
   };
@@ -771,9 +776,9 @@ export const ShoppingPage: React.FC = () => {
       for (const url of res.pdf_urls || []) {
         await openPDFForPrint(url);
       }
-      showStatusNotice(`Reprinted labels for ${targetIds.length} item(s).`);
+      showStatusNotice(t("shopping.notices.reprintedLabels", { count: targetIds.length }));
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Unable to reprint labels.");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.reprintLabels"));
     } finally {
       setReprinting(false);
     }
@@ -806,12 +811,12 @@ export const ShoppingPage: React.FC = () => {
       }
       if (placingSelected) {
         const placedCount = res.placed ?? selectedIds.length;
-        showStatusNotice(`Placed ${placedCount} item(s) in default location.`);
+        showStatusNotice(t("shopping.notices.placedItemsInDefault", { count: placedCount }));
       } else {
         setActiveTab("list");
       }
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to finish put-away");
+      setPageError(err instanceof Error ? err.message : t("shopping.errors.finishPutAway"));
     } finally {
       setCompletingPutAway(false);
     }
@@ -823,6 +828,7 @@ export const ShoppingPage: React.FC = () => {
     selectedPutAwayIds,
     setActiveTab,
     showStatusNotice,
+    t,
   ]);
 
   const openScannerRef = useRef(openScanner);
@@ -857,7 +863,7 @@ export const ShoppingPage: React.FC = () => {
             className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white transition active:bg-indigo-700"
           >
             <ScanBarcode className="h-5 w-5" />
-            <span>Scan</span>
+            <span>{t("shopping.mobileDock.scan")}</span>
           </button>
           <button
             type="button"
@@ -879,7 +885,7 @@ export const ShoppingPage: React.FC = () => {
                 </span>
               )}
             </span>
-            <span>In Cart</span>
+            <span>{t("shopping.mobileDock.inCart")}</span>
           </button>
         </div>
       );
@@ -902,7 +908,7 @@ export const ShoppingPage: React.FC = () => {
             className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white transition active:bg-indigo-700"
           >
             <ScanBarcode className="h-5 w-5" />
-            <span>Scan</span>
+            <span>{t("shopping.mobileDock.scan")}</span>
           </button>
           <button
             type="button"
@@ -916,7 +922,9 @@ export const ShoppingPage: React.FC = () => {
               <PackageCheck className="h-5 w-5" />
             )}
             <span className="truncate">
-              {printersEnabled ? "Finish & Print" : "Finish Shopping"}
+              {printersEnabled
+                ? t("shopping.mobileDock.finishAndPrint")
+                : t("shopping.mobileDock.finishShopping")}
             </span>
           </button>
         </div>
@@ -939,7 +947,7 @@ export const ShoppingPage: React.FC = () => {
             className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-2 text-xs font-semibold text-white transition active:bg-indigo-700 disabled:opacity-40"
           >
             <MapPin className="h-5 w-5" />
-            <span>Set Location</span>
+            <span>{t("shopping.mobileDock.setLocation")}</span>
           </button>
           <button
             type="button"
@@ -949,7 +957,9 @@ export const ShoppingPage: React.FC = () => {
           >
             <CheckCircle2 className="h-5 w-5" />
             <span className="truncate">
-              {selectedPutAwayIds.length > 0 ? "Default Location" : "Done"}
+              {selectedPutAwayIds.length > 0
+                ? t("shopping.mobileDock.defaultLocation")
+                : t("shopping.mobileDock.done")}
             </span>
           </button>
         </div>
@@ -966,6 +976,7 @@ export const ShoppingPage: React.FC = () => {
     selectedPutAwayIds.length,
     transferring,
     setMobileDock,
+    t,
   ]);
 
   const activeStoreLayout = useMemo(
@@ -979,7 +990,7 @@ export const ShoppingPage: React.FC = () => {
     <div className="mx-auto max-w-4xl space-y-4">
       {printWarnings.length > 0 && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
-          <div className="font-semibold">Label printer warnings:</div>
+          <div className="font-semibold">{t("shopping.printWarningsTitle")}</div>
           <ul className="mt-1 list-disc pl-4">
             {printWarnings.map((w, i) => (
               <li key={i}>{w}</li>
@@ -991,7 +1002,7 @@ export const ShoppingPage: React.FC = () => {
       {/* Three Workspace Tabs */}
       <div
         role="tablist"
-        aria-label="Shopping workspace sections"
+        aria-label={t("shopping.tabs.ariaLabel")}
         className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900"
       >
         <button
@@ -1005,7 +1016,7 @@ export const ShoppingPage: React.FC = () => {
               : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
           }`}
         >
-          <span>List</span>
+          <span>{t("shopping.tabs.list")}</span>
           <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
             {counts.to_buy}
           </span>
@@ -1022,11 +1033,14 @@ export const ShoppingPage: React.FC = () => {
               : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
           }`}
         >
-          <span>In Cart</span>
+          <span>{t("shopping.tabs.inCart")}</span>
           {needsDetailsBadgeCount > 0 && readyCartCount > 0 ? (
             <span
               data-testid="tab-cart-split-badge"
-              title={`${needsDetailsBadgeCount} needing details, ${readyCartCount} ready`}
+              title={t("shopping.tabs.cartSplitBadgeTitle", {
+                needsDetails: needsDetailsBadgeCount,
+                ready: readyCartCount,
+              })}
               className="inline-flex items-center divide-x divide-slate-300/70 overflow-hidden rounded-full text-[11px] font-semibold leading-none dark:divide-slate-700/80"
             >
               <span
@@ -1045,7 +1059,9 @@ export const ShoppingPage: React.FC = () => {
           ) : needsDetailsBadgeCount > 0 ? (
             <span
               data-testid="tab-needs-details-badge"
-              title={`${needsDetailsBadgeCount} needing details`}
+              title={t("shopping.tabs.cartNeedsDetailsBadgeTitle", {
+                count: needsDetailsBadgeCount,
+              })}
               className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/25 dark:text-amber-300"
             >
               {needsDetailsBadgeCount}
@@ -1071,7 +1087,7 @@ export const ShoppingPage: React.FC = () => {
               : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
           }`}
         >
-          <span>Put Away</span>
+          <span>{t("shopping.tabs.putAway")}</span>
           <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
             {counts.put_away}
           </span>
@@ -1081,7 +1097,7 @@ export const ShoppingPage: React.FC = () => {
       {/* Loading State */}
       {loadingShopping && !shopping && (
         <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-          Loading shopping list...
+          {t("shopping.loading")}
         </div>
       )}
 
@@ -1092,18 +1108,18 @@ export const ShoppingPage: React.FC = () => {
           <div data-testid="shopping-list-toolbar" className="@container">
             <div data-testid="shopping-store-bar" className="flex flex-nowrap items-center gap-2">
               <label className="sr-only" htmlFor="store-layout-select">
-                Store
+                {t("shopping.toolbar.storeLabel")}
               </label>
               <select
                 id="store-layout-select"
-                aria-label="Store"
+                aria-label={t("shopping.toolbar.storeLabel")}
                 value={selectedStoreId != null ? String(selectedStoreId) : ""}
                 onChange={(e) =>
                   selectStoreLayout(e.target.value ? Number(e.target.value) : null)
                 }
                 className="min-h-[38px] min-w-0 flex-1 truncate rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-white"
               >
-                <option value="">All Stores</option>
+                <option value="">{t("shopping.toolbar.allStores")}</option>
                 {layouts.map((layout) => (
                   <option key={layout.id} value={String(layout.id)}>
                     {layout.name}
@@ -1113,12 +1129,12 @@ export const ShoppingPage: React.FC = () => {
 
               <Link
                 to="/shopping/stores"
-                aria-label="Manage Stores"
-                title="Manage Stores"
+                aria-label={t("shopping.toolbar.manageStores")}
+                title={t("shopping.toolbar.manageStores")}
                 className="flex min-h-[38px] min-w-[38px] shrink-0 self-stretch items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 @[540px]:min-w-0 @[540px]:self-auto @[540px]:px-3 @[540px]:py-2"
               >
                 <Settings className="h-4 w-4 shrink-0" />
-                <span className="hidden @[540px]:inline">Manage Stores</span>
+                <span className="hidden @[540px]:inline">{t("shopping.toolbar.manageStores")}</span>
               </Link>
 
               <button
@@ -1129,12 +1145,12 @@ export const ShoppingPage: React.FC = () => {
                     return !prev;
                   })
                 }
-                aria-label="Add to List"
-                title="Add to List"
+                aria-label={t("shopping.toolbar.addToList")}
+                title={t("shopping.toolbar.addToList")}
                 className="flex min-h-[38px] min-w-[38px] shrink-0 self-stretch items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 @[540px]:min-w-0 @[540px]:self-auto @[540px]:px-3.5 @[540px]:py-2"
               >
                 <Plus className="h-4 w-4 shrink-0" />
-                <span className="hidden @[540px]:inline">Add to List</span>
+                <span className="hidden @[540px]:inline">{t("shopping.toolbar.addToList")}</span>
               </button>
             </div>
           </div>
@@ -1156,8 +1172,8 @@ export const ShoppingPage: React.FC = () => {
                       setNewProdLocManuallyEdited(false);
                     }
                   }}
-                  placeholder="Search product or enter a new item name..."
-                  aria-label="Add to list product name"
+                  placeholder={t("shopping.addBar.placeholder")}
+                  aria-label={t("shopping.addBar.ariaLabel")}
                   className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 />
                 <button
@@ -1171,14 +1187,14 @@ export const ShoppingPage: React.FC = () => {
                   }}
                   className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-400"
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </button>
               </div>
 
               {trimmedAddQuery && addSearchHits.length > 0 && (
                 <div className="space-y-1">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Existing Products
+                    {t("shopping.addBar.existingProducts")}
                   </div>
                   {addSearchHits.map((p) => (
                     <button
@@ -1192,7 +1208,7 @@ export const ShoppingPage: React.FC = () => {
                         {p.name}
                       </span>
                       <span className="text-xs text-indigo-600 dark:text-indigo-400">
-                        + Pin to list
+                        {t("shopping.addBar.pinToList")}
                       </span>
                     </button>
                   ))}
@@ -1202,7 +1218,7 @@ export const ShoppingPage: React.FC = () => {
               {trimmedAddQuery && !exactNameMatch && (
                 <div className="space-y-2 border-t border-slate-200 pt-2 dark:border-slate-800">
                   <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Create &ldquo;{trimmedAddQuery}&rdquo; and add to list:
+                    {t("shopping.addBar.createPrompt", { name: trimmedAddQuery })}
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <HierarchySelect
@@ -1219,8 +1235,8 @@ export const ShoppingPage: React.FC = () => {
                           }
                         }
                       }}
-                      placeholder="Select category"
-                      ariaLabel="New product category"
+                      placeholder={t("shopping.addBar.selectCategory")}
+                      ariaLabel={t("shopping.addBar.newProductCategoryAria")}
                     />
                     <HierarchySelect
                       items={locations}
@@ -1229,8 +1245,8 @@ export const ShoppingPage: React.FC = () => {
                         setNewProdLocManuallyEdited(true);
                         setNewProdLocId(id || 0);
                       }}
-                      placeholder="Default location"
-                      ariaLabel="New product location"
+                      placeholder={t("shopping.addBar.defaultLocation")}
+                      ariaLabel={t("shopping.addBar.newProductLocationAria")}
                     />
                   </div>
                   <button
@@ -1238,7 +1254,7 @@ export const ShoppingPage: React.FC = () => {
                     disabled={addingToList || !newProdCatId || !newProdLocId}
                     className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                   >
-                    Create &amp; Add to List
+                    {t("shopping.addBar.createAndAdd")}
                   </button>
                 </div>
               )}
@@ -1252,7 +1268,7 @@ export const ShoppingPage: React.FC = () => {
               className="rounded-2xl border border-dashed border-slate-200 px-6 py-16 text-center dark:border-slate-800"
             >
               <p className="text-sm text-slate-600 dark:text-slate-400">
-                Nothing to buy on your shopping list right now.
+                {t("shopping.list.empty")}
               </p>
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <button
@@ -1268,7 +1284,7 @@ export const ShoppingPage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                 >
                   <ScanBarcode className="h-3.5 w-3.5" />
-                  Scan Item to Cart
+                  {t("shopping.list.scanItemToCart")}
                 </button>
                 <button
                   type="button"
@@ -1276,7 +1292,7 @@ export const ShoppingPage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Add to List
+                  {t("shopping.toolbar.addToList")}
                 </button>
               </div>
             </div>
@@ -1290,7 +1306,7 @@ export const ShoppingPage: React.FC = () => {
                     </h3>
                     {group.unordered && activeStoreLayout && (
                       <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                        Unordered
+                        {t("shopping.list.unordered")}
                       </span>
                     )}
                   </div>
@@ -1336,8 +1352,8 @@ export const ShoppingPage: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => void handleHideForNow(item.product_id)}
-                                  aria-label={`Hide ${item.name} for now`}
-                                  title="Hide for now"
+                                  aria-label={t("shopping.list.hideForNowAria", { name: item.name })}
+                                  title={t("shopping.list.hideForNowTitle")}
                                   className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                                 >
                                   <EyeOff className="h-4 w-4" />
@@ -1345,7 +1361,7 @@ export const ShoppingPage: React.FC = () => {
                               </div>
                             </div>
                             <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                              {item.in_stock_count} in stock
+                              {t("shopping.list.inStock", { count: item.in_stock_count })}
                               {item.default_location_name ? (
                                 <> &bull; {item.default_location_name}</>
                               ) : null}
@@ -1367,7 +1383,9 @@ export const ShoppingPage: React.FC = () => {
                                     data-testid={`cheaper-store-${item.product_id}`}
                                     className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
                                   >
-                                    Cheaper at {item.price_hint.cheaper_store.store_name}
+                                    {t("shopping.list.cheaperAt", {
+                                      store: item.price_hint.cheaper_store.store_name,
+                                    })}
                                   </span>
                                 )}
                               </div>
@@ -1378,35 +1396,38 @@ export const ShoppingPage: React.FC = () => {
                             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:flex-none sm:mr-auto">
                               {item.min_needed_quantity > 0 ? (
                                 <span
-                                  title={`Minimum stock: ${item.minimum_value ?? 0} (${item.in_stock_count} in stock)`}
+                                  title={t("shopping.list.minStockTitle", {
+                                    minimum: item.minimum_value ?? 0,
+                                    inStock: item.in_stock_count,
+                                  })}
                                   className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
                                 >
-                                  Min need {item.min_needed_quantity}
+                                  {t("shopping.list.minNeed", { count: item.min_needed_quantity })}
                                 </span>
                               ) : (
                                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                  Manually added
+                                  {t("shopping.list.manuallyAdded")}
                                 </span>
                               )}
                               {item.in_cart_quantity > 0 && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                                   <Check className="h-3 w-3" />
-                                  {item.in_cart_quantity} in cart
+                                  {t("shopping.list.inCartCount", { count: item.in_cart_quantity })}
                                 </span>
                               )}
                             </div>
 
                             <div className="flex shrink-0 items-center gap-1.5">
                               <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                Need
+                                {t("shopping.list.need")}
                               </span>
                               <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700">
                                 <button
                                   type="button"
                                   onClick={() => void handleStepListNeeded(item, -1)}
                                   disabled={!canDecreaseNeeded}
-                                  aria-label={`Decrease needed quantity for ${item.name}`}
-                                  title="Decrease needed quantity"
+                                  aria-label={t("shopping.list.decreaseNeededAria", { name: item.name })}
+                                  title={t("shopping.list.decreaseNeededTitle")}
                                   className="px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
                                 >
                                   <Minus className="h-3.5 w-3.5" />
@@ -1418,8 +1439,8 @@ export const ShoppingPage: React.FC = () => {
                                   type="button"
                                   onClick={() => void handleStepListNeeded(item, 1)}
                                   disabled={!canIncreaseNeeded}
-                                  aria-label={`Increase needed quantity for ${item.name}`}
-                                  title="Increase needed quantity"
+                                  aria-label={t("shopping.list.increaseNeededAria", { name: item.name })}
+                                  title={t("shopping.list.increaseNeededTitle")}
                                   className="px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
                                 >
                                   <Plus className="h-3.5 w-3.5" />
@@ -1432,10 +1453,10 @@ export const ShoppingPage: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => void handleQuickAddToCart(item, remainingNeeded)}
-                                  title="Stage with defaults (Needs details)"
+                                  title={t("shopping.list.quickAddTitle")}
                                   className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                                 >
-                                  Quick +{remainingNeeded}
+                                  {t("shopping.list.quickAdd", { count: remainingNeeded })}
                                 </button>
                               )}
                               <button
@@ -1450,7 +1471,7 @@ export const ShoppingPage: React.FC = () => {
                                 }`}
                               >
                                 <ShoppingCart className="h-3.5 w-3.5" />
-                                Add to Cart
+                                {t("shopping.list.addToCart")}
                               </button>
                             </div>
                           </div>
@@ -1477,7 +1498,7 @@ export const ShoppingPage: React.FC = () => {
                   ) : (
                     <ChevronRight className="h-4 w-4" />
                   )}
-                  Hidden for now ({dismissedItems.length})
+                  {t("shopping.list.hiddenForNow", { count: dismissedItems.length })}
                 </span>
               </button>
               {hiddenExpanded && (
@@ -1501,7 +1522,7 @@ export const ShoppingPage: React.FC = () => {
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                       >
                         <Eye className="h-3.5 w-3.5" />
-                        Restore
+                        {t("shopping.list.restore")}
                       </button>
                     </li>
                   ))}
@@ -1525,7 +1546,7 @@ export const ShoppingPage: React.FC = () => {
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50 dark:border-slate-700 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-500/10 disabled:opacity-50"
                 >
                   <Trash2 className="h-4 w-4" />
-                  Clear Cart
+                  {t("shopping.cart.clearCart")}
                 </button>
               )}
               {receiptMatchEnabled && cartItems.length > 0 && (
@@ -1535,12 +1556,12 @@ export const ShoppingPage: React.FC = () => {
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
                 >
                   <ReceiptText className="h-4 w-4" />
-                  Match Receipt
+                  {t("shopping.cart.matchReceipt")}
                   <span
                     aria-hidden="true"
                     className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
                   >
-                    Beta
+                    {t("shopping.cart.beta")}
                   </span>
                 </button>
               )}
@@ -1560,7 +1581,7 @@ export const ShoppingPage: React.FC = () => {
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
               >
                 <ScanBarcode className="h-4 w-4" />
-                Scan to Cart
+                {t("shopping.cart.scanToCart")}
               </button>
               {cartItems.length > 0 && (
                 <button
@@ -1575,10 +1596,10 @@ export const ShoppingPage: React.FC = () => {
                     <PackageCheck className="h-4 w-4" />
                   )}
                   {committing
-                    ? "Finishing..."
+                    ? t("shopping.cart.finishing")
                     : printersEnabled
-                      ? "Finish & Print"
-                      : "Finish Shopping"}
+                      ? t("shopping.cart.finishAndPrint")
+                      : t("shopping.cart.finishShopping")}
                 </button>
               )}
             </div>
@@ -1590,7 +1611,7 @@ export const ShoppingPage: React.FC = () => {
               className="rounded-2xl border border-dashed border-slate-200 px-6 py-16 text-center dark:border-slate-800"
             >
               <p className="text-sm text-slate-600 dark:text-slate-400">
-                Your cart is empty. Add items from the List tab or scan products in.
+                {t("shopping.cart.empty")}
               </p>
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <button
@@ -1606,14 +1627,14 @@ export const ShoppingPage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                 >
                   <ScanBarcode className="h-3.5 w-3.5" />
-                  Scan Item to Cart
+                  {t("shopping.list.scanItemToCart")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab("list")}
                   className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  Browse List
+                  {t("shopping.cart.browseList")}
                 </button>
               </div>
             </div>
@@ -1628,7 +1649,7 @@ export const ShoppingPage: React.FC = () => {
                   <div className="flex items-center justify-between px-1">
                     <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300">
                       <AlertCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                      Needs Details ({needsDetailsItems.length})
+                      {t("shopping.cart.needsDetailsSection", { count: needsDetailsItems.length })}
                     </h3>
                   </div>
 
@@ -1646,23 +1667,25 @@ export const ShoppingPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => void handleRemoveCartItem(item.id)}
-                              aria-label={`Remove ${item.product_name} from cart`}
-                              title="Remove from cart"
+                              aria-label={t("shopping.cart.removeFromCartAria", { name: item.product_name })}
+                              title={t("shopping.cart.removeFromCartTitle")}
                               className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10"
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>
                           </div>
                           <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                            Default due: {formatShortDate(item.effective_due_on_date)} &bull;{" "}
-                            {item.default_location_name}
+                            {t("shopping.cart.defaultDue", {
+                              date: formatShortDate(item.effective_due_on_date),
+                            })}{" "}
+                            &bull; {item.default_location_name}
                           </div>
                         </div>
 
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                              Qty {item.quantity}
+                              {t("shopping.cart.qty", { count: item.quantity })}
                             </span>
                             {formatShoppingMeasurement(item) && (
                               <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
@@ -1682,7 +1705,7 @@ export const ShoppingPage: React.FC = () => {
                             {item.going_to_freezer && (
                               <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                                 <Snowflake className="h-3 w-3" />
-                                Freezer
+                                {t("shopping.cart.freezer")}
                               </span>
                             )}
                           </div>
@@ -1695,7 +1718,7 @@ export const ShoppingPage: React.FC = () => {
                               }
                               className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
                             >
-                              Add Details
+                              {t("shopping.cart.addDetails")}
                             </button>
                           </div>
                         </div>
@@ -1714,7 +1737,7 @@ export const ShoppingPage: React.FC = () => {
                   <div className="flex items-center justify-between px-1">
                     <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                      Ready ({confirmedCartItems.length})
+                      {t("shopping.cart.readySection", { count: confirmedCartItems.length })}
                     </h3>
                   </div>
                   <div className="grid grid-cols-1 gap-3">
@@ -1731,15 +1754,17 @@ export const ShoppingPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => void handleRemoveCartItem(item.id)}
-                              aria-label={`Remove ${item.product_name} from cart`}
-                              title="Remove from cart"
+                              aria-label={t("shopping.cart.removeFromCartAria", { name: item.product_name })}
+                              title={t("shopping.cart.removeFromCartTitle")}
                               className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10"
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>
                           </div>
                           <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                            Due: {formatShortDate(item.effective_due_on_date || item.due_on_date)}
+                            {t("shopping.cart.due", {
+                              date: formatShortDate(item.effective_due_on_date || item.due_on_date),
+                            })}
                             {item.notes ? ` · ${item.notes}` : ""}
                           </div>
                         </div>
@@ -1769,7 +1794,7 @@ export const ShoppingPage: React.FC = () => {
                             {item.going_to_freezer && (
                               <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                                 <Snowflake className="h-3 w-3" />
-                                Freezer
+                                {t("shopping.cart.freezer")}
                               </span>
                             )}
                           </div>
@@ -1779,7 +1804,7 @@ export const ShoppingPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => void handleStepCartQty(item, -1)}
-                                aria-label={`Decrease ${item.product_name} quantity`}
+                                aria-label={t("shopping.cart.decreaseQtyAria", { name: item.product_name })}
                                 className="px-2 py-1 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                               >
                                 <Minus className="h-3.5 w-3.5" />
@@ -1790,7 +1815,7 @@ export const ShoppingPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => void handleStepCartQty(item, 1)}
-                                aria-label={`Increase ${item.product_name} quantity`}
+                                aria-label={t("shopping.cart.increaseQtyAria", { name: item.product_name })}
                                 className="px-2 py-1 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                               >
                                 <Plus className="h-3.5 w-3.5" />
@@ -1802,11 +1827,11 @@ export const ShoppingPage: React.FC = () => {
                               onClick={() =>
                                 setReviewTarget({ kind: "single", cartItem: item })
                               }
-                              aria-label={`Edit ${item.product_name}`}
+                              aria-label={t("shopping.cart.editAria", { name: item.product_name })}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                             >
                               <Pencil className="h-3.5 w-3.5" />
-                              Edit
+                              {t("common.edit")}
                             </button>
                           </div>
                         </div>
@@ -1833,7 +1858,7 @@ export const ShoppingPage: React.FC = () => {
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
                 >
                   <RotateCcw className="h-4 w-4" />
-                  {reprinting ? "Printing..." : "Reprint Labels"}
+                  {reprinting ? t("shopping.putAway.printing") : t("shopping.putAway.reprintLabels")}
                 </button>
               )}
             </div>
@@ -1852,7 +1877,7 @@ export const ShoppingPage: React.FC = () => {
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
                   <MapPin className="h-4 w-4" />
-                  Set Location
+                  {t("shopping.putAway.setLocation")}
                 </button>
                 <button
                   type="button"
@@ -1861,7 +1886,9 @@ export const ShoppingPage: React.FC = () => {
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   <CheckCircle2 className="h-4 w-4" />
-                  {selectedPutAwayIds.length > 0 ? "Default Location" : "Done"}
+                  {selectedPutAwayIds.length > 0
+                    ? t("shopping.putAway.defaultLocation")
+                    : t("shopping.putAway.done")}
                 </button>
               </div>
             )}
@@ -1873,14 +1900,14 @@ export const ShoppingPage: React.FC = () => {
               className="rounded-2xl border border-dashed border-slate-200 px-6 py-16 text-center dark:border-slate-800"
             >
               <p className="text-sm text-slate-600 dark:text-slate-400">
-                All purchased items have been put away.
+                {t("shopping.putAway.empty")}
               </p>
               <button
                 type="button"
                 onClick={() => setActiveTab("list")}
                 className="mt-3 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
               >
-                Back to List
+                {t("shopping.putAway.backToList")}
               </button>
             </div>
           ) : (
@@ -1910,12 +1937,13 @@ export const ShoppingPage: React.FC = () => {
                             checked={selected}
                             onClick={(e) => e.stopPropagation()}
                             onChange={() => togglePutAwaySelection(item.item_id)}
-                            aria-label={`Select ${item.product_name}`}
+                            aria-label={t("shopping.putAway.selectItemAria", { name: item.product_name })}
                             className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-950"
                           />
                         </div>
                         <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                          Due: {formatShortDate(item.due_on_date)} &bull; {locLabel}
+                          {t("shopping.cart.due", { date: formatShortDate(item.due_on_date) })}{" "}
+                          &bull; {locLabel}
                         </div>
                       </div>
 
@@ -1936,7 +1964,7 @@ export const ShoppingPage: React.FC = () => {
                           {item.going_to_freezer && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                               <Snowflake className="h-3 w-3" />
-                              Freezer
+                              {t("shopping.cart.freezer")}
                             </span>
                           )}
                         </div>
@@ -1959,9 +1987,13 @@ export const ShoppingPage: React.FC = () => {
                   new Set(group.items.map((i) => i.location_name || i.default_location_name))
                 );
                 const dueSummary =
-                  uniqueDueDates.length === 1 ? uniqueDueDates[0] : "Multiple due dates";
+                  uniqueDueDates.length === 1
+                    ? uniqueDueDates[0]
+                    : t("shopping.putAway.multipleDueDates");
                 const locSummary =
-                  uniqueLocations.length === 1 ? uniqueLocations[0] : "Multiple locations";
+                  uniqueLocations.length === 1
+                    ? uniqueLocations[0]
+                    : t("shopping.putAway.multipleLocations");
 
                 return (
                   <div
@@ -1979,7 +2011,17 @@ export const ShoppingPage: React.FC = () => {
                       <button
                         type="button"
                         aria-expanded={isExpanded}
-                        aria-label={`${isExpanded ? "Collapse" : "Expand"} ${group.product_name} (${group.items.length})`}
+                        aria-label={
+                          isExpanded
+                            ? t("shopping.putAway.collapseGroupAria", {
+                                name: group.product_name,
+                                count: group.items.length,
+                              })
+                            : t("shopping.putAway.expandGroupAria", {
+                                name: group.product_name,
+                                count: group.items.length,
+                              })
+                        }
                         onClick={() => togglePutAwayGroupExpanded(group.product_id)}
                         className="min-w-0 flex-1 text-left"
                       >
@@ -1988,11 +2030,11 @@ export const ShoppingPage: React.FC = () => {
                             {group.product_name}
                           </span>
                           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                            {group.items.length} items
+                            {t("shopping.putAway.groupItemCount", { count: group.items.length })}
                           </span>
                           {someSelected && (
                             <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
-                              {selectedCount} selected
+                              {t("shopping.putAway.selectedCount", { count: selectedCount })}
                             </span>
                           )}
                           {isExpanded ? (
@@ -2002,7 +2044,7 @@ export const ShoppingPage: React.FC = () => {
                           )}
                         </div>
                         <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                          Due: {dueSummary} &bull; {locSummary}
+                          {t("shopping.cart.due", { date: dueSummary })} &bull; {locSummary}
                         </div>
                       </button>
 
@@ -2016,7 +2058,7 @@ export const ShoppingPage: React.FC = () => {
                         }}
                         onClick={(e) => e.stopPropagation()}
                         onChange={() => togglePutAwayGroupSelection(groupItemIds)}
-                        aria-label={`Select all ${group.product_name}`}
+                        aria-label={t("shopping.putAway.selectAllAria", { name: group.product_name })}
                         className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-950"
                       />
                     </div>
@@ -2055,12 +2097,15 @@ export const ShoppingPage: React.FC = () => {
                                     {item.going_to_freezer && (
                                       <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                                         <Snowflake className="h-3 w-3" />
-                                        Freezer
+                                        {t("shopping.cart.freezer")}
                                       </span>
                                     )}
                                   </div>
                                   <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                                    Due: {formatShortDate(item.due_on_date)} &bull; {locLabel}
+                                    {t("shopping.cart.due", {
+                                      date: formatShortDate(item.due_on_date),
+                                    })}{" "}
+                                    &bull; {locLabel}
                                   </div>
                                 </div>
 
@@ -2069,7 +2114,10 @@ export const ShoppingPage: React.FC = () => {
                                   checked={selected}
                                   onClick={(e) => e.stopPropagation()}
                                   onChange={() => togglePutAwaySelection(item.item_id)}
-                                  aria-label={`Select ${item.product_name} #${idx + 1}`}
+                                  aria-label={t("shopping.putAway.selectItemIndexAria", {
+                                    name: item.product_name,
+                                    index: idx + 1,
+                                  })}
                                   className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-950"
                                 />
                               </div>
@@ -2090,21 +2138,16 @@ export const ShoppingPage: React.FC = () => {
       {finishConfirmOpen && (
         <ModalSheet
           onClose={() => setFinishConfirmOpen(false)}
-          ariaLabel="Review items before finishing"
+          ariaLabel={t("shopping.finishConfirm.ariaLabel")}
           maxWidthClassName="max-w-md"
           padded
           panelClassName="space-y-4"
         >
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              {needsDetailsItems.length}{" "}
-              {needsDetailsItems.length === 1
-                ? "item still needs details"
-                : "items still need details"}
+              {t("shopping.finishConfirm.title", { count: needsDetailsItems.length })}
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-300">
-              You have items in your cart checked off with defaults. Review their
-              variants, expiration dates, or freezer settings before labels print, or
-              use defaults anyway.
+              {t("shopping.finishConfirm.description")}
             </p>
             <div className="flex flex-col gap-2">
               <button
@@ -2118,7 +2161,7 @@ export const ShoppingPage: React.FC = () => {
                 }}
                 className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
               >
-                Review items ({needsDetailsItems.length})
+                {t("shopping.finishConfirm.reviewItems", { count: needsDetailsItems.length })}
               </button>
               <button
                 type="button"
@@ -2126,7 +2169,7 @@ export const ShoppingPage: React.FC = () => {
                 onClick={() => void commitCart()}
                 className="w-full rounded-lg border border-slate-300 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 disabled:opacity-50"
               >
-                Use defaults &amp; Print anyway
+                {t("shopping.finishConfirm.useDefaultsAndPrint")}
               </button>
             </div>
         </ModalSheet>
@@ -2165,17 +2208,15 @@ export const ShoppingPage: React.FC = () => {
             setLocationScanError(null);
             setLocationScanOpen(false);
           }}
-          ariaLabel="Set Location"
+          ariaLabel={t("shopping.setLocation.title")}
         >
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
               <div className="min-w-0">
                 <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
-                  Set Location
+                  {t("shopping.setLocation.title")}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Scan a location QR label or choose a destination for{" "}
-                  {selectedPutAwayIds.length} selected item
-                  {selectedPutAwayIds.length === 1 ? "" : "s"}.
+                  {t("shopping.setLocation.subtitle", { count: selectedPutAwayIds.length })}
                 </p>
               </div>
               <button
@@ -2185,7 +2226,7 @@ export const ShoppingPage: React.FC = () => {
                   setLocationScanError(null);
                   setLocationScanOpen(false);
                 }}
-                aria-label="Close set location modal"
+                aria-label={t("shopping.setLocation.closeAria")}
                 className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
               >
                 <X className="h-5 w-5" />
@@ -2197,7 +2238,7 @@ export const ShoppingPage: React.FC = () => {
                 active={locationScanOpen}
                 allowQrCodes={true}
                 defaultCameraEnabled={shouldAutoStartCamera()}
-                placeholder="Scan location QR code..."
+                placeholder={t("shopping.setLocation.scannerPlaceholder")}
                 onScan={(code) => void handleLocationQrCapture(code)}
               />
 
@@ -2210,7 +2251,7 @@ export const ShoppingPage: React.FC = () => {
               <div className="relative flex items-center py-1">
                 <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
                 <span className="mx-3 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Or select a location
+                  {t("shopping.setLocation.orSelect")}
                 </span>
                 <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
               </div>
@@ -2229,8 +2270,8 @@ export const ShoppingPage: React.FC = () => {
                       setSetAsDefaultLocation(false);
                     }
                   }}
-                  placeholder="Select destination location..."
-                  ariaLabel="Put away location"
+                  placeholder={t("shopping.setLocation.placeholder")}
+                  ariaLabel={t("shopping.setLocation.ariaLabel")}
                 />
                 {hasNonDefaultPutAwayTarget && (
                   <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/60">
@@ -2243,11 +2284,13 @@ export const ShoppingPage: React.FC = () => {
                     <div className="min-w-0 flex-1 text-xs">
                       <div className="font-medium text-slate-900 dark:text-white">
                         {selectedPutAwayProducts.length === 1
-                          ? `Also set as default location for ${selectedPutAwayProducts[0].name}`
-                          : "Set as default location"}
+                          ? t("shopping.setLocation.setDefaultForProduct", {
+                              name: selectedPutAwayProducts[0].name,
+                            })
+                          : t("shopping.setLocation.setDefaultGeneric")}
                       </div>
                       <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        Future purchases and shopping commits will default to this location.
+                        {t("shopping.setLocation.setDefaultHint")}
                       </p>
                     </div>
                   </label>
@@ -2272,8 +2315,7 @@ export const ShoppingPage: React.FC = () => {
                   }}
                   className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
-                  Move {selectedPutAwayIds.length} Item
-                  {selectedPutAwayIds.length === 1 ? "" : "s"}
+                  {t("shopping.setLocation.moveButton", { count: selectedPutAwayIds.length })}
                 </button>
               </div>
             </div>
@@ -2289,7 +2331,7 @@ export const ShoppingPage: React.FC = () => {
           <span>{pageError}</span>
           <button
             type="button"
-            aria-label="Dismiss error"
+            aria-label={t("shopping.errors.dismissErrorAria")}
             onClick={() => setPageError(null)}
             className="rounded p-0.5 hover:bg-rose-200/60 dark:hover:bg-rose-900"
           >
@@ -2307,7 +2349,7 @@ export const ShoppingPage: React.FC = () => {
           <span className="truncate font-medium">{statusNotice}</span>
           <button
             type="button"
-            aria-label="Dismiss status toast"
+            aria-label={t("shopping.errors.dismissStatusAria")}
             onClick={dismissStatusNotice}
             className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
           >

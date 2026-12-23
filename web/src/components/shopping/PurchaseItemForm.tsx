@@ -1,4 +1,5 @@
 import React from "react";
+import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Plus, ScanBarcode, Snowflake } from "lucide-react";
 import { Category, CategoryCustomField, CustomFieldsMap, Location, Product, ShoppingPriceHint, StoreLayout, Variant } from "../../api";
 import { CustomFieldDraftMap, CustomFieldInputs } from "../CustomFieldsInputs";
@@ -251,6 +252,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   submitTone = "indigo",
   footer,
 }) => {
+  const { t } = useTranslation();
   const [localNewProdUseItemMeasurements, setLocalNewProdUseItemMeasurements] = React.useState(false);
   const [localNewProdTrackDueDates, setLocalNewProdTrackDueDates] = React.useState(true);
   const [localNewProdDueMode, setLocalNewProdDueMode] = React.useState<"rolling" | "fixed" | "manual">(
@@ -298,7 +300,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
       measurementNumericValue == null
     ) {
       e.preventDefault();
-      setLocalPriceError("Enter a positive measurement value for Unit price.");
+      setLocalPriceError(t("shopping.form.unitPriceRequiresMeasurement"));
       return;
     }
     setLocalPriceError(null);
@@ -344,8 +346,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
               required
               value={newProdName}
               onChange={(e) => onNewProdNameChange(e.target.value)}
-              placeholder="Product name"
-              aria-label="Product name"
+              placeholder={t("shopping.form.productName")}
+              aria-label={t("shopping.form.productName")}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
             {liveSimilarProducts.length > 0 && onPickSimilarProduct && (
@@ -354,7 +356,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-2 dark:border-amber-500/30 dark:bg-amber-500/10"
               >
                 <div className="text-[11px] font-medium text-amber-900 dark:text-amber-200">
-                  Similar existing products
+                  {t("shopping.form.similarProducts")}
                 </div>
                 {liveSimilarProducts.map((p) => (
                   <button
@@ -365,7 +367,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                   >
                     <span className="font-medium">{p.name}</span>
                     <span className="text-[11px] text-amber-900 dark:text-amber-200">
-                      Use existing
+                      {t("shopping.form.useExisting")}
                     </span>
                   </button>
                 ))}
@@ -376,24 +378,24 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
             items={categories}
             value={newProdCatId || null}
             onChange={(v) => onNewProdCatIdChange(v || 0)}
-            placeholder="Select category"
-            ariaLabel="New product category"
+            placeholder={t("shopping.form.selectCategory")}
+            ariaLabel={t("shopping.form.newProductCategoryAria")}
             onCreate={onCreateCategory}
-            createEntityLabel="category"
+            createEntityLabel={t("shopping.form.createCategoryLabel")}
           />
           {destination === "cart" && (
             <div className="sm:col-span-2">
               <div className="mb-1 text-xs text-slate-600 dark:text-slate-400">
-                Default Location
+                {t("shopping.form.defaultLocation")}
               </div>
               <HierarchySelect
                 items={locations}
                 value={newProdLocId || null}
                 onChange={(v) => onNewProdLocIdChange(v || 0)}
-                placeholder="Select location"
-                ariaLabel="Default location"
+                placeholder={t("shopping.form.selectLocation")}
+                ariaLabel={t("shopping.form.defaultLocationAria")}
                 onCreate={onCreateLocation}
-                createEntityLabel="location"
+                createEntityLabel={t("shopping.form.createLocationLabel")}
                 showFreezerOption
               />
             </div>
@@ -412,20 +414,20 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                   onNewProdTrackDueDatesChange?.(checked);
                 }}
               />
-              Track due dates
+              {t("shopping.form.trackDueDates")}
             </label>
             {effectiveTrackDueDates && (
               <div className="flex flex-wrap items-center gap-2">
                 <div
                   role="radiogroup"
-                  aria-label="Default due date mode"
+                  aria-label={t("shopping.form.dueDateModeAria")}
                   className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-950"
                 >
                   {(
                     [
-                      { value: "rolling", label: "Rolling avg" },
-                      { value: "fixed", label: "Fixed" },
-                      { value: "manual", label: "Manual" },
+                      { value: "rolling", label: t("shopping.form.dueModeRolling") },
+                      { value: "fixed", label: t("shopping.form.dueModeFixed") },
+                      { value: "manual", label: t("shopping.form.dueModeManual") },
                     ] as const
                   ).map((opt) => {
                     const active = effectiveDueMode === opt.value;
@@ -455,8 +457,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                   <OptionalNumberInput
                     value={newProdDueDays}
                     onChange={onNewProdDueDaysChange}
-                    aria-label="Due Days"
-                    placeholder="Due days"
+                    aria-label={t("shopping.form.dueDaysAria")}
+                    placeholder={t("shopping.form.dueDaysPlaceholder")}
                     className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                 )}
@@ -472,14 +474,14 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 onNewProdUseItemMeasurementsChange?.(e.target.checked);
               }}
             />
-            Variable measurement per item
+            {t("shopping.form.variableMeasurementPerItem")}
           </label>
           <div className="sm:col-span-2">
             <MeasurementFields
               value={newProdMeasurement}
               onChange={onNewProdMeasurementChange}
-              label="Product Measurement (Optional)"
-              ariaPrefix="Product measurement"
+              label={t("shopping.form.productMeasurementLabel")}
+              ariaPrefix={t("shopping.form.productMeasurementAriaPrefix")}
               allowUnitOnly={useNewProdItemMeasurements}
             />
           </div>
@@ -491,15 +493,15 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
               >
                 <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   {hasRequiredProductField
-                    ? "Product Custom Fields"
-                    : "Product Custom Fields (Optional)"}
+                    ? t("shopping.form.productCustomFields")
+                    : t("shopping.form.productCustomFieldsOptional")}
                 </div>
                 <CustomFieldInputs
                   fields={scopedProductFields}
                   draft={newProdCustomFieldValues}
                   onChange={onNewProdCustomFieldChange}
                   onClear={(key) => onNewProdCustomFieldChange(key, "")}
-                  ariaPrefix="Product custom field"
+                  ariaPrefix={t("shopping.form.productCustomFieldAriaPrefix")}
                   enforceRequired={true}
                 />
               </div>
@@ -510,14 +512,14 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
       {/* Optional Individual Item Name (when product has Name individual items enabled & putting away immediately) */}
       {showItemName && destination === "immediate" && !creatingNew && (
         <label className="block text-xs text-slate-600 dark:text-slate-400">
-          Item Name (Optional)
+          {t("shopping.form.itemNameLabel")}
           <input
             ref={itemNameInputRef}
             type="text"
             value={itemName}
             onChange={(e) => onItemNameChange?.(e.target.value)}
-            placeholder="e.g. Chicken Tortilla Soup (optional)"
-            aria-label="Item Name"
+            placeholder={t("shopping.form.itemNamePlaceholder")}
+            aria-label={t("shopping.form.itemNameAria")}
             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500"
           />
         </label>
@@ -526,7 +528,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
       {/* Core Unified Grid: Quantity, Purchased Date, conditional Due Date, conditional Label Mode */}
       <div className={`grid grid-cols-2 gap-3 ${coreGridCols}`}>
         <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-          Quantity
+          {t("shopping.form.quantity")}
           <NumberInput
             min={1}
             max={500}
@@ -537,7 +539,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
           />
         </label>
         <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-          Purchased Date
+          {t("shopping.form.purchasedDate")}
           <input
             type="date"
             value={purchasedOn}
@@ -547,7 +549,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         </label>
         {!dueDateDisabled && (
           <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-            Due Date
+            {t("shopping.form.dueDate")}
             <input
               type="date"
               value={dueOn}
@@ -558,7 +560,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         )}
         {printersEnabled && (
           <label className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-            Label Mode
+            {t("shopping.form.labelMode")}
             <select
               value={labelPrintMode}
               onChange={(e) =>
@@ -566,9 +568,9 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
               }
               className="mt-1 h-10 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             >
-              <option value="per_item">Per Item</option>
-              <option value="single">Single Label</option>
-              <option value="none">No Label</option>
+              <option value="per_item">{t("shopping.form.labelModePerItem")}</option>
+              <option value="single">{t("shopping.form.labelModeSingle")}</option>
+              <option value="none">{t("shopping.form.labelModeNone")}</option>
             </select>
           </label>
         )}
@@ -586,29 +588,29 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
           <div className="min-w-0 flex-1 text-xs">
             <div className="flex items-center gap-1.5 font-medium text-slate-900 dark:text-white">
               <Snowflake className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-              Going to freezer
+              {t("shopping.form.goingToFreezer")}
             </div>
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
               {dueDateDisabled
-                ? "Marks this item for freezer storage at checkout."
+                ? t("shopping.form.freezerHintDisabled")
                 : goingToFreezer && defaultDueDaysOnFreeze != null && defaultDueDaysOnFreeze > 0
-                  ? `Uses freeze due days (${defaultDueDaysOnFreeze}d) for expiration and labels.`
-                  : "Uses freezer due-date rules before batch labels print at checkout."}
+                  ? t("shopping.form.freezerHintDays", { days: defaultDueDaysOnFreeze })
+                  : t("shopping.form.freezerHintDefault")}
             </p>
           </div>
         </label>
       ) : (
         <div className="space-y-2.5">
           <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-            <div className="mb-1">Location</div>
+            <div className="mb-1">{t("shopping.form.location")}</div>
             <HierarchySelect
               items={locations}
               value={purchaseLocId || null}
               onChange={(v) => onPurchaseLocIdChange(v || 0)}
-              placeholder="Select location"
-              ariaLabel="Purchase location"
+              placeholder={t("shopping.form.selectLocation")}
+              ariaLabel={t("shopping.form.purchaseLocationAria")}
               onCreate={onCreateLocation}
-              createEntityLabel="location"
+              createEntityLabel={t("shopping.form.createLocationLabel")}
               showFreezerOption
             />
           </div>
@@ -627,11 +629,11 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 <div className="min-w-0 flex-1 text-xs">
                   <div className="font-medium text-slate-900 dark:text-white">
                     {productName
-                      ? `Also set as default location for ${productName}`
-                      : "Set as default location"}
+                      ? t("shopping.form.setAsDefaultForProduct", { name: productName })
+                      : t("shopping.form.setAsDefaultGeneric")}
                   </div>
                   <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    Future purchases and shopping commits will default to this location.
+                    {t("shopping.form.setAsDefaultHint")}
                   </p>
                 </div>
               </label>
@@ -642,16 +644,16 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
       {/* Inline Variant Selector when pre-mapped to an existing product with variants */}
       {showVariantSelectorInline && !creatingNew && variants.length > 0 && onVariantIdChange && (
         <label className="block text-xs text-slate-600 dark:text-slate-400">
-          Variant (optional)
+          {t("shopping.form.variantOptional")}
           <select
-            aria-label="Existing variant"
+            aria-label={t("shopping.form.existingVariantAria")}
             value={variantId ? String(variantId) : ""}
             onChange={(e) =>
               onVariantIdChange(e.target.value ? Number(e.target.value) : null)
             }
             className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
           >
-            <option value="">Default / create new variant</option>
+            <option value="">{t("shopping.form.defaultOrCreateVariant")}</option>
             {variants.map((v) => (
               <option key={v.id} value={String(v.id)}>
                 {v.name}
@@ -666,8 +668,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
           <MeasurementFields
             value={effectiveItemMeasurement}
             onChange={onItemMeasurementChange}
-            label="Item Measurement"
-            ariaPrefix="Item measurement"
+            label={t("shopping.form.itemMeasurementLabel")}
+            ariaPrefix={t("shopping.form.itemMeasurementAriaPrefix")}
             defaultOpen
           />
         </div>
@@ -678,9 +680,9 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {onStoreIdChange && (
             <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-              <div className="mb-1">Store (optional)</div>
+              <div className="mb-1">{t("shopping.form.storeOptional")}</div>
               <StoreSelect
-                ariaLabel="Store"
+                ariaLabel={t("shopping.form.storeAria")}
                 stores={stores}
                 value={storeId}
                 onChange={onStoreIdChange}
@@ -712,19 +714,19 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                   : null;
             const unitLabel = effectiveItemMeasurement.unit
               ? formatUnitLabel(effectiveItemMeasurement.unit)
-              : "unit";
+              : t("shopping.form.unitFallback");
             const priceFieldLabel =
               priceMode === "total"
-                ? `Total Price (${currencyCode}, optional)`
+                ? t("shopping.form.totalPriceLabel", { currency: currencyCode })
                 : priceMode === "unit"
-                  ? `Unit Price (${currencyCode} / ${unitLabel})`
-                  : `Item Price (${currencyCode}, optional)`;
+                  ? t("shopping.form.unitPriceLabel", { currency: currencyCode, unit: unitLabel })
+                  : t("shopping.form.itemPriceLabel", { currency: currencyCode });
             const priceInputAria =
               priceMode === "total"
-                ? "Total price"
+                ? t("shopping.form.totalPriceAria")
                 : priceMode === "unit"
-                  ? "Unit price"
-                  : "Item price";
+                  ? t("shopping.form.unitPriceAria")
+                  : t("shopping.form.itemPriceAria");
             const availableModes: PriceEntryMode[] = unitPriceAvailable
               ? ["each", "total", "unit"]
               : ["each", "total"];
@@ -754,8 +756,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                     }}
                     placeholder={
                       getCurrencyMinorUnits(currencyCode) === 0
-                        ? "e.g. 500 or 1000/2"
-                        : "e.g. 4.99 or 9.99/3"
+                        ? t("shopping.form.pricePlaceholderZeroMinor")
+                        : t("shopping.form.pricePlaceholderMinor")
                     }
                     aria-label={priceInputAria}
                     className="h-10 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
@@ -763,7 +765,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                   {onPriceModeChange && (
                     <div
                       role="radiogroup"
-                      aria-label="Price entry mode"
+                      aria-label={t("shopping.form.priceEntryModeAria")}
                       className="inline-flex h-10 shrink-0 items-center rounded-lg border border-slate-300 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-900"
                     >
                       {availableModes.map((mode) => {
@@ -781,7 +783,11 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                                 : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                             }`}
                           >
-                            {mode === "each" ? "Each" : mode === "total" ? "Total" : "Unit"}
+                            {mode === "each"
+                              ? t("shopping.form.priceModeEach")
+                              : mode === "total"
+                                ? t("shopping.form.priceModeTotal")
+                                : t("shopping.form.priceModeUnit")}
                           </button>
                         );
                       })}
@@ -793,7 +799,10 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                     data-testid="derived-unit-price"
                     className="mt-1 block text-[11px] text-slate-600 dark:text-slate-300"
                   >
-                    {`= ${formatMinorUnits(derivedItemMinor, currencyCode)} each (÷ ${quantity})`}
+                    {t("shopping.form.derivedTotalPrice", {
+                      price: formatMinorUnits(derivedItemMinor, currencyCode),
+                      quantity,
+                    })}
                   </span>
                 )}
                 {derivedItemMinor !== null && priceMode === "unit" && parsedValidMinor !== null && (
@@ -801,7 +810,12 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                     data-testid="derived-unit-price"
                     className="mt-1 block text-[11px] text-slate-600 dark:text-slate-300"
                   >
-                    {`= ${formatMinorUnits(derivedItemMinor, currencyCode)} item (${effectiveItemMeasurement.value.trim()} ${unitLabel} @ ${formatMinorUnits(parsedValidMinor, currencyCode)} / ${unitLabel})`}
+                    {t("shopping.form.derivedUnitPrice", {
+                      price: formatMinorUnits(derivedItemMinor, currencyCode),
+                      value: effectiveItemMeasurement.value.trim(),
+                      unit: unitLabel,
+                      unitPrice: formatMinorUnits(parsedValidMinor, currencyCode),
+                    })}
                   </span>
                 )}
                 {(priceError || localPriceError) && (
@@ -809,19 +823,30 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                     {priceError || localPriceError}
                   </span>
                 )}
-                {priceHint && (
-                  <span
-                    data-testid="price-history-hint"
-                    className="mt-1 block text-[11px] text-slate-500 dark:text-slate-400"
-                  >
-                    {`Last: ${formatMinorUnits(priceHint.last_price_cents, currencyCode)}${
-                      priceHint.last_store_name ? ` (${priceHint.last_store_name})` : ""
-                    } · Lowest: ${formatMinorUnits(
-                      priceHint.lowest_price_cents,
-                      currencyCode
-                    )}${priceHint.lowest_store_name ? ` (${priceHint.lowest_store_name})` : ""}`}
-                  </span>
-                )}
+                {priceHint && (() => {
+                  const lastPrice = formatMinorUnits(priceHint.last_price_cents, currencyCode);
+                  const lowestPrice = formatMinorUnits(priceHint.lowest_price_cents, currencyCode);
+                  const lastPart = priceHint.last_store_name
+                    ? t("shopping.form.priceHintLastWithStore", {
+                        price: lastPrice,
+                        store: priceHint.last_store_name,
+                      })
+                    : t("shopping.form.priceHintLast", { price: lastPrice });
+                  const lowestPart = priceHint.lowest_store_name
+                    ? t("shopping.form.priceHintLowestWithStore", {
+                        price: lowestPrice,
+                        store: priceHint.lowest_store_name,
+                      })
+                    : t("shopping.form.priceHintLowest", { price: lowestPrice });
+                  return (
+                    <span
+                      data-testid="price-history-hint"
+                      className="mt-1 block text-[11px] text-slate-500 dark:text-slate-400"
+                    >
+                      {t("shopping.form.priceHintCombined", { last: lastPart, lowest: lowestPart })}
+                    </span>
+                  );
+                })()}
               </div>
             );
           })()}
@@ -830,12 +855,12 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
 
       {/* Notes */}
       <label className="block text-xs text-slate-600 dark:text-slate-400">
-        Notes (optional)
+        {t("shopping.form.notesOptional")}
         <input
           type="text"
           value={notes}
           onChange={(e) => onNotesChange(e.target.value)}
-          placeholder="e.g. Organic, family pack, split in half"
+          placeholder={t("shopping.form.notesPlaceholder")}
           className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
         />
       </label>
@@ -852,22 +877,22 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
           ) : (
             <ChevronRight className="h-3.5 w-3.5" />
           )}
-          Variant &amp; Barcode Details
+          {t("shopping.form.variantAndBarcodeDetails")}
         </button>
         {showVariantSection && (
           <div className="mt-2 space-y-2">
             {!showVariantSelectorInline && !creatingNew && variants.length > 0 && onVariantIdChange && (
               <label className="block text-xs text-slate-600 dark:text-slate-400">
-                Existing Variant
+                {t("shopping.form.existingVariant")}
                 <select
-                  aria-label="Existing variant"
+                  aria-label={t("shopping.form.existingVariantAria")}
                   value={variantId ? String(variantId) : ""}
                   onChange={(e) =>
                     onVariantIdChange(e.target.value ? Number(e.target.value) : null)
                   }
                   className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 >
-                  <option value="">Create / default variant</option>
+                  <option value="">{t("shopping.form.createOrDefaultVariant")}</option>
                   {variants.map((v) => (
                     <option key={v.id} value={String(v.id)}>
                       {v.name}
@@ -879,8 +904,12 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
             {scanTarget && (
               <div className="flex items-center justify-between rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs text-indigo-800 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200">
                 <span>
-                  Ready to scan into{" "}
-                  {scanTarget === "primary_barcode" ? "primary barcode" : "second barcode"}...
+                  {t("shopping.form.readyToScanInto", {
+                    target:
+                      scanTarget === "primary_barcode"
+                        ? t("shopping.form.primaryBarcodeTarget")
+                        : t("shopping.form.secondBarcodeTarget"),
+                  })}
                 </span>
                 {onToggleScanTarget && (
                   <button
@@ -888,7 +917,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                     onClick={() => onToggleScanTarget(null)}
                     className="font-semibold text-indigo-700 hover:text-slate-900 dark:text-indigo-300 dark:hover:text-white"
                   >
-                    Cancel
+                    {t("common.cancel")}
                   </button>
                 )}
               </div>
@@ -896,8 +925,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
             <input
               value={variantName}
               onChange={(e) => onVariantNameChange(e.target.value)}
-              placeholder="Variant name (e.g. 16 oz)"
-              aria-label="Variant name"
+              placeholder={t("shopping.form.variantNamePlaceholder")}
+              aria-label={t("shopping.form.variantNameAria")}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
             <div className="flex items-center gap-2" data-testid="primary-barcode-row">
@@ -905,8 +934,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 <input
                   value={primaryBarcode}
                   onChange={(e) => onPrimaryBarcodeChange(e.target.value)}
-                  placeholder="Primary barcode"
-                  aria-label="Primary barcode"
+                  placeholder={t("shopping.form.primaryBarcodePlaceholder")}
+                  aria-label={t("shopping.form.primaryBarcodeAria")}
                   className={`w-full rounded-lg border bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 dark:bg-slate-950 dark:text-white ${
                     scanTarget === "primary_barcode"
                       ? "border-indigo-500 ring-1 ring-indigo-500"
@@ -916,8 +945,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 {onToggleScanTarget && (
                   <button
                     type="button"
-                    aria-label="Scan primary barcode"
-                    title="Scan primary barcode"
+                    aria-label={t("shopping.form.scanPrimaryBarcode")}
+                    title={t("shopping.form.scanPrimaryBarcode")}
                     onClick={() =>
                       onToggleScanTarget(
                         scanTarget === "primary_barcode" ? null : "primary_barcode"
@@ -937,9 +966,9 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 min={1}
                 value={primaryBarcodeQty}
                 onChange={onPrimaryBarcodeQtyChange}
-                placeholder="Qty"
-                aria-label="Primary pack quantity"
-                title="Primary pack quantity"
+                placeholder={t("shopping.form.qtyPlaceholder")}
+                aria-label={t("shopping.form.primaryPackQty")}
+                title={t("shopping.form.primaryPackQty")}
                 className="w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-center text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               />
             </div>
@@ -948,8 +977,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 <input
                   value={secondBarcode}
                   onChange={(e) => onSecondBarcodeChange(e.target.value)}
-                  placeholder="Second barcode (optional)"
-                  aria-label="Second barcode"
+                  placeholder={t("shopping.form.secondBarcodePlaceholder")}
+                  aria-label={t("shopping.form.secondBarcodeAria")}
                   className={`w-full rounded-lg border bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 dark:bg-slate-950 dark:text-white ${
                     scanTarget === "second_barcode"
                       ? "border-indigo-500 ring-1 ring-indigo-500"
@@ -959,8 +988,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 {onToggleScanTarget && (
                   <button
                     type="button"
-                    aria-label="Scan second barcode"
-                    title="Scan second barcode"
+                    aria-label={t("shopping.form.scanSecondBarcode")}
+                    title={t("shopping.form.scanSecondBarcode")}
                     onClick={() =>
                       onToggleScanTarget(
                         scanTarget === "second_barcode" ? null : "second_barcode"
@@ -980,9 +1009,9 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 min={1}
                 value={secondBarcodeQty}
                 onChange={onSecondBarcodeQtyChange}
-                placeholder="Qty"
-                aria-label="Second pack quantity"
-                title="Second pack quantity"
+                placeholder={t("shopping.form.qtyPlaceholder")}
+                aria-label={t("shopping.form.secondPackQty")}
+                title={t("shopping.form.secondPackQty")}
                 className="w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-center text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               />
             </div>
@@ -990,8 +1019,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
               <MeasurementFields
                 value={variantMeasurement}
                 onChange={onVariantMeasurementChange}
-                label="Variant Measurement (Optional)"
-                ariaPrefix="Variant measurement"
+                label={t("shopping.form.variantMeasurementLabel")}
+                ariaPrefix={t("shopping.form.variantMeasurementAriaPrefix")}
               />
             )}
             {variantId == null &&
@@ -1003,8 +1032,8 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                 >
                   <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {hasRequiredVariantField
-                      ? "Variant Custom Fields"
-                      : "Variant Custom Field Overrides (Optional)"}
+                      ? t("shopping.form.variantCustomFields")
+                      : t("shopping.form.variantCustomFieldsOptional")}
                   </div>
                   <CustomFieldInputs
                     fields={scopedProductFields}
@@ -1013,7 +1042,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                     onClear={(key) => onVariantCustomFieldChange(key, "")}
                     inheritedValues={inheritedProductCustomFields}
                     inheritedSensitiveSet={inheritedProductSensitiveFieldsSet}
-                    ariaPrefix="Variant custom field"
+                    ariaPrefix={t("shopping.form.variantCustomFieldAriaPrefix")}
                     enforceRequired={!creatingNew && isCreatingVariant}
                   />
                 </div>
@@ -1028,14 +1057,14 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
           className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800"
         >
           <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
-            {hasRequiredItemField ? "Item Details" : "Item Details (Optional)"}
+            {hasRequiredItemField ? t("shopping.form.itemDetails") : t("shopping.form.itemDetailsOptional")}
           </div>
           <CustomFieldInputs
             fields={scopedItemFields}
             draft={itemCustomFieldValues}
             onChange={onItemCustomFieldChange}
             onClear={(key) => onItemCustomFieldChange(key, "")}
-            ariaPrefix="Item custom field"
+            ariaPrefix={t("shopping.form.itemCustomFieldAriaPrefix")}
             enforceRequired={true}
           />
         </div>

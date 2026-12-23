@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { AlertTriangle, Clock, Search, ShoppingCart, X } from "lucide-react";
 import { apiFetch, Product } from "../api";
+import i18n from "../i18n";
 import { ModalBackdrop } from "./ModalBackdrop";
 
 export function formatMatchedItemNames(names?: string[]): string | null {
@@ -9,7 +11,10 @@ export function formatMatchedItemNames(names?: string[]): string | null {
   const cleaned = names.map((n) => n.trim()).filter(Boolean);
   if (cleaned.length === 0) return null;
   if (cleaned.length <= 2) return cleaned.join(", ");
-  return `${cleaned.slice(0, 2).join(", ")} +${cleaned.length - 2} more`;
+  return i18n.t("quickSearch.moreMatchedNames", {
+    names: cleaned.slice(0, 2).join(", "),
+    count: cleaned.length - 2,
+  });
 }
 
 export interface QuickSearchContentProps {
@@ -31,6 +36,7 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
   onResultsSettled,
   autoFocus = true,
 }) => {
+  const { t } = useTranslation();
   const listboxId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -112,7 +118,7 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
             autoFocus={autoFocus}
             type="text"
             role="combobox"
-            aria-label="Search products"
+            aria-label={t("quickSearch.searchAriaLabel")}
             aria-autocomplete="list"
             aria-expanded={hasQuery && products.length > 0}
             aria-controls={listboxId}
@@ -120,13 +126,13 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Search products..."
+            placeholder={t("quickSearch.searchPlaceholder")}
             className="w-full bg-transparent py-2 pl-9 pr-9 text-base text-slate-900 placeholder-slate-400 outline-none dark:text-white dark:placeholder-slate-500 sm:text-sm"
           />
           {query && (
             <button
               type="button"
-              aria-label="Clear search"
+              aria-label={t("quickSearch.clearSearch")}
               onClick={() => {
                 onQueryChange("");
                 inputRef.current?.focus();
@@ -146,7 +152,7 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
               autoFocus={autoFocus}
               type="text"
               role="combobox"
-              aria-label="Search products"
+              aria-label={t("quickSearch.searchAriaLabel")}
               aria-autocomplete="list"
               aria-expanded={hasQuery && products.length > 0}
               aria-controls={listboxId}
@@ -154,13 +160,13 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Search products..."
+              placeholder={t("quickSearch.searchPlaceholder")}
               className="w-full bg-transparent py-3 pl-7 pr-8 text-base text-slate-900 placeholder-slate-400 outline-none dark:text-white dark:placeholder-slate-500 sm:text-sm"
             />
             {query && (
               <button
                 type="button"
-                aria-label="Clear search"
+                aria-label={t("quickSearch.clearSearch")}
                 onClick={() => {
                   onQueryChange("");
                   inputRef.current?.focus();
@@ -174,7 +180,7 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
           {onClose && (
             <button
               type="button"
-              aria-label="Close Quick Search"
+              aria-label={t("quickSearch.closeQuickSearch")}
               onClick={onClose}
               className="shrink-0 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
             >
@@ -196,17 +202,17 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
           >
             {!hasQuery ? (
               <p className="px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                Search by product name, custom item name, or barcode...
+                {t("quickSearch.emptyPrompt")}
               </p>
             ) : isLoading && data === undefined ? (
               <p className="px-3 py-6 text-center text-sm text-slate-500 dark:text-slate-400">
-                Searching...
+                {t("quickSearch.searching")}
               </p>
             ) : products.length > 0 ? (
               <div
                 id={listboxId}
                 role="listbox"
-                aria-label="Search results"
+                aria-label={t("quickSearch.resultsAriaLabel")}
                 className="space-y-1"
               >
                 {products.map((p, idx) => {
@@ -256,7 +262,7 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
                               : "bg-slate-100/70 text-slate-500 dark:bg-slate-800/60 dark:text-slate-400"
                           }`}
                         >
-                          {p.in_stock_count} in stock
+                          {t("quickSearch.inStockCount", { count: p.in_stock_count })}
                         </span>
                       </div>
 
@@ -271,19 +277,19 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
                           {p.overdue && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
                               <AlertTriangle className="h-3 w-3" />
-                              {p.next_due_on_date ? `Overdue (${p.next_due_on_date})` : "Overdue"}
+                              {p.next_due_on_date ? t("quickSearch.overdueDate", { date: p.next_due_on_date }) : t("quickSearch.overdue")}
                             </span>
                           )}
                           {!p.overdue && p.due_soon && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
                               <Clock className="h-3 w-3" />
-                              {p.next_due_on_date ? `Due ${p.next_due_on_date}` : "Due soon"}
+                              {p.next_due_on_date ? t("quickSearch.dueDate", { date: p.next_due_on_date }) : t("quickSearch.dueSoon")}
                             </span>
                           )}
                           {p.on_shopping_list && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
                               <ShoppingCart className="h-3 w-3" />
-                              {p.low_stock_amount ? `Need ${p.low_stock_amount}` : "Shopping List"}
+                              {p.low_stock_amount ? t("quickSearch.needAmount", { amount: p.low_stock_amount }) : t("quickSearch.shoppingList")}
                             </span>
                           )}
                         </div>
@@ -294,7 +300,7 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
               </div>
             ) : (
               <p className="py-3 text-center text-sm text-slate-600 dark:text-slate-400">
-                No products match this search.
+                {t("quickSearch.noMatches")}
               </p>
             )}
           </div>
@@ -315,6 +321,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   onClose,
   onSelectProduct,
 }) => {
+  const { t } = useTranslation();
   const [query, setQuery] = useState("");
 
   const handleClose = useCallback(() => {
@@ -348,7 +355,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   return (
     <ModalBackdrop
       onClose={handleClose}
-      ariaLabel="Quick Search"
+      ariaLabel={t("quickSearch.title")}
       className="flex items-start justify-center p-3 pt-[calc(0.75rem+env(safe-area-inset-top))] sm:p-4 sm:pt-20"
     >
       <div className="flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950">
@@ -366,22 +373,22 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               <kbd className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700">
                 ↑↓
               </kbd>{" "}
-              Navigate
+              {t("quickSearch.hintNavigate")}
             </span>
             <span>
               <kbd className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700">
                 ↵
               </kbd>{" "}
-              Open
+              {t("quickSearch.hintOpen")}
             </span>
             <span>
               <kbd className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700">
                 Esc
               </kbd>{" "}
-              Close
+              {t("common.close")}
             </span>
           </div>
-          <span>All products &amp; named items</span>
+          <span>{t("quickSearch.footerScope")}</span>
         </div>
       </div>
     </ModalBackdrop>

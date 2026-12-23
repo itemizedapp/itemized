@@ -17,6 +17,14 @@ describe("currency utilities", () => {
     expect(formatMinorUnits(1250, "JPY")).not.toContain(".");
   });
 
+  it("formats currencies using explicit locale overrides", () => {
+    expect(formatMinorUnits(1299, "EUR", "en")).toContain("12.99");
+    const deFormatted = formatMinorUnits(1299, "EUR", "de");
+    expect(deFormatted).toContain("12,99");
+    expect(deFormatted).toContain("€");
+    expect(formatUnitPrice(250, "kg", "EUR", "de")).toContain("2,50");
+  });
+
   it("formats unit labels and normalized unit prices cleanly", () => {
     expect(formatUnitLabel("fl_oz")).toBe("fl oz");
     expect(formatUnitLabel("100g")).toBe("100 g");

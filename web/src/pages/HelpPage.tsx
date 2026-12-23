@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { ArrowLeft, BookOpen, ExternalLink, Home, Search } from "lucide-react";
 import { SectionNavGroup, SectionNavLayout } from "../components/SectionNavLayout";
 import {
@@ -10,13 +11,8 @@ import {
 } from "../generated/help";
 import { withBaseInHTML, withoutBase } from "../basePath";
 
-const ENTRY_LABELS: Record<string, string> = {
-  "get-started": "Get started",
-  use: "Use itemized",
-  configure: "Configure & connect",
-};
-
 export const HelpPage: React.FC = () => {
+  const { t } = useTranslation();
   const params = useParams();
   const slug = params["*"];
   const navigate = useNavigate();
@@ -38,17 +34,22 @@ export const HelpPage: React.FC = () => {
     () =>
       ["get-started", "use", "configure"].map((ep) => ({
         id: ep,
-        label: ENTRY_LABELS[ep] || ep,
+        label:
+          ep === "get-started"
+            ? t("help.entryPoints.getStarted")
+            : ep === "use"
+              ? t("help.entryPoints.use")
+              : t("help.entryPoints.configure"),
         pages: HELP_PAGES.filter((p) => p.entryPoint === ep),
       })),
-    []
+    [t]
   );
 
   const navGroups: SectionNavGroup[] = useMemo(
     () => [
       {
         id: "overview",
-        items: [{ id: "", label: "Overview", icon: Home }],
+        items: [{ id: "", label: t("help.overview"), icon: Home }],
       },
       ...grouped.map((group) => ({
         id: group.id,
@@ -56,7 +57,7 @@ export const HelpPage: React.FC = () => {
         items: group.pages.map((p) => ({ id: p.slug, label: p.title })),
       })),
     ],
-    [grouped]
+    [grouped, t]
   );
 
   const searchResults = useMemo(() => {
@@ -94,8 +95,8 @@ export const HelpPage: React.FC = () => {
       groups={navGroups}
       activeId={activeId}
       onSelect={handleSelectNav}
-      navAriaLabel="User Guide navigation"
-      mobileSelectLabel="User Guide"
+      navAriaLabel={t("help.navAriaLabel")}
+      mobileSelectLabel={t("help.title")}
     >
       {slug && activePage ? (
         <div className="space-y-5">
@@ -104,10 +105,10 @@ export const HelpPage: React.FC = () => {
               to="/help"
               className="inline-flex items-center gap-1.5 text-sm font-medium text-indigo-700 hover:text-indigo-800 hover:underline dark:text-indigo-300 dark:hover:text-indigo-200"
             >
-              <ArrowLeft className="h-4 w-4" /> Back to User Guide
+              <ArrowLeft className="h-4 w-4" /> {t("help.backToGuide")}
             </Link>
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-              Version {HELP_VERSION}
+              {t("help.version", { version: HELP_VERSION })}
             </span>
           </div>
 
@@ -124,14 +125,14 @@ export const HelpPage: React.FC = () => {
       ) : (
         <div className="space-y-6">
           <section
-            aria-label="User Guide search"
+            aria-label={t("help.searchAriaLabel")}
             className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900/70"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="help-search-input" className="text-sm font-semibold text-slate-900 dark:text-white">
-                Search User Guide
+                {t("help.searchLabel")}
               </label>
-              <span className="text-xs text-slate-700 dark:text-slate-300">Version {HELP_VERSION}</span>
+              <span className="text-xs text-slate-700 dark:text-slate-300">{t("help.version", { version: HELP_VERSION })}</span>
             </div>
             <div className="relative mt-2.5">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600 dark:text-slate-400" />
@@ -141,16 +142,12 @@ export const HelpPage: React.FC = () => {
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search guides (e.g. ZPL, freezer, shopping list, shortcuts)..."
+                placeholder={t("help.searchPlaceholder")}
                 className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               />
             </div>
             <div role="status" aria-live="polite" className="mt-2 min-h-[1.25rem] text-xs text-slate-700 dark:text-slate-300">
-              {query.trim()
-                ? searchResults.length === 1
-                  ? "1 guide found"
-                  : `${searchResults.length} guides found`
-                : ""}
+              {query.trim() ? t("help.guidesFound", { count: searchResults.length }) : ""}
             </div>
             {query.trim() && (
               <ul className="mt-2 space-y-2">
@@ -171,7 +168,7 @@ export const HelpPage: React.FC = () => {
 
           <section aria-labelledby="help-tasks-heading" className="space-y-3">
             <h2 id="help-tasks-heading" className="text-base font-semibold text-slate-900 dark:text-white">
-              Common tasks
+              {t("help.commonTasks")}
             </h2>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {HELP_TASK_ENTRIES.map((entry) =>
@@ -202,7 +199,7 @@ export const HelpPage: React.FC = () => {
 
           <section aria-labelledby="help-guides-heading" className="space-y-4">
             <h2 id="help-guides-heading" className="text-base font-semibold text-slate-900 dark:text-white">
-              All user guides
+              {t("help.allGuides")}
             </h2>
             {grouped.map((group) => (
               <div key={group.id} className="space-y-2">

@@ -137,13 +137,13 @@ func (s *Service) validateAPIToken(ctx context.Context, rawToken string) (*User,
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			t.id, t.last_used_at, t.expires_at,
-			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.display_name, u.username, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
+			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.language, u.display_name, u.username, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
 		FROM api_tokens t
 		JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = ?
 	`, HashToken(rawToken)).Scan(
 		&tokenID, &lastUsed, &expires,
-		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
+		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrUnauthorized

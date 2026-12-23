@@ -170,13 +170,13 @@ func TestHomeAssistantUserProvisioningAndSync(t *testing.T) {
 	}
 
 	// HA-managed accounts cannot change email or password via UpdateAccount.
-	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "other@example.com", "", "", "", nil); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "other@example.com", "", "", "", nil, nil); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("email change error = %v, want ErrForbidden", err)
 	}
-	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "newpassword123", "", nil); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "newpassword123", "", nil, nil); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("password change error = %v, want ErrForbidden", err)
 	}
-	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "", "dark", nil); err != nil {
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "", "dark", nil, nil); err != nil {
 		t.Fatalf("theme change should be allowed: %v", err)
 	}
 }
@@ -309,7 +309,7 @@ func TestSessionRevocationOnPasswordResetAndChange(t *testing.T) {
 	}
 
 	// Changing own password keeps current session (sess1) and revokes other sessions (tok2).
-	if _, err := svc.UpdateAccount(ctx, u.ID, sess1.ID, "", "password123", "newpassword456", "", nil); err != nil {
+	if _, err := svc.UpdateAccount(ctx, u.ID, sess1.ID, "", "password123", "newpassword456", "", nil, nil); err != nil {
 		t.Fatalf("UpdateAccount password change: %v", err)
 	}
 	if _, _, err := svc.ValidateToken(ctx, tok1); err != nil {
@@ -433,7 +433,7 @@ func TestUserThemePreference(t *testing.T) {
 	}
 
 	// Update theme to light without changing email or password.
-	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", ThemeLight, nil)
+	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", ThemeLight, nil, nil)
 	if err != nil {
 		t.Fatalf("UpdateAccount theme=light: %v", err)
 	}
@@ -456,7 +456,7 @@ func TestUserThemePreference(t *testing.T) {
 	}
 
 	// Invalid theme is rejected without changing stored value.
-	if _, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "sepia", nil); err != ErrInvalidTheme {
+	if _, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "sepia", nil, nil); err != ErrInvalidTheme {
 		t.Fatalf("expected ErrInvalidTheme, got %v", err)
 	}
 	reloaded, err := svc.GetUser(ctx, u.ID)
@@ -493,7 +493,7 @@ func TestUserQuickActionsPreference(t *testing.T) {
 
 	// Toggle off independently of email/password/theme.
 	disabled := false
-	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &disabled)
+	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &disabled, nil)
 	if err != nil {
 		t.Fatalf("UpdateAccount quick_actions_enabled=false: %v", err)
 	}
@@ -521,9 +521,85 @@ func TestUserQuickActionsPreference(t *testing.T) {
 
 	// Toggle back on.
 	enabled := true
-	updated, err = svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &enabled)
+	updated, err = svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &enabled, nil)
 	if err != nil || !updated.QuickActionsEnabled {
 		t.Fatalf("UpdateAccount quick_actions_enabled=true failed: user=%+v err=%v", updated, err)
+	}
+}
+
+func TestUserLanguagePreference(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	svc := NewService(conn)
+	ctx := context.Background()
+
+	u, err := svc.SetupAdmin(ctx, "admin@example.com", "password123")
+	if err != nil {
+		t.Fatalf("SetupAdmin: %v", err)
+	}
+	if u.Language != "" {
+		t.Fatalf("expected default language=\"\", got %q", u.Language)
+	}
+
+	// Set BCP-47 tag -> normalized primary subtag.
+	esMX := "es-MX"
+	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &esMX)
+	if err != nil || updated.Language != "es" {
+		t.Fatalf("UpdateAccount language=es-MX: user=%+v err=%v", updated, err)
+	}
+
+	// Omitting language (nil) leaves preference untouched.
+	updated, err = svc.UpdateAccount(ctx, u.ID, 0, "", "", "", ThemeDark, nil, nil)
+	if err != nil || updated.Language != "es" || updated.Theme != ThemeDark {
+		t.Fatalf("UpdateAccount nil language changed preference: user=%+v err=%v", updated, err)
+	}
+
+	// Reject unsupported language without modifying stored value.
+	bad := "xx"
+	if _, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &bad); !errors.Is(err, ErrInvalidLanguage) {
+		t.Fatalf("expected ErrInvalidLanguage, got %v", err)
+	}
+
+	// Persists across ValidateToken, Authenticate, PAT auth, GetUser, and ListUsers.
+	tok, _, err := svc.CreateSession(ctx, u.ID, SessionKindBearer, "test", "127.0.0.1", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if fromTok, _, err := svc.ValidateToken(ctx, tok); err != nil || fromTok.Language != "es" {
+		t.Fatalf("ValidateToken language=%v err=%v", fromTok, err)
+	}
+	rawPAT, _, err := svc.CreateAPIToken(ctx, u.ID, "cli", nil)
+	if err != nil {
+		t.Fatalf("CreateAPIToken: %v", err)
+	}
+	if fromPAT, _, err := svc.ValidateToken(ctx, rawPAT); err != nil || fromPAT.Language != "es" {
+		t.Fatalf("ValidateToken(PAT) language=%v err=%v", fromPAT, err)
+	}
+	if fromAuth, err := svc.Authenticate(ctx, "admin@example.com", "password123"); err != nil || fromAuth.Language != "es" {
+		t.Fatalf("Authenticate language=%v err=%v", fromAuth, err)
+	}
+	if users, err := svc.ListUsers(ctx); err != nil || len(users) != 1 || users[0].Language != "es" {
+		t.Fatalf("ListUsers language=%+v err=%v", users, err)
+	}
+
+	// HA-managed user can update language.
+	haUser, err := svc.UpsertHomeAssistantUser(ctx, "ha-sub-1", "hauser", "HA User", "")
+	if err != nil {
+		t.Fatalf("UpsertHomeAssistantUser: %v", err)
+	}
+	nl := "nl"
+	if haUpdated, err := svc.UpdateAccount(ctx, haUser.ID, 0, "", "", "", "", nil, &nl); err != nil || haUpdated.Language != "nl" {
+		t.Fatalf("HA UpdateAccount language=nl: user=%+v err=%v", haUpdated, err)
+	}
+
+	// Resetting to empty string clears back to inherit default.
+	empty := ""
+	if reset, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &empty); err != nil || reset.Language != "" {
+		t.Fatalf("UpdateAccount reset language=\"\": user=%+v err=%v", reset, err)
 	}
 }
 

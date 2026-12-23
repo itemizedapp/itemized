@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { OptionalNumberInput } from "./NumberInput";
 
@@ -130,11 +131,14 @@ interface MeasurementFieldsProps {
 export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
   value,
   onChange,
-  label = "Measurement (Optional)",
-  ariaPrefix = "Measurement",
+  label,
+  ariaPrefix,
   defaultOpen = false,
   allowUnitOnly = false,
 }) => {
+  const { t } = useTranslation();
+  const resolvedLabel = label ?? t("measurement.labelOptional");
+  const resolvedAriaPrefix = ariaPrefix ?? t("measurement.ariaPrefix");
   const [open, setOpen] = useState(defaultOpen);
   const summary = allowUnitOnly
     ? value.type && value.unit
@@ -154,7 +158,7 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
       >
         <span className="flex items-center gap-1.5">
           {open ? <ChevronDown className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" /> : <ChevronRight className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />}
-          <span>{label}</span>
+          <span>{resolvedLabel}</span>
         </span>
         {summary && (
           <span className="rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-normal text-indigo-800 dark:bg-slate-800 dark:text-indigo-300">
@@ -166,7 +170,7 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
       {open && (
         <div className={`mt-2.5 grid gap-2 ${allowUnitOnly ? "grid-cols-2" : "grid-cols-3"}`}>
           <select
-            aria-label={`${ariaPrefix} type`}
+            aria-label={t("measurement.typeAria", { prefix: resolvedAriaPrefix })}
             value={value.type}
             onChange={(e) => {
               const nextType = e.target.value as MeasurementType;
@@ -180,11 +184,11 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
             }}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
           >
-            <option value="">None</option>
-            <option value="volume">Volume</option>
-            <option value="weight">Weight</option>
-            <option value="length">Length</option>
-            <option value="count">Count</option>
+            <option value="">{t("common.none")}</option>
+            <option value="volume">{t("measurement.types.volume")}</option>
+            <option value="weight">{t("measurement.types.weight")}</option>
+            <option value="length">{t("measurement.types.length")}</option>
+            <option value="count">{t("measurement.types.count")}</option>
           </select>
 
           {!allowUnitOnly && (
@@ -193,20 +197,20 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
               disabled={!value.type}
               value={value.value}
               onChange={(val) => onChange({ ...value, value: val })}
-              placeholder="Value"
-              aria-label={`${ariaPrefix} value`}
+              placeholder={t("measurement.valuePlaceholder")}
+              aria-label={t("measurement.valueAria", { prefix: resolvedAriaPrefix })}
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           )}
 
           <select
             disabled={!value.type}
-            aria-label={`${ariaPrefix} unit`}
+            aria-label={t("measurement.unitAria", { prefix: resolvedAriaPrefix })}
             value={value.unit}
             onChange={(e) => onChange({ ...value, unit: e.target.value })}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
           >
-            <option value="">{allowUnitOnly ? "Default Unit" : "Unit"}</option>
+            <option value="">{allowUnitOnly ? t("measurement.defaultUnit") : t("measurement.unit")}</option>
             {value.type &&
               MEASUREMENT_UNITS[value.type].map((u) => (
                 <option key={u} value={u}>

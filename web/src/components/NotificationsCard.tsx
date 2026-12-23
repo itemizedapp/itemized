@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Trans, useTranslation } from "react-i18next";
 import { Bell, BellRing, HelpCircle, Send, Smartphone, Trash2 } from "lucide-react";
 import {
   apiFetch,
@@ -8,6 +9,7 @@ import {
   NotificationPreferences,
   NotificationTarget,
 } from "../api";
+import i18n from "../i18n";
 import { useHelp } from "./HelpContext";
 import { withBase } from "../basePath";
 import { LEARN_MORE_CLASS } from "./settings/styles";
@@ -77,13 +79,13 @@ export function detectPushEnvironment(): {
 
   const isIOSNeedsHomeScreen = isIOS && !isStandalone && !hasPushAPIs;
 
-  let defaultLabel = "Web Browser";
-  if (/iPhone/i.test(ua)) defaultLabel = "iPhone";
-  else if (/iPad/i.test(ua)) defaultLabel = "iPad";
-  else if (/Android/i.test(ua)) defaultLabel = "Android Device";
-  else if (/Mac/i.test(ua)) defaultLabel = "Mac Browser";
-  else if (/Windows/i.test(ua)) defaultLabel = "Windows Browser";
-  else if (/Linux/i.test(ua)) defaultLabel = "Linux Browser";
+  let defaultLabel = i18n.t("notifications.deviceLabels.webBrowser");
+  if (/iPhone/i.test(ua)) defaultLabel = i18n.t("notifications.deviceLabels.iphone");
+  else if (/iPad/i.test(ua)) defaultLabel = i18n.t("notifications.deviceLabels.ipad");
+  else if (/Android/i.test(ua)) defaultLabel = i18n.t("notifications.deviceLabels.androidDevice");
+  else if (/Mac/i.test(ua)) defaultLabel = i18n.t("notifications.deviceLabels.macBrowser");
+  else if (/Windows/i.test(ua)) defaultLabel = i18n.t("notifications.deviceLabels.windowsBrowser");
+  else if (/Linux/i.test(ua)) defaultLabel = i18n.t("notifications.deviceLabels.linuxBrowser");
 
   return {
     isSecureContext,
@@ -100,6 +102,7 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
   onError,
 }) => {
   const qc = useQueryClient();
+  const { t } = useTranslation();
   const { openHelpForScreen } = useHelp();
   const env = detectPushEnvironment();
 
@@ -162,8 +165,8 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
   }, [demoMode, env.isSupported]);
 
   const targets = targetsData?.targets || [];
-  const thisDeviceEnrolled = Boolean(localEndpointHash && targets.some((t) => t.dedupe_key === localEndpointHash));
-  const serverTimezone = prefs?.timezone || config?.timezone || "Local";
+  const thisDeviceEnrolled = Boolean(localEndpointHash && targets.some((target) => target.dedupe_key === localEndpointHash));
+  const serverTimezone = prefs?.timezone || config?.timezone || t("notifications.timezoneLocal");
 
   const handleEnrollDevice = async () => {
     if (demoMode || enrolling || !env.isSupported) return;
@@ -171,14 +174,14 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
     try {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
-        onError("Notification permission was not granted by this browser.");
+        onError(t("notifications.permissionDenied"));
         return;
       }
 
       const vapidKey =
         config?.vapid_public_key || (await apiFetch<NotificationConfig>("/api/notifications/config")).vapid_public_key;
       if (!vapidKey) {
-        onError("Push notifications are not configured on the server.");
+        onError(t("notifications.notConfigured"));
         return;
       }
 
@@ -215,9 +218,9 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
         if (hash) setLocalEndpointHash(hash);
       }
       void qc.invalidateQueries({ queryKey: ["notifications-targets"] });
-      onFlash(`Push notifications enabled on ${env.defaultLabel}.`);
+      onFlash(t("notifications.enabledOnDevice", { label: env.defaultLabel }));
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to enable push notifications");
+      onError(err instanceof Error ? err.message : t("notifications.enableError"));
     } finally {
       setEnrolling(false);
     }
@@ -228,9 +231,9 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
     try {
       await apiFetch(`/api/notifications/targets/${target.id}`, { method: "DELETE" });
       void qc.invalidateQueries({ queryKey: ["notifications-targets"] });
-      onFlash(`Removed "${target.label || "Device"}" from push notifications.`);
+      onFlash(t("notifications.removedTarget", { label: target.label || t("notifications.defaultDeviceName") }));
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to remove device");
+      onError(err instanceof Error ? err.message : t("notifications.removeError"));
     }
   };
 
@@ -241,12 +244,12 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
       const res = await apiFetch<NotificationDeliveryResult>("/api/notifications/test", { method: "POST" });
       void qc.invalidateQueries({ queryKey: ["notifications-targets"] });
       if (res.sent > 0) {
-        onFlash(`Test notification sent to ${res.sent} device${res.sent === 1 ? "" : "s"}.`);
+        onFlash(t("notifications.testSent", { count: res.sent }));
       } else {
-        onError(`Test notification failed (${res.failed} failed, ${res.pruned} stale removed).`);
+        onError(t("notifications.testFailedDetails", { failed: res.failed, pruned: res.pruned }));
       }
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to send test notification");
+      onError(err instanceof Error ? err.message : t("notifications.testError"));
     } finally {
       setTesting(false);
     }
@@ -266,9 +269,9 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
         }),
       });
       void qc.invalidateQueries({ queryKey: ["notifications-preferences"] });
-      onFlash("Notification preferences saved.");
+      onFlash(t("notifications.preferencesSaved"));
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to save notification preferences");
+      onError(err instanceof Error ? err.message : t("notifications.preferencesSaveError"));
     } finally {
       setSavingPrefs(false);
     }
@@ -279,21 +282,21 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-3">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Push Notifications</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("notifications.title")}</h2>
             <button
               type="button"
               data-help-screen="settings/notifications"
               onClick={() => openHelpForScreen("settings/notifications")}
               className={LEARN_MORE_CLASS}
             >
-              <HelpCircle className="h-3.5 w-3.5" /> Learn more
+              <HelpCircle className="h-3.5 w-3.5" /> {t("common.learnMore")}
             </button>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Receive daily PWA push digests for expiring items and your shopping list on iOS, Android, and desktop.
+            {t("notifications.description")}
           </p>
         </div>
-        {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
+        {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">{t("settings.disabledInDemoMode")}</span>}
       </div>
 
       {!demoMode && authMode === "home_assistant" && (
@@ -302,9 +305,10 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
           data-testid="ha-notifications-notice"
           className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs text-indigo-950 dark:border-indigo-500/40 dark:bg-indigo-500/10 dark:text-indigo-200"
         >
-          Browser Web Push is unreliable inside Home Assistant Ingress and Companion App WebViews because Ingress
-          paths rotate. Use the <strong>itemized-hass</strong> integration with Home Assistant Companion App
-          notifications for expiration and shopping reminders instead.
+          <Trans
+            i18nKey="notifications.haIngressNotice"
+            components={{ strong: <strong /> }}
+          />
         </div>
       )}
 
@@ -313,8 +317,7 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
           role="note"
           className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
         >
-          HTTPS is required by browsers to enroll a device for PWA push notifications. Serve itemized over HTTPS (for
-          example via a reverse proxy, Tailscale HTTPS, or Cloudflare Tunnel) to enable notifications on this device.
+          {t("notifications.httpsRequiredNotice")}
         </div>
       )}
 
@@ -323,8 +326,10 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
           role="note"
           className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs text-indigo-900 dark:border-indigo-500/40 dark:bg-indigo-500/10 dark:text-indigo-200"
         >
-          On iOS, tap <strong>Share → Add to Home Screen</strong> and open itemized from your Home Screen icon to enable
-          push notifications.
+          <Trans
+            i18nKey="notifications.iosInstallNotice"
+            components={{ strong: <strong /> }}
+          />
         </div>
       )}
 
@@ -333,7 +338,7 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
           role="note"
           className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300"
         >
-          This browser does not support Web Push notifications.
+          {t("notifications.unsupportedBrowserNotice")}
         </div>
       )}
 
@@ -346,7 +351,7 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
           >
             <BellRing className="h-3.5 w-3.5" />
-            {enrolling ? "Enabling..." : "Enable on This Device"}
+            {enrolling ? t("notifications.enabling") : t("notifications.enableOnDevice")}
           </button>
         )}
 
@@ -357,36 +362,40 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
         >
           <Send className="h-3.5 w-3.5" />
-          {testing ? "Sending..." : "Send Test Notification"}
+          {testing ? t("notifications.sending") : t("notifications.sendTest")}
         </button>
       </div>
 
       {!demoMode && (
         <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
           {targets.length === 0 ? (
-            <div className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">No devices enrolled yet.</div>
+            <div className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">{t("notifications.noDevices")}</div>
           ) : (
-            targets.map((t) => (
-              <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+            targets.map((target) => (
+              <div key={target.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <Smartphone className="h-4 w-4 shrink-0 text-slate-400" />
                   <div className="min-w-0">
-                    <div className="font-semibold text-slate-900 dark:text-white">{t.label || "Web Push Device"}</div>
+                    <div className="font-semibold text-slate-900 dark:text-white">{target.label || t("notifications.defaultTargetLabel")}</div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Added {t.created_at.slice(0, 10)}
-                      {t.last_used_at ? ` · Last sent ${t.last_used_at.slice(0, 10)}` : ""}
+                      {target.last_used_at
+                        ? t("notifications.targetAddedWithLastSent", {
+                            date: target.created_at.slice(0, 10),
+                            lastSent: target.last_used_at.slice(0, 10),
+                          })
+                        : t("notifications.targetAdded", { date: target.created_at.slice(0, 10) })}
                     </div>
-                    {t.last_error && (
-                      <div className="mt-0.5 text-[11px] text-rose-600 dark:text-rose-400">{t.last_error}</div>
+                    {target.last_error && (
+                      <div className="mt-0.5 text-[11px] text-rose-600 dark:text-rose-400">{target.last_error}</div>
                     )}
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => void handleRemoveTarget(t)}
+                  onClick={() => void handleRemoveTarget(target)}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-rose-300 hover:text-rose-700 dark:border-slate-700 dark:text-slate-300 dark:hover:border-rose-500/50 dark:hover:text-rose-300"
                 >
-                  <Trash2 className="h-3.5 w-3.5" /> Remove
+                  <Trash2 className="h-3.5 w-3.5" /> {t("common.remove")}
                 </button>
               </div>
             ))
@@ -397,7 +406,7 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
       <form onSubmit={handleSavePreferences} className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
           <Bell className="h-3.5 w-3.5" />
-          Daily Digest Schedule
+          {t("notifications.digestSectionTitle")}
         </div>
 
         <label className="flex items-start gap-2.5 text-sm text-slate-800 dark:text-slate-200">
@@ -409,9 +418,9 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
             className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
           />
           <span>
-            <span className="font-medium">Expiring &amp; Overdue Items</span>
+            <span className="font-medium">{t("notifications.expiringTitle")}</span>
             <span className="block text-xs text-slate-500 dark:text-slate-400">
-              Daily summary of items expiring soon or already overdue (skipped when none).
+              {t("notifications.expiringDescription")}
             </span>
           </span>
         </label>
@@ -425,9 +434,9 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
             className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
           />
           <span>
-            <span className="font-medium">Shopping List / Low Stock</span>
+            <span className="font-medium">{t("notifications.shoppingListTitle")}</span>
             <span className="block text-xs text-slate-500 dark:text-slate-400">
-              Separate daily notification when products are on your shopping list (skipped when empty).
+              {t("notifications.shoppingListDescription")}
             </span>
           </span>
         </label>
@@ -435,7 +444,7 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
         <div className="flex flex-wrap items-end gap-3 pt-1">
           <div>
             <label htmlFor="digest-time" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Daily send time
+              {t("notifications.dailySendTime")}
             </label>
             <input
               id="digest-time"
@@ -445,14 +454,14 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
               onChange={(e) => setDigestTime(e.target.value)}
               className={`mt-1 ${INPUT_CLASS}`}
             />
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Server timezone: {serverTimezone}</p>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{t("notifications.serverTimezone", { timezone: serverTimezone })}</p>
           </div>
           <button
             type="submit"
             disabled={demoMode || savingPrefs}
             className="mb-5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
           >
-            {savingPrefs ? "Saving..." : "Save Digest Preferences"}
+            {savingPrefs ? t("common.saving") : t("notifications.saveDigestPreferences")}
           </button>
         </div>
       </form>

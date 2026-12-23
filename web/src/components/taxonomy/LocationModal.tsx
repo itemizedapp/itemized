@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { apiFetch, Location } from "../../api";
 import { collectDescendantIds, HierarchySelect } from "../HierarchySelect";
@@ -21,6 +22,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   onClose,
   onSaved,
 }) => {
+  const { t } = useTranslation();
   const isEdit = location !== null;
   const [name, setName] = useState(location?.name ?? "");
   const [parentId, setParentId] = useState<number | null>(
@@ -57,7 +59,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     if (saving) return;
     const trimmed = name.trim();
     if (!trimmed) {
-      setError("Location name is required.");
+      setError(t("taxonomy.locationModal.nameRequired"));
       nameInputRef.current?.focus();
       return;
     }
@@ -89,7 +91,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         onSaved();
         if (addAnother) {
           setName("");
-          setAddedNotice(`Added "${trimmed}".`);
+          setAddedNotice(t("taxonomy.locationModal.addedNotice", { name: trimmed }));
           requestAnimationFrame(() => nameInputRef.current?.focus());
         } else {
           onClose();
@@ -100,15 +102,17 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         err instanceof Error
           ? err.message
           : isEdit
-            ? "Failed to update location"
-            : "Failed to create location"
+            ? t("taxonomy.locationModal.updateError")
+            : t("taxonomy.locationModal.createError")
       );
     } finally {
       setSaving(false);
     }
   };
 
-  const title = isEdit ? "Edit Location" : "New Location";
+  const title = isEdit
+    ? t("taxonomy.locationModal.editTitle")
+    : t("taxonomy.locationModal.newTitle");
 
   return (
     <ModalSheet
@@ -126,7 +130,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             type="button"
             disabled={saving}
             onClick={onClose}
-            aria-label="Close location modal"
+            aria-label={t("taxonomy.locationModal.closeAria")}
             className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -160,7 +164,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           )}
 
           <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-            Name
+            {t("common.name")}
             <input
               ref={nameInputRef}
               required
@@ -170,23 +174,31 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 setName(e.target.value);
                 if (error) setError(null);
               }}
-              placeholder="e.g. Top Shelf"
-              aria-label={isEdit ? "Edit location name" : "Location name"}
+              placeholder={t("taxonomy.locationModal.namePlaceholder")}
+              aria-label={
+                isEdit
+                  ? t("taxonomy.locationModal.editNameAria")
+                  : t("taxonomy.locationModal.nameAria")
+              }
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           </label>
 
           <div className="space-y-1">
             <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Parent
+              {t("taxonomy.locationModal.parent")}
             </span>
             <HierarchySelect
               items={parentOptions}
               value={parentId}
               onChange={setParentId}
               allowEmpty
-              emptyLabel="Top-level"
-              ariaLabel={isEdit ? "Edit parent location" : "Parent location"}
+              emptyLabel={t("taxonomy.locationModal.topLevel")}
+              ariaLabel={
+                isEdit
+                  ? t("taxonomy.locationModal.editParentAria")
+                  : t("taxonomy.locationModal.parentAria")
+              }
             />
           </div>
 
@@ -195,9 +207,13 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               type="checkbox"
               checked={isFreezer}
               onChange={(e) => setIsFreezer(e.target.checked)}
-              aria-label={isEdit ? "Edit freezer flag" : "Freezer location"}
+              aria-label={
+                isEdit
+                  ? t("taxonomy.locationModal.editFreezerAria")
+                  : t("taxonomy.locationModal.freezerAria")
+              }
             />
-            Freezer location
+            {t("taxonomy.locationModal.freezerLabel")}
           </label>
         </form>
 
@@ -208,7 +224,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             onClick={onClose}
             className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            Cancel
+            {t("common.cancel")}
           </button>
           {!isEdit && (
             <button
@@ -217,7 +233,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               onClick={() => void submit(true)}
               className="rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
             >
-              Save &amp; Add Another
+              {t("taxonomy.locationModal.saveAndAddAnother")}
             </button>
           )}
           <button
@@ -226,7 +242,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             disabled={saving}
             className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 dark:hover:bg-indigo-500"
           >
-            {saving ? "Saving..." : isEdit ? "Save" : "Create"}
+            {saving
+              ? t("common.saving")
+              : isEdit
+                ? t("common.save")
+                : t("taxonomy.locationModal.create")}
           </button>
         </div>
     </ModalSheet>

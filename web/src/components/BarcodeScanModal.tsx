@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { BarcodeScanner, type ScanSource } from "./BarcodeScanner";
 import { ModalSheet } from "./ModalBackdrop";
@@ -17,13 +18,15 @@ interface BarcodeScanModalProps {
 
 export const BarcodeScanModal: React.FC<BarcodeScanModalProps> = ({
   open,
-  title = "Scan Barcode",
+  title,
   subtitle,
   allowQrCodes = true,
   defaultCameraEnabled = false,
   onCapture,
   onClose,
 }) => {
+  const { t } = useTranslation();
+  const resolvedTitle = title ?? t("scanner.modal.defaultTitle");
   const [decodeLocked, setDecodeLocked] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
   const lastSourceRef = useRef<ScanSource>("manual");
@@ -54,11 +57,11 @@ export const BarcodeScanModal: React.FC<BarcodeScanModalProps> = ({
   };
 
   return (
-    <ModalSheet onClose={handleClose} ariaLabel={title}>
+    <ModalSheet onClose={handleClose} ariaLabel={resolvedTitle}>
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div className="min-w-0">
             <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
-              {title}
+              {resolvedTitle}
             </h2>
             {subtitle && (
               <p className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
@@ -67,7 +70,7 @@ export const BarcodeScanModal: React.FC<BarcodeScanModalProps> = ({
           <button
             type="button"
             onClick={handleClose}
-            aria-label="Close barcode scanner"
+            aria-label={t("scanner.modal.closeAria")}
             className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -79,7 +82,7 @@ export const BarcodeScanModal: React.FC<BarcodeScanModalProps> = ({
             allowQrCodes={allowQrCodes}
             defaultCameraEnabled={defaultCameraEnabled}
             decodeLocked={decodeLocked}
-            placeholder="Scan or enter barcode..."
+            placeholder={t("scanner.modal.placeholder")}
             onScanCapture={({ source }) => {
               lastSourceRef.current = source;
               if (source === "camera") {

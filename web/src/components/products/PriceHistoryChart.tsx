@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { PriceHistoryComparisonBasis, PriceHistoryEntry } from "../../api";
+import i18n from "../../i18n";
 import { formatMinorUnits, formatUnitLabel, formatUnitPrice } from "../../utils/currency";
 
 export const STORE_SERIES_COLORS = [
@@ -55,10 +57,11 @@ function formatChartTickValue(
   return formatMinorUnits(Math.round(minorUnits), currencyCode);
 }
 
-function formatShortDate(isoDate: string): string {
+function formatShortDate(isoDate: string, locale?: string): string {
   const parsed = Date.parse(`${isoDate}T00:00:00Z`);
   if (!Number.isFinite(parsed)) return isoDate;
-  return new Intl.DateTimeFormat(undefined, {
+  const resolved = locale || i18n.resolvedLanguage || i18n.language || undefined;
+  return new Intl.DateTimeFormat(resolved, {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
@@ -94,6 +97,7 @@ export const PriceHistoryChart: React.FC<PriceHistoryChartProps> = ({
   storeColorMap,
   subtitle,
 }) => {
+  const { t } = useTranslation();
   const [activePointId, setActivePointId] = useState<string | null>(null);
   const [pinnedPointId, setPinnedPointId] = useState<string | null>(null);
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
@@ -164,7 +168,7 @@ export const PriceHistoryChart: React.FC<PriceHistoryChartProps> = ({
       }
 
       const storeKey = storeSeriesKey(entry.store_id, entry.store_name);
-      const storeLabel = entry.store_name || "Store unset";
+      const storeLabel = entry.store_name || t("priceHistory.storeUnset");
       const color = storeColorMap.get(storeKey) ?? UNSET_STORE_COLOR;
       const ts = Date.parse(`${entry.purchased_on_date}T00:00:00Z`);
 
@@ -289,7 +293,7 @@ export const PriceHistoryChart: React.FC<PriceHistoryChartProps> = ({
       avgY,
       hiddenCount,
     };
-  }, [entries, mode, comparisonUnit, currencyCode, storeColorMap, padLeft, plotWidth, plotHeight, padTop, isNarrow]);
+  }, [entries, mode, comparisonUnit, currencyCode, storeColorMap, padLeft, plotWidth, plotHeight, padTop, isNarrow, t]);
 
   if (!chartModel) {
     return null;
@@ -304,11 +308,11 @@ export const PriceHistoryChart: React.FC<PriceHistoryChartProps> = ({
     comparisonUnit,
     currencyCode
   );
-  const avgLabel = `All ${chartModel.points.length} avg`;
+  const avgLabel = t("priceHistory.chart.avgLabel", { count: chartModel.points.length });
   const chartTitle =
     mode === "unit_price" && comparisonUnit
-      ? `Unit Price (${currencyCode} / ${formatUnitLabel(comparisonUnit)})`
-      : `Item Price (${currencyCode})`;
+      ? t("priceHistory.chart.titleUnit", { currency: currencyCode, unit: formatUnitLabel(comparisonUnit) })
+      : t("priceHistory.chart.titleItem", { currency: currencyCode });
 
   const activePointDetails = activePoint
     ? (() => {
@@ -321,7 +325,7 @@ export const PriceHistoryChart: React.FC<PriceHistoryChartProps> = ({
             ? meas
               ? `${activePoint.entry.variant_name} (${meas})`
               : activePoint.entry.variant_name
-            : meas ?? "Default";
+            : meas ?? t("priceHistory.chart.defaultVariant");
         const itemDisplay =
           activePoint.entry.price_cents != null
             ? formatMinorUnits(activePoint.entry.price_cents, currencyCode)
@@ -379,7 +383,10 @@ export const PriceHistoryChart: React.FC<PriceHistoryChartProps> = ({
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           style={{ height: `${svgHeight}px` }}
           role="img"
-          aria-label={`${chartTitle} chart over ${chartModel.points.length} purchases`}
+          aria-label={t("priceHistory.chart.ariaLabel", {
+            title: chartTitle,
+            count: chartModel.points.length,
+          })}
           className="block w-full select-none"
         >
           {/* Horizontal gridlines and Y ticks */}
@@ -451,7 +458,20 @@ export const PriceHistoryChart: React.FC<PriceHistoryChartProps> = ({
                 key={pt.id}
                 role="button"
                 tabIndex={0}
-                aria-label={`${pt.entry.purchased_on_date}, ${pt.storeLabel}, Item price ${itemText}${unitText ? `, Unit price ${unitText}` : ""}`}
+                aria-label={
+                  unitText
+                    ? t("priceHistory.chart.pointAriaWithUnit", {
+                        date: pt.entry.purchased_on_date,
+                        store: pt.storeLabel,
+                        itemPrice: itemText,
+                        unitPrice: unitText,
+                      })
+                    : t("priceHistory.chart.pointAria", {
+                        date: pt.entry.purchased_on_date,
+                        store: pt.storeLabel,
+                        itemPrice: itemText,
+                      })
+                }
                 onMouseEnter={() => setActivePointId(pt.id)}
                 onMouseLeave={() => setActivePointId((cur) => (cur === pt.id ? null : cur))}
                 onFocus={() => setActivePointId(pt.id)}
@@ -541,15 +561,15 @@ export const PriceHistoryChart: React.FC<PriceHistoryChartProps> = ({
                 {activePoint.entry.purchased_on_date} &bull; {activePoint.storeLabel}
               </div>
               <div className="mt-1 flex justify-between gap-3 text-slate-300">
-                <span>Variant:</span>
+                <span>{t("priceHistory.chart.tooltipVariant")}</span>
                 <span className="font-medium text-white">{activePointDetails.variantLabel}</span>
               </div>
               <div className="flex justify-between gap-3 text-slate-300">
-                <span>Item price:</span>
+                <span>{t("priceHistory.chart.tooltipItemPrice")}</span>
                 <span className="font-semibold text-white">{activePointDetails.itemDisplay}</span>
               </div>
               <div className="flex justify-between gap-3 text-slate-300">
-                <span>Unit price:</span>
+                <span>{t("priceHistory.chart.tooltipUnitPrice")}</span>
                 <span className="font-semibold text-white">{activePointDetails.unitDisplay}</span>
               </div>
             </div>
@@ -590,7 +610,7 @@ export const PriceHistoryChart: React.FC<PriceHistoryChartProps> = ({
               }}
               className="rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-800"
             >
-              Clear
+              {t("common.clear")}
             </button>
           )}
         </div>
@@ -598,8 +618,7 @@ export const PriceHistoryChart: React.FC<PriceHistoryChartProps> = ({
 
       {mode === "unit_price" && chartModel.hiddenCount > 0 && (
         <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-          {chartModel.hiddenCount} unmeasured or non-comparable purchase
-          {chartModel.hiddenCount === 1 ? "" : "s"} hidden in Unit Price view — switch to Item Price to view all.
+          {t("priceHistory.chart.hiddenUnmeasured", { count: chartModel.hiddenCount })}
         </p>
       )}
     </div>

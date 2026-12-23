@@ -1,4 +1,16 @@
 import "@testing-library/jest-dom/vitest";
+import { afterEach } from "vitest";
+import i18n, { applyLanguage } from "../i18n";
+
+afterEach(async () => {
+  if (typeof window !== "undefined" && typeof window.localStorage?.removeItem === "function") {
+    window.localStorage.removeItem("itemized_language");
+  }
+  await applyLanguage("en");
+  if (i18n.language !== "en") {
+    await i18n.changeLanguage("en");
+  }
+});
 
 // Node 25+ exposes an experimental global localStorage without --localstorage-file,
 // which can leave jsdom's window.localStorage undefined or without Storage methods.

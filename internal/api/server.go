@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"itemized/internal/auth"
@@ -84,6 +85,9 @@ type Server struct {
 	// afterConsumeAllCommitHook is an optional test hook invoked immediately after
 	// handleConsumeAllProductItems commits its transaction.
 	afterConsumeAllCommitHook func()
+
+	langWarnMu             sync.Mutex
+	lastInvalidDefaultLang string
 }
 
 func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
@@ -745,6 +749,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			"printers_enabled":         printersEnabled,
 			"network_printers_enabled": !s.DisableNetworkPrinters,
 			"currency_code":            s.currencyCode(r.Context()),
+			"default_language":         s.resolveDefaultLanguage(r.Context()).Language,
 			"audit_interval_days":      s.auditIntervalDays(r.Context()),
 			"pairing_enabled":          false,
 			"demo_mode":                true,
@@ -791,6 +796,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"printers_enabled":         printersEnabled,
 		"network_printers_enabled": !s.DisableNetworkPrinters,
 		"currency_code":            s.currencyCode(r.Context()),
+		"default_language":         s.resolveDefaultLanguage(r.Context()).Language,
 		"audit_interval_days":      s.auditIntervalDays(r.Context()),
 		"pairing_enabled":          true,
 		"demo_mode":                false,
@@ -995,8 +1001,9 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 		Email               string `json:"email"`
 		CurrentPassword     string `json:"current_password"`
 		NewPassword         string `json:"new_password"`
-		Theme               string `json:"theme"`
-		QuickActionsEnabled *bool  `json:"quick_actions_enabled"`
+		Theme               string  `json:"theme"`
+		QuickActionsEnabled *bool   `json:"quick_actions_enabled"`
+		Language            *string `json:"language"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -1006,7 +1013,7 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	if sess := auth.SessionFromContext(r.Context()); sess != nil {
 		sessID = sess.ID
 	}
-	updated, err := s.Auth.UpdateAccount(r.Context(), u.ID, sessID, req.Email, req.CurrentPassword, req.NewPassword, req.Theme, req.QuickActionsEnabled)
+	updated, err := s.Auth.UpdateAccount(r.Context(), u.ID, sessID, req.Email, req.CurrentPassword, req.NewPassword, req.Theme, req.QuickActionsEnabled, req.Language)
 	if errors.Is(err, auth.ErrForbidden) {
 		writeError(w, http.StatusForbidden, "email and password are managed by Home Assistant")
 		return
@@ -1017,6 +1024,10 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, auth.ErrInvalidTheme) {
 		writeError(w, http.StatusUnprocessableEntity, "theme must be one of system, light, or dark")
+		return
+	}
+	if errors.Is(err, auth.ErrInvalidLanguage) {
+		writeError(w, http.StatusUnprocessableEntity, "language must be empty or one of en, de, fr, es, nl")
 		return
 	}
 	if errors.Is(err, auth.ErrDuplicateEmail) {
@@ -1206,15 +1217,19 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	resolution := s.resolveBaseURL(ctx, r)
 	_, resolvedTZ := s.NotifyStore.ResolveLocation(ctx)
 	updateRes := s.resolveUpdateCheck(ctx)
+	langRes := s.resolveDefaultLanguage(ctx)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"timezone":               resolvedTZ,
-		"timezone_configured":    s.getSetting(ctx, "timezone", "", ""),
-		"base_url":               resolution.URL,
-		"base_url_source":        resolution.Source,
-		"base_url_configured":    resolution.Configured,
-		"due_date_average_count": s.dueDateAverageCount(ctx),
-		"currency_code":          s.currencyCode(ctx),
-		"audit_interval_days":    s.auditIntervalDays(ctx),
+		"timezone":                    resolvedTZ,
+		"timezone_configured":         s.getSetting(ctx, "timezone", "", ""),
+		"base_url":                    resolution.URL,
+		"base_url_source":             resolution.Source,
+		"base_url_configured":         resolution.Configured,
+		"due_date_average_count":      s.dueDateAverageCount(ctx),
+		"currency_code":               s.currencyCode(ctx),
+		"default_language":            langRes.Language,
+		"default_language_source":     langRes.Source,
+		"default_language_configured": langRes.Configured,
+		"audit_interval_days":         s.auditIntervalDays(ctx),
 		"app_version":            updateRes.AppVersion,
 		"update_check_enabled":   updateRes.Enabled,
 		"update_check_source":    updateRes.Source,
@@ -1315,11 +1330,40 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if rawLang, hasLang := req["default_language"]; hasLang {
+		langStr, ok := rawLang.(string)
+		if !ok {
+			writeError(w, http.StatusUnprocessableEntity, "invalid default_language")
+			return
+		}
+		normLang := ""
+		if strings.TrimSpace(langStr) != "" {
+			var err error
+			normLang, err = domain.NormalizeLanguageCode(langStr)
+			if err != nil {
+				writeError(w, http.StatusUnprocessableEntity, "default_language must be empty or one of en, de, fr, es, nl")
+				return
+			}
+		}
+		langRes := s.resolveDefaultLanguage(r.Context())
+		if langRes.Source == "env" {
+			if normLang != langRes.Language {
+				writeError(w, http.StatusConflict, "default_language is managed by the DEFAULT_LANGUAGE environment variable")
+				return
+			}
+			// Identical to the env-managed value: accept without persisting.
+			delete(req, "default_language")
+		} else {
+			req["default_language"] = normLang
+		}
+	}
+
 	allowed := map[string]bool{
 		"base_url":               true,
 		"timezone":               true,
 		"due_date_average_count": true,
 		"currency_code":          true,
+		"default_language":       true,
 		"audit_interval_days":    true,
 		"update_check_enabled":   !s.DemoMode && s.UpdateChecker != nil,
 		"oidc_issuer":            !s.DemoMode,

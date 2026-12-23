@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { ModalBackdrop } from "./ModalBackdrop";
 
 export interface ConfirmModalProps {
@@ -20,7 +21,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   description,
   confirmLabel,
   busyLabel,
-  cancelLabel = "Cancel",
+  cancelLabel,
   variant = "destructive",
   busy,
   error = null,
@@ -28,6 +29,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   onCancel,
   onConfirm,
 }) => {
+  const { t } = useTranslation();
+  const resolvedCancelLabel = cancelLabel ?? t("common.cancel");
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -42,7 +45,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   }, [busy, onCancel]);
 
   const resolvedBusyLabel =
-    busyLabel ?? (variant === "primary" ? "Working..." : "Deleting...");
+    busyLabel ?? (variant === "primary" ? t("confirm.working") : t("confirm.deleting"));
   const confirmButtonClassName =
     variant === "primary"
       ? "rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
@@ -77,7 +80,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             onClick={onCancel}
             className="rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            {cancelLabel}
+            {resolvedCancelLabel}
           </button>
           <button
             type="button"

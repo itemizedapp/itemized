@@ -1,3 +1,4 @@
+import i18n from "../i18n";
 import { evaluateMathExpression } from "../components/NumberInput";
 
 export interface CurrencyOption {
@@ -41,14 +42,21 @@ export function getCurrencyMinorUnits(code?: string | null): number {
   return MINOR_UNITS_MAP.get(normalizeCurrencyCode(code)) ?? 2;
 }
 
+function activeLocale(locale?: string): string | undefined {
+  if (locale && locale.trim() !== "") return locale;
+  const current = i18n.resolvedLanguage || i18n.language;
+  return current && current.trim() !== "" ? current : undefined;
+}
+
 export function formatMinorUnits(
   minorUnits: number,
-  currencyCode?: string | null
+  currencyCode?: string | null,
+  locale?: string
 ): string {
   const code = normalizeCurrencyCode(currencyCode);
   const exp = getCurrencyMinorUnits(code);
   const major = minorUnits / Math.pow(10, exp);
-  return new Intl.NumberFormat(undefined, {
+  return new Intl.NumberFormat(activeLocale(locale), {
     style: "currency",
     currency: code,
     minimumFractionDigits: exp,
@@ -64,13 +72,14 @@ const UNIT_LABEL_MAP: Record<string, string> = {
 };
 
 export function formatUnitLabel(unit: string): string {
-  return UNIT_LABEL_MAP[unit] ?? unit;
+  return i18n.t(`units.${unit}` as never, { defaultValue: UNIT_LABEL_MAP[unit] ?? unit });
 }
 
 export function formatUnitPrice(
   unitPriceMinorUnits: number,
   unit: string,
-  currencyCode?: string | null
+  currencyCode?: string | null,
+  locale?: string
 ): string {
   const code = normalizeCurrencyCode(currencyCode);
   const exp = getCurrencyMinorUnits(code);
@@ -80,7 +89,7 @@ export function formatUnitPrice(
   if (exp === 2 && unitPriceMinorUnits > 0 && unitPriceMinorUnits < 1) {
     maxFrac = 3;
   }
-  const formatted = new Intl.NumberFormat(undefined, {
+  const formatted = new Intl.NumberFormat(activeLocale(locale), {
     style: "currency",
     currency: code,
     minimumFractionDigits: exp,

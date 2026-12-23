@@ -1,4 +1,5 @@
 import React from "react";
+import { useTranslation } from "react-i18next";
 import {
   PackageCheck,
   PackageOpen,
@@ -56,13 +57,14 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
   onReprintLabels,
   onDelete,
 }) => {
+  const { t } = useTranslation();
   const busy = busyAction !== null;
 
   const primaryActions: BulkPrimaryAction[] = [
     {
       key: "consume",
-      label: "Consume",
-      busyLabel: "Consuming...",
+      label: t("items.consume"),
+      busyLabel: t("items.bulk.consuming"),
       icon: PackageCheck,
       desktopColorClass: "bg-amber-600 hover:bg-amber-700 dark:hover:bg-amber-500",
       mobileColorClass: "bg-amber-600 active:bg-amber-700",
@@ -71,8 +73,8 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
     },
     {
       key: "edit",
-      label: "Edit",
-      busyLabel: "Saving...",
+      label: t("common.edit"),
+      busyLabel: t("common.saving"),
       icon: Pencil,
       desktopColorClass: "bg-indigo-600 hover:bg-indigo-700 dark:hover:bg-indigo-500",
       mobileColorClass: "bg-indigo-600 active:bg-indigo-700",
@@ -85,8 +87,8 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
   if (hasUnopenedSelected) {
     stockItems.push({
       key: "open",
-      label: "Open",
-      busyLabel: "Opening...",
+      label: t("items.open"),
+      busyLabel: t("items.bulk.opening"),
       icon: PackageOpen,
       isBusy: busyAction === "open",
       onClick: onOpen,
@@ -94,7 +96,7 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
   }
   stockItems.push({
     key: "mark_spoiled",
-    label: "Mark Spoiled",
+    label: t("items.markSpoiled"),
     icon: PackageX,
     onClick: onMarkSpoiled,
   });
@@ -103,8 +105,8 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
   if (printersEnabled) {
     labelItems.push({
       key: "print_label",
-      label: "Reprint Labels",
-      busyLabel: "Printing...",
+      label: t("items.bulk.reprintLabels"),
+      busyLabel: t("items.bulk.printing"),
       icon: Printer,
       isBusy: busyAction === "print_label",
       onClick: onReprintLabels,
@@ -119,8 +121,8 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
       items: [
         {
           key: "delete",
-          label: "Delete Item",
-          busyLabel: "Deleting...",
+          label: t("items.deleteItem"),
+          busyLabel: t("items.bulk.deleting"),
           icon: Trash2,
           destructive: true,
           isBusy: busyAction === "delete",
@@ -135,10 +137,13 @@ export const ItemsBulkBar: React.FC<ItemsBulkBarProps> = ({
       selectedCount={selectedCount}
       totalCount={totalCount}
       allSelected={allSelected}
-      entityLabel={{ singular: "item", plural: "items" }}
+      entityLabel={{
+        singular: t("items.bulk.entitySingular"),
+        plural: t("items.bulk.entityPlural"),
+      }}
       busy={busy}
       testIds={ITEMS_BULK_TEST_IDS}
-      mobileSheetAriaLabel="Bulk item actions"
+      mobileSheetAriaLabel={t("items.bulk.mobileSheetAria")}
       primaryActions={primaryActions}
       overflowGroups={overflowGroups}
       onClearSelection={onClearSelection}
