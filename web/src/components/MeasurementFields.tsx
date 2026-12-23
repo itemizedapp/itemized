@@ -2,6 +2,11 @@ import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { OptionalNumberInput } from "./NumberInput";
+import {
+  formatCanonicalNumericStringForLocale,
+  formatDecimalNumber,
+  parseDecimalString,
+} from "../utils/numberFormat";
 
 export type MeasurementType = "" | "volume" | "weight" | "length" | "count";
 
@@ -77,8 +82,7 @@ export function measurementToPayload(
 ) {
   const allowUnitOnly =
     typeof options === "boolean" ? options : Boolean(options?.allowUnitOnly);
-  const num = draft.value.trim() !== "" ? Number(draft.value) : null;
-  const validNum = num != null && !Number.isNaN(num) ? num : null;
+  const validNum = parseDecimalString(draft.value);
   const includeUnit = Boolean(draft.type && draft.unit) && (validNum != null || allowUnitOnly);
   const includeValue = includeUnit && validNum != null;
   return {
@@ -107,15 +111,32 @@ export function measurementToVariantWorkflowPayload(draft: MeasurementDraft) {
   };
 }
 
-export function formatMeasurement(entity: HasMeasurement | MeasurementDraft): string | null {
+export function formatMeasurement(
+  entity: HasMeasurement | MeasurementDraft,
+  locale?: string
+): string | null {
   if ("type" in entity) {
-    if (!entity.type || entity.value.trim() === "" || !entity.unit) return null;
-    return `${entity.value.trim()} ${entity.unit}`;
+    const trimmed = entity.value.trim();
+    if (!entity.type || trimmed === "" || !entity.unit) return null;
+    const parsed = parseDecimalString(trimmed);
+    const formatted =
+      parsed !== null
+        ? formatDecimalNumber(parsed, { locale, maximumFractionDigits: 4 })
+        : formatCanonicalNumericStringForLocale(trimmed, locale);
+    return `${formatted} ${entity.unit}`;
   }
-  if (entity.volume_value != null && entity.volume_unit) return `${entity.volume_value} ${entity.volume_unit}`;
-  if (entity.weight_value != null && entity.weight_unit) return `${entity.weight_value} ${entity.weight_unit}`;
-  if (entity.length_value != null && entity.length_unit) return `${entity.length_value} ${entity.length_unit}`;
-  if (entity.count_value != null && entity.count_unit) return `${entity.count_value} ${entity.count_unit}`;
+  if (entity.volume_value != null && entity.volume_unit) {
+    return `${formatDecimalNumber(entity.volume_value, { locale, maximumFractionDigits: 4 })} ${entity.volume_unit}`;
+  }
+  if (entity.weight_value != null && entity.weight_unit) {
+    return `${formatDecimalNumber(entity.weight_value, { locale, maximumFractionDigits: 4 })} ${entity.weight_unit}`;
+  }
+  if (entity.length_value != null && entity.length_unit) {
+    return `${formatDecimalNumber(entity.length_value, { locale, maximumFractionDigits: 4 })} ${entity.length_unit}`;
+  }
+  if (entity.count_value != null && entity.count_unit) {
+    return `${formatDecimalNumber(entity.count_value, { locale, maximumFractionDigits: 4 })} ${entity.count_unit}`;
+  }
   return null;
 }
 
@@ -143,7 +164,7 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
   const summary = allowUnitOnly
     ? value.type && value.unit
       ? value.value.trim() !== ""
-        ? `${value.value.trim()} ${value.unit}`
+        ? formatMeasurement(value)
         : value.unit
       : null
     : formatMeasurement(value);

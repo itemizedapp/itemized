@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { formatCanonicalNumericStringForLocale } from "../utils/numberFormat";
 
-const PLAIN_NUMBER_RE = /^-?\d*\.?\d*$/;
+const PLAIN_NUMBER_RE = /^-?\d*[.,]?\d*$/;
 
 /**
  * Strips redundant leading zeros from a plain numeric string while preserving
@@ -90,10 +92,10 @@ export function evaluateMathExpression(raw: string): number | null {
       pos += 1;
       return inner;
     }
-    const match = /^(?:\d+(?:\.\d*)?|\.\d+)/.exec(input.slice(pos));
+    const match = /^(?:\d+(?:[.,]\d*)?|[.,]\d+)/.exec(input.slice(pos));
     if (!match) return null;
     pos += match[0].length;
-    const num = Number(match[0]);
+    const num = Number(match[0].replace(",", "."));
     return Number.isFinite(num) ? num : null;
   };
 
@@ -140,15 +142,21 @@ export const NumberInput: React.FC<NumberInputProps> = ({
   spellCheck = false,
   ...rest
 }) => {
-  const [draft, setDraft] = useState<string>(() => String(value));
+  const { i18n } = useTranslation();
+  const locale = i18n.resolvedLanguage || i18n.language;
+  const toDisplay = (n: number) => formatCanonicalNumericStringForLocale(String(n), locale);
+
+  const [draft, setDraft] = useState<string>(() => toDisplay(value));
   const lastCommittedRef = useRef<number>(value);
+  const lastLocaleRef = useRef<string | undefined>(locale);
 
   useEffect(() => {
-    if (value !== lastCommittedRef.current) {
+    if (value !== lastCommittedRef.current || locale !== lastLocaleRef.current) {
       lastCommittedRef.current = value;
-      setDraft(String(value));
+      lastLocaleRef.current = locale;
+      setDraft(formatCanonicalNumericStringForLocale(String(value), locale));
     }
-  }, [value]);
+  }, [value, locale]);
 
   const commitDraft = () => {
     const trimmed = draft.trim();
@@ -156,7 +164,7 @@ export const NumberInput: React.FC<NumberInputProps> = ({
     const base = parsed === null ? (fallback ?? min ?? value) : parsed;
     const next = clampNumber(formatResolvedNumber(base, allowDecimal), min, max);
     lastCommittedRef.current = next;
-    setDraft(String(next));
+    setDraft(toDisplay(next));
     if (next !== value) {
       onChange(next);
     }
@@ -213,7 +221,7 @@ export const NumberInput: React.FC<NumberInputProps> = ({
       const delta = e.key === "ArrowUp" ? 1 : -1;
       const next = clampNumber(formatResolvedNumber(current + delta, allowDecimal), min, max);
       lastCommittedRef.current = next;
-      setDraft(String(next));
+      setDraft(toDisplay(next));
       if (next !== value) {
         onChange(next);
       }
@@ -256,15 +264,21 @@ export const OptionalNumberInput: React.FC<OptionalNumberInputProps> = ({
   spellCheck = false,
   ...rest
 }) => {
-  const [draft, setDraft] = useState<string>(value);
+  const { i18n } = useTranslation();
+  const locale = i18n.resolvedLanguage || i18n.language;
+  const toDisplay = (canonical: string) => formatCanonicalNumericStringForLocale(canonical, locale);
+
+  const [draft, setDraft] = useState<string>(() => toDisplay(value));
   const lastCommittedRef = useRef<string>(value);
+  const lastLocaleRef = useRef<string | undefined>(locale);
 
   useEffect(() => {
-    if (value !== lastCommittedRef.current) {
+    if (value !== lastCommittedRef.current || locale !== lastLocaleRef.current) {
       lastCommittedRef.current = value;
-      setDraft(value);
+      lastLocaleRef.current = locale;
+      setDraft(formatCanonicalNumericStringForLocale(value, locale));
     }
-  }, [value]);
+  }, [value, locale]);
 
   const commitDraft = () => {
     const trimmed = draft.trim();
@@ -281,7 +295,7 @@ export const OptionalNumberInput: React.FC<OptionalNumberInputProps> = ({
     if (parsed === null) {
       const fallbackStr = value && evaluateMathExpression(value) !== null ? value : "";
       lastCommittedRef.current = fallbackStr;
-      setDraft(fallbackStr);
+      setDraft(toDisplay(fallbackStr));
       if (fallbackStr !== value) {
         onChange(fallbackStr);
       }
@@ -291,7 +305,7 @@ export const OptionalNumberInput: React.FC<OptionalNumberInputProps> = ({
     const resolved = clampNumber(formatResolvedNumber(parsed, allowDecimal), min, max);
     const resolvedStr = String(resolved);
     lastCommittedRef.current = resolvedStr;
-    setDraft(resolvedStr);
+    setDraft(toDisplay(resolvedStr));
     if (resolvedStr !== value) {
       onChange(resolvedStr);
     }
@@ -353,7 +367,7 @@ export const OptionalNumberInput: React.FC<OptionalNumberInputProps> = ({
       const next = clampNumber(formatResolvedNumber(current + delta, allowDecimal), min, max);
       const nextStr = String(next);
       lastCommittedRef.current = nextStr;
-      setDraft(nextStr);
+      setDraft(toDisplay(nextStr));
       if (nextStr !== value) {
         onChange(nextStr);
       }

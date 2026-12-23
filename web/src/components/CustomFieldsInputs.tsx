@@ -14,6 +14,8 @@ import {
 } from "../api";
 import i18n from "../i18n";
 import { downscaleImage } from "../utils/imageResize";
+import { formatCanonicalNumericStringForLocale, parseDecimalString } from "../utils/numberFormat";
+import { OptionalNumberInput } from "./NumberInput";
 
 export type CustomFieldDraftMap = Record<string, string>;
 
@@ -72,6 +74,9 @@ export function formatCustomFieldValue(
 ): string {
   if (value === undefined) return "";
   if (field.field_type === "boolean") return value ? i18n.t("common.yes") : i18n.t("common.no");
+  if (field.field_type === "number" && typeof value === "number") {
+    return formatCanonicalNumericStringForLocale(String(value));
+  }
   return String(value);
 }
 
@@ -111,8 +116,8 @@ export function serializeCustomFieldsDraft(
       if (trimmed === "") {
         payload[f.key] = null;
       } else {
-        const parsed = Number(trimmed);
-        if (!Number.isFinite(parsed)) {
+        const parsed = parseDecimalString(trimmed);
+        if (parsed === null) {
           return { payload: {}, error: i18n.t("customFields.invalidNumberError", { name: f.name }) };
         }
         payload[f.key] = parsed;
@@ -574,13 +579,12 @@ export const CustomFieldInputs: React.FC<CustomFieldInputsProps> = ({
                 <option value="false">{t("common.no")}</option>
               </select>
             ) : f.field_type === "number" ? (
-              <input
-                type="number"
-                step="any"
+              <OptionalNumberInput
+                allowDecimal
                 aria-label={label}
                 required={isEffectivelyRequired}
                 value={val}
-                onChange={(e) => onChange(f.key, e.target.value)}
+                onChange={(nextVal) => onChange(f.key, nextVal)}
                 placeholder={
                   inheritedLabel
                     ? t("customFields.inheritValue", { value: inheritedLabel })

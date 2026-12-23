@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyLanguage } from "../i18n";
 import {
   computeItemPriceMinorUnits,
   formatMinorUnits,
@@ -100,5 +101,40 @@ describe("currency utilities", () => {
     expect(resolvePriceDraftOnBlur("10 / 0", "USD")).toBe("10 / 0");
     expect(resolvePriceDraftOnBlur("9.99 / ", "USD")).toBe("9.99 / ");
     expect(resolvePriceDraftOnBlur("4.9", "USD")).toBe("4.9");
+  });
+
+  it("accepts comma decimals and rejects thousands separators in price parsing", () => {
+    expect(parsePriceInputToMinorUnits("10,99", "EUR")).toBe(1099);
+    expect(parsePriceInputToMinorUnits("4,9", "EUR")).toBe(490);
+    expect(parsePriceInputToMinorUnits(",50", "EUR")).toBe(50);
+    expect(parsePriceInputToMinorUnits("10,", "EUR")).toBe(1000);
+    expect(parsePriceInputToMinorUnits("19,98/2", "EUR")).toBe(999);
+    expect(parsePriceInputToMinorUnits("2,50 + 1,49", "EUR")).toBe(399);
+
+    expect(parsePriceInputToMinorUnits("1,234.56", "USD")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits("1.234,56", "EUR")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits("1,2,3", "EUR")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits("1,234", "USD")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits("1,234", "EUR")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits("500,5", "JPY")).toBe("invalid");
+    expect(parsePriceInputToMinorUnits(",", "EUR")).toBe("invalid");
+  });
+
+  it("formats editable price drafts and normalizes blur drafts using active locale", async () => {
+    expect(minorUnitsToInputString(1099, "EUR", "de")).toBe("10,99");
+    expect(minorUnitsToInputString(1099, "EUR", "fr")).toBe("10,99");
+    expect(minorUnitsToInputString(1099, "EUR", "en")).toBe("10.99");
+    expect(minorUnitsToInputString(500, "JPY", "de")).toBe("500");
+
+    expect(resolvePriceDraftOnBlur("19,98 / 2", "EUR", "de")).toBe("9,99");
+    expect(resolvePriceDraftOnBlur("10.99", "EUR", "de")).toBe("10,99");
+    expect(resolvePriceDraftOnBlur("4.9", "EUR", "de")).toBe("4,9");
+    expect(resolvePriceDraftOnBlur("4,9", "USD", "en")).toBe("4.9");
+    expect(resolvePriceDraftOnBlur("1,234.56", "EUR", "de")).toBe("1,234.56");
+
+    await applyLanguage("de");
+    expect(minorUnitsToInputString(1099, "EUR")).toBe("10,99");
+    expect(resolvePriceDraftOnBlur("19,98 / 2", "EUR")).toBe("9,99");
+    expect(resolvePriceDraftOnBlur("10.99", "EUR")).toBe("10,99");
   });
 });

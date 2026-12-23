@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { PriceHistoryComparisonBasis, PriceHistoryEntry } from "../../api";
 import i18n from "../../i18n";
 import { formatMinorUnits, formatUnitLabel, formatUnitPrice } from "../../utils/currency";
+import { formatDecimalNumber } from "../../utils/numberFormat";
 
 export const STORE_SERIES_COLORS = [
   "#4f46e5", // indigo-600
@@ -38,10 +39,11 @@ export function buildStoreColorMap(entries: PriceHistoryEntry[]): Map<string, st
 
 export function formatCompactMeasurement(
   value?: number | null,
-  unit?: string | null
+  unit?: string | null,
+  locale?: string
 ): string | null {
   if (value == null || !unit) return null;
-  const formattedVal = Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
+  const formattedVal = formatDecimalNumber(value, { locale, maximumFractionDigits: 2 });
   return `${formattedVal} ${formatUnitLabel(unit)}`;
 }
 

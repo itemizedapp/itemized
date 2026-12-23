@@ -22,6 +22,7 @@ import {
   resolvePriceDraftOnBlur,
 } from "../../utils/currency";
 import { downscaleImage } from "../../utils/imageResize";
+import { parseDecimalString } from "../../utils/numberFormat";
 import {
   EMPTY_MEASUREMENT,
   MEASUREMENT_UNITS,
@@ -136,8 +137,8 @@ function measurementDraftForLine(
 
 function measurementNumericValue(draft: MeasurementDraft): number | null {
   if (!draft.type || !draft.unit || draft.value.trim() === "") return null;
-  const n = Number(draft.value);
-  return Number.isFinite(n) && n > 0 ? n : null;
+  const n = parseDecimalString(draft.value);
+  return n !== null && n > 0 ? n : null;
 }
 
 function compactMeasurementPayload(draft: MeasurementDraft) {

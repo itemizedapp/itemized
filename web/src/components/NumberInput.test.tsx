@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { applyLanguage } from "../i18n";
 import {
   NumberInput,
   OptionalNumberInput,
@@ -19,6 +20,9 @@ describe("normalizeNumericString", () => {
     expect(normalizeNumericString("00.5")).toBe("0.5");
     expect(normalizeNumericString("-02")).toBe("-2");
     expect(normalizeNumericString("-0.5")).toBe("-0.5");
+    expect(normalizeNumericString("0,5")).toBe("0,5");
+    expect(normalizeNumericString("00,5")).toBe("0,5");
+    expect(normalizeNumericString("-0,5")).toBe("-0,5");
   });
 });
 
@@ -32,9 +36,12 @@ describe("evaluateMathExpression", () => {
     expect(evaluateMathExpression("12×2")).toBe(24);
     expect(evaluateMathExpression("100÷4")).toBe(25);
     expect(evaluateMathExpression("-5 + 8")).toBe(3);
+    expect(evaluateMathExpression("19,98/2")).toBeCloseTo(9.99, 5);
+    expect(evaluateMathExpression("1,5 + 2,25")).toBeCloseTo(3.75, 5);
+    expect(evaluateMathExpression("(1,5 + 0,5) * 3")).toBe(6);
   });
 
-  it("returns null for empty, malformed, or divide-by-zero expressions", () => {
+  it("returns null for empty, malformed, multi-separator, or divide-by-zero expressions", () => {
     expect(evaluateMathExpression("")).toBeNull();
     expect(evaluateMathExpression("   ")).toBeNull();
     expect(evaluateMathExpression("500/")).toBeNull();
@@ -42,6 +49,9 @@ describe("evaluateMathExpression", () => {
     expect(evaluateMathExpression("(10+2")).toBeNull();
     expect(evaluateMathExpression("abc")).toBeNull();
     expect(evaluateMathExpression("1 + abc")).toBeNull();
+    expect(evaluateMathExpression("1,234.56")).toBeNull();
+    expect(evaluateMathExpression("1.234,56")).toBeNull();
+    expect(evaluateMathExpression("1,2,3")).toBeNull();
   });
 });
 
@@ -175,6 +185,29 @@ describe("NumberInput", () => {
     expect(input).toHaveValue("1");
     expect(screen.getByTestId("committed")).toHaveTextContent("1");
   });
+
+  it("formats drafts with active locale separator and accepts comma decimals and math", async () => {
+    await applyLanguage("de");
+    render(<ControlledNumber initial={1.5} min={0} allowDecimal />);
+    const input = screen.getByLabelText("Qty");
+
+    expect(input).toHaveValue("1,5");
+
+    fireEvent.change(input, { target: { value: "2,25" } });
+    expect(screen.getByTestId("committed")).toHaveTextContent("2.25");
+    fireEvent.blur(input);
+    expect(input).toHaveValue("2,25");
+
+    fireEvent.change(input, { target: { value: "2.5" } });
+    expect(screen.getByTestId("committed")).toHaveTextContent("2.5");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("2,5");
+
+    fireEvent.change(input, { target: { value: "19,98/2" } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue("9,99");
+    expect(screen.getByTestId("committed")).toHaveTextContent("9.99");
+  });
 });
 
 describe("OptionalNumberInput", () => {
@@ -243,5 +276,26 @@ describe("OptionalNumberInput", () => {
     fireEvent.blur(input);
     expect(input).toHaveValue("50");
     expect(screen.getByTestId("committed")).toHaveTextContent("50");
+  });
+
+  it("displays locale decimals while emitting canonical values and updates live on language switch", async () => {
+    render(<ControlledOptional initial="1.5" allowDecimal />);
+    const input = screen.getByLabelText("Measurement");
+    expect(input).toHaveValue("1.5");
+
+    await act(async () => {
+      await applyLanguage("de");
+    });
+    expect(input).toHaveValue("1,5");
+
+    fireEvent.change(input, { target: { value: "2,25" } });
+    expect(screen.getByTestId("committed")).toHaveTextContent("2.25");
+    fireEvent.blur(input);
+    expect(input).toHaveValue("2,25");
+
+    fireEvent.change(input, { target: { value: "19,98/2" } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue("9,99");
+    expect(screen.getByTestId("committed")).toHaveTextContent("9.99");
   });
 });

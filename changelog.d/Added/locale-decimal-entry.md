@@ -1,0 +1,1 @@
+- **Locale-aware decimal entry and measurement formatting.** Accept both `.` and `,` decimal separators in price, measurement, math expression, and numeric custom field inputs, and format editable numeric drafts, price placeholders, and measurements using your active UI language's decimal separator.

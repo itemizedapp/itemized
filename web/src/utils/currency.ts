@@ -1,5 +1,6 @@
 import i18n from "../i18n";
 import { evaluateMathExpression } from "../components/NumberInput";
+import { getDecimalSeparator, resolveActiveLocale } from "./numberFormat";
 
 export interface CurrencyOption {
   code: string;
@@ -42,12 +43,6 @@ export function getCurrencyMinorUnits(code?: string | null): number {
   return MINOR_UNITS_MAP.get(normalizeCurrencyCode(code)) ?? 2;
 }
 
-function activeLocale(locale?: string): string | undefined {
-  if (locale && locale.trim() !== "") return locale;
-  const current = i18n.resolvedLanguage || i18n.language;
-  return current && current.trim() !== "" ? current : undefined;
-}
-
 export function formatMinorUnits(
   minorUnits: number,
   currencyCode?: string | null,
@@ -56,7 +51,7 @@ export function formatMinorUnits(
   const code = normalizeCurrencyCode(currencyCode);
   const exp = getCurrencyMinorUnits(code);
   const major = minorUnits / Math.pow(10, exp);
-  return new Intl.NumberFormat(activeLocale(locale), {
+  return new Intl.NumberFormat(resolveActiveLocale(locale), {
     style: "currency",
     currency: code,
     minimumFractionDigits: exp,
@@ -89,7 +84,7 @@ export function formatUnitPrice(
   if (exp === 2 && unitPriceMinorUnits > 0 && unitPriceMinorUnits < 1) {
     maxFrac = 3;
   }
-  const formatted = new Intl.NumberFormat(activeLocale(locale), {
+  const formatted = new Intl.NumberFormat(resolveActiveLocale(locale), {
     style: "currency",
     currency: code,
     minimumFractionDigits: exp,
@@ -127,7 +122,7 @@ export function parsePriceInputToMinorUnits(
     return Number.isSafeInteger(parsed) ? parsed : "invalid";
   }
 
-  const match = trimmed.match(/^(\d+)(?:\.(\d*))?$|^()\.(\d+)$/);
+  const match = trimmed.match(/^(\d+)(?:[.,](\d*))?$|^()[.,](\d+)$/);
   if (!match) return "invalid";
   const wholePart = match[1] ?? "0";
   const fracPart = match[2] ?? match[4] ?? "";
@@ -162,22 +157,30 @@ export function computeItemPriceMinorUnits(
 
 export function resolvePriceDraftOnBlur(
   raw: string,
-  currencyCode?: string | null
+  currencyCode?: string | null,
+  locale?: string
 ): string {
   const trimmed = raw.trim();
-  if (trimmed === "" || !MATH_OPERATOR_PATTERN.test(trimmed)) {
+  if (trimmed === "") {
     return raw;
   }
   const parsed = parsePriceInputToMinorUnits(trimmed, currencyCode);
   if (parsed === null || parsed === "invalid") {
     return raw;
   }
-  return minorUnitsToInputString(parsed, currencyCode);
+  if (MATH_OPERATOR_PATTERN.test(trimmed)) {
+    return minorUnitsToInputString(parsed, currencyCode, locale);
+  }
+  if (/[.,]/.test(trimmed)) {
+    return trimmed.replace(/[.,]/, getDecimalSeparator(locale));
+  }
+  return raw;
 }
 
 export function minorUnitsToInputString(
   minorUnits: number | null | undefined,
-  currencyCode?: string | null
+  currencyCode?: string | null,
+  locale?: string
 ): string {
   if (minorUnits == null || !Number.isFinite(minorUnits)) return "";
   const exp = getCurrencyMinorUnits(currencyCode);
@@ -187,5 +190,5 @@ export function minorUnitsToInputString(
   const frac = Math.round(minorUnits % factor)
     .toString()
     .padStart(exp, "0");
-  return `${whole}.${frac}`;
+  return `${whole}${getDecimalSeparator(locale)}${frac}`;
 }
