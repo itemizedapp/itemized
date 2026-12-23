@@ -788,17 +788,90 @@ func (s *Service) RevokeToken(ctx context.Context, rawToken string) error {
 	return err
 }
 
+// OIDCUserOptions controls provisioning and optional role synchronization on OIDC login.
+type OIDCUserOptions struct {
+	AutoProvision bool
+	SyncRole      bool
+	Role          string
+}
+
+// OIDCUserResult holds the resolved user and whether last-admin protection
+// prevented demoting them during role synchronization.
+type OIDCUserResult struct {
+	User                *User
+	RoleDemotionSkipped bool
+}
+
 // FindOrLinkOIDCUser resolves an OIDC identity to a local user.
 // 1. Exact match on (oidc_issuer, oidc_subject).
 // 2. Match by verified email -> links (oidc_issuer, oidc_subject) to that existing user.
 // 3. If autoProvision is true, creates a new member user (or admin if DB is empty).
 func (s *Service) FindOrLinkOIDCUser(ctx context.Context, issuer, subject, email string, autoProvision bool) (*User, error) {
+	res, err := s.FindOrLinkOIDCUserWithOptions(ctx, issuer, subject, email, OIDCUserOptions{
+		AutoProvision: autoProvision,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.User, nil
+}
+
+// FindOrLinkOIDCUserWithOptions resolves an OIDC identity to a local user and,
+// when opts.SyncRole is true, synchronizes their role to opts.Role on every
+// login while preserving last-admin lockout protection.
+func (s *Service) FindOrLinkOIDCUserWithOptions(ctx context.Context, issuer, subject, email string, opts OIDCUserOptions) (*OIDCUserResult, error) {
+	if opts.SyncRole && opts.Role != RoleAdmin && opts.Role != RoleMember {
+		return nil, ErrInvalidRole
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	resolveSyncedRole := func(currentRole string) (nextRole string, changed bool, demotionSkipped bool, err error) {
+		if !opts.SyncRole || currentRole == opts.Role {
+			return currentRole, false, false, nil
+		}
+		if currentRole == RoleAdmin && opts.Role == RoleMember {
+			var adminCount int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM users WHERE role = ?`, RoleAdmin).Scan(&adminCount); err != nil {
+				return "", false, false, err
+			}
+			if adminCount <= 1 {
+				return currentRole, false, true, nil
+			}
+		}
+		return opts.Role, true, false, nil
+	}
+
 	var id int64
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id FROM users WHERE oidc_issuer = ? AND oidc_subject = ?
-	`, issuer, subject).Scan(&id)
+	var currentRole string
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, role FROM users WHERE oidc_issuer = ? AND oidc_subject = ?
+	`, issuer, subject).Scan(&id, &currentRole)
 	if err == nil {
-		return s.GetUser(ctx, id)
+		nextRole, changed, demotionSkipped, err := resolveSyncedRole(currentRole)
+		if err != nil {
+			return nil, err
+		}
+		if changed {
+			now := db.NowUTC()
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE users SET role = ?, updated_at = ? WHERE id = ?
+			`, nextRole, now, id); err != nil {
+				return nil, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		u, err := s.GetUser(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return &OIDCUserResult{User: u, RoleDemotionSkipped: demotionSkipped}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -806,35 +879,50 @@ func (s *Service) FindOrLinkOIDCUser(ctx context.Context, issuer, subject, email
 
 	normEmail := normalizeEmail(email)
 	if normEmail != "" {
-		err = s.db.QueryRowContext(ctx, `SELECT id FROM users WHERE email = ?`, normEmail).Scan(&id)
+		err = tx.QueryRowContext(ctx, `SELECT id, role FROM users WHERE email = ?`, normEmail).Scan(&id, &currentRole)
 		if err == nil {
-			now := db.NowUTC()
-			if _, err := s.db.ExecContext(ctx, `
-				UPDATE users SET oidc_issuer = ?, oidc_subject = ?, updated_at = ? WHERE id = ?
-			`, issuer, subject, now, id); err != nil {
+			nextRole, _, demotionSkipped, err := resolveSyncedRole(currentRole)
+			if err != nil {
 				return nil, err
 			}
-			return s.GetUser(ctx, id)
+			now := db.NowUTC()
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE users SET oidc_issuer = ?, oidc_subject = ?, role = ?, updated_at = ? WHERE id = ?
+			`, issuer, subject, nextRole, now, id); err != nil {
+				return nil, err
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, err
+			}
+			u, err := s.GetUser(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			return &OIDCUserResult{User: u, RoleDemotionSkipped: demotionSkipped}, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
 	}
 
-	if !autoProvision {
+	if !opts.AutoProvision {
 		return nil, ErrUnauthorized
 	}
 	if normEmail == "" {
 		return nil, fmt.Errorf("oidc user missing email")
 	}
 
-	count, err := s.UserCount(ctx)
-	if err != nil {
-		return nil, err
-	}
 	role := RoleMember
-	if count == 0 {
-		role = RoleAdmin
+	if opts.SyncRole {
+		role = opts.Role
+	} else {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM users`).Scan(&count); err != nil {
+			return nil, err
+		}
+		if count == 0 {
+			role = RoleAdmin
+		}
 	}
 
 	randomPass, err := generateRandomToken(32)
@@ -846,7 +934,7 @@ func (s *Service) FindOrLinkOIDCUser(ctx context.Context, issuer, subject, email
 		return nil, err
 	}
 	now := db.NowUTC()
-	res, err := s.db.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO users (email, password_hash, role, oidc_issuer, oidc_subject, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 	`, normEmail, hash, role, issuer, subject, now, now)
@@ -857,7 +945,14 @@ func (s *Service) FindOrLinkOIDCUser(ctx context.Context, issuer, subject, email
 	if err != nil {
 		return nil, err
 	}
-	return s.GetUser(ctx, newID)
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	u, err := s.GetUser(ctx, newID)
+	if err != nil {
+		return nil, err
+	}
+	return &OIDCUserResult{User: u}, nil
 }
 
 type ctxKey int

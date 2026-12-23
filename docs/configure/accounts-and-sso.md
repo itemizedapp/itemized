@@ -54,9 +54,11 @@ Under **Settings → Users & SSO → OIDC Single Sign-On (Optional)**, enter you
 
 When itemized runs beneath a static subpath, `BASE_URL` must include that subpath (for example `https://home.example.com/itemized`) so the registered redirect URI matches the public URL. OIDC is not available in `AUTH_MODE=home_assistant`, and it is not guaranteed behind Home Assistant's dynamic Ingress prefixes with local authentication because each session receives a different callback URL; use a stable direct subpath for OIDC.
 
-Once Issuer URL and Client ID are set, you can optionally enable:
+Once Issuer URL and Client ID are set, you can optionally configure:
 
+- **OIDC Scopes** (defaults to `openid profile email`; `openid` is always included) to request extra scopes such as `groups` or `entitlements`.
 - **Auto-provision new household members on OIDC login** to create `member` accounts automatically on first sign-in.
 - **Force OIDC login** to redirect the login screen directly to your IdP and disable local password sign-in.
+- **Assign Admin role from OIDC group** (disabled by default) to set a **Groups claim** (defaults to `groups`; supports nested dot-paths like `realm_access.roles` and falls back to the UserInfo endpoint when absent from the ID token) and an exact **Admin group** value. Matching users become **Admin** and all other OIDC users become **Member** on every sign-in. Access gating stays in your identity provider, and the last remaining Admin is never demoted.
 
 Select **Save OIDC Settings** to apply your changes.

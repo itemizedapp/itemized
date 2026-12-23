@@ -20,6 +20,9 @@ type OIDCConfig struct {
 	ClientID      string
 	ClientSecret  string
 	RedirectURL   string
+	Scopes        string
+	GroupsClaim   string
+	AdminGroup    string
 	AutoProvision bool
 	Force         bool
 }
@@ -30,6 +33,118 @@ func (c OIDCConfig) Enabled() bool {
 
 func (c OIDCConfig) ForceActive() bool {
 	return c.Enabled() && c.Force
+}
+
+func (c OIDCConfig) AdminGroupEnabled() bool {
+	return strings.TrimSpace(c.AdminGroup) != ""
+}
+
+func (c OIDCConfig) EffectiveGroupsClaim() string {
+	if claim := strings.TrimSpace(c.GroupsClaim); claim != "" {
+		return claim
+	}
+	return "groups"
+}
+
+func (c OIDCConfig) MatchesAdminGroup(groups []string) bool {
+	target := strings.TrimSpace(c.AdminGroup)
+	if target == "" {
+		return false
+	}
+	for _, g := range groups {
+		if strings.TrimSpace(g) == target {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseOIDCScopes parses space-separated scopes, falling back to
+// "openid profile email" when empty, deduplicating while preserving order, and
+// ensuring "openid" is always included.
+func ParseOIDCScopes(raw string) []string {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return []string{oidc.ScopeOpenID, "profile", "email"}
+	}
+	seen := make(map[string]bool, len(fields)+1)
+	scopes := make([]string, 0, len(fields)+1)
+	hasOpenID := false
+	for _, f := range fields {
+		if f == oidc.ScopeOpenID {
+			hasOpenID = true
+		}
+		if seen[f] {
+			continue
+		}
+		seen[f] = true
+		scopes = append(scopes, f)
+	}
+	if !hasOpenID {
+		scopes = append([]string{oidc.ScopeOpenID}, scopes...)
+	}
+	return scopes
+}
+
+func extractGroupsClaim(raw map[string]any, claimPath string) ([]string, bool) {
+	claimPath = strings.TrimSpace(claimPath)
+	if claimPath == "" || raw == nil {
+		return nil, false
+	}
+	val, ok := raw[claimPath]
+	if !ok && strings.Contains(claimPath, ".") {
+		parts := strings.Split(claimPath, ".")
+		var cur any = raw
+		found := true
+		for _, part := range parts {
+			m, isMap := cur.(map[string]any)
+			if !isMap {
+				found = false
+				break
+			}
+			next, exists := m[part]
+			if !exists {
+				found = false
+				break
+			}
+			cur = next
+		}
+		if found {
+			val = cur
+			ok = true
+		}
+	}
+	if !ok {
+		return nil, false
+	}
+	switch v := val.(type) {
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return nil, true
+		}
+		return []string{trimmed}, true
+	case []string:
+		var groups []string
+		for _, item := range v {
+			if trimmed := strings.TrimSpace(item); trimmed != "" {
+				groups = append(groups, trimmed)
+			}
+		}
+		return groups, true
+	case []any:
+		var groups []string
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					groups = append(groups, trimmed)
+				}
+			}
+		}
+		return groups, true
+	default:
+		return nil, true
+	}
 }
 
 type pendingOIDCState struct {
@@ -122,7 +237,7 @@ func (m *OIDCManager) BeginAuth(ctx context.Context, cfg OIDCConfig, sessionKind
 		ClientSecret: cfg.ClientSecret,
 		RedirectURL:  cfg.RedirectURL,
 		Endpoint:     provider.Endpoint(),
-		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
+		Scopes:       ParseOIDCScopes(cfg.Scopes),
 	}
 
 	authURL := oauthCfg.AuthCodeURL(
@@ -137,6 +252,7 @@ type OIDCResult struct {
 	Issuer      string
 	Subject     string
 	Email       string
+	Groups      []string
 	SessionKind string
 	Next        string
 }
@@ -168,7 +284,7 @@ func (m *OIDCManager) CompleteAuth(ctx context.Context, cfg OIDCConfig, state, c
 		ClientSecret: cfg.ClientSecret,
 		RedirectURL:  cfg.RedirectURL,
 		Endpoint:     provider.Endpoint(),
-		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
+		Scopes:       ParseOIDCScopes(cfg.Scopes),
 	}
 
 	token, err := oauthCfg.Exchange(
@@ -196,10 +312,36 @@ func (m *OIDCManager) CompleteAuth(ctx context.Context, cfg OIDCConfig, state, c
 	}
 	_ = idToken.Claims(&claims)
 
+	var groups []string
+	if cfg.AdminGroupEnabled() {
+		var rawClaims map[string]any
+		if err := idToken.Claims(&rawClaims); err != nil {
+			return nil, fmt.Errorf("decode id_token claims: %w", err)
+		}
+		claimName := cfg.EffectiveGroupsClaim()
+		var found bool
+		groups, found = extractGroupsClaim(rawClaims, claimName)
+		if !found {
+			ui, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
+			if err != nil {
+				return nil, fmt.Errorf("fetch oidc userinfo: %w", err)
+			}
+			if ui.Subject != idToken.Subject {
+				return nil, errors.New("oidc userinfo subject mismatch")
+			}
+			var uiRaw map[string]any
+			if err := ui.Claims(&uiRaw); err != nil {
+				return nil, fmt.Errorf("decode oidc userinfo claims: %w", err)
+			}
+			groups, _ = extractGroupsClaim(uiRaw, claimName)
+		}
+	}
+
 	return &OIDCResult{
 		Issuer:      idToken.Issuer,
 		Subject:     idToken.Subject,
 		Email:       claims.Email,
+		Groups:      groups,
 		SessionKind: pending.Kind,
 		Next:        SanitizeNextPath(pending.Next),
 	}, nil

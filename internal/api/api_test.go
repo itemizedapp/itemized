@@ -3,11 +3,17 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +22,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"itemized/internal/db"
 	"itemized/internal/printer"
@@ -1384,6 +1391,187 @@ func TestForceOIDCSettingAndLoginEnforcement(t *testing.T) {
 	}, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("local login after disabling OIDC expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestOIDCScopesAndAdminGroupCallbackFlow(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate rsa key: %v", err)
+	}
+	const kid = "api-test-key"
+	var currentSub, currentEmail string
+	var currentGroups []string
+
+	var idp *httptest.Server
+	idp = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":                                idp.URL,
+				"authorization_endpoint":                idp.URL + "/authorize",
+				"token_endpoint":                        idp.URL + "/token",
+				"userinfo_endpoint":                     idp.URL + "/userinfo",
+				"jwks_uri":                              idp.URL + "/jwks",
+				"id_token_signing_alg_values_supported": []string{"RS256"},
+			})
+		case "/jwks":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"keys": []map[string]any{
+					{
+						"kty": "RSA",
+						"kid": kid,
+						"use": "sig",
+						"alg": "RS256",
+						"n":   base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+						"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
+					},
+				},
+			})
+		case "/token":
+			now := time.Now().UTC()
+			header, _ := json.Marshal(map[string]any{"alg": "RS256", "typ": "JWT", "kid": kid})
+			payload, _ := json.Marshal(map[string]any{
+				"iss":          idp.URL,
+				"sub":          currentSub,
+				"aud":          "itemized-client",
+				"iat":          now.Unix(),
+				"exp":          now.Add(10 * time.Minute).Unix(),
+				"email":        currentEmail,
+				"entitlements": currentGroups,
+			})
+			signingInput := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
+			digest := sha256.Sum256([]byte(signingInput))
+			sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "tok",
+				"token_type":   "Bearer",
+				"expires_in":   600,
+				"id_token":     signingInput + "." + base64.RawURLEncoding.EncodeToString(sig),
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer idp.Close()
+
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	srv := NewServer(conn, fstest.MapFS{"index.html": {Data: []byte("spa")}})
+	srv.OIDC.HTTPClient = idp.Client()
+	h := srv.Handler()
+
+	// Setup local admin so we can configure settings via API.
+	rec := doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]string{
+		"email": "admin@home.local", "password": "password123",
+	}, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"email": "admin@home.local", "password": "password123", "mode": "bearer",
+	}, "")
+	var loginResp struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
+	adminTok := loginResp.Token
+
+	// PATCH normalizes whitespace and GET returns exact values.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{
+		"oidc_issuer":         idp.URL,
+		"oidc_client_id":      "itemized-client",
+		"oidc_scopes":         "  openid   entitlements  email ",
+		"oidc_groups_claim":   " entitlements ",
+		"oidc_admin_group":    " itemized-admins ",
+		"oidc_auto_provision": "true",
+	}, adminTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/settings expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var settings map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &settings)
+	if settings["oidc_scopes"] != "openid entitlements email" || settings["oidc_groups_claim"] != "entitlements" || settings["oidc_admin_group"] != "itemized-admins" {
+		t.Fatalf("unexpected normalized settings: %+v", settings)
+	}
+
+	runOIDCLogin := func(sub, email string, groups []string) (string, string) {
+		currentSub = sub
+		currentEmail = email
+		currentGroups = groups
+		loginRec := doReq(t, h, http.MethodGet, "/api/auth/oidc/login?mode=bearer", nil, "")
+		if loginRec.Code != http.StatusFound {
+			t.Fatalf("oidc login expected 302, got %d: %s", loginRec.Code, loginRec.Body.String())
+		}
+		loc, err := url.Parse(loginRec.Header().Get("Location"))
+		if err != nil {
+			t.Fatalf("parse location: %v", err)
+		}
+		cbRec := doReq(t, h, http.MethodGet, "/api/auth/oidc/callback?state="+url.QueryEscape(loc.Query().Get("state"))+"&code=ok", nil, "")
+		if cbRec.Code != http.StatusOK {
+			t.Fatalf("oidc callback expected 200, got %d: %s", cbRec.Code, cbRec.Body.String())
+		}
+		var cbResp struct {
+			User struct {
+				Role string `json:"role"`
+			} `json:"user"`
+		}
+		_ = json.Unmarshal(cbRec.Body.Bytes(), &cbResp)
+		return loc.Query().Get("scope"), cbResp.User.Role
+	}
+
+	// Non-admin user gets member and custom scopes are requested.
+	scope, role := runOIDCLogin("sub-bob", "bob@home.local", []string{"itemized-users"})
+	if scope != "openid entitlements email" {
+		t.Fatalf("scope = %q, want %q", scope, "openid entitlements email")
+	}
+	if role != "member" {
+		t.Fatalf("expected bob role=member, got %q", role)
+	}
+
+	// Existing member promoted to admin on next login.
+	_, role = runOIDCLogin("sub-bob", "bob@home.local", []string{"itemized-admins"})
+	if role != "admin" {
+		t.Fatalf("expected bob promoted to admin, got %q", role)
+	}
+
+	// Demoted back to member when another admin (local admin) exists.
+	_, role = runOIDCLogin("sub-bob", "bob@home.local", []string{"itemized-users"})
+	if role != "member" {
+		t.Fatalf("expected bob demoted to member, got %q", role)
+	}
+
+	// Last-admin protection logs warning and keeps role=admin.
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origOut)
+
+	_, role = runOIDCLogin("sub-admin", "admin@home.local", []string{"itemized-users"})
+	if role != "admin" {
+		t.Fatalf("expected last admin retained, got %q", role)
+	}
+	if !strings.Contains(logBuf.String(), "skipped demoting last admin") {
+		t.Fatalf("expected warning log for skipped demotion, got %q", logBuf.String())
+	}
+
+	// Clearing fields via PATCH deletes settings so GET returns empty strings.
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{
+		"oidc_scopes":       "   ",
+		"oidc_groups_claim": "",
+		"oidc_admin_group":  "",
+	}, adminTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clearing settings expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &settings)
+	if settings["oidc_scopes"] != "" || settings["oidc_groups_claim"] != "" || settings["oidc_admin_group"] != "" {
+		t.Fatalf("expected cleared OIDC fields, got %+v", settings)
 	}
 }
 

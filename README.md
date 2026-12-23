@@ -172,6 +172,9 @@ See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls)
 | `OIDC_CLIENT_SECRET` | *(empty)* | `secret-value` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
 | `OIDC_AUTO_PROVISION` | `false` | `true` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
 | `OIDC_FORCE` | `false` | `true` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
+| `OIDC_SCOPES` | `openid profile email` | `openid profile email groups` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
+| `OIDC_GROUPS_CLAIM` | `groups` *(when admin group set)* | `entitlements` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
+| `OIDC_ADMIN_GROUP` | *(disabled)* | `itemized-admins` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
 | `LLM_PROVIDER` | *(disabled)* | `openai-compatible` | Yes | [UPC lookup and AI classification](docs/configure/upc-and-ai.md) |
 | `LLM_MODEL` | *(empty)* | `llama3.2` | Yes | [UPC lookup and AI classification](docs/configure/upc-and-ai.md) |
 | `LLM_RECEIPT_MODEL` | *(empty)* | `gpt-4o` | Yes | Vision model for receipt matching; leave empty to disable. [UPC lookup and AI classification](docs/configure/upc-and-ai.md) |

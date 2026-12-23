@@ -37,6 +37,10 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
   const [oidcIssuer, setOidcIssuer] = useState("");
   const [oidcClientId, setOidcClientId] = useState("");
   const [oidcClientSecret, setOidcClientSecret] = useState("");
+  const [oidcScopes, setOidcScopes] = useState("");
+  const [oidcGroupsClaim, setOidcGroupsClaim] = useState("");
+  const [oidcAdminGroup, setOidcAdminGroup] = useState("");
+  const [oidcRoleSync, setOidcRoleSync] = useState(false);
   const [oidcAutoProv, setOidcAutoProv] = useState(false);
   const [oidcForce, setOidcForce] = useState(false);
 
@@ -46,6 +50,10 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
     if (!settings) return;
     setOidcIssuer(settings.oidc_issuer);
     setOidcClientId(settings.oidc_client_id);
+    setOidcScopes(settings.oidc_scopes ?? "");
+    setOidcGroupsClaim(settings.oidc_groups_claim ?? "");
+    setOidcAdminGroup(settings.oidc_admin_group ?? "");
+    setOidcRoleSync((settings.oidc_admin_group ?? "").trim() !== "");
     setOidcAutoProv(settings.oidc_auto_provision);
     setOidcForce(settings.oidc_force);
   }, [settings]);
@@ -75,6 +83,9 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
           oidc_issuer: oidcIssuer,
           oidc_client_id: oidcClientId,
           ...(oidcClientSecret ? { oidc_client_secret: oidcClientSecret } : {}),
+          oidc_scopes: oidcScopes,
+          oidc_groups_claim: oidcGroupsClaim,
+          oidc_admin_group: oidcConfigured && oidcRoleSync ? oidcAdminGroup : "",
           oidc_auto_provision: oidcConfigured && oidcAutoProv ? "true" : "false",
           oidc_force: oidcConfigured && oidcForce ? "true" : "false",
         }),
@@ -258,6 +269,17 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
           />
         </div>
 
+        <label className="block space-y-1">
+          <span className="text-xs font-medium text-slate-700 dark:text-slate-300">{t("settings.oidc.scopesLabel")}</span>
+          <input
+            disabled={demoMode}
+            value={oidcScopes}
+            onChange={(e) => setOidcScopes(e.target.value)}
+            placeholder={t("settings.oidc.scopesPlaceholder")}
+            className={`${INLINE_INPUT_CLASS} w-full`}
+          />
+        </label>
+
         <div className="space-y-2">
           <label
             className={`flex items-center gap-2 text-xs ${
@@ -285,7 +307,52 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
             />
             {t("settings.oidc.forceLogin")}
           </label>
+          <label
+            className={`flex items-center gap-2 text-xs ${
+              !demoMode && oidcConfigured ? "text-slate-700 dark:text-slate-300" : "text-slate-400 dark:text-slate-500"
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={!demoMode && oidcConfigured && oidcRoleSync}
+              disabled={demoMode || !oidcConfigured}
+              onChange={(e) => setOidcRoleSync(e.target.checked)}
+            />
+            {t("settings.oidc.roleMappingToggle")}
+          </label>
         </div>
+
+        {!demoMode && oidcConfigured && oidcRoleSync && (
+          <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t("settings.oidc.groupsClaimLabel")}
+                </span>
+                <input
+                  value={oidcGroupsClaim}
+                  onChange={(e) => setOidcGroupsClaim(e.target.value)}
+                  placeholder={t("settings.oidc.groupsClaimPlaceholder")}
+                  className={`${INLINE_INPUT_CLASS} w-full`}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t("settings.oidc.adminGroupLabel")}
+                </span>
+                <input
+                  value={oidcAdminGroup}
+                  onChange={(e) => setOidcAdminGroup(e.target.value)}
+                  placeholder={t("settings.oidc.adminGroupPlaceholder")}
+                  className={`${INLINE_INPUT_CLASS} w-full`}
+                />
+              </label>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {t("settings.oidc.roleMappingHelp")}
+            </p>
+          </div>
+        )}
 
         <button
           type="submit"

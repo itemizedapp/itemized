@@ -255,11 +255,14 @@ describe("SettingsPage role-based visibility and navigation", () => {
       );
     });
 
-    // Both OIDC checkboxes disabled until issuer and client ID are populated
+    // All OIDC checkboxes disabled until issuer and client ID are populated
     const autoProvCheckbox = screen.getByLabelText(/Auto-provision new household members on OIDC login/i) as HTMLInputElement;
     const forceCheckbox = screen.getByLabelText(/Force OIDC login/i) as HTMLInputElement;
+    const roleMappingCheckbox = screen.getByLabelText(/Assign Admin role from OIDC group/i) as HTMLInputElement;
     expect(autoProvCheckbox).toBeDisabled();
     expect(forceCheckbox).toBeDisabled();
+    expect(roleMappingCheckbox).toBeDisabled();
+    expect(screen.getByPlaceholderText("openid profile email")).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText("Issuer URL"), {
       target: { value: "https://idp.example.com" },
@@ -269,6 +272,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     });
     expect(autoProvCheckbox).not.toBeDisabled();
     expect(forceCheckbox).not.toBeDisabled();
+    expect(roleMappingCheckbox).not.toBeDisabled();
 
     fireEvent.click(forceCheckbox);
     fireEvent.click(screen.getByRole("button", { name: "Save OIDC Settings" }));
@@ -279,6 +283,9 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(patchPayloads[0]).toEqual({
       oidc_issuer: "https://idp.example.com",
       oidc_client_id: "itemized",
+      oidc_scopes: "",
+      oidc_groups_claim: "",
+      oidc_admin_group: "",
       oidc_auto_provision: "false",
       oidc_force: "true",
     });
@@ -631,6 +638,8 @@ describe("SettingsPage role-based visibility and navigation", () => {
     fireEvent.click(within(nav).getByRole("button", { name: "Users & SSO" }));
     expect(screen.getByPlaceholderText("Issuer URL")).toBeDisabled();
     expect(screen.getByPlaceholderText("Client ID")).toBeDisabled();
+    expect(screen.getByPlaceholderText("openid profile email")).toBeDisabled();
+    expect(screen.getByLabelText(/Assign Admin role from OIDC group/i)).toBeDisabled();
 
     fireEvent.click(within(nav).getByRole("button", { name: "AI & Classification" }));
     expect(screen.getByText("Disabled in demo mode")).toBeInTheDocument();
@@ -639,6 +648,97 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(screen.getByPlaceholderText("Managed by environment")).toBeDisabled();
     expect(screen.getByPlaceholderText("Not configured")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Save AI Settings" })).toBeDisabled();
+  });
+
+  it("configures OIDC scopes and toggles Admin group role mapping on and off", async () => {
+    const patchPayloads: Array<Record<string, unknown>> = [];
+    let currentSettings: Record<string, unknown> = {
+      base_url: "https://itemized.example.com",
+      due_date_average_count: 3,
+      oidc_issuer: "https://idp.example.com",
+      oidc_client_id: "itemized",
+      oidc_has_secret: true,
+      oidc_scopes: "openid profile email",
+      oidc_groups_claim: "",
+      oidc_admin_group: "",
+      oidc_auto_provision: true,
+      oidc_force: false,
+      llm_provider: "",
+      llm_model: "",
+      llm_base_url: "",
+      llm_has_api_key: false,
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/settings" && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify(currentSettings), { status: 200 });
+      }
+      if (url === "/api/settings" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patchPayloads.push(body);
+        currentSettings = {
+          ...currentSettings,
+          ...body,
+          oidc_auto_provision: body.oidc_auto_provision === "true" || body.oidc_auto_provision === true,
+          oidc_force: body.oidc_force === "true" || body.oidc_force === true,
+        };
+        return new Response(JSON.stringify(currentSettings), { status: 200 });
+      }
+      if (url === "/api/users") {
+        return new Response(JSON.stringify({ users: [ADMIN_USER] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=users-sso" });
+
+    await screen.findByDisplayValue("https://idp.example.com");
+    const scopesInput = screen.getByPlaceholderText("openid profile email");
+    const roleToggle = screen.getByLabelText(/Assign Admin role from OIDC group/i) as HTMLInputElement;
+    expect(roleToggle).not.toBeDisabled();
+    expect(roleToggle.checked).toBe(false);
+    expect(screen.queryByPlaceholderText("groups")).not.toBeInTheDocument();
+
+    fireEvent.change(scopesInput, { target: { value: "openid profile email entitlements" } });
+    fireEvent.click(roleToggle);
+
+    const claimInput = screen.getByPlaceholderText("groups");
+    const groupInput = screen.getByPlaceholderText("itemized-admins");
+    fireEvent.change(claimInput, { target: { value: "entitlements" } });
+    fireEvent.change(groupInput, { target: { value: "itemized-admins" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save OIDC Settings" }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toHaveLength(1);
+    });
+    expect(patchPayloads[0]).toEqual({
+      oidc_issuer: "https://idp.example.com",
+      oidc_client_id: "itemized",
+      oidc_scopes: "openid profile email entitlements",
+      oidc_groups_claim: "entitlements",
+      oidc_admin_group: "itemized-admins",
+      oidc_auto_provision: "true",
+      oidc_force: "false",
+    });
+
+    // Unchecking clears oidc_admin_group on save.
+    await screen.findByText("OIDC settings saved.");
+    fireEvent.click(roleToggle);
+    await waitFor(() => {
+      expect(screen.queryByPlaceholderText("itemized-admins")).not.toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save OIDC Settings" }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toHaveLength(2);
+    });
+    expect(patchPayloads[1]).toEqual(
+      expect.objectContaining({
+        oidc_admin_group: "",
+        oidc_groups_claim: "entitlements",
+        oidc_scopes: "openid profile email entitlements",
+      })
+    );
   });
 
   it("keeps env-configured LLM fields read-only and never shows the API key in demo mode", async () => {

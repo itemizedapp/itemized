@@ -678,6 +678,9 @@ func (s *Server) oidcConfig(ctx context.Context, r *http.Request) auth.OIDCConfi
 		ClientID:      s.getSetting(ctx, "oidc_client_id", "OIDC_CLIENT_ID", ""),
 		ClientSecret:  s.getSetting(ctx, "oidc_client_secret", "OIDC_CLIENT_SECRET", ""),
 		RedirectURL:   s.baseURL(ctx, r) + "/api/auth/oidc/callback",
+		Scopes:        s.getSetting(ctx, "oidc_scopes", "OIDC_SCOPES", ""),
+		GroupsClaim:   s.getSetting(ctx, "oidc_groups_claim", "OIDC_GROUPS_CLAIM", ""),
+		AdminGroup:    s.getSetting(ctx, "oidc_admin_group", "OIDC_ADMIN_GROUP", ""),
 		AutoProvision: autoProv,
 		Force:         force,
 	}
@@ -970,10 +973,25 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "oidc authentication failed")
 		return
 	}
-	user, err := s.Auth.FindOrLinkOIDCUser(r.Context(), res.Issuer, res.Subject, res.Email, cfg.AutoProvision)
+	opts := auth.OIDCUserOptions{
+		AutoProvision: cfg.AutoProvision,
+	}
+	if cfg.AdminGroupEnabled() {
+		opts.SyncRole = true
+		if cfg.MatchesAdminGroup(res.Groups) {
+			opts.Role = auth.RoleAdmin
+		} else {
+			opts.Role = auth.RoleMember
+		}
+	}
+	userRes, err := s.Auth.FindOrLinkOIDCUserWithOptions(r.Context(), res.Issuer, res.Subject, res.Email, opts)
 	if err != nil {
 		writeError(w, http.StatusForbidden, "no matching household account")
 		return
+	}
+	user := userRes.User
+	if userRes.RoleDemotionSkipped {
+		log.Printf("oidc: skipped demoting last admin user %s (not in admin group %q)", user.Email, strings.TrimSpace(cfg.AdminGroup))
 	}
 	raw, _, err := s.Auth.CreateSession(r.Context(), user.ID, res.SessionKind, r.UserAgent(), clientIP(r, s.TrustProxy), auth.DefaultSessionTTL)
 	if err != nil {
@@ -1239,6 +1257,9 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"oidc_issuer":            oidcCfg.Issuer,
 		"oidc_client_id":         oidcCfg.ClientID,
 		"oidc_has_secret":        oidcCfg.ClientSecret != "",
+		"oidc_scopes":            oidcCfg.Scopes,
+		"oidc_groups_claim":      oidcCfg.GroupsClaim,
+		"oidc_admin_group":       oidcCfg.AdminGroup,
 		"oidc_auto_provision":    oidcCfg.AutoProvision,
 		"oidc_force":             oidcCfg.ForceActive(),
 		"llm_managed":            llmManaged,
@@ -1257,7 +1278,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.isHomeAssistantMode() {
-		for _, key := range []string{"oidc_issuer", "oidc_client_id", "oidc_client_secret", "oidc_auto_provision", "oidc_force"} {
+		for _, key := range []string{"oidc_issuer", "oidc_client_id", "oidc_client_secret", "oidc_scopes", "oidc_groups_claim", "oidc_admin_group", "oidc_auto_provision", "oidc_force"} {
 			if _, ok := req[key]; ok {
 				writeError(w, http.StatusForbidden, "OIDC is disabled in Home Assistant mode")
 				return
@@ -1375,6 +1396,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"oidc_issuer":            !s.DemoMode,
 		"oidc_client_id":         !s.DemoMode,
 		"oidc_client_secret":     !s.DemoMode,
+		"oidc_scopes":            !s.DemoMode,
+		"oidc_groups_claim":      !s.DemoMode,
+		"oidc_admin_group":       !s.DemoMode,
 		"oidc_auto_provision":    !s.DemoMode,
 		"oidc_force":             !s.DemoMode,
 		"llm_provider":           !s.DemoMode,
@@ -1489,6 +1513,34 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				err = s.deleteSetting(r.Context(), k)
 			} else {
 				err = s.setSetting(r.Context(), k, tzStr)
+			}
+			if err != nil {
+				writeInternalError(w, "update setting", err)
+				return
+			}
+			continue
+		}
+		if k == "oidc_scopes" {
+			normalized := strings.Join(strings.Fields(fmt.Sprintf("%v", v)), " ")
+			var err error
+			if normalized == "" {
+				err = s.deleteSetting(r.Context(), k)
+			} else {
+				err = s.setSetting(r.Context(), k, normalized)
+			}
+			if err != nil {
+				writeInternalError(w, "update setting", err)
+				return
+			}
+			continue
+		}
+		if k == "oidc_groups_claim" || k == "oidc_admin_group" {
+			normalized := strings.TrimSpace(fmt.Sprintf("%v", v))
+			var err error
+			if normalized == "" {
+				err = s.deleteSetting(r.Context(), k)
+			} else {
+				err = s.setSetting(r.Context(), k, normalized)
 			}
 			if err != nil {
 				writeInternalError(w, "update setting", err)

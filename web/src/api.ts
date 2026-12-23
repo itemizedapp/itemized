@@ -547,6 +547,9 @@ export interface AppSettings {
   oidc_issuer: string;
   oidc_client_id: string;
   oidc_has_secret: boolean;
+  oidc_scopes?: string;
+  oidc_groups_claim?: string;
+  oidc_admin_group?: string;
   oidc_auto_provision: boolean;
   oidc_force: boolean;
   llm_managed?: boolean;
