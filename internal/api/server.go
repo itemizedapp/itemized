@@ -1353,6 +1353,12 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			// Identical to the env-managed value: accept without persisting.
 			delete(req, "default_language")
+		} else if s.DemoMode {
+			if normLang != langRes.Language {
+				writeError(w, http.StatusForbidden, "default_language cannot be changed in demo mode")
+				return
+			}
+			delete(req, "default_language")
 		} else {
 			req["default_language"] = normLang
 		}
@@ -1363,7 +1369,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"timezone":               true,
 		"due_date_average_count": true,
 		"currency_code":          true,
-		"default_language":       true,
+		"default_language":       !s.DemoMode,
 		"audit_interval_days":    true,
 		"update_check_enabled":   !s.DemoMode && s.UpdateChecker != nil,
 		"oidc_issuer":            !s.DemoMode,

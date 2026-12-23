@@ -102,6 +102,7 @@
       "defaultLanguage": "Household Language",
       "defaultLanguageAuto": "Auto (Browser language)",
       "defaultLanguageManaged": "Managed by DEFAULT_LANGUAGE environment variable",
+      "defaultLanguageDemoLocked": "Locked in demo mode. Use Account → Language to preview other languages locally.",
       "title": "Instance Configuration",
       "description": "Configure your public URL for printed QR labels, household currency, timezone, and default due-date averaging.",
       "baseUrlLabel": "Base URL (encoded in QR labels)",

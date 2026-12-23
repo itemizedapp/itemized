@@ -69,7 +69,10 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [savingUpdateToggle, setSavingUpdateToggle] = useState(false);
   const managed = settings?.base_url_source === "env" || settings?.base_url_source === "managed";
-  const langManaged = settings?.default_language_source === "env";
+  const langEnvManaged = settings?.default_language_source === "env";
+  const langDemoLocked =
+    !langEnvManaged && (demoMode || settings?.default_language_source === "demo");
+  const langLocked = langEnvManaged || langDemoLocked;
   const managedBy = settings?.base_url_source === "managed" ? "operator" : "BASE_URL";
   const updateLocked =
     demoMode || settings?.update_check_source === "env" || settings?.update_check_source === "managed";
@@ -115,7 +118,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
       if (timezoneDirty) {
         payload.timezone = timezone.trim();
       }
-      if (!langManaged && defaultLanguageDirty) {
+      if (!langLocked && defaultLanguageDirty) {
         payload.default_language = defaultLanguage;
       }
       if (!managed && baseUrlDirty) {
@@ -238,12 +241,12 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
           <select
             aria-label={t("settings.general.defaultLanguage")}
             value={defaultLanguage}
-            disabled={langManaged}
+            disabled={langLocked}
             onChange={(e) => {
               setDefaultLanguage(e.target.value);
               setDefaultLanguageDirty(true);
             }}
-            className={`${INPUT_CLASS} ${langManaged ? "cursor-not-allowed opacity-70" : ""}`}
+            className={`${INPUT_CLASS} ${langLocked ? "cursor-not-allowed opacity-70" : ""}`}
           >
             <option value="">{t("settings.general.defaultLanguageAuto")}</option>
             {SUPPORTED_LANGUAGES.map((lang) => (
@@ -280,9 +283,11 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
             : t("settings.general.baseUrlManagedEnv")}
         </p>
       )}
-      {langManaged && (
+      {langLocked && (
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          {t("settings.general.defaultLanguageManaged")}
+          {langEnvManaged
+            ? t("settings.general.defaultLanguageManaged")
+            : t("settings.general.defaultLanguageDemoLocked")}
         </p>
       )}
 

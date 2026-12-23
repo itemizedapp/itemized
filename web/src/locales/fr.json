@@ -102,6 +102,7 @@
       "defaultLanguage": "Langue du foyer",
       "defaultLanguageAuto": "Auto (langue du navigateur)",
       "defaultLanguageManaged": "Géré par la variable d'environnement DEFAULT_LANGUAGE",
+      "defaultLanguageDemoLocked": "Verrouillé en mode démo. Utilisez Compte → Langue pour essayer d'autres langues localement.",
       "title": "Configuration de l'instance",
       "description": "Configurez votre URL publique pour les étiquettes QR imprimées, la devise, le fuseau horaire et la moyenne par défaut des dates limites.",
       "baseUrlLabel": "URL de base (encodée dans les étiquettes QR)",

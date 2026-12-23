@@ -1869,4 +1869,64 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
       )
     );
   });
+
+  it("locks Household Language selector for DEFAULT_LANGUAGE=auto and in Demo Mode", async () => {
+    let settingsPayload = {
+      base_url: "https://itemized.example.com",
+      base_url_source: "db",
+      base_url_configured: "https://itemized.example.com",
+      timezone: "UTC",
+      timezone_configured: "",
+      due_date_average_count: 3,
+      currency_code: "USD",
+      default_language: "",
+      default_language_source: "env",
+      default_language_configured: "fr",
+      oidc_issuer: "",
+      oidc_client_id: "",
+      oidc_has_secret: false,
+      oidc_auto_provision: false,
+      oidc_force: false,
+      llm_provider: "",
+      llm_model: "",
+      llm_receipt_model: "",
+      llm_base_url: "",
+      llm_has_api_key: false,
+    };
+
+    let lastPatchBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes("/api/settings") && init?.method === "PATCH") {
+        lastPatchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return Promise.resolve(new Response(JSON.stringify(settingsPayload), { status: 200 }));
+      }
+      if (url.includes("/api/settings")) {
+        return Promise.resolve(new Response(JSON.stringify(settingsPayload), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // DEFAULT_LANGUAGE=auto locks selector to Auto with env notice.
+    const { unmount } = renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+    const autoEnvSelect = await screen.findByRole("combobox", { name: "Household Language" });
+    await waitFor(() => expect(autoEnvSelect).toHaveValue(""));
+    expect(autoEnvSelect).toBeDisabled();
+    expect(screen.getByText("Managed by DEFAULT_LANGUAGE environment variable")).toBeInTheDocument();
+
+    // Demo Mode locks selector to Auto with demo notice and omits default_language on save.
+    unmount();
+    settingsPayload = { ...settingsPayload, default_language: "", default_language_source: "demo", default_language_configured: "" };
+    renderSettings(ADMIN_USER, { demoMode: true, initialEntry: "/settings?tab=general" });
+    const demoSelect = await screen.findByRole("combobox", { name: "Household Language" });
+    await waitFor(() => expect(demoSelect).toHaveValue(""));
+    expect(demoSelect).toBeDisabled();
+    expect(
+      screen.getByText("Locked in demo mode. Use Account → Language to preview other languages locally.")
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));
+    await waitFor(() => expect(lastPatchBody).not.toBeNull());
+    expect(lastPatchBody).not.toHaveProperty("default_language");
+  });
 });

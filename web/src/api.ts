@@ -535,7 +535,7 @@ export interface AppSettings {
   due_date_average_count: number;
   currency_code?: string;
   default_language?: string;
-  default_language_source?: "env" | "db" | "auto";
+  default_language_source?: "env" | "demo" | "db" | "auto";
   default_language_configured?: string;
   audit_interval_days?: number;
   app_version?: string;

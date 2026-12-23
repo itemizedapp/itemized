@@ -102,6 +102,7 @@
       "defaultLanguage": "Haushaltssprache",
       "defaultLanguageAuto": "Auto (Browsersprache)",
       "defaultLanguageManaged": "Verwaltet über Umgebungsvariable DEFAULT_LANGUAGE",
+      "defaultLanguageDemoLocked": "Im Demo-Modus gesperrt. Verwende Konto → Sprache, um andere Sprachen lokal auszuprobieren.",
       "title": "Instanzkonfiguration",
       "description": "Konfiguriere deine öffentliche URL für gedruckte QR-Etiketten, Währung, Zeitzone und die standardmäßige Ablaufdatum-Berechnung.",
       "baseUrlLabel": "Basis-URL (in QR-Etiketten kodiert)",

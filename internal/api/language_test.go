@@ -127,6 +127,29 @@ func TestDefaultLanguageSettingsAndEnvPrecedence(t *testing.T) {
 		t.Fatalf("matching PATCH overwrote configured DB value: %+v", settings)
 	}
 
+	// Explicit DEFAULT_LANGUAGE=AUTO overrides DB "fr", resolves to "", and locks PATCH.
+	t.Setenv("DEFAULT_LANGUAGE", "AUTO")
+	settings = decodeMap(t, doAPICall(t, h, http.MethodGet, "/api/settings", nil, adminTok))
+	if settings["default_language"] != "" || settings["default_language_source"] != "env" || settings["default_language_configured"] != "fr" {
+		t.Fatalf("auto env settings = %+v", settings)
+	}
+	status = decodeMap(t, doAPICall(t, h, http.MethodGet, "/api/auth/status", nil, ""))
+	if status["default_language"] != "" {
+		t.Fatalf("auto env auth status default_language = %v, want empty", status["default_language"])
+	}
+	rec = doAPICall(t, h, http.MethodPatch, "/api/settings", map[string]any{"default_language": "de"}, adminTok)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("conflicting PATCH under DEFAULT_LANGUAGE=AUTO = %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+	rec = doAPICall(t, h, http.MethodPatch, "/api/settings", map[string]any{"default_language": ""}, adminTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("matching empty PATCH under DEFAULT_LANGUAGE=AUTO = %d: %s", rec.Code, rec.Body.String())
+	}
+	settings = decodeMap(t, rec)
+	if settings["default_language_configured"] != "fr" {
+		t.Fatalf("matching empty PATCH overwrote configured DB value: %+v", settings)
+	}
+
 	// Invalid DEFAULT_LANGUAGE logs warning and falls back to DB ("fr").
 	var logBuf bytes.Buffer
 	origOut := log.Writer()
@@ -233,5 +256,74 @@ func TestHomeAssistantModeAccountLanguageUpdate(t *testing.T) {
 	u := decodeMap(t, rec)["user"].(map[string]any)
 	if u["language"] != "nl" {
 		t.Fatalf("HA user.language = %v, want nl", u["language"])
+	}
+}
+
+func TestDefaultLanguageLockedInDemoMode(t *testing.T) {
+	t.Setenv("DEFAULT_LANGUAGE", "")
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open demo db: %v", err)
+	}
+	defer conn.Close()
+
+	srv := NewServer(conn, nil)
+	mgr, err := demo.NewManager(conn, time.Hour)
+	if err != nil {
+		t.Fatalf("demo manager: %v", err)
+	}
+	srv.EnableDemoMode(mgr)
+	h := srv.Handler()
+
+	// Seed SQLite default_language = "de"; Demo Mode must ignore it when env is unset.
+	if _, err := conn.Exec(`INSERT INTO settings (key, value, updated_at) VALUES ('default_language', 'de', datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`); err != nil {
+		t.Fatalf("seed default_language: %v", err)
+	}
+
+	settings := decodeMap(t, doAPICall(t, h, http.MethodGet, "/api/settings", nil, ""))
+	if settings["default_language"] != "" || settings["default_language_source"] != "demo" || settings["default_language_configured"] != "" {
+		t.Fatalf("demo settings = %+v", settings)
+	}
+	status := decodeMap(t, doAPICall(t, h, http.MethodGet, "/api/auth/status", nil, ""))
+	if status["default_language"] != "" {
+		t.Fatalf("demo auth status default_language = %v, want empty", status["default_language"])
+	}
+
+	// Conflicting PATCH returns 403 Forbidden.
+	rec := doAPICall(t, h, http.MethodPatch, "/api/settings", map[string]any{"default_language": "fr"}, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("demo conflicting PATCH default_language = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+
+	// Matching empty string and other allowed settings continue to succeed.
+	rec = doAPICall(t, h, http.MethodPatch, "/api/settings", map[string]any{"default_language": "", "currency_code": "EUR"}, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("demo allowed PATCH = %d: %s", rec.Code, rec.Body.String())
+	}
+	settings = decodeMap(t, rec)
+	if settings["currency_code"] != "EUR" || settings["default_language_source"] != "demo" {
+		t.Fatalf("demo updated settings = %+v", settings)
+	}
+
+	// Explicit DEFAULT_LANGUAGE=de in Demo Mode takes precedence with source "env" and 409 lock.
+	t.Setenv("DEFAULT_LANGUAGE", "de")
+	settings = decodeMap(t, doAPICall(t, h, http.MethodGet, "/api/settings", nil, ""))
+	if settings["default_language"] != "de" || settings["default_language_source"] != "env" || settings["default_language_configured"] != "" {
+		t.Fatalf("demo env de settings = %+v", settings)
+	}
+	rec = doAPICall(t, h, http.MethodPatch, "/api/settings", map[string]any{"default_language": "fr"}, "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("demo env de conflicting PATCH = %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+
+	// Explicit DEFAULT_LANGUAGE=auto in Demo Mode reports source "env" with empty language and 409 lock.
+	t.Setenv("DEFAULT_LANGUAGE", "auto")
+	settings = decodeMap(t, doAPICall(t, h, http.MethodGet, "/api/settings", nil, ""))
+	if settings["default_language"] != "" || settings["default_language_source"] != "env" {
+		t.Fatalf("demo env auto settings = %+v", settings)
+	}
+	rec = doAPICall(t, h, http.MethodPatch, "/api/settings", map[string]any{"default_language": "fr"}, "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("demo env auto conflicting PATCH = %d, want 409: %s", rec.Code, rec.Body.String())
 	}
 }

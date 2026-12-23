@@ -102,6 +102,7 @@
       "defaultLanguage": "Huishoudtaal",
       "defaultLanguageAuto": "Auto (browsertaal)",
       "defaultLanguageManaged": "Beheerd via omgevingsvariabele DEFAULT_LANGUAGE",
+      "defaultLanguageDemoLocked": "Vergrendeld in demomodus. Gebruik Account → Taal om andere talen lokaal uit te proberen.",
       "title": "Instantieconfiguratie",
       "description": "Configureer je openbare URL voor geprinte QR-labels, valuta van het huishouden, tijdzone en het standaard voortschrijdend gemiddelde voor houdbaarheidsdatums.",
       "baseUrlLabel": "Basis-URL (opgenomen in QR-labels)",

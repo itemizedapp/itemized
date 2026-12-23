@@ -180,7 +180,7 @@ See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls)
 | `DEMO_MODE` | `false` | `true` | No | [Demo mode](docs/get-started/demo-mode.md) |
 | `DEMO_RESET_INTERVAL` | `1h` | `30m` | No | [Demo mode](docs/get-started/demo-mode.md) |
 | `DISABLE_UPDATE_CHECK` | `false` | `true` | Only when unset | [Updates and privacy](docs/self-hosting/README.md#updates-and-privacy) |
-| `DEFAULT_LANGUAGE` | *(auto / browser)* | `de` | Only when unset | [Settings overview](docs/configure/settings.md) |
+| `DEFAULT_LANGUAGE` | *(auto / browser)* | `de` or `auto` | Only when unset | [Settings overview](docs/configure/settings.md) |
 
 ---
 

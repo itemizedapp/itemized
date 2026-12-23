@@ -102,6 +102,7 @@
       "defaultLanguage": "Idioma del hogar",
       "defaultLanguageAuto": "Auto (idioma del navegador)",
       "defaultLanguageManaged": "Gestionado por la variable de entorno DEFAULT_LANGUAGE",
+      "defaultLanguageDemoLocked": "Bloqueado en modo de demostración. Usa Cuenta → Idioma para probar otros idiomas localmente.",
       "title": "Configuración de la instancia",
       "description": "Configura la URL pública para las etiquetas QR impresas, la moneda del hogar, la zona horaria y el promedio predeterminado de vencimiento.",
       "baseUrlLabel": "URL base (codificada en etiquetas QR)",

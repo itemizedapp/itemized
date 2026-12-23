@@ -11,21 +11,30 @@ import (
 
 type defaultLanguageResolution struct {
 	Language   string // effective normalized code ("en"|"de"|"fr"|"es"|"nl") or "" for auto/browser
-	Source     string // "env", "db", or "auto"
-	Configured string // persisted SQLite value ("" when unset or invalid)
+	Source     string // "env", "demo", "db", or "auto"
+	Configured string // persisted SQLite value ("" when unset, invalid, or in demo mode)
 }
 
 func (s *Server) resolveDefaultLanguage(ctx context.Context) defaultLanguageResolution {
-	rawDB := strings.TrimSpace(s.getSetting(ctx, "default_language", "", ""))
 	configured := ""
-	if rawDB != "" {
-		if norm, err := domain.NormalizeLanguageCode(rawDB); err == nil {
-			configured = norm
+	if !s.DemoMode {
+		rawDB := strings.TrimSpace(s.getSetting(ctx, "default_language", "", ""))
+		if rawDB != "" {
+			if norm, err := domain.NormalizeLanguageCode(rawDB); err == nil {
+				configured = norm
+			}
 		}
 	}
 
 	if !s.DisableEnvFallback {
 		if rawEnv := strings.TrimSpace(os.Getenv("DEFAULT_LANGUAGE")); rawEnv != "" {
+			if strings.EqualFold(rawEnv, "auto") {
+				return defaultLanguageResolution{
+					Language:   "",
+					Source:     "env",
+					Configured: configured,
+				}
+			}
 			normEnv, err := domain.NormalizeLanguageCode(rawEnv)
 			if err == nil {
 				return defaultLanguageResolution{
@@ -35,6 +44,14 @@ func (s *Server) resolveDefaultLanguage(ctx context.Context) defaultLanguageReso
 				}
 			}
 			s.warnInvalidDefaultLanguage(rawEnv)
+		}
+	}
+
+	if s.DemoMode {
+		return defaultLanguageResolution{
+			Language:   "",
+			Source:     "demo",
+			Configured: "",
 		}
 	}
 
@@ -60,5 +77,5 @@ func (s *Server) warnInvalidDefaultLanguage(raw string) {
 		return
 	}
 	s.lastInvalidDefaultLang = raw
-	log.Printf("warning: ignoring unsupported DEFAULT_LANGUAGE=%q (supported: %s)", raw, strings.Join(domain.SupportedLanguages, ", "))
+	log.Printf("warning: ignoring unsupported DEFAULT_LANGUAGE=%q (supported: auto, %s)", raw, strings.Join(domain.SupportedLanguages, ", "))
 }
