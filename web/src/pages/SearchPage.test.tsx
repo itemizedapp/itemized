@@ -236,4 +236,45 @@ describe("SearchPage", () => {
       "/search?q=tortilla"
     );
   });
+
+  it("renders matched variant names on /search", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/products?status=all&q=")) {
+          return new Response(
+            JSON.stringify({
+              products: [
+                {
+                  id: 20,
+                  name: "Pasta",
+                  category_name: "Pantry",
+                  default_location_name: "Cupboard",
+                  in_stock_count: 2,
+                  matched_variant_names: ["Spaghetti 16 oz Box"],
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify(MOCK_PRODUCT_DETAIL), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/search?q=spaghetti"]}>
+          <Routes>
+            <Route path="/search" element={<SearchPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent("Pasta · Spaghetti 16 oz Box");
+  });
 });

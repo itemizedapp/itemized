@@ -2204,4 +2204,46 @@ describe("ProductsPage bulk Consume All", () => {
     fireEvent.click(dock.querySelector('button[aria-label="More bulk actions"]')!);
     expect(within(screen.getByTestId("bulk-mobile-sheet")).queryByRole("button", { name: "Consume All" })).not.toBeInTheDocument();
   });
+
+  it("keeps product rows uncluttered without inline matched variant subtitles", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: true },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(
+            JSON.stringify({
+              products: [
+                {
+                  ...RICH_MOCK_PRODUCTS[0],
+                  id: 20,
+                  name: "Pasta",
+                  in_stock_count: 2,
+                  matched_variant_names: ["Spaghetti 16 oz Box"],
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [] }), { status: 200 });
+      })
+    );
+
+    renderProductsPageWithLayout("/?status=in_stock&q=spaghetti");
+    const table = await screen.findByTestId("products-table");
+    expect(within(table).getByText("Pasta")).toBeInTheDocument();
+    expect(within(table).queryByText(/Spaghetti 16 oz Box/)).not.toBeInTheDocument();
+  });
 });

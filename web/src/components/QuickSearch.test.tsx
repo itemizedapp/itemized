@@ -217,4 +217,46 @@ describe("QuickSearch", () => {
     expect(screen.queryByRole("separator")).not.toBeInTheDocument();
     expect(screen.queryByText("No products match this search.")).not.toBeInTheDocument();
   });
+
+  it("renders matched variant names and combines variant and item matches with deduplication and truncation", async () => {
+    const products: Product[] = [
+      makeProduct({
+        id: 20,
+        name: "Pasta",
+        category_name: "Pantry",
+        default_location_name: "Cupboard",
+        in_stock_count: 2,
+        matched_variant_names: ["Spaghetti 16 oz Box"],
+      }),
+      makeProduct({
+        id: 21,
+        name: "Meal Prep",
+        category_name: "Prepared Food",
+        default_location_name: "Freezer",
+        in_stock_count: 4,
+        matched_variant_names: ["Penne 16 oz Box", "Whole Wheat Penne"],
+        matched_item_names: ["penne 16 oz box", "Baked Ziti"],
+      }),
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ products }), { status: 200 }))
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <QuickSearchModal open={true} onClose={vi.fn()} onSelectProduct={vi.fn()} />
+      </QueryClientProvider>
+    );
+
+    const input = screen.getByPlaceholderText("Search products...");
+    fireEvent.change(input, { target: { value: "pasta" } });
+
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveTextContent("Pasta · Spaghetti 16 oz Box");
+    expect(options[1]).toHaveTextContent("Meal Prep · Penne 16 oz Box, Whole Wheat Penne +1 more");
+  });
 });

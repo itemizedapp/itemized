@@ -262,4 +262,25 @@ func TestNamedItemsLifecycleAndSearch(t *testing.T) {
 	if !reflect.DeepEqual(prodSearch.Products[0].MatchedItemNames, expectedMatches) {
 		t.Fatalf("expected matched_item_names %v, got %v", expectedMatches, prodSearch.Products[0].MatchedItemNames)
 	}
+
+	// 9. Cross-field product + active item search matches, while product-only query omits matched_item_names.
+	rec = doReq(t, h, http.MethodGet, "/api/products?q=leftovers+soup&status=all", nil, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search leftovers soup: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodSearch)
+	if len(prodSearch.Products) != 1 || prodSearch.Products[0].ID != leftResp.Product.ID {
+		t.Fatalf("expected Leftovers for cross-field search, got %+v", prodSearch.Products)
+	}
+	if !reflect.DeepEqual(prodSearch.Products[0].MatchedItemNames, []string{"Chicken Tortilla Soup"}) {
+		t.Fatalf("expected matched_item_names [Chicken Tortilla Soup], got %+v", prodSearch.Products[0].MatchedItemNames)
+	}
+
+	rec = doReq(t, h, http.MethodGet, "/api/products?q=leftovers&status=all", nil, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search leftovers only: %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "matched_item_names") {
+		t.Fatalf("expected product-only search to omit matched_item_names, got %s", rec.Body.String())
+	}
 }

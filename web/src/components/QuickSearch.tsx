@@ -6,15 +6,33 @@ import { apiFetch, Product } from "../api";
 import i18n from "../i18n";
 import { ModalBackdrop } from "./ModalBackdrop";
 
-export function formatMatchedItemNames(names?: string[]): string | null {
-  if (!names || names.length === 0) return null;
-  const cleaned = names.map((n) => n.trim()).filter(Boolean);
+export function formatMatchedNames(
+  variantNames?: string[],
+  itemNames?: string[]
+): string | null {
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const list of [variantNames, itemNames]) {
+    if (!list) continue;
+    for (const raw of list) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cleaned.push(trimmed);
+    }
+  }
   if (cleaned.length === 0) return null;
   if (cleaned.length <= 2) return cleaned.join(", ");
   return i18n.t("quickSearch.moreMatchedNames", {
     names: cleaned.slice(0, 2).join(", "),
     count: cleaned.length - 2,
   });
+}
+
+export function formatMatchedItemNames(names?: string[]): string | null {
+  return formatMatchedNames(undefined, names);
 }
 
 export interface QuickSearchContentProps {
@@ -218,7 +236,10 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
                 {products.map((p, idx) => {
                   const isActive = idx === safeActiveIndex;
                   const optionId = `${listboxId}-opt-${p.id}`;
-                  const matchedItemsText = formatMatchedItemNames(p.matched_item_names);
+                  const matchedItemsText = formatMatchedNames(
+                    p.matched_variant_names,
+                    p.matched_item_names
+                  );
                   const locationName = p.next_location_name || p.default_location_name;
                   const metadata = [p.category_name, locationName].filter(Boolean).join(" • ");
                   const hasBadges = Boolean(p.overdue || p.due_soon || p.on_shopping_list);

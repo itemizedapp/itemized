@@ -110,6 +110,7 @@ type Product struct {
 	NextDueOnDate               *string        `json:"next_due_on_date"`
 	NextLocationName            string         `json:"next_location_name,omitempty"`
 	NextItemID                  *int64         `json:"-"`
+	MatchedVariantNames         []string       `json:"matched_variant_names,omitempty"`
 	MatchedItemNames            []string       `json:"matched_item_names,omitempty"`
 	OnShoppingList              bool           `json:"on_shopping_list"`
 	LowStock                    bool           `json:"low_stock"`
@@ -839,6 +840,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	var keywords []string
 	fuzzyFilter := false
 
+	var variantNames map[int64][]string
 	var activeItemNames map[int64][]string
 	if q == "" {
 		rows, err = s.DB.QueryContext(ctx, selectProductCols+` ORDER BY p.name COLLATE NOCASE ASC`)
@@ -889,6 +891,29 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		}
 		keywords = domain.SearchKeywords(cleanQ)
 		fuzzyFilter = true
+		variantNames = make(map[int64][]string)
+		vnRows, vnErr := s.DB.QueryContext(ctx, `
+			SELECT product_id, name
+			FROM variants
+			WHERE name IS NOT NULL AND TRIM(name) != ''
+		`)
+		if vnErr != nil {
+			return nil, vnErr
+		}
+		for vnRows.Next() {
+			var pid int64
+			var vname string
+			if scanErr := vnRows.Scan(&pid, &vname); scanErr != nil {
+				vnRows.Close()
+				return nil, scanErr
+			}
+			variantNames[pid] = append(variantNames[pid], vname)
+		}
+		if err := vnRows.Err(); err != nil {
+			vnRows.Close()
+			return nil, err
+		}
+		vnRows.Close()
 		activeItemNames = make(map[int64][]string)
 		inRows, inErr := s.DB.QueryContext(ctx, `
 			SELECT product_id, name
@@ -932,49 +957,55 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		}
 		if fuzzyFilter {
 			m := domain.MatchProductSearch(p.Name, cleanQ, keywords)
-			type itemNameMatch struct {
+			type childNameMatch struct {
 				name  string
 				match domain.SearchMatch
 			}
-			matchedItemsByKey := make(map[string]itemNameMatch)
-			for _, itemName := range activeItemNames[p.ID] {
-				trimmedName := strings.TrimSpace(itemName)
-				if trimmedName == "" {
-					continue
-				}
-				im := domain.MatchProductSearch(trimmedName, cleanQ, keywords)
-				if im.Matched {
-					if !m.Matched || im.Tier > m.Tier || (im.Tier == m.Tier && im.Similarity > m.Similarity) {
-						m = im
+			matchChildren := func(names []string) []string {
+				matchedByKey := make(map[string]childNameMatch)
+				for _, childName := range names {
+					trimmedName := strings.TrimSpace(childName)
+					if trimmedName == "" {
+						continue
 					}
-					key := strings.ToLower(trimmedName)
-					prev, exists := matchedItemsByKey[key]
-					if !exists || im.Tier > prev.match.Tier || (im.Tier == prev.match.Tier && im.Similarity > prev.match.Similarity) {
-						matchedItemsByKey[key] = itemNameMatch{name: trimmedName, match: im}
+					cm := domain.MatchProductChildSearch(p.Name, trimmedName, cleanQ, keywords)
+					if cm.Matched {
+						if !m.Matched || cm.Tier > m.Tier || (cm.Tier == m.Tier && cm.Similarity > m.Similarity) {
+							m = cm
+						}
+						key := strings.ToLower(trimmedName)
+						prev, exists := matchedByKey[key]
+						if !exists || cm.Tier > prev.match.Tier || (cm.Tier == prev.match.Tier && cm.Similarity > prev.match.Similarity) {
+							matchedByKey[key] = childNameMatch{name: trimmedName, match: cm}
+						}
 					}
 				}
+				if len(matchedByKey) == 0 {
+					return nil
+				}
+				matched := make([]childNameMatch, 0, len(matchedByKey))
+				for _, entry := range matchedByKey {
+					matched = append(matched, entry)
+				}
+				sort.SliceStable(matched, func(i, j int) bool {
+					if matched[i].match.Tier != matched[j].match.Tier {
+						return matched[i].match.Tier > matched[j].match.Tier
+					}
+					if matched[i].match.Similarity != matched[j].match.Similarity {
+						return matched[i].match.Similarity > matched[j].match.Similarity
+					}
+					return strings.ToLower(matched[i].name) < strings.ToLower(matched[j].name)
+				})
+				out := make([]string, len(matched))
+				for i, entry := range matched {
+					out[i] = entry.name
+				}
+				return out
 			}
+			p.MatchedVariantNames = matchChildren(variantNames[p.ID])
+			p.MatchedItemNames = matchChildren(activeItemNames[p.ID])
 			if !m.Matched {
 				continue
-			}
-			if len(matchedItemsByKey) > 0 {
-				matchedItems := make([]itemNameMatch, 0, len(matchedItemsByKey))
-				for _, entry := range matchedItemsByKey {
-					matchedItems = append(matchedItems, entry)
-				}
-				sort.SliceStable(matchedItems, func(i, j int) bool {
-					if matchedItems[i].match.Tier != matchedItems[j].match.Tier {
-						return matchedItems[i].match.Tier > matchedItems[j].match.Tier
-					}
-					if matchedItems[i].match.Similarity != matchedItems[j].match.Similarity {
-						return matchedItems[i].match.Similarity > matchedItems[j].match.Similarity
-					}
-					return strings.ToLower(matchedItems[i].name) < strings.ToLower(matchedItems[j].name)
-				})
-				p.MatchedItemNames = make([]string, len(matchedItems))
-				for i, entry := range matchedItems {
-					p.MatchedItemNames[i] = entry.name
-				}
 			}
 			if c, ok := catMap[p.CategoryID]; ok {
 				p.CategoryName = c.HierarchyName

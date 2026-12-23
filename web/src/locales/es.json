@@ -512,7 +512,7 @@
       },
       "quickSearch": {
         "label": "Búsqueda rápida",
-        "description": "Abre la búsqueda rápida en productos y artículos con nombre"
+        "description": "Abre la búsqueda rápida en productos, variantes y artículos con nombre"
       },
       "newProduct": {
         "label": "Nuevo producto",
@@ -663,7 +663,7 @@
     "searchPlaceholder": "Buscar productos...",
     "clearSearch": "Limpiar búsqueda",
     "closeQuickSearch": "Cerrar búsqueda rápida",
-    "emptyPrompt": "Busca por nombre de producto, artículo o código de barras...",
+    "emptyPrompt": "Busca por nombre de producto, variante, artículo o código de barras...",
     "searching": "Buscando...",
     "resultsAriaLabel": "Resultados de búsqueda",
     "inStockCount": "{{count}} en stock",
@@ -677,7 +677,7 @@
     "title": "Búsqueda rápida",
     "hintNavigate": "Navegar",
     "hintOpen": "Abrir",
-    "footerScope": "Productos y artículos con nombre"
+    "footerScope": "Productos, variantes y artículos con nombre"
   },
   "actionMenu": {
     "closeActions": "Cerrar acciones"

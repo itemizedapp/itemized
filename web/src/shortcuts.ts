@@ -66,7 +66,7 @@ export const KEYBOARD_SHORTCUTS: KeyboardShortcut[] = [
   {
     keys: "Cmd/Ctrl+K or /",
     label: "Quick Search",
-    description: "Open global Quick Search across all products and named items",
+    description: "Open global Quick Search across all products, variants, and named items",
     category: "Actions",
     key: "k",
   },

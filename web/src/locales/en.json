@@ -512,7 +512,7 @@
       },
       "quickSearch": {
         "label": "Quick Search",
-        "description": "Open global Quick Search across all products and named items"
+        "description": "Open global Quick Search across all products, variants, and named items"
       },
       "newProduct": {
         "label": "New Product",
@@ -663,7 +663,7 @@
     "searchPlaceholder": "Search products...",
     "clearSearch": "Clear search",
     "closeQuickSearch": "Close Quick Search",
-    "emptyPrompt": "Search by product name, custom item name, or barcode...",
+    "emptyPrompt": "Search by product, variant, custom item name, or barcode...",
     "searching": "Searching...",
     "resultsAriaLabel": "Search results",
     "inStockCount": "{{count}} in stock",
@@ -677,7 +677,7 @@
     "title": "Quick Search",
     "hintNavigate": "Navigate",
     "hintOpen": "Open",
-    "footerScope": "All products & named items"
+    "footerScope": "Products, variants & named items"
   },
   "actionMenu": {
     "closeActions": "Close actions"

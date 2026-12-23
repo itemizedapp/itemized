@@ -512,7 +512,7 @@
       },
       "quickSearch": {
         "label": "Snel zoeken",
-        "description": "Open wereldwijd Snel zoeken in alle producten en benoemde artikelen"
+        "description": "Open wereldwijd Snel zoeken in alle producten, varianten en benoemde artikelen"
       },
       "newProduct": {
         "label": "Nieuw product",
@@ -663,7 +663,7 @@
     "searchPlaceholder": "Producten zoeken...",
     "clearSearch": "Zoekopdracht wissen",
     "closeQuickSearch": "Snel zoeken sluiten",
-    "emptyPrompt": "Zoek op productnaam, aangepaste artikelnaam of barcode...",
+    "emptyPrompt": "Zoek op product, variant, aangepaste artikelnaam of barcode...",
     "searching": "Zoeken...",
     "resultsAriaLabel": "Zoekresultaten",
     "inStockCount": "{{count}} op voorraad",
@@ -677,7 +677,7 @@
     "title": "Snel zoeken",
     "hintNavigate": "Navigeren",
     "hintOpen": "Openen",
-    "footerScope": "Alle producten & benoemde artikelen"
+    "footerScope": "Producten, varianten & benoemde artikelen"
   },
   "actionMenu": {
     "closeActions": "Acties sluiten"

@@ -241,6 +241,7 @@ export interface Product {
   in_stock_count: number;
   next_due_on_date: string | null;
   next_location_name?: string;
+  matched_variant_names?: string[];
   matched_item_names?: string[];
   on_shopping_list: boolean;
   low_stock: boolean;
