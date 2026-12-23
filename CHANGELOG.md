@@ -7,6 +7,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.20.1] - 2026-12-22
+
+1.20.1 improves non-English and locale-aware shopping workflows. Barcode lookups, LLM product naming, bulk reclassification, and receipt parsing now follow your **Household Language**, including European comma decimals and common German, French, Spanish, and Dutch unit abbreviations. Price, measurement, math expression, and numeric custom field inputs accept both `.` and `,` decimal separators and display values using your active UI language. There are no database migrations or new required configuration.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+
+### Added
+
+- **Household-language OpenFoodFacts lookup, LLM naming, and receipt parsing.** Relabels the Instance Configuration setting to **Household Language** (keeping `DEFAULT_LANGUAGE` and `default_language`). Barcode lookups now prefer localized OpenFoodFacts product titles (`product_name_<lang>` / `generic_name_<lang>`), LLM classification and bulk reclassification follow **Household Language** (preserving existing catalog or input language when set to **Auto**), and receipt matching supports European comma decimals (such as `10,99` and `1,44 kg`) and common German, French, Spanish, and Dutch unit abbreviations.
+- **Locale-aware decimal entry and measurement formatting.** Accept both `.` and `,` decimal separators in price, measurement, math expression, and numeric custom field inputs, and format editable numeric drafts, price placeholders, and measurements using your active UI language's decimal separator.
+
 ## [1.20.0] - 2026-12-22
 
 1.20.0 adds UI internationalization for English, German, French, Spanish, and Dutch, with per-user language selection, an instance-wide default language, and locale-aware number, currency, date, and time formatting. It includes an automatic additive SQLite migration and an optional `DEFAULT_LANGUAGE` environment variable; existing deployments require no manual changes. If you'd like to see it in another language, please open a GitHub issue to request the language and I'll get it implemented in one of our next releases.
@@ -663,7 +677,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.20.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.20.1...HEAD
+[1.20.1]: https://github.com/itemizedapp/itemized/compare/v1.20.0...v1.20.1
 [1.20.0]: https://github.com/itemizedapp/itemized/compare/v1.19.1...v1.20.0
 [1.19.1]: https://github.com/itemizedapp/itemized/compare/v1.19.0...v1.19.1
 [1.19.0]: https://github.com/itemizedapp/itemized/compare/v1.18.0...v1.19.0
