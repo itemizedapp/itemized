@@ -2269,3 +2269,115 @@ func TestUnknownIDsGiveClearErrors(t *testing.T) {
 		}
 	}
 }
+
+// --- Protocol-level test: MCP guidance spec scenarios ---
+
+func TestMCPGuidanceSpecScenarios(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	srv := api.NewServer(conn, nil)
+	srv.MCPHandler = NewHandler(srv)
+
+	_, err = srv.Auth.SetupAdmin(context.Background(), "admin@test.local", "password123")
+	if err != nil {
+		t.Fatalf("setup admin: %v", err)
+	}
+	raw, _, err := srv.Auth.CreateSession(context.Background(), 1, auth.SessionKindBearer, "test", "127.0.0.1", auth.DefaultSessionTTL)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	ctx := context.Background()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0"}, nil)
+
+	transport := &mcp.StreamableClientTransport{
+		Endpoint: ts.URL + "/mcp",
+		HTTPClient: &http.Client{
+			Transport: &bearerRoundTripper{token: raw, base: http.DefaultTransport},
+		},
+	}
+
+	session, err := client.Connect(ctx, transport, nil)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer session.Close()
+
+	// Scenario: Client initializes a session — server instructions cover item units and freeze days.
+	initResult := session.InitializeResult()
+	if initResult == nil {
+		t.Fatal("expected initialize result")
+	}
+	instr := initResult.Instructions
+	if !strings.Contains(instr, "8 loose lemons are quantity 8, not count_value 8") {
+		t.Error("instructions should state that 8 loose lemons are quantity 8, not count_value 8")
+	}
+	if !strings.Contains(instr, "Neither create_items nor purchase_item applies freeze days") {
+		t.Error("instructions should state that neither create_items nor purchase_item applies freeze days")
+	}
+
+	// Scenario: Client lists tools — field descriptions and tool descriptions match the spec.
+	toolsResult, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+
+	toolMap := make(map[string]*mcp.Tool)
+	for _, tool := range toolsResult.Tools {
+		toolMap[tool.Name] = tool
+	}
+
+	// No count_unit field suggests a unit other than ct; count_value fields are described as pieces per item.
+	for name, tool := range toolMap {
+		schema, ok := tool.InputSchema.(map[string]any)
+		if !ok {
+			continue
+		}
+		props, ok := schema["properties"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, field := range []string{"count_unit", "count_value"} {
+			fieldSchema, ok := props[field].(map[string]any)
+			if !ok {
+				continue
+			}
+			desc, _ := fieldSchema["description"].(string)
+			if field == "count_unit" && strings.Contains(desc, "pcs") {
+				t.Errorf("tool %s: count_unit description should not suggest 'pcs', got %q", name, desc)
+			}
+			if field == "count_value" && !strings.Contains(desc, "Pieces per item") {
+				t.Errorf("tool %s: count_value description should say 'Pieces per item', got %q", name, desc)
+			}
+		}
+	}
+
+	// delete_item description directs used or spoiled items to consume_item.
+	deleteItem := toolMap["delete_item"]
+	if deleteItem == nil {
+		t.Fatal("delete_item tool not found")
+	}
+	if !strings.Contains(deleteItem.Description, "consume_item") {
+		t.Error("delete_item description should direct used or spoiled items to consume_item")
+	}
+
+	// update_item.consumed_reason states that it is kept only when consumed_on_date is set.
+	updateItem := toolMap["update_item"]
+	if updateItem == nil {
+		t.Fatal("update_item tool not found")
+	}
+	updateSchemaJSON, err := json.Marshal(updateItem.InputSchema)
+	if err != nil {
+		t.Fatalf("marshal update_item schema: %v", err)
+	}
+	if !strings.Contains(string(updateSchemaJSON), "Kept only when consumed_on_date is set") {
+		t.Error("update_item.consumed_reason should state it is kept only when consumed_on_date is set")
+	}
+}

@@ -28,7 +28,7 @@ The MCP server exposes 35 tools. See the [MCP server guide](configure/mcp-server
 | `create_category` | Create a category, optionally under a parent category |
 | `get_category` | Get a category with its effective custom field definitions (including inherited ones) |
 | `update_category` | Update a category's name or parent |
-| `delete_category` | Delete a category; subcategories become top-level and its custom fields and their values are deleted |
+| `delete_category` | Delete a category; subcategories become top-level and its custom fields and their values are deleted. Fails if products use it |
 
 ## Locations (read/write)
 
@@ -37,7 +37,7 @@ The MCP server exposes 35 tools. See the [MCP server guide](configure/mcp-server
 | `create_location` | Create a location, optionally under a parent, with a freezer flag |
 | `get_location` | Get a location together with the items stored there |
 | `update_location` | Update a location's name, parent, or freezer flag |
-| `delete_location` | Delete a location; items stored there are left without a location and sublocations become top-level |
+| `delete_location` | Delete a location; items stored there are left without a location and sublocations become top-level. Fails if it is a product's default location |
 
 ## Products (read/write)
 
@@ -45,7 +45,7 @@ The MCP server exposes 35 tools. See the [MCP server guide](configure/mcp-server
 |------|-------------|
 | `create_product` | Create a product with category, default location, due-date and measurement settings |
 | `update_product` | Update a product |
-| `delete_product` | Delete a product; also deletes its variants, barcodes and all items including history |
+| `delete_product` | Delete a product with its variants, barcodes and all items, including consumption and price history. Cannot be undone: confirm with the user first |
 
 ## Variants and barcodes (read/write)
 
@@ -62,15 +62,15 @@ The MCP server exposes 35 tools. See the [MCP server guide](configure/mcp-server
 | Tool | Description |
 |------|-------------|
 | `list_items` | List individual stock items with filters (status, product, location, due dates) |
-| `create_items` | Create stock items for a product (quantity, location, dates, measurements, custom fields) |
+| `create_items` | Create stock items for an existing product. Supports quantity, location, dates, measurements, price, and custom fields. Does not print labels |
 | `update_item` | Update an item (location, dates, notes, measurements, custom fields, ...) |
-| `delete_item` | Delete a stock item |
-| `open_item` | Mark an item as opened and recalculate its due date |
-| `transfer_item` | Move an item to another location |
-| `consume_item` | Mark an item as consumed (used or spoiled) |
-| `consume_next_item` | Consume the next-due unconsumed item for a product |
-| `consume_all_items` | Consume all unconsumed items for a product |
-| `purchase_item` | Record a purchase: create new in-stock items for a product |
+| `delete_item` | Permanently delete a stock item and its history. Only for mistakes; use consume_item for items that were used or spoiled |
+| `open_item` | Mark an item as opened. If the product has default_due_days_on_open, the due date becomes today plus those days, unless it is already earlier. An opened item is left unchanged. Does not print labels |
+| `transfer_item` | Move an item to another location. Into a freezer, the due date becomes today plus the product's default_due_days_on_freeze; out of one, today plus default_due_days_on_thaw. This replaces the old date, even an earlier one. Otherwise, or without that limit, the date is unchanged. Does not print labels |
+| `consume_item` | Consume one specific item. An already consumed item is left unchanged |
+| `consume_next_item` | Consume one item of a product when it doesn't matter which: earliest due date first, undated items last. Opened items get no priority |
+| `consume_all_items` | Consume every in-stock item of a product. Fails when none are in stock |
+| `purchase_item` | Create stock items for an existing product (simple purchase) |
 
 ## Shopping list (read/write)
 
@@ -85,6 +85,18 @@ The MCP server exposes 35 tools. See the [MCP server guide](configure/mcp-server
 | Tool | Description |
 |------|-------------|
 | `get_summary` | Get inventory summary with counts (in-stock, due soon, overdue, low stock, shopping list) |
+
+## Server instructions
+
+When a client connects, the server provides instructions covering:
+
+- Use `search_products` before `create_product` to avoid duplicates.
+- An item is one unit and is consumed whole: 8 loose lemons are `quantity: 8`, not `count_value: 8`. `count`, `weight`, `volume` and `length` give the size of one unit or pack.
+- `purchase_item` takes only quantity, location, notes and custom fields. Use `create_items` for anything else, such as a due date or price.
+- Neither `create_items` nor `purchase_item` applies freeze days: when adding to a freezer, use `create_items` with `due_on_date`.
+- `create_items` and `purchase_item` clear the product's manual and in-cart shopping list entries, whatever the quantity, so don't call `remove_from_shopping_list` afterwards. A product below its minimum stock stays listed.
+- Barcodes belong to a variant. Don't save in-store weighing labels: they encode weight or price.
+- Ask the user before creating a category or location; duplicate names are not rejected.
 
 ## Partial updates
 
