@@ -7,11 +7,12 @@ Rules that span tools go in the server instructions. Rules about one tool or fie
 ## Server instructions
 
 ```
-Itemized home inventory management. Mutating tools are disabled in demo mode. Update tools change only the fields provided; an explicit null clears a nullable field.
+Itemized home inventory management. Mutating tools are disabled in demo mode.
 
-- Use search_products before create_product; only an exact name match is rejected.
+- Use search_products before create_product, to avoid duplicates.
 - An item is one unit and is consumed whole: 8 loose lemons are quantity 8, not count_value 8. count, weight, volume and length give the size of one unit or pack.
 - purchase_item takes only quantity, location, notes and custom fields. Use create_items for anything else, such as a due date or price.
+- Neither create_items nor purchase_item applies freeze days: when adding to a freezer, use create_items with due_on_date.
 - create_items and purchase_item clear the product's manual and in-cart shopping list entries, whatever the quantity, so don't call remove_from_shopping_list afterwards. A product below its minimum stock stays listed.
 - Barcodes belong to a variant. Don't save in-store weighing labels: they encode weight or price.
 - Ask the user before creating a category or location; duplicate names are not rejected.
@@ -32,20 +33,17 @@ Itemized home inventory management. Mutating tools are disabled in demo mode. Up
 | `purchase_item` | Create stock items for an existing product (simple purchase). |
 | `delete_category` | Existing text, plus: Fails if products use it. |
 | `delete_location` | Existing text, plus: Fails if it is a product's default location. |
-| `update_product` | Update a product. |
-| `update_category` | Rename or move a category. |
-| `update_location` | Update a location. |
-| `update_item` | Update a stock item. |
-| `update_variant` | Update a variant. Barcodes are managed with create_barcode and delete_barcode. |
+
+The `update_*` descriptions stay as they are. The partial-update sentence is removed from the server instructions instead, so clients that ignore instructions still see it.
 
 ## Field descriptions
 
 | Field | New description |
 |-------|-----------------|
 | `count_unit` on product and item tools | Count unit: ct (keeping the existing null and pairing notes) |
-| `update_item.consumed_reason` | Consumption reason: used, spoiled or missing (null clears) |
+| `update_item.consumed_reason` | Consumption reason: used, spoiled or missing (null clears). Kept only when consumed_on_date is set; to consume an item, use consume_item |
 | `update_item.location_id` | Location ID (null clears). Does not recalculate the due date; use transfer_item to move |
 | `update_item.opened_on_date` | Opened date YYYY-MM-DD (null clears). Does not recalculate the due date; use open_item |
-| `create_items.due_on_date` | Due date (YYYY-MM-DD). The default ignores the location, so set it when adding to a freezer |
+| `count_value` on product and item tools | Pieces per item (keeping the existing null and pairing notes) |
 
-`create_items` and `purchase_item` quantity fields stay as they are; the unit rule is in the server instructions.
+The unit rule stays in the server instructions. `count_value` only gets a definition of the field, so clients that ignore instructions don't read it as a number of items. `quantity` fields stay as they are.
