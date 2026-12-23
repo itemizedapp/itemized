@@ -7,6 +7,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.20.2] - 2026-12-22
+
+1.20.2 adds controls for keeping a shared instance's **Household Language** aligned with browser auto-detection. Demo Mode now locks **Household Language** so visitors cannot change the shared language for others while retaining per-browser preview under **Account → Language**, and operators can set `DEFAULT_LANGUAGE=auto` to lock the setting to **Auto (Browser language)**. Existing configurations require no changes and there are no database migrations.
+
+### Upgrade notes
+
+- `DEFAULT_LANGUAGE` now accepts `auto` (case-insensitive) in addition to `en`, `de`, `fr`, `es`, and `nl`; existing configurations require no changes.
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+
+### Changed
+
+- **Locked Household Language in Demo Mode and added `DEFAULT_LANGUAGE=auto`.** Demo Mode now locks **Household Language** to browser auto-detection so visitors cannot change the shared language for others (while keeping per-browser preview under **Account → Language**), and operators can now set `DEFAULT_LANGUAGE=auto` to lock **Household Language** to **Auto (Browser language)** via environment variable.
+
 ## [1.20.1] - 2026-12-22
 
 1.20.1 improves non-English and locale-aware shopping workflows. Barcode lookups, LLM product naming, bulk reclassification, and receipt parsing now follow your **Household Language**, including European comma decimals and common German, French, Spanish, and Dutch unit abbreviations. Price, measurement, math expression, and numeric custom field inputs accept both `.` and `,` decimal separators and display values using your active UI language. There are no database migrations or new required configuration.
@@ -677,7 +691,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.20.1...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.20.2...HEAD
+[1.20.2]: https://github.com/itemizedapp/itemized/compare/v1.20.1...v1.20.2
 [1.20.1]: https://github.com/itemizedapp/itemized/compare/v1.20.0...v1.20.1
 [1.20.0]: https://github.com/itemizedapp/itemized/compare/v1.19.1...v1.20.0
 [1.19.1]: https://github.com/itemizedapp/itemized/compare/v1.19.0...v1.19.1

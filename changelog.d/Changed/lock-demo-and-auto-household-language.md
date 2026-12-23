@@ -1,2 +1,0 @@
-- **Locked Household Language in Demo Mode and added `DEFAULT_LANGUAGE=auto`.** Demo Mode now locks **Household Language** to browser auto-detection so visitors cannot change the shared language for others (while keeping per-browser preview under **Account → Language**), and operators can now set `DEFAULT_LANGUAGE=auto` to lock **Household Language** to **Auto (Browser language)** via environment variable.
-  Upgrade note: `DEFAULT_LANGUAGE` now accepts `auto` (case-insensitive) in addition to `en`, `de`, `fr`, `es`, and `nl`; existing configurations require no changes.
