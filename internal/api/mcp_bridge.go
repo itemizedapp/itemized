@@ -12,6 +12,36 @@ import (
 	"itemized/internal/domain"
 )
 
+// apiError is an expected business-logic failure that maps to an HTTP status
+// code. Bridge functions return it for client errors (400, 404, 409, 422);
+// unexpected failures stay plain errors. It lives in the bridge file (fork-
+// owned) since the shared layer that defined it is removed.
+type apiError struct {
+	Status          int
+	Message         string
+	ExistingProduct *ExistingProductRef
+}
+
+// ExistingProductRef identifies the conflicting product on a duplicate-name error.
+type ExistingProductRef struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+func (e *apiError) Error() string { return e.Message }
+
+// ApiErrorInfo extracts the HTTP status, message, and existing-product
+// reference from an expected business-logic error returned by the bridge
+// functions. ok is false for internal (plain) errors, whose details must not
+// be exposed to MCP clients.
+func ApiErrorInfo(err error) (status int, message string, existing *ExistingProductRef, ok bool) {
+	var ae *apiError
+	if !errors.As(err, &ae) {
+		return 0, "", nil, false
+	}
+	return ae.Status, ae.Message, ae.ExistingProduct, true
+}
+
 // ServeAuthed serves the protected API route table directly, without the
 // authentication middleware: the request context already carries the
 // authenticated user, set by the middleware in front of the /mcp endpoint.
@@ -173,6 +203,9 @@ func (s *Server) TransferItem(ctx context.Context, itemID, targetLocID int64) (p
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, nil, &apiError{Status: http.StatusNotFound, Message: "item or location not found"}
 	}
+	if errors.Is(err, errItemConsumed) {
+		return nil, nil, nil, &apiError{Status: http.StatusConflict, Message: "item is already consumed"}
+	}
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -267,4 +300,130 @@ func (s *Server) ListItems(ctx context.Context, params ListItemsParams) ([]Item,
 		items = []Item{}
 	}
 	return items, nil
+}
+
+// --- Types shared with the MCP layer ---
+// These lived in the deleted shared layer; the MCP tools decode route
+// responses into them and build route request bodies from them, so they stay
+// in this fork-owned file.
+
+// ListProductsResult holds the result of listing products.
+type ListProductsResult struct {
+	Products     []Product      `json:"products"`
+	StatusCounts map[string]int `json:"status_counts"`
+}
+
+// GetProductResult holds a product with its variants and items.
+type GetProductResult struct {
+	Product  *Product  `json:"product"`
+	Variants []Variant `json:"variants"`
+	Items    []Item    `json:"items"`
+}
+
+// ConsumeItemResult holds the result of consuming an item.
+type ConsumeItemResult struct {
+	Item            *Item `json:"item"`
+	Previous        *Item `json:"previous"`
+	AlreadyConsumed bool  `json:"already_consumed"`
+}
+
+// ConsumeNextItemResult holds the result of consuming the next-due unconsumed
+// item of a product.
+type ConsumeNextItemResult struct {
+	Item     *Item `json:"item"`
+	Previous *Item `json:"previous"`
+}
+
+// ConsumeAllItemsResult holds the result of consuming all unconsumed items of
+// a product.
+type ConsumeAllItemsResult struct {
+	Items         []Item `json:"items"`
+	ConsumedCount int64  `json:"consumed_count"`
+}
+
+// RemoveFromShoppingListResult holds the result of removing a product from the shopping list.
+type RemoveFromShoppingListResult struct {
+	StillOnList bool    `json:"still_on_list"`
+	Reason      *string `json:"reason"`
+}
+
+// SummaryResult holds the inventory summary.
+type SummaryResult struct {
+	Counts               SummaryCounts    `json:"counts"`
+	DueSoonProducts      []SummaryProduct `json:"due_soon_products"`
+	OverdueProducts      []SummaryProduct `json:"overdue_products"`
+	ShoppingListProducts []SummaryProduct `json:"shopping_list_products"`
+}
+
+// GetLocationResult holds a location with the items stored there.
+type GetLocationResult struct {
+	Location *Location `json:"location"`
+	Items    []Item    `json:"items"`
+}
+
+// ProductInput is the product create/update body the MCP tools send. It
+// mirrors upstream's unexported productInput (same JSON tags); it is exported
+// here so the mcp package can build route bodies without renaming upstream
+// types.
+type ProductInput struct {
+	Name                        string         `json:"name"`
+	CategoryID                  int64          `json:"category_id"`
+	DefaultLocationID           int64          `json:"default_location_id"`
+	DefaultDueDays              *int           `json:"default_due_days"`
+	CalculatedDueDays           *int           `json:"calculated_due_days"`
+	DefaultDueDaysOnOpen        *int           `json:"default_due_days_on_open"`
+	DefaultDueDaysOnFreeze      *int           `json:"default_due_days_on_freeze"`
+	DefaultDueDaysOnThaw        *int           `json:"default_due_days_on_thaw"`
+	UseAverageForDueDate        bool           `json:"use_average_for_due_date"`
+	DisableDueDate              bool           `json:"disable_due_date"`
+	UseItemNames                bool           `json:"use_item_names"`
+	UseItemMeasurements         bool           `json:"use_item_measurements"`
+	LabelPrintMode              string         `json:"label_print_mode"`
+	MinimumValue                *int           `json:"minimum_value"`
+	ManuallyAddedToShoppingList bool           `json:"manually_added_to_shopping_list"`
+	VolumeValue                 *float64       `json:"volume_value"`
+	VolumeUnit                  *string        `json:"volume_unit"`
+	WeightValue                 *float64       `json:"weight_value"`
+	WeightUnit                  *string        `json:"weight_unit"`
+	LengthValue                 *float64       `json:"length_value"`
+	LengthUnit                  *string        `json:"length_unit"`
+	CountValue                  *float64       `json:"count_value"`
+	CountUnit                   *string        `json:"count_unit"`
+	CustomFields                map[string]any `json:"custom_fields,omitempty"`
+}
+
+// VariantInput holds the fields for creating or replacing a variant.
+type VariantInput struct {
+	Name         string         `json:"name"`
+	VolumeValue  *float64       `json:"volume_value"`
+	VolumeUnit   *string        `json:"volume_unit"`
+	WeightValue  *float64       `json:"weight_value"`
+	WeightUnit   *string        `json:"weight_unit"`
+	LengthValue  *float64       `json:"length_value"`
+	LengthUnit   *string        `json:"length_unit"`
+	CountValue   *float64       `json:"count_value"`
+	CountUnit    *string        `json:"count_unit"`
+	Barcodes     []BarcodeInput `json:"barcodes"`
+	CustomFields map[string]any `json:"custom_fields,omitempty"`
+}
+
+// BarcodeInput holds the fields for creating a barcode.
+type BarcodeInput struct {
+	Barcode         string `json:"barcode"`
+	DefaultQuantity int    `json:"default_quantity"`
+}
+
+// CategoryInput holds the fields for creating or replacing a category.
+type CategoryInput struct {
+	Name                 string `json:"name"`
+	ParentID             *int64 `json:"parent_id"`
+	DefaultLocationID    *int64 `json:"default_location_id,omitempty"`
+	HasDefaultLocationID bool   `json:"-"`
+}
+
+// LocationInput holds the fields for creating or replacing a location.
+type LocationInput struct {
+	Name      string `json:"name"`
+	ParentID  *int64 `json:"parent_id"`
+	IsFreezer bool   `json:"is_freezer"`
 }

@@ -59,15 +59,48 @@ func sortSummaryByDueDate(list []SummaryProduct) {
 }
 
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
-	result, err := s.GetSummary(r.Context())
+	allProducts, err := s.loadProducts(r.Context(), "")
 	if err != nil {
 		writeInternalError(w, "summary load products", err)
 		return
 	}
+
+	var counts SummaryCounts
+	counts.AllProducts = len(allProducts)
+
+	dueSoonProducts := []SummaryProduct{}
+	overdueProducts := []SummaryProduct{}
+	shoppingListProducts := []SummaryProduct{}
+
+	for _, p := range allProducts {
+		if p.InStockCount > 0 {
+			counts.InStockProducts++
+			counts.InStockItems += p.InStockCount
+		}
+		if p.Overdue {
+			counts.Overdue++
+			overdueProducts = append(overdueProducts, toSummaryProduct(p))
+		}
+		if p.DueSoon {
+			counts.DueSoon++
+			dueSoonProducts = append(dueSoonProducts, toSummaryProduct(p))
+		}
+		if p.LowStock {
+			counts.LowStock++
+		}
+		if p.OnShoppingList {
+			counts.ShoppingList++
+			shoppingListProducts = append(shoppingListProducts, toSummaryProduct(p))
+		}
+	}
+
+	sortSummaryByDueDate(overdueProducts)
+	sortSummaryByDueDate(dueSoonProducts)
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"counts":                 result.Counts,
-		"due_soon_products":      result.DueSoonProducts,
-		"overdue_products":       result.OverdueProducts,
-		"shopping_list_products": result.ShoppingListProducts,
+		"counts":                 counts,
+		"due_soon_products":      dueSoonProducts,
+		"overdue_products":       overdueProducts,
+		"shopping_list_products": shoppingListProducts,
 	})
 }

@@ -244,7 +244,7 @@ func (s *Server) resolveLocationByToken(ctx context.Context, token string) (*Loc
 func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ProductID            *int64         `json:"product_id"`
-		NewProduct           *ProductInput  `json:"new_product"`
+		NewProduct           *productInput  `json:"new_product"`
 		Name                 *string        `json:"name"`
 		VariantID            *int64         `json:"variant_id"`
 		VariantName          string         `json:"variant_name"`

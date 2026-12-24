@@ -555,39 +555,144 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	result, err := s.CreateItems(r.Context(), CreateItemsInput{
-		ProductID:            req.ProductID,
-		Name:                 req.Name,
-		VariantID:            req.VariantID,
-		LocationID:           req.LocationID,
-		SetAsDefaultLocation: req.SetAsDefaultLocation,
-		StoreID:              req.StoreID,
-		PriceCents:           req.PriceCents,
-		PurchasedOnDate:      req.PurchasedOnDate,
-		DueOnDate:            req.DueOnDate,
-		Notes:                req.Notes,
-		VolumeValue:          req.VolumeValue,
-		VolumeUnit:           req.VolumeUnit,
-		WeightValue:          req.WeightValue,
-		WeightUnit:           req.WeightUnit,
-		LengthValue:          req.LengthValue,
-		LengthUnit:           req.LengthUnit,
-		CountValue:           req.CountValue,
-		CountUnit:            req.CountUnit,
-		CustomFields:         req.CustomFields,
-		Quantity:             req.Quantity,
-	})
-	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "create items", err)
+	if req.ProductID <= 0 {
+		writeError(w, http.StatusUnprocessableEntity, "product_id is required")
 		return
 	}
-	p := result.Product
-	created := result.Items
+	itemMeas := domain.Measurement{
+		VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
+		WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
+		LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
+		CountValue: req.CountValue, CountUnit: req.CountUnit,
+	}
+	if err := domain.ValidateMeasurement(itemMeas); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if req.Quantity <= 0 {
+		req.Quantity = 1
+	}
+	if req.Quantity > maxBatchQuantity {
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("quantity cannot exceed %d", maxBatchQuantity))
+		return
+	}
+	if err := validateOptionalStoreAndPrice(r.Context(), s.DB, req.StoreID, req.PriceCents); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 
-	// Label printing and PDF URLs stay in the handler (they need *http.Request).
+	p, err := s.getProductByID(r.Context(), req.ProductID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	}
+	if err != nil {
+		writeInternalError(w, "create items load product", err)
+		return
+	}
+
+	locID := req.LocationID
+	if locID == nil {
+		v := p.DefaultLocationID
+		locID = &v
+	}
+
+	// Fork fixes (design decision 4): reject a variant from another product
+	// and an unparseable due date, like the shared layer did.
+	if req.VariantID != nil {
+		if err := s.validateVariantOfProduct(r.Context(), *req.VariantID, p.ID); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if req.DueOnDate != nil {
+		if _, err := domain.ParseDate(*req.DueOnDate); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "invalid due_on_date")
+			return
+		}
+	}
+
+	purchDate := todayUTC()
+	if req.PurchasedOnDate != nil && *req.PurchasedOnDate != "" {
+		parsed, err := domain.ParseDate(*req.PurchasedOnDate)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "invalid purchased_on_date")
+			return
+		}
+		if parsed != nil {
+			purchDate = *parsed
+		}
+	}
+	purchStr := purchDate.Format(domain.DateLayout)
+
+	dueStr := req.DueOnDate
+	if dueStr == nil || *dueStr == "" {
+		dueStr = s.computeProductDueDate(r.Context(), p, purchDate)
+	}
+
+	cfOps, err := s.prepareCustomFieldOps(r.Context(), s.DB, p.CategoryID, "item_custom_field_values", "item_id", 0, customFieldScopeItem, req.CustomFields)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := s.validateRequiredCustomFields(r.Context(), s.DB, p.CategoryID, "item_custom_field_values", "item_id", 0, 0, customFieldScopeItem, cfOps); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "create items begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+
+	now := db.NowUTC()
+	itemName := trimOptionalString(req.Name)
+	createdIDs, err := s.insertItemsTx(r.Context(), tx, p.ID, itemName, req.VariantID, locID, req.StoreID, req.PriceCents, purchStr, dueStr, trimOptionalString(req.Notes), itemMeas, req.Quantity, now)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "unable to create item")
+		return
+	}
+	if len(cfOps) > 0 {
+		for _, itemID := range createdIDs {
+			if _, err := applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", itemID, cfOps, now); err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+		}
+	}
+	if req.SetAsDefaultLocation && req.LocationID != nil && *req.LocationID > 0 && *req.LocationID != p.DefaultLocationID {
+		if _, err := tx.ExecContext(r.Context(), `UPDATE products SET default_location_id = ?, updated_at = ? WHERE id = ? AND default_location_id != ?`, *req.LocationID, now, p.ID, *req.LocationID); err != nil {
+			writeInternalError(w, "create items update default location", err)
+			return
+		}
+	}
+	if _, err := tx.ExecContext(r.Context(), `UPDATE products SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ? WHERE id = ? AND (manually_added_to_shopping_list != 0 OR shopping_list_quantity IS NOT NULL)`, now, p.ID); err != nil {
+		writeInternalError(w, "create items clear shopping list", err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_cart_items WHERE product_id = ?`, p.ID); err != nil {
+		writeInternalError(w, "create items clear cart shopping list", err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "create items commit", err)
+		return
+	}
+	s.publishShoppingChanged("shopping_updated")
+	s.publishInventoryChanged()
+
+	var created []Item
+	for _, id := range createdIDs {
+		if it, err := s.getItemByID(r.Context(), id); err == nil {
+			created = append(created, *it)
+		}
+	}
+	if len(created) > 0 {
+		_, _ = s.attachProductDetailCustomFields(r.Context(), p, nil, created, nil, false)
+	}
+
 	mode := req.LabelPrintMode
 	if mode == "" {
 		mode = p.LabelPrintMode
@@ -628,26 +733,198 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid item id")
 		return
 	}
-	if _, err := s.getItemByID(r.Context(), id); errors.Is(err, sql.ErrNoRows) {
+	existing, err := s.getItemByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "item not found")
 		return
-	} else if err != nil {
+	}
+	if err != nil {
 		writeInternalError(w, "update item load", err)
 		return
 	}
+
 	var req map[string]any
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	updated, err := s.UpdateItem(r.Context(), id, req)
-	if err != nil {
-		if writeApiError(w, err) {
-			return
+
+	// Apply partial updates (allowing explicit null to clear dates for Undo!).
+	locID := existing.LocationID
+	if v, ok := req["location_id"]; ok {
+		if v == nil {
+			locID = nil
+		} else if f, ok := v.(float64); ok {
+			x := int64(f)
+			locID = &x
 		}
-		writeInternalError(w, "update item", err)
+	}
+	varID := existing.VariantID
+	if v, ok := req["variant_id"]; ok {
+		if v == nil {
+			varID = nil
+		} else if f, ok := v.(float64); ok {
+			x := int64(f)
+			varID = &x
+		}
+	}
+	storeID, err := patchOptionalStoreID(r.Context(), s.DB, req, "store_id", existing.StoreID)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	priceCents, err := patchOptionalPriceCents(req, "price_cents", existing.PriceCents)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	purch := patchNullableString(req, "purchased_on_date", existing.PurchasedOnDate)
+	opened := patchNullableString(req, "opened_on_date", existing.OpenedOnDate)
+	due := patchNullableString(req, "due_on_date", existing.DueOnDate)
+	consumed := patchNullableString(req, "consumed_on_date", existing.ConsumedOnDate)
+	reason := existing.ConsumedReason
+	if v, ok := req["consumed_reason"]; ok {
+		if v == nil {
+			reason = nil
+		} else if s, ok := v.(string); ok && s == "" {
+			reason = nil
+		} else if s, ok := v.(string); ok {
+			reason = &s
+		} else {
+			writeError(w, http.StatusUnprocessableEntity, "invalid consumed_reason")
+			return
+		}
+	}
+	if err := validateConsumedReason(reason); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	// Fork fixes (design decision 4): only values this patch changes are
+	// checked, so an item with older bad data stays editable.
+	if varID != nil && (existing.VariantID == nil || *varID != *existing.VariantID) {
+		if err := s.validateVariantOfProduct(r.Context(), *varID, existing.ProductID); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	for field, v := range map[string]*string{"purchased_on_date": purch, "opened_on_date": opened, "due_on_date": due, "consumed_on_date": consumed} {
+		if _, ok := req[field]; !ok || v == nil {
+			continue
+		}
+		if _, err := domain.ParseDate(*v); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "invalid "+field)
+			return
+		}
+	}
+	// Restoring an item to stock also clears its disposition.
+	if consumed == nil {
+		reason = nil
+	}
+	name := patchTrimmedNullableString(req, "name", existing.Name)
+	notes := patchTrimmedNullableString(req, "notes", existing.Notes)
+	currentMeas := domain.Measurement{
+		VolumeValue: existing.VolumeValue, VolumeUnit: existing.VolumeUnit,
+		WeightValue: existing.WeightValue, WeightUnit: existing.WeightUnit,
+		LengthValue: existing.LengthValue, LengthUnit: existing.LengthUnit,
+		CountValue: existing.CountValue, CountUnit: existing.CountUnit,
+	}
+	nextMeas, _, err := applyMeasurementPatch(req, currentMeas)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	var cfOps []customFieldOp
+	var prodCatID int64
+	if rawCF, ok := req["custom_fields"]; ok && rawCF != nil {
+		cfMap, isMap := rawCF.(map[string]any)
+		if !isMap {
+			writeError(w, http.StatusUnprocessableEntity, "custom_fields must be an object")
+			return
+		}
+		if err := s.DB.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, existing.ProductID).Scan(&prodCatID); err != nil {
+			writeInternalError(w, "update item load product category", err)
+			return
+		}
+		cfOps, err = s.prepareCustomFieldOps(r.Context(), s.DB, prodCatID, "item_custom_field_values", "item_id", id, customFieldScopeItem, cfMap)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if !isLifecycleOnlyItemPatch(req) {
+		if prodCatID == 0 {
+			if err := s.DB.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, existing.ProductID).Scan(&prodCatID); err != nil {
+				writeInternalError(w, "update item load product category", err)
+				return
+			}
+		}
+		if err := s.validateRequiredCustomFields(r.Context(), s.DB, prodCatID, "item_custom_field_values", "item_id", id, 0, customFieldScopeItem, cfOps); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "update item begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+
+	now := db.NowUTC()
+	updateArgs := []any{name, varID, locID, storeID, priceCents, purch, opened, due, consumed, reason, notes}
+	updateArgs = append(updateArgs, measurementArgs(nextMeas)...)
+	updateArgs = append(updateArgs, now, id)
+	_, err = tx.ExecContext(r.Context(), `
+		UPDATE items SET name = ?, variant_id = ?, location_id = ?, store_id = ?, price_cents = ?, purchased_on_date = ?, opened_on_date = ?, due_on_date = ?, consumed_on_date = ?, consumed_reason = ?, notes = ?,
+			volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?, count_value = ?, count_unit = ?,
+			updated_at = ?
+		WHERE id = ?
+	`, updateArgs...)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "unable to update item")
+		return
+	}
+	var detachedImages []string
+	if len(cfOps) > 0 {
+		detachedImages, err = applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", id, cfOps, now)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "update item commit", err)
+		return
+	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detachedImages)
+	updated, _ := s.getItemByID(r.Context(), id)
+	if updated != nil {
+		if p, pErr := s.getProductByID(r.Context(), existing.ProductID); pErr == nil && p != nil {
+			tmp := []Item{*updated}
+			_, _ = s.attachProductDetailCustomFields(r.Context(), p, nil, tmp, nil, false)
+			updated = &tmp[0]
+		}
+	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"item": updated})
+}
+
+// errItemConsumed is returned when an operation targets a consumed item.
+// Fork fix (design decision 4): upstream silently moved or opened consumed
+// items; the fork refuses with 409.
+var errItemConsumed = errors.New("item is already consumed")
+
+// validateVariantOfProduct reports whether variantID belongs to productID.
+// Fork fix (design decision 4): upstream's item create/update and bulk
+// update_variant accept a variant from another product.
+func (s *Server) validateVariantOfProduct(ctx context.Context, variantID, productID int64) error {
+	var owner int64
+	err := s.DB.QueryRowContext(ctx, `SELECT product_id FROM variants WHERE id = ?`, variantID).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != productID) {
+		return errors.New("variant_id does not belong to this product")
+	}
+	return err
 }
 
 // validateConsumedReason accepts the optional stored disposition values.
@@ -732,13 +1009,22 @@ func (s *Server) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid item id")
 		return
 	}
-	if err := s.DeleteItem(r.Context(), id); err != nil {
-		if writeApiError(w, err) {
-			return
-		}
+	detached, err := s.imageIDsForDeleteCandidates(r.Context(), s.DB, "item_custom_field_values", "item_id", []int64{id})
+	if err != nil {
+		writeInternalError(w, "delete item load image candidates", err)
+		return
+	}
+	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM items WHERE id = ?`, id)
+	if err != nil {
 		writeInternalError(w, "delete item", err)
 		return
 	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusNotFound, "item not found")
+		return
+	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detached)
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -752,19 +1038,32 @@ func (s *Server) handleConsumeItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := s.ConsumeItem(r.Context(), id, reason)
-	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "consume item", err)
+	prev, err := s.getItemByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "item not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"item":             result.Item,
-		"previous":         result.Previous,
-		"already_consumed": result.AlreadyConsumed,
-	})
+	if err != nil {
+		writeInternalError(w, "consume item load", err)
+		return
+	}
+	if prev.ConsumedOnDate != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"item":             prev,
+			"previous":         prev,
+			"already_consumed": true,
+		})
+		return
+	}
+	today := todayUTC().Format(domain.DateLayout)
+	now := db.NowUTC()
+	if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ? WHERE id = ?`, today, reason, now, id); err != nil {
+		writeInternalError(w, "consume item update", err)
+		return
+	}
+	updated, _ := s.getItemByID(r.Context(), id)
+	s.publishInventoryChanged()
+	writeJSON(w, http.StatusOK, map[string]any{"item": updated, "previous": prev, "already_consumed": false})
 }
 
 func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Request) {
@@ -777,15 +1076,61 @@ func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	result, err := s.ConsumeNextItem(r.Context(), productID, reason)
-	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "consume next", err)
+	if _, err := s.getProductByID(r.Context(), productID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	} else if err != nil {
+		writeInternalError(w, "consume next load product", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"item": result.Item, "previous": result.Previous})
+
+	today := todayUTC().Format(domain.DateLayout)
+	now := db.NowUTC()
+	var nextID int64
+	var prev *Item
+	for {
+		err = s.DB.QueryRowContext(r.Context(), `
+			SELECT i.id FROM items i
+			JOIN products p ON p.id = i.product_id
+			WHERE i.product_id = ? AND i.consumed_on_date IS NULL
+			ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC
+			LIMIT 1
+		`, productID).Scan(&nextID)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusConflict, "no in-stock items to consume")
+			return
+		}
+		if err != nil {
+			writeInternalError(w, "consume next select item", err)
+			return
+		}
+
+		prev, err = s.getItemByID(r.Context(), nextID)
+		if err != nil {
+			writeInternalError(w, "consume next load item", err)
+			return
+		}
+
+		// Fork fix (design decision 4): the UPDATE only claims rows that are
+		// still unconsumed; when a concurrent consumer took the selected item
+		// first, select the next unconsumed item and retry.
+		res, err := s.DB.ExecContext(r.Context(), `UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ? WHERE id = ? AND consumed_on_date IS NULL`, today, reason, now, nextID)
+		if err != nil {
+			writeInternalError(w, "consume next update item", err)
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue
+		}
+		break
+	}
+	updated, err := s.getItemByID(r.Context(), nextID)
+	if err != nil {
+		writeInternalError(w, "consume next reload item", err)
+		return
+	}
+	s.publishInventoryChanged()
+	writeJSON(w, http.StatusOK, map[string]any{"item": updated, "previous": prev})
 }
 
 func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Request) {
@@ -798,17 +1143,91 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	result, err := s.ConsumeAllItems(r.Context(), productID, reason)
+
+	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "consume all", err)
+		writeInternalError(w, "consume all begin tx", err)
 		return
 	}
+	defer tx.Rollback()
+
+	var exists int
+	if err := tx.QueryRowContext(r.Context(), `SELECT 1 FROM products WHERE id = ?`, productID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	} else if err != nil {
+		writeInternalError(w, "consume all load product", err)
+		return
+	}
+
+	updated, err := s.queryItemsWith(r.Context(), tx, `
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
+		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
+		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
+		       i.length_value, i.length_unit, i.count_value, i.count_unit,
+		       i.created_at, i.updated_at
+		FROM items i
+		JOIN products p ON p.id = i.product_id
+		LEFT JOIN variants v ON v.id = i.variant_id
+		LEFT JOIN store_layouts sl ON sl.id = i.store_id
+		WHERE i.product_id = ? AND i.consumed_on_date IS NULL
+		ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC
+	`, productID)
+	if err != nil {
+		writeInternalError(w, "consume all select items", err)
+		return
+	}
+
+	if len(updated) == 0 {
+		writeError(w, http.StatusConflict, "no in-stock items to consume")
+		return
+	}
+
+	today := todayUTC().Format(domain.DateLayout)
+	now := db.NowUTC()
+	res, err := tx.ExecContext(r.Context(), `
+		UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ?
+		WHERE product_id = ? AND consumed_on_date IS NULL
+	`, today, reason, now, productID)
+	if err != nil {
+		writeInternalError(w, "consume all update items", err)
+		return
+	}
+	consumedCount, err := res.RowsAffected()
+	if err != nil {
+		writeInternalError(w, "consume all rows affected", err)
+		return
+	}
+	if consumedCount == 0 {
+		writeError(w, http.StatusConflict, "no in-stock items to consume")
+		return
+	}
+
+	// items has no UPDATE triggers or generated columns mutating other fields, so
+	// projecting the written consumption columns onto the in-tx snapshot matches
+	// the committed rows without a post-commit DB query.
+	for i := range updated {
+		d := today
+		rsn := reason
+		updated[i].ConsumedOnDate = &d
+		updated[i].ConsumedReason = &rsn
+		updated[i].UpdatedAt = now
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "consume all commit", err)
+		return
+	}
+
+	if s.afterConsumeAllCommitHook != nil {
+		s.afterConsumeAllCommitHook()
+	}
+
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items":          result.Items,
-		"consumed_count": result.ConsumedCount,
+		"items":          updated,
+		"consumed_count": consumedCount,
 	})
 }
 
@@ -843,15 +1262,16 @@ func (s *Server) handleOpenItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid item id")
 		return
 	}
-	prev, updated, p, alreadyOpened, err := s.OpenItem(r.Context(), id)
-	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "open item", err)
+	prev, err := s.getItemByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "item not found")
 		return
 	}
-	if alreadyOpened {
+	if err != nil {
+		writeInternalError(w, "open item load", err)
+		return
+	}
+	if prev.OpenedOnDate != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"item":           prev,
 			"previous":       prev,
@@ -860,9 +1280,22 @@ func (s *Server) handleOpenItem(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// Label reprinting and PDF URLs stay in the handler (they need *http.Request).
-	warnings := s.reprintIfDueDateChanged(r.Context(), r, p, prev.DueOnDate, updated)
-	pdfURLs := s.reprintPDFURLsIfDueDateChanged(r.Context(), p, prev.DueOnDate, updated)
+	// Fork fix (design decision 4): refuse to open a consumed item.
+	if prev.ConsumedOnDate != nil {
+		writeError(w, http.StatusConflict, "item is already consumed")
+		return
+	}
+	p, err := s.getProductByID(r.Context(), prev.ProductID)
+	if err != nil {
+		writeInternalError(w, "open item load product", err)
+		return
+	}
+
+	updated, warnings, pdfURLs, err := s.openUnopenedItem(r.Context(), r, prev, p)
+	if err != nil {
+		writeInternalError(w, "open item update", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"item":           updated,
 		"previous":       prev,
@@ -939,15 +1372,20 @@ func (s *Server) handleTransferItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "location_id is required")
 		return
 	}
-	prev, updated, p, err := s.TransferItem(r.Context(), id, req.LocationID)
+	prev, updated, p, err := s.transferSingleItem(r.Context(), id, req.LocationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "item or location not found")
+		return
+	}
+	if errors.Is(err, errItemConsumed) {
+		writeError(w, http.StatusConflict, "item is already consumed")
+		return
+	}
 	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
 		writeInternalError(w, "transfer item", err)
 		return
 	}
-	// Label reprinting and PDF URLs stay in the handler (they need *http.Request).
+	s.publishInventoryChanged()
 	warnings := s.reprintIfDueDateChanged(r.Context(), r, p, prev.DueOnDate, updated)
 	pdfURLs := s.reprintPDFURLsIfDueDateChanged(r.Context(), p, prev.DueOnDate, updated)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -963,8 +1401,9 @@ func (s *Server) transferSingleItem(ctx context.Context, itemID, targetLocID int
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	// Fork fix (design decision 4): refuse to move a consumed item.
 	if prev.ConsumedOnDate != nil {
-		return nil, nil, nil, &apiError{Status: http.StatusConflict, Message: "item is already consumed"}
+		return nil, nil, nil, errItemConsumed
 	}
 	_, locMap, err := s.listAllLocations(ctx)
 	if err != nil {
@@ -1104,9 +1543,11 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 		s.handleBulkUpdateItems(w, r, req.ItemIDs, req.Fields)
 		return
 	}
-	if req.Action == "update_due_date" {
-		if err := validateItemDates(map[string]*string{"due_on_date": req.DueOnDate}); err != nil {
-			writeApiError(w, err)
+	// Fork fix (design decision 4): validate the due date before applying it
+	// to every selected item.
+	if req.Action == "update_due_date" && req.DueOnDate != nil {
+		if _, err := domain.ParseDate(*req.DueOnDate); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "invalid due_on_date")
 			return
 		}
 	}
@@ -1179,7 +1620,9 @@ func (s *Server) handleBulkItems(w http.ResponseWriter, r *http.Request) {
 				processed++
 			}
 		case "update_variant":
-			// Like the other bulk actions, items the change does not apply to are skipped.
+			// Fork fix (design decision 4): like the other bulk actions, skip
+			// items the change does not apply to — here, items whose new
+			// variant belongs to another product.
 			if req.VariantID != nil {
 				prev, err := s.getItemByID(r.Context(), id)
 				if err != nil || s.validateVariantOfProduct(r.Context(), *req.VariantID, prev.ProductID) != nil {

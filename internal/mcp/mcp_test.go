@@ -689,11 +689,12 @@ func TestUpdateProductPartialPreservesFields(t *testing.T) {
 		t.Fatalf("expected name 'Greek Yogurt', got %q", p.Name)
 	}
 
-	// Verify via GetProduct that all other fields are preserved.
-	gr, err := srv.GetProduct(ctx, 2)
+	// Verify via the get_product tool that all other fields are preserved.
+	_, gout, err := d.getProduct(ctx, nil, getProductInput{ID: 2})
 	if err != nil {
-		t.Fatalf("GetProduct: %v", err)
+		t.Fatalf("getProduct: %v", err)
 	}
+	gr := gout.(*api.GetProductResult)
 	gp := gr.Product
 	if gp.CategoryID != 1 {
 		t.Errorf("category_id: expected 1, got %d", gp.CategoryID)
@@ -751,10 +752,11 @@ func TestUpdateProductNullClearsField(t *testing.T) {
 		t.Fatalf("updateProduct: %v", err)
 	}
 
-	gr, err := srv.GetProduct(ctx, 2)
+	_, gout, err := d.getProduct(ctx, nil, getProductInput{ID: 2})
 	if err != nil {
-		t.Fatalf("GetProduct: %v", err)
+		t.Fatalf("getProduct: %v", err)
 	}
+	gr := gout.(*api.GetProductResult)
 	if gr.Product.DefaultDueDays != nil {
 		t.Errorf("expected default_due_days to be cleared (nil), got %v", *gr.Product.DefaultDueDays)
 	}
@@ -2238,11 +2240,11 @@ func TestItemToolsRejectBadInput(t *testing.T) {
 		t.Fatal("expected another product's variant to be rejected")
 	}
 
-	items, err := srv.CreateItems(ctx, api.CreateItemsInput{ProductID: soap})
+	_, cOut, err := d.createItems(ctx, nil, createItemsInput{ProductID: soap})
 	if err != nil {
 		t.Fatalf("create item: %v", err)
 	}
-	id := items.Items[0].ID
+	id := cOut.(map[string]any)["items"].([]api.Item)[0].ID
 	for _, patch := range []map[string]any{{"due_on_date": bad}, {"variant_id": float64(other.ID)}} {
 		patch["id"] = float64(id)
 		if _, _, err := d.updateItem(ctx, nil, patch); err == nil {
@@ -2250,7 +2252,7 @@ func TestItemToolsRejectBadInput(t *testing.T) {
 		}
 	}
 
-	if _, err := srv.ConsumeItem(ctx, id, "used"); err != nil {
+	if _, _, err := d.consumeItem(ctx, nil, consumeItemInput{ItemID: id, Reason: "used"}); err != nil {
 		t.Fatalf("consume: %v", err)
 	}
 	if _, _, err := d.openItem(ctx, nil, itemIDInput{ID: id}); err == nil {

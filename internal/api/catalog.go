@@ -298,10 +298,13 @@ func collectDescendantCategoryIDs(rootID int64, list []Category) map[int64]bool 
 }
 
 func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
-	cats, err := s.ListCategories(r.Context())
+	cats, _, err := s.listAllCategories(r.Context())
 	if err != nil {
 		writeInternalError(w, "catalog internal error", err)
 		return
+	}
+	if cats == nil {
+		cats = []Category{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"categories": cats})
 }
@@ -315,15 +318,27 @@ func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	c, err := s.CreateCategory(r.Context(), CategoryInput{Name: req.Name, ParentID: req.ParentID, DefaultLocationID: req.DefaultLocationID})
-	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "create category", err)
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		writeError(w, http.StatusUnprocessableEntity, "name is required")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"category": c})
+	if err := validateOptionalLocationID(r.Context(), s.DB, req.DefaultLocationID); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	now := db.NowUTC()
+	res, err := s.DB.ExecContext(r.Context(), `
+		INSERT INTO categories (name, parent_id, default_location_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+	`, req.Name, req.ParentID, req.DefaultLocationID, now, now)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	_, byID, _ := s.listAllCategories(r.Context())
+	s.publishInventoryChanged()
+	writeJSON(w, http.StatusCreated, map[string]any{"category": byID[id]})
 }
 
 func (s *Server) handleGetCategory(w http.ResponseWriter, r *http.Request) {
@@ -332,12 +347,14 @@ func (s *Server) handleGetCategory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	c, err := s.GetCategory(r.Context(), id)
+	_, byID, err := s.listAllCategories(r.Context())
 	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
 		writeInternalError(w, "catalog internal error", err)
+		return
+	}
+	c, ok := byID[id]
+	if !ok {
+		writeError(w, http.StatusNotFound, "category not found")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"category": c})
@@ -357,32 +374,76 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		writeError(w, http.StatusUnprocessableEntity, "name is required")
+		return
+	}
+	updateDefaultLoc := false
 	var defaultLocVal *int64
-	hasDefaultLoc := false
 	if len(req.DefaultLocationID) > 0 {
 		trimmed := bytes.TrimSpace(req.DefaultLocationID)
-		hasDefaultLoc = true
-		if !bytes.Equal(trimmed, []byte("null")) {
+		if bytes.Equal(trimmed, []byte("null")) {
+			updateDefaultLoc = true
+			defaultLocVal = nil
+		} else {
 			var locID int64
 			if err := json.Unmarshal(trimmed, &locID); err != nil {
 				writeError(w, http.StatusUnprocessableEntity, "default_location_id must be an integer or null")
 				return
 			}
+			if err := validateOptionalLocationID(r.Context(), s.DB, &locID); err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+			updateDefaultLoc = true
 			defaultLocVal = &locID
 		}
 	}
-	c, err := s.UpdateCategory(r.Context(), id, CategoryInput{
-		Name: req.Name, ParentID: req.ParentID,
-		DefaultLocationID: defaultLocVal, HasDefaultLocationID: hasDefaultLoc,
-	})
-	if err != nil {
-		if writeApiError(w, err) {
+	if req.ParentID != nil {
+		if *req.ParentID == id {
+			writeError(w, http.StatusUnprocessableEntity, "category cannot be its own parent")
 			return
 		}
-		writeInternalError(w, "update category", err)
+		cats, catByID, err := s.listAllCategories(r.Context())
+		if err != nil {
+			writeInternalError(w, "catalog internal error", err)
+			return
+		}
+		if collectDescendantCategoryIDs(id, cats)[*req.ParentID] {
+			writeError(w, http.StatusUnprocessableEntity, "category cannot be moved under its own descendant")
+			return
+		}
+		if collisionKey, err := findReparentFieldKeyCollision(r.Context(), s.DB, id, *req.ParentID, cats, catByID); err != nil {
+			writeInternalError(w, "category reparent field collision check", err)
+			return
+		} else if collisionKey != "" {
+			writeError(w, http.StatusConflict, fmt.Sprintf("moving this category would create a duplicate custom field key %q", collisionKey))
+			return
+		}
+	}
+	now := db.NowUTC()
+	var res sql.Result
+	if updateDefaultLoc {
+		res, err = s.DB.ExecContext(r.Context(), `
+			UPDATE categories SET name = ?, parent_id = ?, default_location_id = ?, updated_at = ? WHERE id = ?
+		`, req.Name, req.ParentID, defaultLocVal, now, id)
+	} else {
+		res, err = s.DB.ExecContext(r.Context(), `
+			UPDATE categories SET name = ?, parent_id = ?, updated_at = ? WHERE id = ?
+		`, req.Name, req.ParentID, now, id)
+	}
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"category": c})
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusNotFound, "category not found")
+		return
+	}
+	_, byID, _ := s.listAllCategories(r.Context())
+	s.publishInventoryChanged()
+	writeJSON(w, http.StatusOK, map[string]any{"category": byID[id]})
 }
 
 func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
@@ -391,13 +452,22 @@ func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := s.DeleteCategory(r.Context(), id); err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "delete category", err)
+	detached, err := s.imageIDCandidatesForCategoryDelete(r.Context(), id)
+	if err != nil {
+		writeInternalError(w, "delete category load image candidates", err)
 		return
 	}
+	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM categories WHERE id = ?`, id)
+	if err != nil {
+		writeError(w, http.StatusConflict, "category is in use by products")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusNotFound, "category not found")
+		return
+	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detached)
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -514,10 +584,22 @@ func collectDescendantLocationIDs(rootID int64, list []Location) map[int64]bool 
 }
 
 func (s *Server) handleListLocations(w http.ResponseWriter, r *http.Request) {
-	locs, err := s.ListLocations(r.Context(), r.URL.Query().Get("q"))
+	locs, _, err := s.listAllLocations(r.Context())
 	if err != nil {
 		writeInternalError(w, "catalog internal error", err)
 		return
+	}
+	if q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))); q != "" {
+		var filtered []Location
+		for _, l := range locs {
+			if strings.Contains(strings.ToLower(l.HierarchyName), q) {
+				filtered = append(filtered, l)
+			}
+		}
+		locs = filtered
+	}
+	if locs == nil {
+		locs = []Location{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"locations": locs})
 }
@@ -531,15 +613,23 @@ func (s *Server) handleCreateLocation(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	l, err := s.CreateLocation(r.Context(), LocationInput{Name: req.Name, ParentID: req.ParentID, IsFreezer: req.IsFreezer})
-	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "create location", err)
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		writeError(w, http.StatusUnprocessableEntity, "name is required")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"location": l})
+	now := db.NowUTC()
+	res, err := s.DB.ExecContext(r.Context(), `
+		INSERT INTO locations (name, parent_id, is_freezer, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+	`, req.Name, req.ParentID, boolToInt(req.IsFreezer), now, now)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	_, byID, _ := s.listAllLocations(r.Context())
+	s.publishInventoryChanged()
+	writeJSON(w, http.StatusCreated, map[string]any{"location": byID[id]})
 }
 
 func (s *Server) handleGetLocation(w http.ResponseWriter, r *http.Request) {
@@ -548,15 +638,22 @@ func (s *Server) handleGetLocation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	result, err := s.GetLocation(r.Context(), id)
+	_, byID, err := s.listAllLocations(r.Context())
 	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
 		writeInternalError(w, "catalog internal error", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"location": result.Location, "items": result.Items})
+	loc, ok := byID[id]
+	if !ok {
+		writeError(w, http.StatusNotFound, "location not found")
+		return
+	}
+	items, err := s.listItemsByLocation(r.Context(), id)
+	if err != nil {
+		writeInternalError(w, "catalog internal error", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"location": loc, "items": items})
 }
 
 func (s *Server) handleUpdateLocation(w http.ResponseWriter, r *http.Request) {
@@ -573,15 +670,41 @@ func (s *Server) handleUpdateLocation(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	l, err := s.UpdateLocation(r.Context(), id, LocationInput{Name: req.Name, ParentID: req.ParentID, IsFreezer: req.IsFreezer})
-	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "update location", err)
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		writeError(w, http.StatusUnprocessableEntity, "name is required")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"location": l})
+	if req.ParentID != nil {
+		if *req.ParentID == id {
+			writeError(w, http.StatusUnprocessableEntity, "location cannot be its own parent")
+			return
+		}
+		locs, _, err := s.listAllLocations(r.Context())
+		if err != nil {
+			writeInternalError(w, "catalog internal error", err)
+			return
+		}
+		if collectDescendantLocationIDs(id, locs)[*req.ParentID] {
+			writeError(w, http.StatusUnprocessableEntity, "location cannot be moved under its own descendant")
+			return
+		}
+	}
+	now := db.NowUTC()
+	res, err := s.DB.ExecContext(r.Context(), `
+		UPDATE locations SET name = ?, parent_id = ?, is_freezer = ?, updated_at = ? WHERE id = ?
+	`, req.Name, req.ParentID, boolToInt(req.IsFreezer), now, id)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusNotFound, "location not found")
+		return
+	}
+	_, byID, _ := s.listAllLocations(r.Context())
+	s.publishInventoryChanged()
+	writeJSON(w, http.StatusOK, map[string]any{"location": byID[id]})
 }
 
 func (s *Server) handleDeleteLocation(w http.ResponseWriter, r *http.Request) {
@@ -590,13 +713,16 @@ func (s *Server) handleDeleteLocation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := s.DeleteLocation(r.Context(), id); err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "delete location", err)
+	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM locations WHERE id = ?`, id)
+	if err != nil {
+		writeError(w, http.StatusConflict, "location is in use by products")
 		return
 	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusNotFound, "location not found")
+		return
+	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -637,7 +763,7 @@ func (s *Server) handlePrintLocationLabel(w http.ResponseWriter, r *http.Request
 
 // --- Products, Variants, Barcodes ---
 
-type ProductInput struct {
+type productInput struct {
 	Name                        string         `json:"name"`
 	CategoryID                  int64          `json:"category_id"`
 	DefaultLocationID           int64          `json:"default_location_id"`
@@ -664,7 +790,7 @@ type ProductInput struct {
 	CustomFields                map[string]any `json:"custom_fields,omitempty"`
 }
 
-func (p *ProductInput) validate() error {
+func (p *productInput) validate() error {
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
 		return errors.New("name is required")
@@ -1089,30 +1215,179 @@ func scanProduct(r rowScanner) (Product, error) {
 
 func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	q := r.URL.Query()
-
-	var categoryID, locationID int64
-	if rawCat := q.Get("category_id"); rawCat != "" {
-		categoryID, _ = strconv.ParseInt(rawCat, 10, 64)
-	}
-	if rawLoc := q.Get("location_id"); rawLoc != "" {
-		locationID, _ = strconv.ParseInt(rawLoc, 10, 64)
+	q := r.URL.Query().Get("q")
+	status := r.URL.Query().Get("status")
+	if status == "" {
+		status = "in_stock"
 	}
 
-	result, err := s.ListProducts(ctx, ListProductsParams{
-		Query:      q.Get("q"),
-		Status:     q.Get("status"),
-		CategoryID: categoryID,
-		LocationID: locationID,
-		Sort:       q.Get("sort"),
-	})
+	allProducts, err := s.loadProducts(ctx, q)
 	if err != nil {
 		writeInternalError(w, "catalog internal error", err)
 		return
 	}
+
+	// Optional category / location hierarchy filters
+	var allowedCats map[int64]bool
+	if rawCat := r.URL.Query().Get("category_id"); rawCat != "" {
+		if cid, err := strconv.ParseInt(rawCat, 10, 64); err == nil {
+			cats, _, _ := s.listAllCategories(ctx)
+			allowedCats = collectDescendantCategoryIDs(cid, cats)
+		}
+	}
+
+	var allowedLocProducts map[int64]bool
+	var allowedLocs map[int64]bool
+	if rawLoc := r.URL.Query().Get("location_id"); rawLoc != "" {
+		if lid, err := strconv.ParseInt(rawLoc, 10, 64); err == nil {
+			locs, _, _ := s.listAllLocations(ctx)
+			allowedLocs = collectDescendantLocationIDs(lid, locs)
+			allowedLocProducts = make(map[int64]bool)
+			rows, _ := s.DB.QueryContext(ctx, `SELECT DISTINCT product_id, location_id FROM items WHERE consumed_on_date IS NULL`)
+			if rows != nil {
+				for rows.Next() {
+					var pid int64
+					var ilid sql.NullInt64
+					if rows.Scan(&pid, &ilid) == nil && ilid.Valid && allowedLocs[ilid.Int64] {
+						allowedLocProducts[pid] = true
+					}
+				}
+				rows.Close()
+			}
+		}
+	}
+
+	statusCounts := map[string]int{
+		"in_stock":      0,
+		"shopping_list": 0,
+		"due_soon":      0,
+		"overdue":       0,
+		"all":           0,
+	}
+
+	var filtered []Product
+	for _, p := range allProducts {
+		if allowedCats != nil && !allowedCats[p.CategoryID] {
+			continue
+		}
+		if allowedLocs != nil && !allowedLocs[p.DefaultLocationID] && !allowedLocProducts[p.ID] {
+			continue
+		}
+		statusCounts["all"]++
+		if p.InStockCount > 0 {
+			statusCounts["in_stock"]++
+		}
+		if p.OnShoppingList {
+			statusCounts["shopping_list"]++
+		}
+		if p.DueSoon {
+			statusCounts["due_soon"]++
+		}
+		if p.Overdue {
+			statusCounts["overdue"]++
+		}
+
+		match := false
+		switch status {
+		case "in_stock":
+			match = p.InStockCount > 0
+		case "shopping_list":
+			match = p.OnShoppingList
+		case "due_soon":
+			match = p.DueSoon
+		case "overdue":
+			match = p.Overdue
+		case "all":
+			match = true
+		default:
+			match = p.InStockCount > 0
+		}
+		if match {
+			filtered = append(filtered, p)
+		}
+	}
+
+	compareName := func(a, b Product) bool {
+		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+	}
+	switch r.URL.Query().Get("sort") {
+	case "category":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			a, b := strings.ToLower(filtered[i].CategoryName), strings.ToLower(filtered[j].CategoryName)
+			if a == b {
+				return compareName(filtered[i], filtered[j])
+			}
+			if a == "" {
+				return false
+			}
+			if b == "" {
+				return true
+			}
+			return a < b
+		})
+	case "location":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			a, b := strings.ToLower(filtered[i].NextLocationName), strings.ToLower(filtered[j].NextLocationName)
+			if a == b {
+				return compareName(filtered[i], filtered[j])
+			}
+			if a == "" {
+				return false
+			}
+			if b == "" {
+				return true
+			}
+			return a < b
+		})
+	case "stock":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			if filtered[i].InStockCount != filtered[j].InStockCount {
+				return filtered[i].InStockCount > filtered[j].InStockCount
+			}
+			return compareName(filtered[i], filtered[j])
+		})
+	case "due_date":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			a, b := filtered[i].NextDueOnDate, filtered[j].NextDueOnDate
+			if a == nil && b == nil {
+				return compareName(filtered[i], filtered[j])
+			}
+			if a == nil {
+				return false
+			}
+			if b == nil {
+				return true
+			}
+			if *a != *b {
+				return *a < *b
+			}
+			return compareName(filtered[i], filtered[j])
+		})
+	case "shopping_list":
+		sort.SliceStable(filtered, func(i, j int) bool {
+			if filtered[i].OnShoppingList != filtered[j].OnShoppingList {
+				return filtered[i].OnShoppingList
+			}
+			var aAmt, bAmt int
+			if filtered[i].LowStockAmount != nil {
+				aAmt = *filtered[i].LowStockAmount
+			}
+			if filtered[j].LowStockAmount != nil {
+				bAmt = *filtered[j].LowStockAmount
+			}
+			if aAmt != bAmt {
+				return aAmt > bAmt
+			}
+			return compareName(filtered[i], filtered[j])
+		})
+	}
+
+	if filtered == nil {
+		filtered = []Product{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"products":      result.Products,
-		"status_counts": result.StatusCounts,
+		"products":      filtered,
+		"status_counts": statusCounts,
 	})
 }
 
@@ -1129,9 +1404,6 @@ func (s *Server) getProductByID(ctx context.Context, id int64) (*Product, error)
 	return nil, sql.ErrNoRows
 }
 
-// scanVariantRow scans one row of the standard variant column list into a
-
-
 func (s *Server) listVariantsWithBarcodes(ctx context.Context, productID int64) ([]Variant, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit, created_at, updated_at
@@ -1144,10 +1416,18 @@ func (s *Server) listVariantsWithBarcodes(ctx context.Context, productID int64) 
 
 	var list []Variant
 	for rows.Next() {
-		v, err := scanVariantRow(rows)
-		if err != nil {
+		var v Variant
+		var volV, wtV, lenV, cntV sql.NullFloat64
+		var volU, wtU, lenU, cntU sql.NullString
+		if err := rows.Scan(&v.ID, &v.ProductID, &v.Name, &volV, &volU, &wtV, &wtU, &lenV, &lenU, &cntV, &cntU, &v.CreatedAt, &v.UpdatedAt); err != nil {
 			return nil, err
 		}
+		v.VolumeValue, v.VolumeUnit = nullFloatPtr(volV), nullStrPtr(volU)
+		v.WeightValue, v.WeightUnit = nullFloatPtr(wtV), nullStrPtr(wtU)
+		v.LengthValue, v.LengthUnit = nullFloatPtr(lenV), nullStrPtr(lenU)
+		v.CountValue, v.CountUnit = nullFloatPtr(cntV), nullStrPtr(cntU)
+		v.Barcodes = []Barcode{}
+		v.CustomFields = map[string]any{}
 		list = append(list, v)
 	}
 	if err := rows.Err(); err != nil {
@@ -1155,11 +1435,26 @@ func (s *Server) listVariantsWithBarcodes(ctx context.Context, productID int64) 
 	}
 
 	for i := range list {
-		barcodes, err := s.loadVariantBarcodes(ctx, list[i].ID)
+		bRows, err := s.DB.QueryContext(ctx, `
+			SELECT id, variant_id, barcode, default_quantity, created_at, updated_at
+			FROM barcodes WHERE variant_id = ? ORDER BY id ASC
+		`, list[i].ID)
 		if err != nil {
 			return nil, err
 		}
-		list[i].Barcodes = barcodes
+		for bRows.Next() {
+			var b Barcode
+			if err := bRows.Scan(&b.ID, &b.VariantID, &b.Barcode, &b.DefaultQuantity, &b.CreatedAt, &b.UpdatedAt); err != nil {
+				bRows.Close()
+				return nil, err
+			}
+			list[i].Barcodes = append(list[i].Barcodes, b)
+		}
+		if err := bRows.Err(); err != nil {
+			bRows.Close()
+			return nil, err
+		}
+		bRows.Close()
 	}
 	if list == nil {
 		list = []Variant{}
@@ -1245,18 +1540,70 @@ func (s *Server) findProductByNormalizedName(ctx context.Context, exec sqlExecer
 }
 
 func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
-	var req ProductInput
+	var req productInput
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	p, err := s.CreateProduct(r.Context(), req)
-	if err != nil {
-		if writeApiError(w, err) {
+	if req.CategoryID > 0 || req.DefaultLocationID < 0 {
+		resolvedLocID, err := resolveProductDefaultLocationTx(r.Context(), s.DB, req.CategoryID, req.DefaultLocationID)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
-		writeInternalError(w, "create product", err)
+		req.DefaultLocationID = resolvedLocID
+	}
+	if err := req.validate(); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	if existingID, existingName, found, err := s.findProductByNormalizedName(r.Context(), s.DB, req.Name, 0); err != nil {
+		writeInternalError(w, "create product duplicate check", err)
+		return
+	} else if found {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": fmt.Sprintf("A product named %q already exists.", existingName),
+			"existing_product": map[string]any{
+				"id":   existingID,
+				"name": existingName,
+			},
+		})
+		return
+	}
+	cfOps, err := s.prepareCustomFieldOps(r.Context(), s.DB, req.CategoryID, "product_custom_field_values", "product_id", 0, customFieldScopeProduct, req.CustomFields)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := s.validateRequiredCustomFields(r.Context(), s.DB, req.CategoryID, "product_custom_field_values", "product_id", 0, 0, customFieldScopeProduct, cfOps); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "create product begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+	id, err := s.insertProduct(r.Context(), tx, req)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if len(cfOps) > 0 {
+		if _, err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", id, cfOps, db.NowUTC()); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "create product commit", err)
+		return
+	}
+	p, _ := s.getProductByID(r.Context(), id)
+	if p != nil {
+		_, _ = s.attachProductDetailCustomFields(r.Context(), p, nil, nil, nil, false)
+	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusCreated, map[string]any{"product": p})
 }
 
@@ -1265,7 +1612,7 @@ type sqlExecer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func (s *Server) insertProduct(ctx context.Context, exec sqlExecer, req ProductInput) (int64, error) {
+func (s *Server) insertProduct(ctx context.Context, exec sqlExecer, req productInput) (int64, error) {
 	var nextID int64
 	if err := exec.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(id), 0) + 1 FROM (
@@ -2078,18 +2425,124 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	var req ProductInput
+	var req productInput
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	p, err := s.UpdateProduct(r.Context(), id, req)
-	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "update product", err)
+	if err := req.validate(); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	var currentName string
+	var currentUseMeasurements int
+	var curVolV, curWtV, curLenV, curCntV sql.NullFloat64
+	var curVolU, curWtU, curLenU, curCntU sql.NullString
+	if err := s.DB.QueryRowContext(r.Context(), `
+		SELECT name, use_item_measurements,
+		       volume_value, volume_unit, weight_value, weight_unit,
+		       length_value, length_unit, count_value, count_unit
+		FROM products WHERE id = ?
+	`, id).Scan(&currentName, &currentUseMeasurements,
+		&curVolV, &curVolU, &curWtV, &curWtU, &curLenV, &curLenU, &curCntV, &curCntU); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	} else if err != nil {
+		writeInternalError(w, "update product load current", err)
+		return
+	}
+
+	var backfillPrior domain.Measurement
+	backfillEnabled := false
+	if currentUseMeasurements == 0 && req.UseItemMeasurements {
+		prior := measurementFromSQL(curVolV, curVolU, curWtV, curWtU, curLenV, curLenU, curCntV, curCntU)
+		if _, unit := firstPositiveMeasurementValueAndUnit(prior); unit != nil {
+			backfillPrior = prior
+			backfillEnabled = true
+			cleared := preserveUnitClearValue(prior)
+			req.VolumeValue, req.VolumeUnit = cleared.VolumeValue, cleared.VolumeUnit
+			req.WeightValue, req.WeightUnit = cleared.WeightValue, cleared.WeightUnit
+			req.LengthValue, req.LengthUnit = cleared.LengthValue, cleared.LengthUnit
+			req.CountValue, req.CountUnit = cleared.CountValue, cleared.CountUnit
+		}
+	}
+	if !strings.EqualFold(strings.TrimSpace(req.Name), strings.TrimSpace(currentName)) {
+		if existingID, existingName, found, err := s.findProductByNormalizedName(r.Context(), s.DB, req.Name, id); err != nil {
+			writeInternalError(w, "update product duplicate check", err)
+			return
+		} else if found {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": fmt.Sprintf("A product named %q already exists.", existingName),
+				"existing_product": map[string]any{
+					"id":   existingID,
+					"name": existingName,
+				},
+			})
+			return
+		}
+	}
+	cfOps, err := s.prepareCustomFieldOps(r.Context(), s.DB, req.CategoryID, "product_custom_field_values", "product_id", id, customFieldScopeProduct, req.CustomFields)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "update product begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+	now := db.NowUTC()
+	res, err := tx.ExecContext(r.Context(), `
+		UPDATE products SET
+			name = ?, category_id = ?, default_location_id = ?,
+			default_due_days = ?, default_due_days_on_open = ?, default_due_days_on_freeze = ?, default_due_days_on_thaw = ?,
+			use_average_for_due_date = ?, disable_due_date = ?, use_item_names = ?, use_item_measurements = ?, label_print_mode = ?, minimum_value = ?, manually_added_to_shopping_list = ?,
+			volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?,
+			count_value = ?, count_unit = ?,
+			updated_at = ?
+		WHERE id = ?
+	`, req.Name, req.CategoryID, req.DefaultLocationID,
+		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
+		boolToInt(req.UseAverageForDueDate), boolToInt(req.DisableDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
+		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
+		req.CountValue, req.CountUnit,
+		now, id)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	}
+	if backfillEnabled {
+		if err := backfillProductMeasurementTx(r.Context(), tx, id, backfillPrior, now); err != nil {
+			writeInternalError(w, "update product backfill item measurements", err)
+			return
+		}
+	}
+	if err := s.validateRequiredCustomFields(r.Context(), tx, req.CategoryID, "product_custom_field_values", "product_id", id, 0, customFieldScopeProduct, cfOps); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	var detachedImages []string
+	if len(cfOps) > 0 {
+		detachedImages, err = applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", id, cfOps, now)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "update product commit", err)
+		return
+	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detachedImages)
+	p, _ := s.getProductByID(r.Context(), id)
+	if p != nil {
+		_, _ = s.attachProductDetailCustomFields(r.Context(), p, nil, nil, nil, false)
+	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"product": p})
 }
 
@@ -2099,13 +2552,22 @@ func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := s.DeleteProduct(r.Context(), id); err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "delete product", err)
+	detached, err := s.imageIDCandidatesForProductDelete(r.Context(), id)
+	if err != nil {
+		writeInternalError(w, "delete product load image candidates", err)
 		return
 	}
+	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM products WHERE id = ?`, id)
+	if err != nil {
+		writeInternalError(w, "catalog internal error", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detached)
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -2170,20 +2632,144 @@ func (s *Server) handleCreateVariant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid product id")
 		return
 	}
-	var req VariantInput
+	var req struct {
+		Name        string   `json:"name"`
+		VolumeValue *float64 `json:"volume_value"`
+		VolumeUnit  *string  `json:"volume_unit"`
+		WeightValue *float64 `json:"weight_value"`
+		WeightUnit  *string  `json:"weight_unit"`
+		LengthValue *float64 `json:"length_value"`
+		LengthUnit  *string  `json:"length_unit"`
+		CountValue  *float64 `json:"count_value"`
+		CountUnit   *string  `json:"count_unit"`
+		Barcodes    []struct {
+			Barcode         string `json:"barcode"`
+			DefaultQuantity int    `json:"default_quantity"`
+		} `json:"barcodes"`
+		CustomFields map[string]any `json:"custom_fields,omitempty"`
+	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	v, err := s.CreateVariant(r.Context(), productID, req)
-	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "create variant", err)
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		writeError(w, http.StatusUnprocessableEntity, "name is required")
 		return
 	}
+	if err := domain.ValidateMeasurement(domain.Measurement{
+		VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
+		WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
+		LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
+		CountValue: req.CountValue, CountUnit: req.CountUnit,
+	}); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	var prodCatID int64
+	if err := s.DB.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, productID).Scan(&prodCatID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	} else if err != nil {
+		writeInternalError(w, "create variant load product", err)
+		return
+	}
+	cfOps, err := s.prepareCustomFieldOps(r.Context(), s.DB, prodCatID, "variant_custom_field_values", "variant_id", 0, customFieldScopeProduct, req.CustomFields)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := s.validateRequiredCustomFields(r.Context(), s.DB, prodCatID, "variant_custom_field_values", "variant_id", 0, productID, customFieldScopeProduct, cfOps); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	for i := range req.Barcodes {
+		req.Barcodes[i].Barcode = strings.TrimSpace(req.Barcodes[i].Barcode)
+		if req.Barcodes[i].Barcode == "" {
+			writeError(w, http.StatusUnprocessableEntity, "barcode is required")
+			return
+		}
+		if req.Barcodes[i].DefaultQuantity <= 0 {
+			req.Barcodes[i].DefaultQuantity = 1
+		}
+	}
+
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "create variant begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+
+	now := db.NowUTC()
+	res, err := tx.ExecContext(r.Context(), `
+		INSERT INTO variants (product_id, name, volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, productID, req.Name, req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit, req.CountValue, req.CountUnit, now, now)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	vid, _ := res.LastInsertId()
+	if len(cfOps) > 0 {
+		if _, err := applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", vid, cfOps, now); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+
+	createdBarcodes := make([]Barcode, 0, len(req.Barcodes))
+	for _, b := range req.Barcodes {
+		bRes, err := tx.ExecContext(r.Context(), `
+			INSERT INTO barcodes (variant_id, barcode, default_quantity, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?)
+		`, vid, b.Barcode, b.DefaultQuantity, now, now)
+		if err != nil {
+			if strings.Contains(strings.ToLower(err.Error()), "unique") {
+				writeError(w, http.StatusConflict, "barcode already exists")
+				return
+			}
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		bid, _ := bRes.LastInsertId()
+		createdBarcodes = append(createdBarcodes, Barcode{
+			ID:              bid,
+			VariantID:       vid,
+			Barcode:         b.Barcode,
+			DefaultQuantity: b.DefaultQuantity,
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		})
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "create variant commit", err)
+		return
+	}
+	createdVariant := Variant{
+		ID: vid, ProductID: productID, Name: req.Name,
+		VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
+		WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
+		LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
+		CountValue: req.CountValue, CountUnit: req.CountUnit,
+		Barcodes: createdBarcodes, CustomFields: map[string]any{},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if _, catByID, err := s.listAllCategories(r.Context()); err == nil {
+		if eff, err := effectiveCategoryFields(r.Context(), s.DB, prodCatID, catByID); err == nil {
+			if loaded, err := loadEntityCustomFieldsForFields(r.Context(), s.DB, "variant_custom_field_values", "variant_id", []int64{vid}, eff, customFieldScopeProduct, false); err == nil {
+				if entry, ok := loaded[vid]; ok {
+					if entry.values != nil {
+						createdVariant.CustomFields = entry.values
+					}
+					createdVariant.SensitiveFieldsSet = entry.sensitiveSet
+				}
+			}
+		}
+	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"variant": v,
+		"variant": createdVariant,
 	})
 }
 
@@ -2193,17 +2779,85 @@ func (s *Server) handleUpdateVariant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid variant id")
 		return
 	}
-	var req VariantInput
+	var req struct {
+		Name         string         `json:"name"`
+		VolumeValue  *float64       `json:"volume_value"`
+		VolumeUnit   *string        `json:"volume_unit"`
+		WeightValue  *float64       `json:"weight_value"`
+		WeightUnit   *string        `json:"weight_unit"`
+		LengthValue  *float64       `json:"length_value"`
+		LengthUnit   *string        `json:"length_unit"`
+		CountValue   *float64       `json:"count_value"`
+		CountUnit    *string        `json:"count_unit"`
+		CustomFields map[string]any `json:"custom_fields,omitempty"`
+	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := s.UpdateVariant(r.Context(), id, req); err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "update variant", err)
+	if err := domain.ValidateMeasurement(domain.Measurement{
+		VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
+		WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
+		LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
+		CountValue: req.CountValue, CountUnit: req.CountUnit,
+	}); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	var prodID, prodCatID int64
+	if err := s.DB.QueryRowContext(r.Context(), `
+		SELECT v.product_id, p.category_id
+		FROM variants v
+		JOIN products p ON p.id = v.product_id
+		WHERE v.id = ?
+	`, id).Scan(&prodID, &prodCatID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "variant not found")
+		return
+	} else if err != nil {
+		writeInternalError(w, "update variant load product", err)
+		return
+	}
+	cfOps, err := s.prepareCustomFieldOps(r.Context(), s.DB, prodCatID, "variant_custom_field_values", "variant_id", id, customFieldScopeProduct, req.CustomFields)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := s.validateRequiredCustomFields(r.Context(), s.DB, prodCatID, "variant_custom_field_values", "variant_id", id, prodID, customFieldScopeProduct, cfOps); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "update variant begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+	now := db.NowUTC()
+	res, err := tx.ExecContext(r.Context(), `
+		UPDATE variants SET name = ?, volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?, count_value = ?, count_unit = ?, updated_at = ?
+		WHERE id = ?
+	`, strings.TrimSpace(req.Name), req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit, req.CountValue, req.CountUnit, now, id)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusNotFound, "variant not found")
+		return
+	}
+	var detachedImages []string
+	if len(cfOps) > 0 {
+		detachedImages, err = applyCustomFieldOpsTx(r.Context(), tx, "variant_custom_field_values", "variant_id", id, cfOps, now)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "update variant commit", err)
+		return
+	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detachedImages)
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -2213,13 +2867,22 @@ func (s *Server) handleDeleteVariant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid variant id")
 		return
 	}
-	if err := s.DeleteVariant(r.Context(), id); err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "delete variant", err)
+	detached, err := s.imageIDsForDeleteCandidates(r.Context(), s.DB, "variant_custom_field_values", "variant_id", []int64{id})
+	if err != nil {
+		writeInternalError(w, "delete variant load image candidates", err)
 		return
 	}
+	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM variants WHERE id = ?`, id)
+	if err != nil {
+		writeInternalError(w, "catalog internal error", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusNotFound, "variant not found")
+		return
+	}
+	s.cleanupUnreferencedImageIDs(r.Context(), detached)
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -2229,20 +2892,51 @@ func (s *Server) handleCreateBarcode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid variant id")
 		return
 	}
-	var req BarcodeInput
+	var req struct {
+		Barcode         string `json:"barcode"`
+		DefaultQuantity int    `json:"default_quantity"`
+	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	b, err := s.CreateBarcode(r.Context(), variantID, req)
-	if err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "create barcode", err)
+	req.Barcode = strings.TrimSpace(req.Barcode)
+	if req.Barcode == "" {
+		writeError(w, http.StatusUnprocessableEntity, "barcode is required")
 		return
 	}
+	if req.DefaultQuantity <= 0 {
+		req.DefaultQuantity = 1
+	}
+	// Fork fix (design decision 4): reject an unknown variant with a clear
+	// 404 instead of leaking the raw foreign-key error.
+	var variantExists int
+	if err := s.DB.QueryRowContext(r.Context(), `SELECT 1 FROM variants WHERE id = ?`, variantID).Scan(&variantExists); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "variant not found")
+		return
+	} else if err != nil {
+		writeInternalError(w, "create barcode load variant", err)
+		return
+	}
+	now := db.NowUTC()
+	res, err := s.DB.ExecContext(r.Context(), `
+		INSERT INTO barcodes (variant_id, barcode, default_quantity, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, variantID, req.Barcode, req.DefaultQuantity, now, now)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeError(w, http.StatusConflict, "barcode already exists")
+			return
+		}
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"barcode": b,
+		"barcode": Barcode{
+			ID: id, VariantID: variantID, Barcode: req.Barcode, DefaultQuantity: req.DefaultQuantity,
+			CreatedAt: now, UpdatedAt: now,
+		},
 	})
 }
 
@@ -2252,13 +2946,16 @@ func (s *Server) handleDeleteBarcode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid barcode id")
 		return
 	}
-	if err := s.DeleteBarcode(r.Context(), id); err != nil {
-		if writeApiError(w, err) {
-			return
-		}
-		writeInternalError(w, "delete barcode", err)
+	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM barcodes WHERE id = ?`, id)
+	if err != nil {
+		writeInternalError(w, "catalog internal error", err)
 		return
 	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusNotFound, "barcode not found")
+		return
+	}
+	s.publishInventoryChanged()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
