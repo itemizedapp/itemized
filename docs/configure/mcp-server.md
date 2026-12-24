@@ -109,6 +109,8 @@ both admin and member roles.
 
 - The MCP endpoint requires authentication via `Authorization: Bearer itm_...`
   or a valid session cookie—unauthenticated requests receive HTTP 401.
+- The endpoint is stateless: every request is authenticated on its own, and no
+  MCP session ID carries identity between requests.
 - Personal API Tokens are stored as SHA-256 hashes; the plaintext token is
   shown only once at creation.
 - Sensitive custom fields are never exposed through MCP tools.

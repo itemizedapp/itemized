@@ -28,6 +28,6 @@ Existing MCP tests pass unchanged after each step.
 
 ## 5. Verify
 
-- [ ] 5.1 `go test ./...`, `cd web && npm test && npm run build`, `make check`, `make docs-a11y`.
-- [ ] 5.2 Update `docs/configure/mcp-server.md`; `make docs-build` succeeds.
-- [ ] 5.3 Add `FORK.md` listing the intentionally modified upstream files; compare with `git diff --name-only upstream/main`.
+- [x] 5.1 `go test ./...`, `cd web && npm test && npm run build`, `make check`, `make docs-a11y`.
+- [x] 5.2 Update `docs/configure/mcp-server.md`; `make docs-build` succeeds.
+- [x] 5.3 Add `FORK.md` listing the intentionally modified upstream files; compare with `git diff --name-only upstream/main`.

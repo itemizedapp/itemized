@@ -9,7 +9,7 @@ capabilities:
 screens: []
 ---
 
-The MCP server exposes 35 tools. See the [MCP server guide](configure/mcp-server.md) for setup and authentication. Tools call the same shared business logic as the REST API, so validation, role checks, and error messages match their REST equivalents.
+The MCP server exposes 35 tools. See the [MCP server guide](configure/mcp-server.md) for setup and authentication. Tools invoke the same REST API handlers in-process, so validation, role checks, and error messages match their REST equivalents.
 
 ## Inventory (read-only)
 
