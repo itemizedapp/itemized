@@ -18,19 +18,23 @@ The server SHALL persist instance-level update check state in the existing SQLit
 - **THEN** no `instance_id` row is created in `settings` and no outbound request is made
 
 ### Requirement: Non-blocking background update check and silent failure
-In standalone non-demo mode only, the server SHALL run a background update checker bound to the server shutdown context. It SHALL wait an initial cancellable delay before its first check, run every 24 hours thereafter, re-read the persisted opt-out setting on every tick, and enforce a 3-second per-request HTTP timeout. Network errors, timeouts, DNS failures, non-2xx responses, and malformed payloads SHALL fail silently without blocking startup, hanging shutdown, or spamming logs.
+In standalone non-demo mode only, the server SHALL run a background update checker bound to the server shutdown context with a 60-second cancellable initial delay, a 24-hour cadence, per-tick opt-out re-reads, and a 3-second HTTP timeout. When a fresh same-version cache skips the startup check, it SHALL wait only the remaining freshness duration (`24h - age`) before resuming the 24-hour cadence. Request, HTTP, and payload failures SHALL fail silently without blocking startup or shutdown.
 
 #### Scenario: Air-gapped instance fails silently
 - **WHEN** outbound HTTPS to `https://updates.itemizedapp.com/latest.json` is unreachable or hangs
 - **THEN** the request times out within 3 seconds, startup and normal HTTP serving are unaffected, and no error spam is emitted
 
 #### Scenario: Shutdown cancels pending wait or in-flight check
-- **WHEN** the server receives `SIGINT` or `SIGTERM` during the initial delay or an in-flight update request
+- **WHEN** the server receives `SIGINT` or `SIGTERM` during the initial delay, the remaining freshness wait, or an in-flight update request
 - **THEN** the background goroutine exits immediately upon context cancellation before SQLite closes
 
 #### Scenario: UI opt-out takes effect on next tick without restart
 - **WHEN** an administrator disables update checks via `PATCH /api/settings` while the server is running
 - **THEN** the next scheduled tick skips outbound requests without requiring a restart
+
+#### Scenario: Same-version restart preserves the remaining 24-hour schedule
+- **WHEN** a standalone instance restarts on the same version 20 hours after its last successful check
+- **THEN** the startup check is skipped and the next scheduled check runs approximately 4 hours later rather than resetting to a full 24 hours
 
 ### Requirement: Minimal technical headers and deterministic install method detection
 When performing a check against `GET https://updates.itemizedapp.com/latest.json`, the client SHALL send strictly technical metadata via HTTP headers: `X-Itemized-Instance-Id`, `X-Itemized-Version`, `X-Itemized-OS`, `X-Itemized-Arch`, `X-Itemized-Install-Method`, and `User-Agent: itemized/<version>`. It SHALL NOT transmit inventory counts, user counts, hostnames, or database contents, and it SHALL skip check-ins when the application version is empty or `"dev"`. `install_method` SHALL be detected in priority order: `ha_app` (`AUTH_MODE=home_assistant`, non-empty `HA_APP_SLUG`, or presence of `/data/options.json`), `docker` (presence of `/etc/itemized-container`, `/.dockerenv`, or `/run/.containerenv`), and `binary` otherwise. Home Assistant App (`ha_app`) instances SHALL still perform update checks and report newer stable releases when enabled.
@@ -48,7 +52,7 @@ When performing a check against `GET https://updates.itemizedapp.com/latest.json
 - **THEN** `X-Itemized-Install-Method` is reported as `"docker"`
 
 ### Requirement: Stable-only SemVer comparison and cached update status
-The client SHALL parse stable `major.minor.patch` SemVer values and ignore prerelease release payloads (any version containing `-`) as defense-in-depth. When comparing the running version against the cached or fetched latest stable version, it SHALL treat `1.18.0-rc.1` as older than `1.18.0`. The client SHALL persist `update_latest_version`, `update_release_url`, and `update_checked_at` in `settings` so restarts retain update status and avoid immediate burst requests when the cache is fresh, while comparing against the live running version so upgrading immediately clears the update-available indicator.
+The client SHALL parse stable `major.minor.patch` SemVer values, ignore prerelease payloads containing `-`, and treat `1.18.0-rc.1` as older than `1.18.0`. It SHALL persist `update_latest_version`, `update_release_url`, `update_checked_at`, and `update_checked_version` in `settings` (no migration), clearing update availability immediately when the running version catches up. Startup SHALL skip checking only when the cache is valid, `< 24h` old, and matches the normalized running version; failed checks leave `update_checked_version` unchanged.
 
 #### Scenario: Upgrading clears cached update indicator immediately
 - **WHEN** `settings.update_latest_version` is `"1.18.0"` and the container restarts running `"1.18.0"`
@@ -57,6 +61,26 @@ The client SHALL parse stable `major.minor.patch` SemVer values and ignore prere
 #### Scenario: Prerelease latest payload is ignored
 - **WHEN** the update endpoint returns `{"version": "1.19.0-rc.1", ...}`
 - **THEN** the client does not surface it as an available stable update
+
+#### Scenario: Upgrade checks in after initial delay despite recent previous check
+- **WHEN** `settings.update_checked_version` is `"1.17.0"`, `settings.update_checked_at` is 1 hour ago, and the instance restarts running `"1.18.0"`
+- **THEN** the client performs an update check after the initial delay and persists `update_checked_version` as `"1.18.0"` on success
+
+#### Scenario: First upgrade from legacy cache without update_checked_version checks in
+- **WHEN** `settings.update_checked_version` is absent or empty, `settings.update_checked_at` is 1 hour ago, and the instance starts running `"1.18.0"`
+- **THEN** the client performs an update check after the initial delay and persists `update_checked_version` as `"1.18.0"` on success
+
+#### Scenario: Rollback checks in after initial delay despite recent check
+- **WHEN** `settings.update_checked_version` is `"1.18.0"`, `settings.update_checked_at` is 1 hour ago, and the instance restarts running `"1.17.0"`
+- **THEN** the client performs an update check after the initial delay and persists `update_checked_version` as `"1.17.0"` on success
+
+#### Scenario: Same-version restart with fresh cache skips outbound check
+- **WHEN** `settings.update_checked_version` is `"1.18.0"`, `settings.update_checked_at` is 1 hour ago, and the instance restarts running `"1.18.0"`
+- **THEN** the client skips the startup outbound request
+
+#### Scenario: Failed post-upgrade check leaves update_checked_version unchanged
+- **WHEN** `settings.update_checked_version` is `"1.17.0"`, the instance upgrades to `"1.18.0"`, and the outbound update check fails or times out
+- **THEN** `settings.update_checked_version` remains `"1.17.0"` so the next tick or restart retries reporting `"1.18.0"`
 
 ### Requirement: Kill-switch precedence and Admin update-check API
 Effective update-check enablement SHALL follow precedence: `managed` (embedded or Demo Mode) > `env` (`DISABLE_UPDATE_CHECK=true`) > `db` (`settings.update_check_enabled`) > `default` (enabled). `GET /api/settings` (admin-only) SHALL return `app_version`, `update_check_enabled`, `update_check_source` (`"managed"`, `"env"`, `"db"`, or `"default"`), `update_latest_version`, `update_release_url`, and `update_checked_at`. `PATCH /api/settings` SHALL accept boolean `update_check_enabled`, returning HTTP `409 Conflict` if an admin attempts to change it while `update_check_source` is `"env"` or `"managed"` (while tolerating omitted or matching values). `POST /api/settings/update-check` (admin-only) SHALL trigger an immediate check when enabled and return the updated settings snapshot, or return HTTP `409 Conflict` / `403 Forbidden` when disabled, env-locked, or in Demo/managed mode. `GET /api/auth/status` SHALL include `update_available: {"latest_version", "release_url"}` ONLY when the requester is an authenticated administrator, Demo Mode is inactive, update checks are enabled, and a newer stable release is available.
@@ -77,7 +101,7 @@ Effective update-check enablement SHALL follow precedence: `managed` (embedded o
 An open-source Cloudflare Worker + D1 receiver SHALL live in this repository under `workers/updates/` with `observability = { enabled = false }` in `wrangler.toml` and SHALL never read, log, or store `CF-Connecting-IP` or other client network metadata.
 - `GET /latest.json` SHALL return the latest stable release JSON (`Cache-Control: no-store`, or HTTP `404` when uninitialized) even when no `X-Itemized-*` headers are sent. When valid `X-Itemized-Instance-Id` (strict UUIDv4), valid non-`dev` `X-Itemized-Version`, and allowlisted `X-Itemized-Install-Method` (`docker`, `ha_app`, `binary`) with length-bounded `os`/`arch` are present, it SHALL asynchronously record the check-in via `ctx.waitUntil` using `instance_hash = hex(SHA256(instance_id + ":" + YYYY-MM + ":" + SECRET_SALT))` (UTC month) upserted on `PRIMARY KEY (day, instance_hash)` so same-day restarts are idempotent and cross-month correlation is impossible.
 - `PUT /internal/release` SHALL require a Bearer token verified with constant-time comparison against the configured Wrangler secret, validate stable SemVer fields (`version`, `tag`, `release_url`, `published_at`) while rejecting prereleases containing `-`, and upsert the single-row `release_metadata` table.
-- `GET /stats` SHALL be a public JSON endpoint returning aggregated `dau` (current UTC day), `mau` (current UTC month), and current-month distinct-instance breakdowns by `version`, `install_method`, `os`, and `arch` (using each `instance_hash`'s latest check-in), cached via Cloudflare edge caching with `Cache-Control: public, max-age=3600`.
+- `GET /stats` SHALL be a public JSON endpoint returning aggregated `dau` (current UTC day), `mau` (current UTC month), and current-month distinct-instance breakdowns by `version`, `install_method`, `os`, and `arch` (using each `instance_hash`'s latest check-in), cached via Cloudflare edge caching with `Cache-Control: public, max-age=300`.
 
 #### Scenario: Missing headers still serve latest release metadata
 - **WHEN** a client sends `GET /latest.json` with no `X-Itemized-*` headers
@@ -97,7 +121,7 @@ An open-source Cloudflare Worker + D1 receiver SHALL live in this repository und
 
 #### Scenario: Public stats endpoint returns aggregated cached counts
 - **WHEN** a caller requests `GET /stats`
-- **THEN** the Worker returns HTTP `200` with `Cache-Control: public, max-age=3600` containing aggregated `dau`, `mau`, and breakdown maps with zero raw identifiers or hashes
+- **THEN** the Worker returns HTTP `200` with `Cache-Control: public, max-age=300` containing aggregated `dau`, `mau`, and breakdown maps with zero raw identifiers or hashes
 
 ### Requirement: Transparent CI/CD deployment and release publishing
 The repository SHALL include a path-filtered `.github/workflows/deploy-update-worker.yml` workflow (`workers/updates/**`) that runs Worker tests and deploys via Wrangler on pushes to `main`. In `.github/workflows/docker-publish.yml`, the `release` job SHALL push stable release metadata to `PUT https://updates.itemizedapp.com/internal/release` using `UPDATE_WORKER_PUBLISH_TOKEN` after the multi-arch container image push succeeds, skipping prerelease tags and skipping gracefully when the secret is unset.

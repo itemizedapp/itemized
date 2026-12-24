@@ -12,18 +12,20 @@ import (
 )
 
 const (
-	SettingInstanceID          = "instance_id"
-	SettingUpdateCheckEnabled  = "update_check_enabled"
-	SettingUpdateLatestVersion = "update_latest_version"
-	SettingUpdateReleaseURL    = "update_release_url"
-	SettingUpdateCheckedAt     = "update_checked_at"
+	SettingInstanceID           = "instance_id"
+	SettingUpdateCheckEnabled   = "update_check_enabled"
+	SettingUpdateLatestVersion  = "update_latest_version"
+	SettingUpdateReleaseURL     = "update_release_url"
+	SettingUpdateCheckedAt      = "update_checked_at"
+	SettingUpdateCheckedVersion = "update_checked_version"
 )
 
 // CachedStatus holds the persisted update check metadata from SQLite settings.
 type CachedStatus struct {
-	LatestVersion string
-	ReleaseURL    string
-	CheckedAt     string
+	LatestVersion  string
+	ReleaseURL     string
+	CheckedAt      string
+	CheckedVersion string
 }
 
 // EnsureInstanceID returns the persisted random UUIDv4 instance identifier,
@@ -112,10 +114,15 @@ func ReadCachedStatus(ctx context.Context, conn *sql.DB) (CachedStatus, error) {
 	if err != nil {
 		return CachedStatus{}, err
 	}
+	checkedVersion, err := getSetting(ctx, conn, SettingUpdateCheckedVersion)
+	if err != nil {
+		return CachedStatus{}, err
+	}
 	return CachedStatus{
-		LatestVersion: latest,
-		ReleaseURL:    releaseURL,
-		CheckedAt:     checkedAt,
+		LatestVersion:  latest,
+		ReleaseURL:     releaseURL,
+		CheckedAt:      checkedAt,
+		CheckedVersion: checkedVersion,
 	}, nil
 }
 
@@ -134,6 +141,7 @@ func saveCachedStatus(ctx context.Context, conn *sql.DB, status CachedStatus) er
 		{SettingUpdateLatestVersion, status.LatestVersion},
 		{SettingUpdateReleaseURL, status.ReleaseURL},
 		{SettingUpdateCheckedAt, status.CheckedAt},
+		{SettingUpdateCheckedVersion, status.CheckedVersion},
 	}
 	for _, kv := range pairs {
 		if _, err := tx.ExecContext(ctx, `

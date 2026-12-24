@@ -1,0 +1,1 @@
+- **Immediate post-upgrade update checks and faster stats refresh.** Standalone instances now perform their startup update check after upgrades or rollbacks (respecting the 60-second startup delay) instead of waiting up to 24 hours, align post-restart check schedules to the remaining 24-hour window, and refresh public `/stats` edge caches every 5 minutes.

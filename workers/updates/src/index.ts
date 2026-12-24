@@ -298,7 +298,7 @@ async function handleStats(request: Request, env: Env, ctx: ExecutionContext, no
     },
     200,
     {
-      "Cache-Control": "public, max-age=3600",
+      "Cache-Control": "public, max-age=300",
       "Access-Control-Allow-Origin": "*",
     }
   );
