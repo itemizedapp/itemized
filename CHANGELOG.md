@@ -7,6 +7,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.22.0] - 2026-12-24
+
+1.22.0 focuses on label printing controls. Administrators can now choose the default label print mode for new products, and label printers support 0°, 90°, 180°, or 270° rotation with a matching Live Preview. Households with multiple printers can set a household and per-user default printer so each print job goes to a single resolved device instead of broadcasting to every enabled printer.
+
+### Upgrade notes
+
+- Applies SQLite migration `027_user_default_printer.sql` to add nullable `users.default_printer_id`. Households with multiple enabled printers now route each print to one resolved printer (personal default, then household default, then the first enabled printer) instead of printing to every enabled printer.
+- Applies automatic SQLite migration `026_printer_rotation.sql`, defaulting all existing printers to `0°`; no manual steps required.
+- No Home Assistant App contract or configuration changes; existing ingress, proxy, and `/data/itemized.db` setups continue to work as-is.
+
+### Added
+
+- **Default label print mode and default printer selection.** Added an admin-configured **Default Label Print Mode** for newly created products under **Settings → Label Printing**, plus household and per-user **Default Printer** selection so each print job routes to a single resolved printer instead of broadcasting to all enabled printers.
+- **Per-printer label rotation.** Configure `0°`, `90°`, `180°`, or `270°` clockwise rotation on any label printer under Settings → Label Printing (with matching Live Preview) to lay out landscape labels along narrow or continuous rolls across all drivers.
+
 ## [1.21.0] - 2026-12-23
 
 1.21.0 upgrades search and inventory workflows. Quick Search now matches product variant names and accepts scanned label QR codes, retail barcodes, and optional camera input, while inventory lists gain a one-tap **Quick Open** action for the next unopened unit. Administrators can configure custom OIDC scopes and map an OIDC group claim to the Admin role, standalone instances check for updates immediately after upgrading, and Quick Search now has a single clear/dismiss button.
@@ -717,7 +732,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.21.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.22.0...HEAD
+[1.22.0]: https://github.com/itemizedapp/itemized/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/itemizedapp/itemized/compare/v1.20.2...v1.21.0
 [1.20.2]: https://github.com/itemizedapp/itemized/compare/v1.20.1...v1.20.2
 [1.20.1]: https://github.com/itemizedapp/itemized/compare/v1.20.0...v1.20.1
