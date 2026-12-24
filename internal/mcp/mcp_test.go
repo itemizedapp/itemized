@@ -551,6 +551,11 @@ func TestMCPToolsList(t *testing.T) {
 	}
 	defer session.Close()
 
+	// A session ID would bind later calls to the user who opened it.
+	if id := session.ID(); id != "" {
+		t.Fatalf("expected no MCP session ID, got %q", id)
+	}
+
 	result, err := session.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatalf("list tools: %v", err)

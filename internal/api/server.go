@@ -81,6 +81,11 @@ type Server struct {
 	// circular import between api and mcp packages.
 	MCPHandler http.Handler
 
+	// authedAPI is the protected API route table, set by Handler and built
+	// lazily by ServeAuthed for in-process MCP tool calls.
+	authedAPI http.Handler
+	authedMu  sync.Mutex
+
 	// OnNotificationPrefsChanged is an optional embedder hook invoked after
 	// notification preferences or the household timezone change.
 	OnNotificationPrefsChanged func(context.Context, notify.NotificationScheduleSnapshot)
@@ -147,6 +152,36 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/pairing/poll", s.handlePollPairing)
 
 	// Protected API routes
+	authed := s.authedRoutes()
+	s.authedAPI = authed
+	mux.Handle("/api/", s.requireAuthMiddleware(authed))
+
+	// MCP server endpoint (streamable HTTP), behind the same auth middleware.
+	if s.MCPHandler != nil {
+		mux.Handle("/mcp", s.requireAuthMiddleware(s.MCPHandler))
+	}
+
+	// SPA static file fallback
+	if s.StaticFS != nil {
+		mux.Handle("/", s.spaHandler())
+	}
+
+	var allowIngressPeer func(*http.Request) bool
+	if s.isHomeAssistantMode() {
+		allowIngressPeer = s.peerTrustedByHA
+	}
+
+	if s.DemoMode && s.DemoManager != nil {
+		return basepath.MiddlewareWithTrust(s.demoResetMiddleware(mux), s.BasePath, s.TrustIngressHeader, allowIngressPeer)
+	}
+
+	return basepath.MiddlewareWithTrust(mux, s.BasePath, s.TrustIngressHeader, allowIngressPeer)
+}
+
+// authedRoutes builds the protected API route table. It is a method rather
+// than inline in Handler so the MCP bridge can serve the same table
+// in-process via ServeAuthed, without the authentication middleware.
+func (s *Server) authedRoutes() http.Handler {
 	authed := http.NewServeMux()
 	authed.HandleFunc("GET /api/auth/me", s.handleAuthMe)
 	authed.HandleFunc("PATCH /api/auth/account", s.handleUpdateAccount)
@@ -306,29 +341,7 @@ func (s *Server) Handler() http.Handler {
 	authed.Handle("DELETE /api/label-templates/{entityType}", adminOnly(s.handleResetLabelTemplate))
 	authed.HandleFunc("GET /api/labels/batch/pdf", s.handleRenderBatchLabelPDF)
 	authed.HandleFunc("GET /api/labels/{entityType}/{id}/pdf", s.handleRenderLabelPDF)
-
-	mux.Handle("/api/", s.requireAuthMiddleware(authed))
-
-	// MCP server endpoint (streamable HTTP), behind the same auth middleware.
-	if s.MCPHandler != nil {
-		mux.Handle("/mcp", s.requireAuthMiddleware(s.MCPHandler))
-	}
-
-	// SPA static file fallback
-	if s.StaticFS != nil {
-		mux.Handle("/", s.spaHandler())
-	}
-
-	var allowIngressPeer func(*http.Request) bool
-	if s.isHomeAssistantMode() {
-		allowIngressPeer = s.peerTrustedByHA
-	}
-
-	if s.DemoMode && s.DemoManager != nil {
-		return basepath.MiddlewareWithTrust(s.demoResetMiddleware(mux), s.BasePath, s.TrustIngressHeader, allowIngressPeer)
-	}
-
-	return basepath.MiddlewareWithTrust(mux, s.BasePath, s.TrustIngressHeader, allowIngressPeer)
+	return authed
 }
 
 func (s *Server) demoResetMiddleware(next http.Handler) http.Handler {

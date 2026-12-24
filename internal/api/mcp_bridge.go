@@ -1,0 +1,270 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"itemized/internal/db"
+	"itemized/internal/domain"
+)
+
+// ServeAuthed serves the protected API route table directly, without the
+// authentication middleware: the request context already carries the
+// authenticated user, set by the middleware in front of the /mcp endpoint.
+// The route table is looked up at call time and built lazily, so it exists
+// even when Handler was never called (tests) and honours the server's
+// current state.
+func (s *Server) ServeAuthed(w http.ResponseWriter, r *http.Request) {
+	s.authedMu.Lock()
+	if s.authedAPI == nil {
+		s.authedAPI = s.authedRoutes()
+	}
+	h := s.authedAPI
+	s.authedMu.Unlock()
+	h.ServeHTTP(w, r)
+}
+
+// scanVariantRow scans one row of the standard variant column list into a
+// Variant with empty barcodes and custom fields. It lives in the bridge file
+// because upstream inlines this scanning in listVariantsWithBarcodes; the
+// bridge needs it for GetVariant and keeps it across upstream restores.
+func scanVariantRow(rows *sql.Rows) (Variant, error) {
+	var v Variant
+	var volV, wtV, lenV, cntV sql.NullFloat64
+	var volU, wtU, lenU, cntU sql.NullString
+	if err := rows.Scan(&v.ID, &v.ProductID, &v.Name, &volV, &volU, &wtV, &wtU, &lenV, &lenU, &cntV, &cntU, &v.CreatedAt, &v.UpdatedAt); err != nil {
+		return v, err
+	}
+	v.VolumeValue, v.VolumeUnit = nullFloatPtr(volV), nullStrPtr(volU)
+	v.WeightValue, v.WeightUnit = nullFloatPtr(wtV), nullStrPtr(wtU)
+	v.LengthValue, v.LengthUnit = nullFloatPtr(lenV), nullStrPtr(lenU)
+	v.CountValue, v.CountUnit = nullFloatPtr(cntV), nullStrPtr(cntU)
+	v.Barcodes = []Barcode{}
+	v.CustomFields = map[string]any{}
+	return v, nil
+}
+
+// loadVariantBarcodes returns the barcodes of one variant, ordered by ID.
+// Bridge-owned for the same reason as scanVariantRow.
+func (s *Server) loadVariantBarcodes(ctx context.Context, variantID int64) ([]Barcode, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, variant_id, barcode, default_quantity, created_at, updated_at
+		FROM barcodes WHERE variant_id = ? ORDER BY id ASC
+	`, variantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	barcodes := []Barcode{}
+	for rows.Next() {
+		var b Barcode
+		if err := rows.Scan(&b.ID, &b.VariantID, &b.Barcode, &b.DefaultQuantity, &b.CreatedAt, &b.UpdatedAt); err != nil {
+			return nil, err
+		}
+		barcodes = append(barcodes, b)
+	}
+	return barcodes, rows.Err()
+}
+
+// GetVariant returns a single variant with its barcodes and custom fields.
+// There is no GET /api/variants/{id} route, so MCP reads variants through
+// this bridge function (design decision 3).
+func (s *Server) GetVariant(ctx context.Context, id int64) (*Variant, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, product_id, name, volume_value, volume_unit, weight_value, weight_unit,
+		       length_value, length_unit, count_value, count_unit, created_at, updated_at
+		FROM variants WHERE id = ?
+	`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return nil, &apiError{Status: http.StatusNotFound, Message: "variant not found"}
+	}
+	v, err := scanVariantRow(rows)
+	if err != nil {
+		return nil, err
+	}
+	// Release the connection before the next query: the pool allows only one
+	// open connection, and an unexhausted Rows holds it.
+	rows.Close()
+	v.Barcodes, err = s.loadVariantBarcodes(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	var prodCatID int64
+	if err := s.DB.QueryRowContext(ctx, `SELECT category_id FROM products WHERE id = ?`, v.ProductID).Scan(&prodCatID); err != nil {
+		return nil, err
+	}
+	if _, catByID, err := s.listAllCategories(ctx); err == nil {
+		if eff, err := effectiveCategoryFields(ctx, s.DB, prodCatID, catByID); err == nil {
+			if loaded, err := loadEntityCustomFieldsForFields(ctx, s.DB, "variant_custom_field_values", "variant_id", []int64{id}, eff, customFieldScopeProduct, false); err == nil {
+				if entry, ok := loaded[id]; ok {
+					if entry.values != nil {
+						v.CustomFields = entry.values
+					}
+					v.SensitiveFieldsSet = entry.sensitiveSet
+				}
+			}
+		}
+	}
+	return &v, nil
+}
+
+// OpenItem marks an item as opened and recalculates its due date. It returns
+// the previous and updated item plus the product; label reprinting and PDF
+// URLs stay in the HTTP handler, so this never prints. alreadyOpened reports
+// the early path for an item that was already open (prev == updated, product
+// nil). It lives in the bridge file because the MCP open_item tool uses it
+// directly (design decision 3); the REST open route calls it and adds
+// reprinting on top.
+func (s *Server) OpenItem(ctx context.Context, id int64) (prev *Item, updated *Item, p *Product, alreadyOpened bool, err error) {
+	prev, err = s.getItemByID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil, false, &apiError{Status: http.StatusNotFound, Message: "item not found"}
+	}
+	if err != nil {
+		return nil, nil, nil, false, err
+	}
+	if prev.OpenedOnDate != nil {
+		return prev, prev, nil, true, nil
+	}
+	if prev.ConsumedOnDate != nil {
+		return nil, nil, nil, false, &apiError{Status: http.StatusConflict, Message: "item is already consumed"}
+	}
+	p, err = s.getProductByID(ctx, prev.ProductID)
+	if err != nil {
+		return nil, nil, nil, false, err
+	}
+
+	today := todayUTC()
+	var existingDue *time.Time
+	if prev.DueOnDate != nil {
+		existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+	}
+	nextDue := domain.FormatDate(domain.CalculateOpenDueDate(today, existingDue, p.DefaultDueDaysOnOpen))
+	openStr := today.Format(domain.DateLayout)
+	now := db.NowUTC()
+	if _, err := s.DB.ExecContext(ctx, `UPDATE items SET opened_on_date = ?, due_on_date = ?, updated_at = ? WHERE id = ?`, openStr, nextDue, now, id); err != nil {
+		return nil, nil, nil, false, err
+	}
+	updated, _ = s.getItemByID(ctx, id)
+	s.publishInventoryChanged()
+	return prev, updated, p, false, nil
+}
+
+// TransferItem moves an item to another location, recalculating its due date
+// for freezer changes. It returns the previous and updated item plus the
+// product; label reprinting and PDF URLs stay in the HTTP handler, so this
+// never prints. It lives in the bridge file because the MCP transfer_item
+// tool uses it directly (design decision 3); the REST transfer route calls
+// it and adds reprinting on top.
+func (s *Server) TransferItem(ctx context.Context, itemID, targetLocID int64) (prev *Item, updated *Item, p *Product, err error) {
+	prev, updated, p, err = s.transferSingleItem(ctx, itemID, targetLocID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil, &apiError{Status: http.StatusNotFound, Message: "item or location not found"}
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	s.publishInventoryChanged()
+	return prev, updated, p, nil
+}
+
+// ListItemsParams holds filter parameters for listing items.
+type ListItemsParams struct {
+	Status     string // "in_stock" (default), "consumed", "all"
+	ProductID  int64
+	LocationID int64
+	DueAfter   string
+	DueBefore  string
+}
+
+// ListItems returns items matching the given filters, with the full Item
+// projection the MCP list_items tool has always returned. GET /api/items
+// returns a narrower integration projection (no price_cents, purchased_on_date
+// or store fields, due_on_date nulled for disable_due_date products), so the
+// tool keeps this bridge function instead of the route (design decision 3).
+func (s *Server) ListItems(ctx context.Context, params ListItemsParams) ([]Item, error) {
+	status := strings.TrimSpace(params.Status)
+	if status == "" {
+		status = "in_stock"
+	}
+
+	// Validate date filters, matching the REST handler behavior.
+	dueAfter := strings.TrimSpace(params.DueAfter)
+	if dueAfter != "" {
+		if _, err := domain.ParseDate(dueAfter); err != nil {
+			return nil, errors.New("invalid due_after")
+		}
+	}
+	dueBefore := strings.TrimSpace(params.DueBefore)
+	if dueBefore != "" {
+		if _, err := domain.ParseDate(dueBefore); err != nil {
+			return nil, errors.New("invalid due_before")
+		}
+	}
+	if dueAfter != "" && dueBefore != "" && dueAfter > dueBefore {
+		return nil, errors.New("due_after must not be after due_before")
+	}
+
+	var wheres []string
+	var args []any
+	switch status {
+	case "in_stock":
+		wheres = append(wheres, `i.consumed_on_date IS NULL`)
+	case "consumed":
+		wheres = append(wheres, `i.consumed_on_date IS NOT NULL`)
+	}
+	if params.ProductID > 0 {
+		wheres = append(wheres, `i.product_id = ?`)
+		args = append(args, params.ProductID)
+	}
+	if params.LocationID > 0 {
+		wheres = append(wheres, `i.location_id = ?`)
+		args = append(args, params.LocationID)
+	}
+	if dueAfter != "" {
+		wheres = append(wheres, `i.due_on_date IS NOT NULL AND i.due_on_date != '' AND i.due_on_date >= ?`)
+		args = append(args, dueAfter)
+	}
+	if dueBefore != "" {
+		wheres = append(wheres, `i.due_on_date IS NOT NULL AND i.due_on_date != '' AND i.due_on_date <= ?`)
+		args = append(args, dueBefore)
+	}
+
+	query := `
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
+		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
+		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
+		       i.length_value, i.length_unit, i.count_value, i.count_unit,
+		       i.created_at, i.updated_at
+		FROM items i
+		JOIN products p ON p.id = i.product_id
+		LEFT JOIN variants v ON v.id = i.variant_id
+		LEFT JOIN store_layouts sl ON sl.id = i.store_id
+	`
+	if len(wheres) > 0 {
+		query += " WHERE " + strings.Join(wheres, " AND ")
+	}
+	query += ` ORDER BY CASE WHEN i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, i.due_on_date ASC, i.id ASC`
+
+	items, err := s.queryItems(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []Item{}
+	}
+	return items, nil
+}

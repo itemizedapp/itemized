@@ -1130,43 +1130,7 @@ func (s *Server) getProductByID(ctx context.Context, id int64) (*Product, error)
 }
 
 // scanVariantRow scans one row of the standard variant column list into a
-// Variant with empty barcodes and custom fields.
-func scanVariantRow(rows *sql.Rows) (Variant, error) {
-	var v Variant
-	var volV, wtV, lenV, cntV sql.NullFloat64
-	var volU, wtU, lenU, cntU sql.NullString
-	if err := rows.Scan(&v.ID, &v.ProductID, &v.Name, &volV, &volU, &wtV, &wtU, &lenV, &lenU, &cntV, &cntU, &v.CreatedAt, &v.UpdatedAt); err != nil {
-		return v, err
-	}
-	v.VolumeValue, v.VolumeUnit = nullFloatPtr(volV), nullStrPtr(volU)
-	v.WeightValue, v.WeightUnit = nullFloatPtr(wtV), nullStrPtr(wtU)
-	v.LengthValue, v.LengthUnit = nullFloatPtr(lenV), nullStrPtr(lenU)
-	v.CountValue, v.CountUnit = nullFloatPtr(cntV), nullStrPtr(cntU)
-	v.Barcodes = []Barcode{}
-	v.CustomFields = map[string]any{}
-	return v, nil
-}
 
-// loadVariantBarcodes returns the barcodes of one variant, ordered by ID.
-func (s *Server) loadVariantBarcodes(ctx context.Context, variantID int64) ([]Barcode, error) {
-	rows, err := s.DB.QueryContext(ctx, `
-		SELECT id, variant_id, barcode, default_quantity, created_at, updated_at
-		FROM barcodes WHERE variant_id = ? ORDER BY id ASC
-	`, variantID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	barcodes := []Barcode{}
-	for rows.Next() {
-		var b Barcode
-		if err := rows.Scan(&b.ID, &b.VariantID, &b.Barcode, &b.DefaultQuantity, &b.CreatedAt, &b.UpdatedAt); err != nil {
-			return nil, err
-		}
-		barcodes = append(barcodes, b)
-	}
-	return barcodes, rows.Err()
-}
 
 func (s *Server) listVariantsWithBarcodes(ctx context.Context, productID int64) ([]Variant, error) {
 	rows, err := s.DB.QueryContext(ctx, `

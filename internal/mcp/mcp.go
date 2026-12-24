@@ -2,12 +2,12 @@ package mcp
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -39,9 +39,11 @@ func NewHandler(s *api.Server) http.Handler {
 
 	registerTools(server, s)
 
+	// Stateless: with sessions, tools see the user who opened the session,
+	// not the one making the call.
 	return mcp.NewStreamableHTTPHandler(func(req *http.Request) *mcp.Server {
 		return server
-	}, nil)
+	}, &mcp.StreamableHTTPOptions{Stateless: true})
 }
 
 // toolDeps carries the dependencies shared by all tool handlers.
@@ -398,52 +400,85 @@ type removeFromShoppingListInput struct {
 // --- Tool handlers: Inventory ---
 
 func (d *toolDeps) listProducts(ctx context.Context, req *mcp.CallToolRequest, in listProductsInput) (*mcp.CallToolResult, any, error) {
-	result, err := d.server.ListProducts(ctx, api.ListProductsParams{
-		Query:      in.Query,
-		Status:     in.Status,
-		CategoryID: in.CategoryID,
-		LocationID: in.LocationID,
-		Sort:       in.Sort,
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to list products: %w", err)
+	q := make(url.Values)
+	if in.Query != "" {
+		q.Set("q", in.Query)
 	}
-	return nil, result, nil
+	if in.Status != "" {
+		q.Set("status", in.Status)
+	}
+	if in.CategoryID > 0 {
+		q.Set("category_id", strconv.FormatInt(in.CategoryID, 10))
+	}
+	if in.LocationID > 0 {
+		q.Set("location_id", strconv.FormatInt(in.LocationID, 10))
+	}
+	if in.Sort != "" {
+		q.Set("sort", in.Sort)
+	}
+	var result api.ListProductsResult
+	if err := d.invoke(ctx, "list_products", http.MethodGet, "/api/products", q, nil, &result); err != nil {
+		return nil, nil, err
+	}
+	return nil, &result, nil
 }
 
 func (d *toolDeps) getProduct(ctx context.Context, req *mcp.CallToolRequest, in getProductInput) (*mcp.CallToolResult, any, error) {
-	result, err := d.server.GetProduct(ctx, in.ID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get product %d: %w", in.ID, err)
+	// The route returns a superset (price history, recent consumed, field
+	// definitions, detail custom fields); the tool keeps its {product,
+	// variants, items} projection.
+	var resp struct {
+		Product  *api.Product  `json:"product"`
+		Variants []api.Variant `json:"variants"`
+		Items    []api.Item    `json:"items"`
 	}
-	return nil, result, nil
+	if err := d.invoke(ctx, "get_product", http.MethodGet, fmt.Sprintf("/api/products/%d", in.ID), nil, nil, &resp); err != nil {
+		return nil, nil, err
+	}
+	return nil, &api.GetProductResult{Product: resp.Product, Variants: resp.Variants, Items: resp.Items}, nil
 }
 
 func (d *toolDeps) listCategories(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
-	cats, err := d.server.ListCategories(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to list categories: %w", err)
+	var resp struct {
+		Categories []api.Category `json:"categories"`
+	}
+	if err := d.invoke(ctx, "list_categories", http.MethodGet, "/api/categories", nil, nil, &resp); err != nil {
+		return nil, nil, err
+	}
+	cats := resp.Categories
+	if cats == nil {
+		cats = []api.Category{}
 	}
 	return nil, map[string]any{"categories": cats}, nil
 }
 
 func (d *toolDeps) listLocations(ctx context.Context, req *mcp.CallToolRequest, in listLocationsInput) (*mcp.CallToolResult, any, error) {
-	locs, err := d.server.ListLocations(ctx, in.Query)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to list locations: %w", err)
+	q := make(url.Values)
+	if in.Query != "" {
+		q.Set("q", in.Query)
+	}
+	var resp struct {
+		Locations []api.Location `json:"locations"`
+	}
+	if err := d.invoke(ctx, "list_locations", http.MethodGet, "/api/locations", q, nil, &resp); err != nil {
+		return nil, nil, err
+	}
+	locs := resp.Locations
+	if locs == nil {
+		locs = []api.Location{}
 	}
 	return nil, map[string]any{"locations": locs}, nil
 }
 
 func (d *toolDeps) searchProducts(ctx context.Context, req *mcp.CallToolRequest, in searchProductsInput) (*mcp.CallToolResult, any, error) {
-	result, err := d.server.ListProducts(ctx, api.ListProductsParams{
-		Query:  in.Query,
-		Status: "all",
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to search products: %w", err)
+	q := make(url.Values)
+	q.Set("q", in.Query)
+	q.Set("status", "all")
+	var result api.ListProductsResult
+	if err := d.invoke(ctx, "search_products", http.MethodGet, "/api/products", q, nil, &result); err != nil {
+		return nil, nil, err
 	}
-	return nil, result, nil
+	return nil, &result, nil
 }
 
 // --- Tool handlers: Stock ---
@@ -466,26 +501,54 @@ func (d *toolDeps) consumeItem(ctx context.Context, req *mcp.CallToolRequest, in
 	if err := d.checkDemoMode("consume_item"); err != nil {
 		return nil, nil, err
 	}
-	result, err := d.server.ConsumeItem(ctx, in.ItemID, in.Reason)
-	if err != nil {
-		return nil, nil, mcpError("consume_item", err)
+	var result api.ConsumeItemResult
+	body := map[string]any{"reason": in.Reason}
+	if err := d.invoke(ctx, "consume_item", http.MethodPost, fmt.Sprintf("/api/items/%d/consume", in.ItemID), nil, body, &result); err != nil {
+		return nil, nil, err
 	}
-	return nil, result, nil
+	return nil, &result, nil
 }
 
 func (d *toolDeps) purchaseItem(ctx context.Context, req *mcp.CallToolRequest, in purchaseItemInput) (*mcp.CallToolResult, any, error) {
 	if err := d.checkDemoMode("purchase_item"); err != nil {
 		return nil, nil, err
 	}
-	items, err := d.server.PurchaseItem(ctx, api.PurchaseItemParams{
-		ProductID:    in.ProductID,
-		Quantity:     in.Quantity,
-		LocationID:   in.LocationID,
-		Notes:        in.Notes,
-		CustomFields: in.CustomFields,
-	})
-	if err != nil {
-		return nil, nil, mcpError("purchase_item", err)
+	// Keep today's location semantics: a non-positive location_id falls back
+	// to the product's default location, and a positive one must exist (the
+	// route does not validate location existence).
+	locID := in.LocationID
+	if locID != nil && *locID <= 0 {
+		locID = nil
+	}
+	if locID != nil {
+		status, _, err := d.callRoute(ctx, http.MethodGet, fmt.Sprintf("/api/locations/%d", *locID), nil, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		if status == http.StatusNotFound {
+			return nil, nil, fmt.Errorf("location_id does not exist")
+		}
+		if status >= 400 {
+			return nil, nil, fmt.Errorf("purchase_item failed due to an internal error")
+		}
+	}
+	body := map[string]any{
+		"product_id":       in.ProductID,
+		"quantity":         in.Quantity,
+		"location_id":      locID,
+		"notes":            in.Notes,
+		"custom_fields":    in.CustomFields,
+		"label_print_mode": "none",
+	}
+	var resp struct {
+		Items []api.Item `json:"items"`
+	}
+	if err := d.invoke(ctx, "purchase_item", http.MethodPost, "/api/items", nil, body, &resp); err != nil {
+		return nil, nil, err
+	}
+	items := resp.Items
+	if items == nil {
+		items = []api.Item{}
 	}
 	return nil, map[string]any{"items": items}, nil
 }
@@ -493,9 +556,15 @@ func (d *toolDeps) purchaseItem(ctx context.Context, req *mcp.CallToolRequest, i
 // --- Tool handlers: Shopping list ---
 
 func (d *toolDeps) listShoppingList(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
-	items, err := d.server.ListShoppingList(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to list shopping list: %w", err)
+	var resp struct {
+		Items []api.ShoppingListItem `json:"items"`
+	}
+	if err := d.invoke(ctx, "list_shopping_list", http.MethodGet, "/api/shopping-list", nil, nil, &resp); err != nil {
+		return nil, nil, err
+	}
+	items := resp.Items
+	if items == nil {
+		items = []api.ShoppingListItem{}
 	}
 	return nil, map[string]any{"items": items}, nil
 }
@@ -504,32 +573,41 @@ func (d *toolDeps) addToShoppingList(ctx context.Context, req *mcp.CallToolReque
 	if err := d.checkDemoMode("add_to_shopping_list"); err != nil {
 		return nil, nil, err
 	}
-	item, err := d.server.AddToShoppingList(ctx, in.ProductID, in.Quantity)
-	if err != nil {
-		return nil, nil, mcpError("add_to_shopping_list", err)
+	body := map[string]any{"product_id": in.ProductID}
+	if in.Quantity != nil {
+		body["quantity"] = *in.Quantity
 	}
-	return nil, map[string]any{"item": item}, nil
+	var resp struct {
+		Item *api.ShoppingListItem `json:"item"`
+	}
+	if err := d.invoke(ctx, "add_to_shopping_list", http.MethodPost, "/api/shopping-list", nil, body, &resp); err != nil {
+		return nil, nil, err
+	}
+	return nil, map[string]any{"item": resp.Item}, nil
 }
 
 func (d *toolDeps) removeFromShoppingList(ctx context.Context, req *mcp.CallToolRequest, in removeFromShoppingListInput) (*mcp.CallToolResult, any, error) {
 	if err := d.checkDemoMode("remove_from_shopping_list"); err != nil {
 		return nil, nil, err
 	}
-	result, err := d.server.RemoveFromShoppingList(ctx, in.ProductID)
-	if err != nil {
-		return nil, nil, mcpError("remove_from_shopping_list", err)
+	var resp struct {
+		StillOnList bool    `json:"still_on_list"`
+		Reason      *string `json:"reason"`
 	}
-	return nil, result, nil
+	if err := d.invoke(ctx, "remove_from_shopping_list", http.MethodDelete, fmt.Sprintf("/api/shopping-list/%d", in.ProductID), nil, nil, &resp); err != nil {
+		return nil, nil, err
+	}
+	return nil, &api.RemoveFromShoppingListResult{StillOnList: resp.StillOnList, Reason: resp.Reason}, nil
 }
 
 // --- Tool handlers: Summary ---
 
 func (d *toolDeps) getSummary(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
-	result, err := d.server.GetSummary(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get summary: %w", err)
+	var result api.SummaryResult
+	if err := d.invoke(ctx, "get_summary", http.MethodGet, "/api/summary", nil, nil, &result); err != nil {
+		return nil, nil, err
 	}
-	return nil, result, nil
+	return nil, &result, nil
 }
 
 // --- Tool input types: Products & product-level consume ---
@@ -609,34 +687,13 @@ func (d *toolDeps) createProduct(ctx context.Context, req *mcp.CallToolRequest, 
 	if err := d.checkDemoMode("create_product"); err != nil {
 		return nil, nil, err
 	}
-	p, err := d.server.CreateProduct(ctx, api.ProductInput{
-		Name:                        in.Name,
-		CategoryID:                  in.CategoryID,
-		DefaultLocationID:           in.DefaultLocationID,
-		DefaultDueDays:              in.DefaultDueDays,
-		DefaultDueDaysOnOpen:        in.DefaultDueDaysOnOpen,
-		DefaultDueDaysOnFreeze:      in.DefaultDueDaysOnFreeze,
-		DefaultDueDaysOnThaw:        in.DefaultDueDaysOnThaw,
-		UseAverageForDueDate:        in.UseAverageForDueDate,
-		UseItemNames:                in.UseItemNames,
-		UseItemMeasurements:         in.UseItemMeasurements,
-		LabelPrintMode:              in.LabelPrintMode,
-		MinimumValue:                in.MinimumValue,
-		ManuallyAddedToShoppingList: in.ManuallyAddedToShoppingList,
-		VolumeValue:                 in.VolumeValue,
-		VolumeUnit:                  in.VolumeUnit,
-		WeightValue:                 in.WeightValue,
-		WeightUnit:                  in.WeightUnit,
-		LengthValue:                 in.LengthValue,
-		LengthUnit:                  in.LengthUnit,
-		CountValue:                  in.CountValue,
-		CountUnit:                   in.CountUnit,
-		CustomFields:                in.CustomFields,
-	})
-	if err != nil {
-		return nil, nil, mcpError("create_product", err)
+	var resp struct {
+		Product *api.Product `json:"product"`
 	}
-	return nil, p, nil
+	if err := d.invoke(ctx, "create_product", http.MethodPost, "/api/products", nil, in, &resp); err != nil {
+		return nil, nil, err
+	}
+	return nil, resp.Product, nil
 }
 
 func (d *toolDeps) updateProduct(ctx context.Context, req *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, any, error) {
@@ -647,30 +704,36 @@ func (d *toolDeps) updateProduct(ctx context.Context, req *mcp.CallToolRequest, 
 	if err != nil {
 		return nil, nil, err
 	}
-	cur, err := d.server.GetProduct(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, fmt.Errorf("product not found")
+	// PATCH is full-replace, so read the current product, merge the patch,
+	// and write the merged result back.
+	var getResp struct {
+		Product *api.Product `json:"product"`
 	}
-	if err != nil {
-		return nil, nil, mcpError("update_product", err)
-	}
-	var input api.ProductInput
-	if err := overlayPatch("update_product", cur.Product, in, &input); err != nil {
+	if err := d.invoke(ctx, "update_product", http.MethodGet, fmt.Sprintf("/api/products/%d", id), nil, nil, &getResp); err != nil {
 		return nil, nil, err
 	}
-	updated, err := d.server.UpdateProduct(ctx, id, input)
-	if err != nil {
-		return nil, nil, mcpError("update_product", err)
+	if getResp.Product == nil {
+		return nil, nil, fmt.Errorf("product not found")
 	}
-	return nil, updated, nil
+	var input api.ProductInput
+	if err := overlayPatch("update_product", getResp.Product, in, &input); err != nil {
+		return nil, nil, err
+	}
+	var patchResp struct {
+		Product *api.Product `json:"product"`
+	}
+	if err := d.invoke(ctx, "update_product", http.MethodPatch, fmt.Sprintf("/api/products/%d", id), nil, input, &patchResp); err != nil {
+		return nil, nil, err
+	}
+	return nil, patchResp.Product, nil
 }
 
 func (d *toolDeps) deleteProduct(ctx context.Context, req *mcp.CallToolRequest, in deleteProductInput) (*mcp.CallToolResult, any, error) {
 	if err := d.checkDemoMode("delete_product"); err != nil {
 		return nil, nil, err
 	}
-	if err := d.server.DeleteProduct(ctx, in.ID); err != nil {
-		return nil, nil, mcpError("delete_product", err)
+	if err := d.invoke(ctx, "delete_product", http.MethodDelete, fmt.Sprintf("/api/products/%d", in.ID), nil, nil, nil); err != nil {
+		return nil, nil, err
 	}
 	return nil, map[string]any{"deleted": true, "id": in.ID}, nil
 }
@@ -683,11 +746,12 @@ func (d *toolDeps) consumeNextItem(ctx context.Context, req *mcp.CallToolRequest
 	if err != nil {
 		return nil, nil, err
 	}
-	result, err := d.server.ConsumeNextItem(ctx, in.ProductID, reason)
-	if err != nil {
-		return nil, nil, mcpError("consume_next_item", err)
+	var result api.ConsumeNextItemResult
+	body := map[string]any{"reason": reason}
+	if err := d.invoke(ctx, "consume_next_item", http.MethodPost, fmt.Sprintf("/api/products/%d/consume-next", in.ProductID), nil, body, &result); err != nil {
+		return nil, nil, err
 	}
-	return nil, result, nil
+	return nil, &result, nil
 }
 
 func (d *toolDeps) consumeAllItems(ctx context.Context, req *mcp.CallToolRequest, in consumeAllItemsInput) (*mcp.CallToolResult, any, error) {
@@ -698,11 +762,12 @@ func (d *toolDeps) consumeAllItems(ctx context.Context, req *mcp.CallToolRequest
 	if err != nil {
 		return nil, nil, err
 	}
-	result, err := d.server.ConsumeAllItems(ctx, in.ProductID, reason)
-	if err != nil {
-		return nil, nil, mcpError("consume_all_items", err)
+	var result api.ConsumeAllItemsResult
+	body := map[string]any{"reason": reason}
+	if err := d.invoke(ctx, "consume_all_items", http.MethodPost, fmt.Sprintf("/api/products/%d/consume-all", in.ProductID), nil, body, &result); err != nil {
+		return nil, nil, err
 	}
-	return nil, result, nil
+	return nil, &result, nil
 }
 
 // --- Tool input types: Categories & Locations ---
@@ -815,23 +880,31 @@ func (d *toolDeps) createCategory(ctx context.Context, req *mcp.CallToolRequest,
 	if err := d.checkDemoMode("create_category"); err != nil {
 		return nil, nil, err
 	}
-	cat, err := d.server.CreateCategory(ctx, api.CategoryInput{Name: in.Name, ParentID: in.ParentID})
-	if err != nil {
-		return nil, nil, mcpError("create_category", err)
+	var resp struct {
+		Category *api.Category `json:"category"`
 	}
-	return nil, cat, nil
+	if err := d.invoke(ctx, "create_category", http.MethodPost, "/api/categories", nil, in, &resp); err != nil {
+		return nil, nil, err
+	}
+	return nil, resp.Category, nil
 }
 
 func (d *toolDeps) getCategory(ctx context.Context, req *mcp.CallToolRequest, in getCategoryInput) (*mcp.CallToolResult, any, error) {
-	cat, err := d.server.GetCategory(ctx, in.ID)
-	if err != nil {
-		return nil, nil, mcpError("get_category", err)
+	// The category route returns only the Category; the effective
+	// (inherited) custom field definitions come from the /fields route.
+	var catResp struct {
+		Category *api.Category `json:"category"`
 	}
-	fields, err := d.server.EffectiveCategoryFields(ctx, in.ID)
-	if err != nil {
-		return nil, nil, mcpError("get_category", err)
+	if err := d.invoke(ctx, "get_category", http.MethodGet, fmt.Sprintf("/api/categories/%d", in.ID), nil, nil, &catResp); err != nil {
+		return nil, nil, err
 	}
-	return nil, &getCategoryResult{Category: cat, CustomFields: fields}, nil
+	var fieldsResp struct {
+		Fields []api.CategoryCustomField `json:"fields"`
+	}
+	if err := d.invoke(ctx, "get_category", http.MethodGet, fmt.Sprintf("/api/categories/%d/fields", in.ID), nil, nil, &fieldsResp); err != nil {
+		return nil, nil, err
+	}
+	return nil, &getCategoryResult{Category: catResp.Category, CustomFields: fieldsResp.Fields}, nil
 }
 
 func (d *toolDeps) updateCategory(ctx context.Context, req *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, any, error) {
@@ -842,27 +915,34 @@ func (d *toolDeps) updateCategory(ctx context.Context, req *mcp.CallToolRequest,
 	if err != nil {
 		return nil, nil, err
 	}
-	current, err := d.server.GetCategory(ctx, id)
-	if err != nil {
-		return nil, nil, mcpError("update_category", err)
+	var getResp struct {
+		Category *api.Category `json:"category"`
 	}
-	var input api.CategoryInput
-	if err := overlayPatch("update_category", current, in, &input); err != nil {
+	if err := d.invoke(ctx, "update_category", http.MethodGet, fmt.Sprintf("/api/categories/%d", id), nil, nil, &getResp); err != nil {
 		return nil, nil, err
 	}
-	updated, err := d.server.UpdateCategory(ctx, id, input)
-	if err != nil {
-		return nil, nil, mcpError("update_category", err)
+	if getResp.Category == nil {
+		return nil, nil, fmt.Errorf("category not found")
 	}
-	return nil, updated, nil
+	var input api.CategoryInput
+	if err := overlayPatch("update_category", getResp.Category, in, &input); err != nil {
+		return nil, nil, err
+	}
+	var patchResp struct {
+		Category *api.Category `json:"category"`
+	}
+	if err := d.invoke(ctx, "update_category", http.MethodPatch, fmt.Sprintf("/api/categories/%d", id), nil, input, &patchResp); err != nil {
+		return nil, nil, err
+	}
+	return nil, patchResp.Category, nil
 }
 
 func (d *toolDeps) deleteCategory(ctx context.Context, req *mcp.CallToolRequest, in deleteCategoryInput) (*mcp.CallToolResult, any, error) {
 	if err := d.checkDemoMode("delete_category"); err != nil {
 		return nil, nil, err
 	}
-	if err := d.server.DeleteCategory(ctx, in.ID); err != nil {
-		return nil, nil, mcpError("delete_category", err)
+	if err := d.invoke(ctx, "delete_category", http.MethodDelete, fmt.Sprintf("/api/categories/%d", in.ID), nil, nil, nil); err != nil {
+		return nil, nil, err
 	}
 	return nil, map[string]any{"ok": true}, nil
 }
@@ -873,19 +953,21 @@ func (d *toolDeps) createLocation(ctx context.Context, req *mcp.CallToolRequest,
 	if err := d.checkDemoMode("create_location"); err != nil {
 		return nil, nil, err
 	}
-	loc, err := d.server.CreateLocation(ctx, api.LocationInput{Name: in.Name, ParentID: in.ParentID, IsFreezer: in.IsFreezer})
-	if err != nil {
-		return nil, nil, mcpError("create_location", err)
+	var resp struct {
+		Location *api.Location `json:"location"`
 	}
-	return nil, loc, nil
+	if err := d.invoke(ctx, "create_location", http.MethodPost, "/api/locations", nil, in, &resp); err != nil {
+		return nil, nil, err
+	}
+	return nil, resp.Location, nil
 }
 
 func (d *toolDeps) getLocation(ctx context.Context, req *mcp.CallToolRequest, in getLocationInput) (*mcp.CallToolResult, any, error) {
-	result, err := d.server.GetLocation(ctx, in.ID)
-	if err != nil {
-		return nil, nil, mcpError("get_location", err)
+	var result api.GetLocationResult
+	if err := d.invoke(ctx, "get_location", http.MethodGet, fmt.Sprintf("/api/locations/%d", in.ID), nil, nil, &result); err != nil {
+		return nil, nil, err
 	}
-	return nil, result, nil
+	return nil, &result, nil
 }
 
 func (d *toolDeps) updateLocation(ctx context.Context, req *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, any, error) {
@@ -896,27 +978,34 @@ func (d *toolDeps) updateLocation(ctx context.Context, req *mcp.CallToolRequest,
 	if err != nil {
 		return nil, nil, err
 	}
-	current, err := d.server.GetLocation(ctx, id)
-	if err != nil {
-		return nil, nil, mcpError("update_location", err)
+	var getResp struct {
+		Location *api.Location `json:"location"`
 	}
-	var input api.LocationInput
-	if err := overlayPatch("update_location", current.Location, in, &input); err != nil {
+	if err := d.invoke(ctx, "update_location", http.MethodGet, fmt.Sprintf("/api/locations/%d", id), nil, nil, &getResp); err != nil {
 		return nil, nil, err
 	}
-	updated, err := d.server.UpdateLocation(ctx, id, input)
-	if err != nil {
-		return nil, nil, mcpError("update_location", err)
+	if getResp.Location == nil {
+		return nil, nil, fmt.Errorf("location not found")
 	}
-	return nil, updated, nil
+	var input api.LocationInput
+	if err := overlayPatch("update_location", getResp.Location, in, &input); err != nil {
+		return nil, nil, err
+	}
+	var patchResp struct {
+		Location *api.Location `json:"location"`
+	}
+	if err := d.invoke(ctx, "update_location", http.MethodPatch, fmt.Sprintf("/api/locations/%d", id), nil, input, &patchResp); err != nil {
+		return nil, nil, err
+	}
+	return nil, patchResp.Location, nil
 }
 
 func (d *toolDeps) deleteLocation(ctx context.Context, req *mcp.CallToolRequest, in deleteLocationInput) (*mcp.CallToolResult, any, error) {
 	if err := d.checkDemoMode("delete_location"); err != nil {
 		return nil, nil, err
 	}
-	if err := d.server.DeleteLocation(ctx, in.ID); err != nil {
-		return nil, nil, mcpError("delete_location", err)
+	if err := d.invoke(ctx, "delete_location", http.MethodDelete, fmt.Sprintf("/api/locations/%d", in.ID), nil, nil, nil); err != nil {
+		return nil, nil, err
 	}
 	return nil, map[string]any{"ok": true}, nil
 }
@@ -959,7 +1048,7 @@ func (d *toolDeps) createVariant(ctx context.Context, req *mcp.CallToolRequest, 
 	if err := d.checkDemoMode("create_variant"); err != nil {
 		return nil, nil, err
 	}
-	v, err := d.server.CreateVariant(ctx, in.ProductID, api.VariantInput{
+	body := api.VariantInput{
 		Name:         in.Name,
 		VolumeValue:  in.VolumeValue,
 		VolumeUnit:   in.VolumeUnit,
@@ -971,11 +1060,14 @@ func (d *toolDeps) createVariant(ctx context.Context, req *mcp.CallToolRequest, 
 		CountUnit:    in.CountUnit,
 		Barcodes:     in.Barcodes,
 		CustomFields: in.CustomFields,
-	})
-	if err != nil {
-		return nil, nil, mcpError("create_variant", err)
 	}
-	return nil, v, nil
+	var resp struct {
+		Variant *api.Variant `json:"variant"`
+	}
+	if err := d.invoke(ctx, "create_variant", http.MethodPost, fmt.Sprintf("/api/products/%d/variants", in.ProductID), nil, body, &resp); err != nil {
+		return nil, nil, err
+	}
+	return nil, resp.Variant, nil
 }
 
 func (d *toolDeps) updateVariant(ctx context.Context, req *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, any, error) {
@@ -1002,8 +1094,8 @@ func (d *toolDeps) updateVariant(ctx context.Context, req *mcp.CallToolRequest, 
 	if err := overlayPatch("update_variant", cur, in, &input); err != nil {
 		return nil, nil, err
 	}
-	if err := d.server.UpdateVariant(ctx, id, input); err != nil {
-		return nil, nil, mcpError("update_variant", err)
+	if err := d.invoke(ctx, "update_variant", http.MethodPatch, fmt.Sprintf("/api/variants/%d", id), nil, input, nil); err != nil {
+		return nil, nil, err
 	}
 	return nil, map[string]any{"updated": true, "id": id}, nil
 }
@@ -1012,8 +1104,8 @@ func (d *toolDeps) deleteVariant(ctx context.Context, req *mcp.CallToolRequest, 
 	if err := d.checkDemoMode("delete_variant"); err != nil {
 		return nil, nil, err
 	}
-	if err := d.server.DeleteVariant(ctx, in.ID); err != nil {
-		return nil, nil, mcpError("delete_variant", err)
+	if err := d.invoke(ctx, "delete_variant", http.MethodDelete, fmt.Sprintf("/api/variants/%d", in.ID), nil, nil, nil); err != nil {
+		return nil, nil, err
 	}
 	return nil, map[string]any{"deleted": true, "id": in.ID}, nil
 }
@@ -1022,22 +1114,22 @@ func (d *toolDeps) createBarcode(ctx context.Context, req *mcp.CallToolRequest, 
 	if err := d.checkDemoMode("create_barcode"); err != nil {
 		return nil, nil, err
 	}
-	b, err := d.server.CreateBarcode(ctx, in.VariantID, api.BarcodeInput{
-		Barcode:         in.Barcode,
-		DefaultQuantity: in.DefaultQuantity,
-	})
-	if err != nil {
-		return nil, nil, mcpError("create_barcode", err)
+	body := api.BarcodeInput{Barcode: in.Barcode, DefaultQuantity: in.DefaultQuantity}
+	var resp struct {
+		Barcode *api.Barcode `json:"barcode"`
 	}
-	return nil, b, nil
+	if err := d.invoke(ctx, "create_barcode", http.MethodPost, fmt.Sprintf("/api/variants/%d/barcodes", in.VariantID), nil, body, &resp); err != nil {
+		return nil, nil, err
+	}
+	return nil, resp.Barcode, nil
 }
 
 func (d *toolDeps) deleteBarcode(ctx context.Context, req *mcp.CallToolRequest, in deleteBarcodeInput) (*mcp.CallToolResult, any, error) {
 	if err := d.checkDemoMode("delete_barcode"); err != nil {
 		return nil, nil, err
 	}
-	if err := d.server.DeleteBarcode(ctx, in.ID); err != nil {
-		return nil, nil, mcpError("delete_barcode", err)
+	if err := d.invoke(ctx, "delete_barcode", http.MethodDelete, fmt.Sprintf("/api/barcodes/%d", in.ID), nil, nil, nil); err != nil {
+		return nil, nil, err
 	}
 	return nil, map[string]any{"deleted": true, "id": in.ID}, nil
 }
@@ -1083,36 +1175,26 @@ func (d *toolDeps) createItems(ctx context.Context, req *mcp.CallToolRequest, in
 	if err := d.checkDemoMode("create_items"); err != nil {
 		return nil, nil, err
 	}
-	result, err := d.server.CreateItems(ctx, api.CreateItemsInput{
-		ProductID:            in.ProductID,
-		Quantity:             in.Quantity,
-		Name:                 in.Name,
-		VariantID:            in.VariantID,
-		LocationID:           in.LocationID,
-		SetAsDefaultLocation: in.SetAsDefaultLocation,
-		StoreID:              in.StoreID,
-		PriceCents:           in.PriceCents,
-		PurchasedOnDate:      in.PurchasedOnDate,
-		DueOnDate:            in.DueOnDate,
-		Notes:                in.Notes,
-		VolumeValue:          in.VolumeValue,
-		VolumeUnit:           in.VolumeUnit,
-		WeightValue:          in.WeightValue,
-		WeightUnit:           in.WeightUnit,
-		LengthValue:          in.LengthValue,
-		LengthUnit:           in.LengthUnit,
-		CountValue:           in.CountValue,
-		CountUnit:            in.CountUnit,
-		CustomFields:         in.CustomFields,
-	})
-	if err != nil {
-		return nil, nil, mcpError("create_items", err)
+	// The route prints labels unless told otherwise; MCP tools never print.
+	body := struct {
+		createItemsInput
+		LabelPrintMode string `json:"label_print_mode"`
+	}{createItemsInput: in, LabelPrintMode: "none"}
+	var resp struct {
+		Items []api.Item `json:"items"`
 	}
-	return nil, map[string]any{"items": result.Items}, nil
+	if err := d.invoke(ctx, "create_items", http.MethodPost, "/api/items", nil, body, &resp); err != nil {
+		return nil, nil, err
+	}
+	items := resp.Items
+	if items == nil {
+		items = []api.Item{}
+	}
+	return nil, map[string]any{"items": items}, nil
 }
 
 // updateItem implements the partial update of design decision 4: the patch map
-// goes straight to api.UpdateItem, which removes the "id" key itself and
+// goes straight to the PATCH route, which removes the "id" key itself and
 // changes only the keys present (an explicit null clears a nullable field).
 func (d *toolDeps) updateItem(ctx context.Context, req *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, any, error) {
 	if err := d.checkDemoMode("update_item"); err != nil {
@@ -1122,19 +1204,21 @@ func (d *toolDeps) updateItem(ctx context.Context, req *mcp.CallToolRequest, in 
 	if err != nil {
 		return nil, nil, err
 	}
-	item, err := d.server.UpdateItem(ctx, id, in)
-	if err != nil {
-		return nil, nil, mcpError("update_item", err)
+	var resp struct {
+		Item *api.Item `json:"item"`
 	}
-	return nil, map[string]any{"item": item}, nil
+	if err := d.invoke(ctx, "update_item", http.MethodPatch, fmt.Sprintf("/api/items/%d", id), nil, in, &resp); err != nil {
+		return nil, nil, err
+	}
+	return nil, map[string]any{"item": resp.Item}, nil
 }
 
 func (d *toolDeps) deleteItem(ctx context.Context, req *mcp.CallToolRequest, in itemIDInput) (*mcp.CallToolResult, any, error) {
 	if err := d.checkDemoMode("delete_item"); err != nil {
 		return nil, nil, err
 	}
-	if err := d.server.DeleteItem(ctx, in.ID); err != nil {
-		return nil, nil, mcpError("delete_item", err)
+	if err := d.invoke(ctx, "delete_item", http.MethodDelete, fmt.Sprintf("/api/items/%d", in.ID), nil, nil, nil); err != nil {
+		return nil, nil, err
 	}
 	return nil, map[string]any{"deleted": true, "id": in.ID}, nil
 }
