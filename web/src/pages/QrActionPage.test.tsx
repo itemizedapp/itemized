@@ -38,6 +38,7 @@ const sampleProduct: Product = {
   count_value: null,
   count_unit: null,
   in_stock_count: 2,
+  unopened_count: 2,
   next_due_on_date: "2026-12-01",
   on_shopping_list: false,
   low_stock: false,

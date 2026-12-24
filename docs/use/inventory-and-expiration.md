@@ -34,7 +34,7 @@ Product forms group all due-date controls into a single **Due Date Tracking** ca
 
 ## Managing items
 
-List rows offer one-tap **Consume** with **Undo** (**Settings → Account & Preferences** → **Quick Actions** scans QR labels instead). Bulk-select products for **Consume**, **Add to List**, or **More** (**Consume All**, **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, **Delete Product**).
+List rows offer one-tap **Open** (when unopened stock exists) and **Consume** with **Undo** (**Settings → Account & Preferences** → **Quick Actions** scans QR labels instead). Bulk-select products for **Consume**, **Add to List**, or **More** (**Open**, **Consume All**, **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, **Delete Product**).
 
 Open a product for metadata, **Measurement**, variants, barcodes, **Items in Stock**, **Price History**, and collapsible **Consumed History** (**Spoiled** / **Missing** badges and **Restore**). Select items for **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, **Reprint Labels**, or **Mark Spoiled**.
 

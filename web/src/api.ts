@@ -239,6 +239,7 @@ export interface Product {
   count_value: number | null;
   count_unit: string | null;
   in_stock_count: number;
+  unopened_count: number;
   next_due_on_date: string | null;
   next_location_name?: string;
   matched_variant_names?: string[];
@@ -293,6 +294,21 @@ export interface ProductDetailResponse {
   price_history?: PriceHistory;
   recent_consumed?: Item[];
   category_custom_fields?: CategoryCustomField[];
+}
+
+export interface OpenItemResponse {
+  item: Item;
+  previous: Item;
+  already_opened?: boolean;
+  print_warnings?: string[] | null;
+  pdf_urls?: string[] | null;
+}
+
+/** Open the soonest-due unopened in-stock item of a product. */
+export function openNextProductItem(productId: number): Promise<OpenItemResponse> {
+  return apiFetch<OpenItemResponse>(`/api/products/${productId}/open-next`, {
+    method: "POST",
+  });
 }
 
 export interface ConsumeItemResponse {

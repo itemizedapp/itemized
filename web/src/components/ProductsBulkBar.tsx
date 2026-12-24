@@ -6,6 +6,7 @@ import {
   ListPlus,
   PackageCheck,
   PackageMinus,
+  PackageOpen,
   PackageX,
   ShoppingBag,
   Sparkles,
@@ -19,6 +20,7 @@ import {
 } from "./BulkActionBar";
 
 export type BulkBusyAction =
+  | "open"
   | "consume"
   | "consume_all"
   | "mark_spoiled"
@@ -35,6 +37,7 @@ export interface ProductsBulkBarProps {
   totalVisibleCount: number;
   allSelected: boolean;
   inStockSelectedCount: number;
+  unopenedSelectedCount: number;
   hasMultiStockSelected: boolean;
   removableManualCount: number;
   addableToListCount: number;
@@ -42,6 +45,7 @@ export interface ProductsBulkBarProps {
   busyAction: BulkBusyAction;
   onClearSelection: () => void;
   onToggleSelectAll: () => void;
+  onOpen: () => void;
   onConsume: () => void;
   onConsumeAll: () => void;
   onMarkSpoiled: () => void;
@@ -65,6 +69,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   totalVisibleCount,
   allSelected,
   inStockSelectedCount,
+  unopenedSelectedCount,
   hasMultiStockSelected,
   removableManualCount,
   addableToListCount,
@@ -72,6 +77,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   busyAction,
   onClearSelection,
   onToggleSelectAll,
+  onOpen,
   onConsume,
   onConsumeAll,
   onMarkSpoiled,
@@ -160,6 +166,16 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   });
 
   const stockItems: BulkOverflowItem[] = [];
+  if (unopenedSelectedCount > 0) {
+    stockItems.push({
+      key: "open",
+      label: t("products.bulk.open"),
+      busyLabel: t("products.bulk.opening"),
+      icon: PackageOpen,
+      isBusy: busyAction === "open",
+      onClick: onOpen,
+    });
+  }
   if (canConsume && hasMultiStockSelected) {
     stockItems.push({
       key: "consume_all",

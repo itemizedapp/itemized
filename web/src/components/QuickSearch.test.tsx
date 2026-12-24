@@ -45,6 +45,7 @@ function makeProduct(overrides: Partial<Product>): Product {
     count_value: null,
     count_unit: null,
     in_stock_count: 1,
+    unopened_count: 1,
     next_due_on_date: null,
     on_shopping_list: false,
     low_stock: false,

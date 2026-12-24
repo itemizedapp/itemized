@@ -113,6 +113,7 @@ Use the **Get Contents of URL** action in Apple Shortcuts with header `Authoriza
 - List individual units with filters such as `GET /api/items?status=in_stock&due_after=2026-12-01&due_before=2026-12-07`, or recently consumed items via `GET /api/items?status=consumed&consumed_after=2026-12-01&consumed_before=2026-12-07`. Each item includes `variant_id`, `variant_name`, `notes`, and resolved non-sensitive `custom_fields`.
 - Search your pantry by name or barcode via `GET /api/products?status=all&q=milk`.
 - Resolve a spoken or typed product name to ranked candidates via `GET /api/resolve?q=milk`.
+- Quick-open the next-due unopened unit of a product via `POST /api/products/{id}/open-next`.
 - Quick-consume the next-due unit of a product via `POST /api/products/{id}/consume-next`.
 - Pin a product to your shopping list via `POST /api/products/{id}/toggle-shopping-list`.
 

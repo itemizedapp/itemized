@@ -107,6 +107,7 @@ type Product struct {
 	CountValue                  *float64       `json:"count_value"`
 	CountUnit                   *string        `json:"count_unit"`
 	InStockCount                int            `json:"in_stock_count"`
+	UnopenedCount               int            `json:"unopened_count"`
 	NextDueOnDate               *string        `json:"next_due_on_date"`
 	NextLocationName            string         `json:"next_location_name,omitempty"`
 	NextItemID                  *int64         `json:"-"`
@@ -1075,14 +1076,15 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 
 	// Aggregate unconsumed item stats per product (ordered so first row per product is the next-due item, tie-broken by first entered).
 	type stockStat struct {
-		count       int
-		nextDue     *string
-		nextLocName string
-		nextItemID  *int64
+		count         int
+		unopenedCount int
+		nextDue       *string
+		nextLocName   string
+		nextItemID    *int64
 	}
 	stats := make(map[int64]*stockStat)
 	statRows, err := s.DB.QueryContext(ctx, `
-		SELECT i.product_id, i.id, i.location_id, i.due_on_date
+		SELECT i.product_id, i.id, i.location_id, i.due_on_date, i.opened_on_date
 		FROM items i
 		JOIN products p ON p.id = i.product_id
 		WHERE i.consumed_on_date IS NULL
@@ -1100,7 +1102,8 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		var pid, itemID int64
 		var locID sql.NullInt64
 		var due sql.NullString
-		if err := statRows.Scan(&pid, &itemID, &locID, &due); err != nil {
+		var opened sql.NullString
+		if err := statRows.Scan(&pid, &itemID, &locID, &due, &opened); err != nil {
 			return nil, err
 		}
 		st, ok := stats[pid]
@@ -1120,6 +1123,9 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			stats[pid] = st
 		}
 		st.count++
+		if !opened.Valid || opened.String == "" {
+			st.unopenedCount++
+		}
 	}
 	if err := statRows.Err(); err != nil {
 		return nil, err
@@ -1130,6 +1136,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		p := &products[i]
 		if st, ok := stats[p.ID]; ok {
 			p.InStockCount = st.count
+			p.UnopenedCount = st.unopenedCount
 			if !p.DisableDueDate {
 				p.NextDueOnDate = st.nextDue
 			}

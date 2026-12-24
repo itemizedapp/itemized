@@ -1171,6 +1171,31 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 	})
 }
 
+func (s *Server) openUnopenedItem(ctx context.Context, r *http.Request, prev *Item, p *Product) (*Item, []string, []string, error) {
+	today := todayUTC()
+	nextDue := prev.DueOnDate
+	if !p.DisableDueDate {
+		var existingDue *time.Time
+		if prev.DueOnDate != nil {
+			existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+		}
+		nextDue = domain.FormatDate(domain.CalculateOpenDueDate(today, existingDue, p.DefaultDueDaysOnOpen))
+	}
+	openStr := today.Format(domain.DateLayout)
+	now := db.NowUTC()
+	if _, err := s.DB.ExecContext(ctx, `UPDATE items SET opened_on_date = ?, due_on_date = ?, updated_at = ? WHERE id = ?`, openStr, nextDue, now, prev.ID); err != nil {
+		return nil, nil, nil, err
+	}
+	updated, err := s.getItemByID(ctx, prev.ID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	s.publishInventoryChanged()
+	warnings := s.reprintIfDueDateChanged(ctx, r, p, prev.DueOnDate, updated)
+	pdfURLs := s.reprintPDFURLsIfDueDateChanged(ctx, p, prev.DueOnDate, updated)
+	return updated, warnings, pdfURLs, nil
+}
+
 func (s *Server) handleOpenItem(w http.ResponseWriter, r *http.Request) {
 	id, err := parseIDParam(r, "id")
 	if err != nil {
@@ -1201,29 +1226,66 @@ func (s *Server) handleOpenItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	today := todayUTC()
-	nextDue := prev.DueOnDate
-	if !p.DisableDueDate {
-		var existingDue *time.Time
-		if prev.DueOnDate != nil {
-			existingDue, _ = domain.ParseDate(*prev.DueOnDate)
-		}
-		nextDue = domain.FormatDate(domain.CalculateOpenDueDate(today, existingDue, p.DefaultDueDaysOnOpen))
-	}
-	openStr := today.Format(domain.DateLayout)
-	now := db.NowUTC()
-	if _, err := s.DB.ExecContext(r.Context(), `UPDATE items SET opened_on_date = ?, due_on_date = ?, updated_at = ? WHERE id = ?`, openStr, nextDue, now, id); err != nil {
+	updated, warnings, pdfURLs, err := s.openUnopenedItem(r.Context(), r, prev, p)
+	if err != nil {
 		writeInternalError(w, "open item update", err)
 		return
 	}
-	updated, _ := s.getItemByID(r.Context(), id)
-	s.publishInventoryChanged()
-	warnings := s.reprintIfDueDateChanged(r.Context(), r, p, prev.DueOnDate, updated)
-	pdfURLs := s.reprintPDFURLsIfDueDateChanged(r.Context(), p, prev.DueOnDate, updated)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"item":           updated,
 		"previous":       prev,
 		"already_opened": false,
+		"print_warnings": warnings,
+		"pdf_urls":       pdfURLs,
+	})
+}
+
+func (s *Server) handleOpenNextProductItem(w http.ResponseWriter, r *http.Request) {
+	productID, err := parseIDParam(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid product id")
+		return
+	}
+	p, err := s.getProductByID(r.Context(), productID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "product not found")
+		return
+	} else if err != nil {
+		writeInternalError(w, "open next load product", err)
+		return
+	}
+
+	var nextID int64
+	err = s.DB.QueryRowContext(r.Context(), `
+		SELECT i.id FROM items i
+		JOIN products p ON p.id = i.product_id
+		WHERE i.product_id = ? AND i.consumed_on_date IS NULL AND (i.opened_on_date IS NULL OR i.opened_on_date = '')
+		ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC
+		LIMIT 1
+	`, productID).Scan(&nextID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusConflict, "no unopened in-stock items to open")
+		return
+	}
+	if err != nil {
+		writeInternalError(w, "open next select item", err)
+		return
+	}
+
+	prev, err := s.getItemByID(r.Context(), nextID)
+	if err != nil {
+		writeInternalError(w, "open next load item", err)
+		return
+	}
+
+	updated, warnings, pdfURLs, err := s.openUnopenedItem(r.Context(), r, prev, p)
+	if err != nil {
+		writeInternalError(w, "open next update item", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"item":           updated,
+		"previous":       prev,
 		"print_warnings": warnings,
 		"pdf_urls":       pdfURLs,
 	})

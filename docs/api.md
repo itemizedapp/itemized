@@ -365,6 +365,15 @@ Content-Type: application/json
 # expect-keys: item, previous
 ```
 
+`POST /api/products/{id}/open-next` opens the soonest-due unopened, unconsumed item (`consumed_on_date IS NULL` and `opened_on_date` unset) for the specified product using the same FEFO order (FIFO by lowest `id` when `disable_due_date` is `true` or due dates are unset). It sets `opened_on_date` to today's UTC date, recalculates `due_on_date` from `default_due_days_on_open` when applicable, triggers due-date-change label reprints, and returns HTTP `200` with `item`, `previous`, `print_warnings`, and `pdf_urls` (or HTTP `400` for an invalid ID, HTTP `401` when unauthenticated outside demo mode, HTTP `404` when the product does not exist, and HTTP `409` when no unopened in-stock items remain). Product objects returned by `GET /api/products` and `GET /api/products/{id}` include `unopened_count` alongside `in_stock_count`.
+
+```http run
+POST /api/products/{{product_id}}/open-next
+
+# expect-status: 200
+# expect-keys: item, previous, print_warnings, pdf_urls
+```
+
 `POST /api/products/{id}/consume-all` atomically marks every unconsumed item (`consumed_on_date IS NULL`) for the specified product as consumed while leaving already-consumed items untouched. It returns HTTP `200` with `items` (in FEFO order) and `consumed_count`, HTTP `404` when the product does not exist, HTTP `409` when no unconsumed items remain, and HTTP `422` for an unsupported `reason`.
 
 ```http run

@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingCart, Sparkles, X } from "lucide-react";
-import { apiFetch, AppSettings, AuthStatus, Category, ConsumeAllItemsResponse, invalidateInventoryQueries, Item, Location, Product, ShoppingListDeleteResponse, ShoppingListMutationResponse } from "../api";
+import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, PackageOpen, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingCart, Sparkles, X } from "lucide-react";
+import { apiFetch, AppSettings, AuthStatus, Category, ConsumeAllItemsResponse, invalidateInventoryQueries, Item, Location, OpenItemResponse, openPDFForPrint, Product, ShoppingListDeleteResponse, ShoppingListMutationResponse } from "../api";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { useHelp } from "../components/HelpContext";
 import { useScannerControl } from "../components/Layout";
@@ -58,8 +58,9 @@ export const ProductsPage: React.FC = () => {
   const [savingLocale, setSavingLocale] = useState(false);
   const [starterError, setStarterError] = useState<string | null>(null);
   const [consumingIds, setConsumingIds] = useState<number[]>([]);
+  const [openingIds, setOpeningIds] = useState<number[]>([]);
   const [quickConsumeError, setQuickConsumeError] = useState<string | null>(null);
-  const [undoToast, setUndoToast] = useState<{ itemIds: number[]; message: string; undoing?: boolean } | null>(null);
+  const [undoToast, setUndoToast] = useState<{ items: Array<{ id: number; patch: Record<string, unknown> }>; message: string; undoing?: boolean } | null>(null);
   const undoTimerRef = useRef<number | null>(null);
   const [statusToast, setStatusToast] = useState<{ message: string; linkTo?: string; linkLabel?: string } | null>(null);
   const statusTimerRef = useRef<number | null>(null);
@@ -226,16 +227,23 @@ export const ProductsPage: React.FC = () => {
     setStatusToast(null);
   };
 
-  const showUndoToast = (itemIds: number[], message: string) => {
+  const showUndoToast = (items: Array<{ id: number; patch: Record<string, unknown> }>, message: string) => {
     dismissStatusToast();
     if (undoTimerRef.current) {
       window.clearTimeout(undoTimerRef.current);
     }
-    setUndoToast({ itemIds, message });
+    setUndoToast({ items, message });
     undoTimerRef.current = window.setTimeout(() => {
       setUndoToast(null);
       undoTimerRef.current = null;
     }, 8000);
+  };
+
+  const showConsumeUndoToast = (itemIds: number[], message: string) => {
+    showUndoToast(
+      itemIds.map((id) => ({ id, patch: { consumed_on_date: null } })),
+      message
+    );
   };
 
   const showStatusToast = (message: string, linkTo?: string, linkLabel?: string) => {
@@ -250,8 +258,47 @@ export const ProductsPage: React.FC = () => {
     }, 8000);
   };
 
+  const handleQuickOpen = async (product: Product) => {
+    if (openingIds.includes(product.id) || consumingIds.includes(product.id)) return;
+    setOpeningIds((prev) => [...prev, product.id]);
+    setQuickConsumeError(null);
+    try {
+      const res = await apiFetch<OpenItemResponse>(`/api/products/${product.id}/open-next`, {
+        method: "POST",
+      });
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
+      void invalidateInventoryQueries(qc);
+      void qc.invalidateQueries({ queryKey: ["product", String(product.id)] });
+      const label = res.item?.product_name || product.name;
+      const locSuffix = res.item?.location_name
+        ? t("products.toasts.fromLocation", { location: res.item.location_name })
+        : "";
+      showUndoToast(
+        [
+          {
+            id: res.item.id,
+            patch: {
+              opened_on_date: res.previous?.opened_on_date ?? null,
+              due_on_date: res.previous?.due_on_date ?? null,
+            },
+          },
+        ],
+        t("products.toasts.openedSingle", { name: label, location: locSuffix })
+      );
+      if (res.print_warnings?.length) {
+        setQuickConsumeError(t("products.toasts.printWarning", { warnings: res.print_warnings.join("; ") }));
+      }
+    } catch (err) {
+      setQuickConsumeError(err instanceof Error ? err.message : t("products.toasts.openError"));
+    } finally {
+      setOpeningIds((prev) => prev.filter((id) => id !== product.id));
+    }
+  };
+
   const handleQuickConsume = async (product: Product) => {
-    if (consumingIds.includes(product.id)) return;
+    if (consumingIds.includes(product.id) || openingIds.includes(product.id)) return;
     setConsumingIds((prev) => [...prev, product.id]);
     setQuickConsumeError(null);
     try {
@@ -264,7 +311,7 @@ export const ProductsPage: React.FC = () => {
       const locSuffix = res.item?.location_name
         ? t("products.toasts.fromLocation", { location: res.item.location_name })
         : "";
-      showUndoToast([res.item.id], t("products.toasts.consumedSingle", { name: label, location: locSuffix }));
+      showConsumeUndoToast([res.item.id], t("products.toasts.consumedSingle", { name: label, location: locSuffix }));
     } catch (err) {
       setQuickConsumeError(err instanceof Error ? err.message : t("products.toasts.consumeError"));
     } finally {
@@ -274,15 +321,15 @@ export const ProductsPage: React.FC = () => {
 
   const handleUndoConsume = async () => {
     if (!undoToast || undoToast.undoing) return;
-    const itemIds = undoToast.itemIds;
+    const undoItems = undoToast.items;
     setUndoToast((prev) => (prev ? { ...prev, undoing: true } : null));
     setQuickConsumeError(null);
     try {
       const results = await Promise.allSettled(
-        itemIds.map((itemId) =>
-          apiFetch(`/api/items/${itemId}`, {
+        undoItems.map((entry) =>
+          apiFetch(`/api/items/${entry.id}`, {
             method: "PATCH",
-            body: JSON.stringify({ consumed_on_date: null }),
+            body: JSON.stringify(entry.patch),
           })
         )
       );
@@ -407,6 +454,7 @@ export const ProductsPage: React.FC = () => {
     Boolean(p.manually_added_to_shopping_list && !p.low_stock);
 
   const inStockSelectedCount = activeSelectedProducts.filter((p) => p.in_stock_count > 0).length;
+  const unopenedSelectedCount = activeSelectedProducts.filter((p) => (p.unopened_count ?? 0) > 0).length;
   const hasMultiStockSelected = activeSelectedProducts.some((p) => p.in_stock_count > 1);
   const removableManualCount = activeSelectedProducts.filter(isRemovableManual).length;
   const addableToListCount = activeSelectedProducts.filter(
@@ -472,6 +520,82 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
+  const handleBulkOpen = async () => {
+    const targets = activeSelectedProducts.filter((p) => (p.unopened_count ?? 0) > 0);
+    if (targets.length === 0) return;
+    setBulkAction("open");
+    setBulkError(null);
+    try {
+      const results = await Promise.allSettled(
+        targets.map((p) =>
+          apiFetch<OpenItemResponse>(`/api/products/${p.id}/open-next`, {
+            method: "POST",
+          })
+        )
+      );
+      const openedEntries: Array<{ item: Item; previous: Item; productName: string }> = [];
+      const pdfUrls: string[] = [];
+      const printWarnings: string[] = [];
+      const failedIds: number[] = [];
+      results.forEach((res, idx) => {
+        if (res.status === "fulfilled" && res.value?.item) {
+          openedEntries.push({
+            item: res.value.item,
+            previous: res.value.previous,
+            productName: targets[idx].name,
+          });
+          if (res.value.pdf_urls?.length) {
+            pdfUrls.push(...res.value.pdf_urls);
+          }
+          if (res.value.print_warnings?.length) {
+            printWarnings.push(...res.value.print_warnings);
+          }
+        } else {
+          failedIds.push(targets[idx].id);
+        }
+      });
+      for (const pdfUrl of pdfUrls) {
+        await openPDFForPrint(pdfUrl);
+      }
+      setSelectedIds(failedIds);
+      const errorParts: string[] = [];
+      if (failedIds.length > 0) {
+        errorParts.push(
+          t("products.bulk.openFailed", { failed: failedIds.length, total: targets.length })
+        );
+      }
+      if (printWarnings.length > 0) {
+        errorParts.push(t("products.toasts.printWarning", { warnings: printWarnings.join("; ") }));
+      }
+      if (errorParts.length > 0) {
+        setBulkError(errorParts.join(" "));
+      }
+      if (openedEntries.length > 0) {
+        const undoItems = openedEntries.map(({ item, previous }) => ({
+          id: item.id,
+          patch: {
+            opened_on_date: previous?.opened_on_date ?? null,
+            due_on_date: previous?.due_on_date ?? null,
+          },
+        }));
+        if (openedEntries.length === 1) {
+          const { item, productName } = openedEntries[0];
+          const label = item.product_name || productName;
+          const locSuffix = item.location_name
+            ? t("products.toasts.fromLocation", { location: item.location_name })
+            : "";
+          showUndoToast(undoItems, t("products.toasts.openedSingle", { name: label, location: locSuffix }));
+        } else {
+          showUndoToast(undoItems, t("products.toasts.openedMany", { count: openedEntries.length }));
+        }
+      }
+      invalidateInventoryQueries(qc);
+      void qc.invalidateQueries({ queryKey: ["product"] });
+    } finally {
+      setBulkAction(null);
+    }
+  };
+
   const handleBulkConsume = async () => {
     const targets = activeSelectedProducts.filter((p) => p.in_stock_count > 0);
     if (targets.length === 0) return;
@@ -507,9 +631,9 @@ export const ProductsPage: React.FC = () => {
           const locSuffix = item.location_name
             ? t("products.toasts.fromLocation", { location: item.location_name })
             : "";
-          showUndoToast([item.id], t("products.toasts.consumedSingle", { name: label, location: locSuffix }));
+          showConsumeUndoToast([item.id], t("products.toasts.consumedSingle", { name: label, location: locSuffix }));
         } else {
-          showUndoToast(
+          showConsumeUndoToast(
             consumedItems.map((item) => item.id),
             t("products.toasts.consumedMany", { count: consumedItems.length })
           );
@@ -573,7 +697,7 @@ export const ProductsPage: React.FC = () => {
         } else {
           message = t("products.toasts.consumedMany", { count: consumedItems.length });
         }
-        showUndoToast(
+        showConsumeUndoToast(
           consumedItems.map((item) => item.id),
           message
         );
@@ -615,7 +739,7 @@ export const ProductsPage: React.FC = () => {
         );
       }
       if (spoiledItems.length > 0) {
-        showUndoToast(
+        showConsumeUndoToast(
           spoiledItems.map((item) => item.id),
           spoiledItems.length === 1
             ? t("products.toasts.markedSpoiledSingle", { name: spoiledItems[0].product_name || targets[0].name })
@@ -1671,16 +1795,30 @@ export const ProductsPage: React.FC = () => {
                       )}
                     </div>
                     {quickActionsEnabled && p.in_stock_count > 0 && (
-                      <button
-                        type="button"
-                        disabled={consumingIds.includes(p.id)}
-                        aria-label={t("products.quickConsumeAria", { name: p.name })}
-                        onClick={() => void handleQuickConsume(p)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
-                      >
-                        <Check className="h-3 w-3" />
-                        <span>{t("products.consume")}</span>
-                      </button>
+                      <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
+                        {(p.unopened_count ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            disabled={openingIds.includes(p.id) || consumingIds.includes(p.id)}
+                            aria-label={t("products.quickOpenAria", { name: p.name })}
+                            onClick={() => void handleQuickOpen(p)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
+                          >
+                            <PackageOpen className="h-3 w-3" />
+                            <span>{t("products.open")}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={consumingIds.includes(p.id) || openingIds.includes(p.id)}
+                          aria-label={t("products.quickConsumeAria", { name: p.name })}
+                          onClick={() => void handleQuickConsume(p)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>{t("products.consume")}</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1791,7 +1929,7 @@ export const ProductsPage: React.FC = () => {
                     </button>
                   </th>
                   {quickActionsEnabled && (
-                    <th className="w-24 whitespace-nowrap py-2.5 pr-4 text-right font-semibold">
+                    <th className="w-px whitespace-nowrap py-2.5 pr-4 text-right font-semibold">
                       <span className="sr-only">{t("common.actions")}</span>
                     </th>
                   )}
@@ -1874,16 +2012,30 @@ export const ProductsPage: React.FC = () => {
                           onClick={(e) => e.stopPropagation()}
                         >
                           {p.in_stock_count > 0 ? (
-                            <button
-                              type="button"
-                              disabled={consumingIds.includes(p.id)}
-                              aria-label={t("products.quickConsumeAria", { name: p.name })}
-                              onClick={() => void handleQuickConsume(p)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
-                            >
-                              <Check className="h-3 w-3" />
-                              <span>{t("products.consume")}</span>
-                            </button>
+                            <div className="flex shrink-0 items-center justify-end gap-1.5">
+                              {(p.unopened_count ?? 0) > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={openingIds.includes(p.id) || consumingIds.includes(p.id)}
+                                  aria-label={t("products.quickOpenAria", { name: p.name })}
+                                  onClick={() => void handleQuickOpen(p)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
+                                >
+                                  <PackageOpen className="h-3 w-3" />
+                                  <span>{t("products.open")}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={consumingIds.includes(p.id) || openingIds.includes(p.id)}
+                                aria-label={t("products.quickConsumeAria", { name: p.name })}
+                                onClick={() => void handleQuickConsume(p)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
+                              >
+                                <Check className="h-3 w-3" />
+                                <span>{t("products.consume")}</span>
+                              </button>
+                            </div>
                           ) : null}
                         </td>
                       )}
@@ -1901,6 +2053,7 @@ export const ProductsPage: React.FC = () => {
         totalVisibleCount={visibleItems.length}
         allSelected={allSelected}
         inStockSelectedCount={inStockSelectedCount}
+        unopenedSelectedCount={unopenedSelectedCount}
         hasMultiStockSelected={hasMultiStockSelected}
         removableManualCount={removableManualCount}
         addableToListCount={addableToListCount}
@@ -1911,6 +2064,7 @@ export const ProductsPage: React.FC = () => {
           clearListSelection(currentListUrl);
         }}
         onToggleSelectAll={toggleSelectAll}
+        onOpen={() => void handleBulkOpen()}
         onConsume={() => void handleBulkConsume()}
         onConsumeAll={() => void handleBulkConsumeAll()}
         onMarkSpoiled={() => void handleBulkMarkSpoiled()}
@@ -2280,82 +2434,86 @@ export const ProductsPage: React.FC = () => {
         />
       )}
 
-      {(bulkError || quickConsumeError) && (
-        <div
-          role="alert"
-          data-testid="products-error-toast"
-          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 shadow-2xl dark:border-rose-500/40 dark:bg-rose-950/95 dark:text-rose-200 lg:bottom-6"
-        >
-          <span>{bulkError || quickConsumeError}</span>
-          <button
-            type="button"
-            aria-label={t("products.toasts.dismissErrorAria")}
-            onClick={() => {
-              setBulkError(null);
-              setQuickConsumeError(null);
-            }}
-            className="rounded p-0.5 hover:bg-rose-200/60 dark:hover:bg-rose-900"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {undoToast && (
-        <div
-          role="status"
-          data-testid="quick-consume-toast"
-          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 lg:bottom-6"
-        >
-          <span className="truncate font-medium">{undoToast.message}</span>
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              disabled={undoToast.undoing}
-              onClick={() => void handleUndoConsume()}
-              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
+      {(bulkError || quickConsumeError || undoToast || statusToast) && (
+        <div className="pointer-events-none fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md flex-col gap-2 lg:bottom-6">
+          {(bulkError || quickConsumeError) && (
+            <div
+              role="alert"
+              data-testid="products-error-toast"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 shadow-2xl dark:border-rose-500/40 dark:bg-rose-950/95 dark:text-rose-200"
             >
-              <RotateCcw className="h-3 w-3" />
-              {undoToast.undoing ? t("products.toasts.undoing") : t("products.toasts.undo")}
-            </button>
-            <button
-              type="button"
-              aria-label={t("products.toasts.dismissToastAria")}
-              onClick={dismissUndoToast}
-              className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {statusToast && (
-        <div
-          role="status"
-          data-testid="bulk-status-toast"
-          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 lg:bottom-6"
-        >
-          <span className="truncate font-medium">{statusToast.message}</span>
-          <div className="flex shrink-0 items-center gap-2">
-            {statusToast.linkTo && statusToast.linkLabel && (
-              <Link
-                to={statusToast.linkTo}
-                onClick={dismissStatusToast}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
+              <span>{bulkError || quickConsumeError}</span>
+              <button
+                type="button"
+                aria-label={t("products.toasts.dismissErrorAria")}
+                onClick={() => {
+                  setBulkError(null);
+                  setQuickConsumeError(null);
+                }}
+                className="rounded p-0.5 hover:bg-rose-200/60 dark:hover:bg-rose-900"
               >
-                {statusToast.linkLabel}
-              </Link>
-            )}
-            <button
-              type="button"
-              aria-label={t("products.toasts.dismissStatusAria")}
-              onClick={dismissStatusToast}
-              className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {undoToast && (
+            <div
+              role="status"
+              data-testid="quick-consume-toast"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100"
             >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+              <span className="truncate font-medium">{undoToast.message}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={undoToast.undoing}
+                  onClick={() => void handleUndoConsume()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {undoToast.undoing ? t("products.toasts.undoing") : t("products.toasts.undo")}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("products.toasts.dismissToastAria")}
+                  onClick={dismissUndoToast}
+                  className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {statusToast && (
+            <div
+              role="status"
+              data-testid="bulk-status-toast"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100"
+            >
+              <span className="truncate font-medium">{statusToast.message}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                {statusToast.linkTo && statusToast.linkLabel && (
+                  <Link
+                    to={statusToast.linkTo}
+                    onClick={dismissStatusToast}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
+                  >
+                    {statusToast.linkLabel}
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  aria-label={t("products.toasts.dismissStatusAria")}
+                  onClick={dismissStatusToast}
+                  className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

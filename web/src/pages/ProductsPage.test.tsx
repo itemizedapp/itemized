@@ -2140,7 +2140,7 @@ describe("ProductsPage bulk Consume All", () => {
 
     const errorToast = await screen.findByTestId("products-error-toast");
     expect(errorToast).toHaveAttribute("role", "alert");
-    expect(errorToast).toHaveClass("fixed");
+    expect(errorToast.closest(".fixed")).toBeInTheDocument();
     fireEvent.click(within(errorToast).getByRole("button", { name: "Dismiss error" }));
     expect(screen.queryByTestId("products-error-toast")).not.toBeInTheDocument();
   });
@@ -2245,5 +2245,311 @@ describe("ProductsPage bulk Consume All", () => {
     const table = await screen.findByTestId("products-table");
     expect(within(table).getByText("Pasta")).toBeInTheDocument();
     expect(within(table).queryByText(/Spaghetti 16 oz Box/)).not.toBeInTheDocument();
+  });
+
+  it("supports inline quick Open with Undo restoring opened_on_date and due_on_date, PDF printing, print warnings, and in-flight disabling", async () => {
+    vi.mocked(openPDFForPrint).mockClear();
+    let quickActionsEnabled = true;
+    let resolveOpen!: (res: Response) => void;
+    const openCalls: string[] = [];
+    const undoCalls: Array<{ url: string; body: unknown }> = [];
+
+    const products = [
+      {
+        id: 1,
+        name: "Olive Oil",
+        category_id: 1,
+        category_name: "Pantry",
+        default_location_id: 1,
+        default_location_name: "Shelf",
+        default_due_days: null,
+        calculated_due_days: null,
+        default_due_days_on_open: null,
+        default_due_days_on_freeze: null,
+        default_due_days_on_thaw: null,
+        use_average_for_due_date: false,
+        minimum_value: null,
+        manually_added_to_shopping_list: false,
+        in_stock_count: 2,
+        unopened_count: 1,
+        next_due_on_date: "2026-12-30",
+        next_location_name: "Shelf",
+        on_shopping_list: false,
+        low_stock: false,
+        low_stock_amount: null,
+        due_soon: false,
+        overdue: false,
+      },
+      {
+        id: 2,
+        name: "Vinegar",
+        category_id: 1,
+        category_name: "Pantry",
+        default_location_id: 1,
+        default_location_name: "Shelf",
+        default_due_days: null,
+        calculated_due_days: null,
+        default_due_days_on_open: 30,
+        default_due_days_on_freeze: null,
+        default_due_days_on_thaw: null,
+        use_average_for_due_date: false,
+        minimum_value: null,
+        manually_added_to_shopping_list: false,
+        in_stock_count: 1,
+        unopened_count: 0,
+        next_due_on_date: "2026-12-28",
+        next_location_name: "Shelf",
+        on_shopping_list: false,
+        low_stock: false,
+        low_stock_amount: null,
+        due_soon: false,
+        overdue: false,
+      },
+      {
+        id: 3,
+        name: "Salt",
+        category_id: 1,
+        category_name: "Pantry",
+        default_location_id: 1,
+        default_location_name: "Shelf",
+        default_due_days: null,
+        calculated_due_days: null,
+        default_due_days_on_open: null,
+        default_due_days_on_freeze: null,
+        default_due_days_on_thaw: null,
+        use_average_for_due_date: false,
+        minimum_value: null,
+        manually_added_to_shopping_list: false,
+        in_stock_count: 0,
+        unopened_count: 0,
+        next_due_on_date: null,
+        next_location_name: "",
+        on_shopping_list: false,
+        low_stock: false,
+        low_stock_amount: null,
+        due_soon: false,
+        overdue: false,
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: quickActionsEnabled },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(JSON.stringify({ products }), { status: 200 });
+        }
+        if (url === "/api/products/1/open-next" && init?.method === "POST") {
+          openCalls.push(url);
+          return new Promise<Response>((resolve) => {
+            resolveOpen = resolve;
+          });
+        }
+        if (url === "/api/items/71" && init?.method === "PATCH") {
+          undoCalls.push({ url, body: JSON.parse(String(init.body)) });
+          return new Response(JSON.stringify({ item: { id: 71, opened_on_date: null, due_on_date: "2026-12-30" } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [] }), { status: 200 });
+      })
+    );
+
+    const first = renderProductsPageWithLayout("/?status=all");
+    // Unopened Olive Oil shows Open + Consume (card + table), even without default_due_days_on_open.
+    const oilOpenBtns = await screen.findAllByRole("button", { name: "Quick open Olive Oil" });
+    expect(oilOpenBtns.length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByRole("button", { name: "Quick consume Olive Oil" }).length).toBeGreaterThanOrEqual(2);
+    // Open sits to the left of Consume in the same container.
+    expect(oilOpenBtns[0].nextElementSibling).toHaveAttribute("aria-label", "Quick consume Olive Oil");
+    // Mobile card quick-action group stays right-aligned when footer wraps.
+    const cardList = screen.getByTestId("products-card-list");
+    expect(within(cardList).getByRole("button", { name: "Quick open Olive Oil" }).parentElement).toHaveClass("ml-auto");
+    expect(within(cardList).getByRole("button", { name: "Quick consume Vinegar" }).parentElement).toHaveClass("ml-auto");
+    // Already-opened Vinegar hides Open but keeps Consume.
+    expect(screen.queryByRole("button", { name: "Quick open Vinegar" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Quick consume Vinegar" }).length).toBeGreaterThanOrEqual(2);
+    // Out-of-stock Salt shows neither Open nor Consume.
+    expect(screen.queryByRole("button", { name: "Quick open Salt" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Quick consume Salt" })).not.toBeInTheDocument();
+
+    // Clicking Open disables both Open and Consume for Olive Oil while in flight.
+    fireEvent.click(oilOpenBtns[0]);
+    await waitFor(() => expect(openCalls).toEqual(["/api/products/1/open-next"]));
+    for (const btn of screen.getAllByRole("button", { name: "Quick open Olive Oil" })) {
+      expect(btn).toBeDisabled();
+    }
+    for (const btn of screen.getAllByRole("button", { name: "Quick consume Olive Oil" })) {
+      expect(btn).toBeDisabled();
+    }
+
+    // Resolve with pdf_urls and print_warnings.
+    resolveOpen(
+      new Response(
+        JSON.stringify({
+          item: { id: 71, product_id: 1, product_name: "Olive Oil", location_name: "Shelf", opened_on_date: "2026-12-23", due_on_date: "2026-12-30" },
+          previous: { id: 71, product_id: 1, product_name: "Olive Oil", location_name: "Shelf", opened_on_date: null, due_on_date: "2026-12-30" },
+          pdf_urls: ["/api/labels/item/71/pdf"],
+          print_warnings: ["Printer offline"],
+        }),
+        { status: 200 }
+      )
+    );
+
+    await waitFor(() => expect(openPDFForPrint).toHaveBeenCalledWith("/api/labels/item/71/pdf"));
+    const toast = await screen.findByTestId("quick-consume-toast");
+    expect(toast).toHaveTextContent("Opened 1 Olive Oil from Shelf");
+    expect(screen.getByTestId("products-error-toast")).toHaveTextContent("Label print warning: Printer offline");
+
+    // Clicking Undo restores both opened_on_date and due_on_date.
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(undoCalls).toEqual([{ url: "/api/items/71", body: { opened_on_date: null, due_on_date: "2026-12-30" } }])
+    );
+    await waitFor(() => expect(screen.queryByTestId("quick-consume-toast")).not.toBeInTheDocument());
+
+    // When quick_actions_enabled is false, inline Open and Consume are hidden.
+    first.unmount();
+    quickActionsEnabled = false;
+    renderProductsPageWithLayout("/?status=all");
+    await screen.findByTestId("products-table");
+    expect(screen.queryByRole("button", { name: "Quick open Olive Oil" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Quick consume Olive Oil" })).not.toBeInTheDocument();
+  });
+
+  it("supports bulk Open in More menu (including when quick actions are disabled) with partial failure and batch Undo", async () => {
+    let failSecond = false;
+    let quickActionsEnabled = true;
+    const openCalls: string[] = [];
+    const undoCalls: Array<{ url: string; body: unknown }> = [];
+
+    const products = [
+      {
+        ...RICH_MOCK_PRODUCTS[0],
+        id: 1,
+        name: "Olive Oil",
+        in_stock_count: 2,
+        unopened_count: 1,
+      },
+      {
+        ...RICH_MOCK_PRODUCTS[0],
+        id: 2,
+        name: "Balsamic Vinegar",
+        in_stock_count: 2,
+        unopened_count: 2,
+      },
+      {
+        ...RICH_MOCK_PRODUCTS[0],
+        id: 3,
+        name: "Open Soy Sauce",
+        in_stock_count: 1,
+        unopened_count: 0,
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member", quick_actions_enabled: quickActionsEnabled },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products?")) {
+          return new Response(JSON.stringify({ products }), { status: 200 });
+        }
+        if (url === "/api/products/1/open-next" && init?.method === "POST") {
+          openCalls.push(url);
+          return new Response(
+            JSON.stringify({
+              item: { id: 201, product_id: 1, product_name: "Olive Oil", location_name: "Shelf", opened_on_date: "2026-12-23", due_on_date: "2026-12-30" },
+              previous: { id: 201, product_id: 1, product_name: "Olive Oil", location_name: "Shelf", opened_on_date: null, due_on_date: "2027-06-01" },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/2/open-next" && init?.method === "POST") {
+          openCalls.push(url);
+          if (failSecond) {
+            return new Response(JSON.stringify({ error: "open failed" }), { status: 500 });
+          }
+          return new Response(
+            JSON.stringify({
+              item: { id: 202, product_id: 2, product_name: "Balsamic Vinegar", location_name: "Shelf", opened_on_date: "2026-12-23", due_on_date: "2027-01-15" },
+              previous: { id: 202, product_id: 2, product_name: "Balsamic Vinegar", location_name: "Shelf", opened_on_date: null, due_on_date: null },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/items/") && init?.method === "PATCH") {
+          undoCalls.push({ url, body: JSON.parse(String(init.body)) });
+          return new Response(JSON.stringify({ item: { id: Number(url.split("/").pop()) } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ categories: [], locations: [] }), { status: 200 });
+      })
+    );
+
+    // 1. Selecting only already-opened product hides Open in More menu.
+    const view1 = renderProductsPageWithLayout("/?status=all");
+    const table1 = await screen.findByTestId("products-table");
+    fireEvent.click(within(table1).getByRole("checkbox", { name: "Select Open Soy Sauce" }));
+    fireEvent.click(screen.getByTestId("products-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
+    expect(screen.queryByRole("menuitem", { name: "Open" })).not.toBeInTheDocument();
+
+    // Close the menu before adding unopened products, then reopen it.
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // 2. Selecting all 3 opens only the 2 unopened products and batch Undo restores both items.
+    fireEvent.click(within(table1).getByRole("checkbox", { name: "Select Olive Oil" }));
+    fireEvent.click(within(table1).getByRole("checkbox", { name: "Select Balsamic Vinegar" }));
+    fireEvent.click(screen.getByTestId("products-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(within(screen.getByTestId("bulk-more-menu")).getByRole("menuitem", { name: "Open" }));
+
+    await waitFor(() => expect(openCalls).toEqual(["/api/products/1/open-next", "/api/products/2/open-next"]));
+    const toast = await screen.findByTestId("quick-consume-toast");
+    expect(toast).toHaveTextContent("Opened 2 items");
+    expect(screen.queryByTestId("products-bulk-bar")).not.toBeInTheDocument();
+
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(undoCalls).toEqual([
+        { url: "/api/items/201", body: { opened_on_date: null, due_on_date: "2027-06-01" } },
+        { url: "/api/items/202", body: { opened_on_date: null, due_on_date: null } },
+      ])
+    );
+
+    // 3. Partial failure with quick_actions_enabled: false keeps failed ID selected and shows error + Undo.
+    view1.unmount();
+    quickActionsEnabled = false;
+    failSecond = true;
+    openCalls.length = 0;
+
+    renderProductsPageWithLayout("/?status=all");
+    const table2 = await screen.findByTestId("products-table");
+    fireEvent.click(within(table2).getByRole("checkbox", { name: "Select Olive Oil" }));
+    fireEvent.click(within(table2).getByRole("checkbox", { name: "Select Balsamic Vinegar" }));
+    fireEvent.click(screen.getByTestId("products-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(within(screen.getByTestId("bulk-more-menu")).getByRole("menuitem", { name: "Open" }));
+
+    await waitFor(() => expect(screen.getByTestId("products-error-toast")).toHaveTextContent("Failed to open 1 of 2 product(s)."));
+    expect(await screen.findByTestId("quick-consume-toast")).toHaveTextContent("Opened 1 Olive Oil from Shelf");
+    expect(within(table2).getByRole("checkbox", { name: "Select Olive Oil" })).not.toBeChecked();
+    expect(within(table2).getByRole("checkbox", { name: "Select Balsamic Vinegar" })).toBeChecked();
   });
 });

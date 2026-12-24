@@ -35,7 +35,7 @@ Every user can open **Settings → Account & Preferences** to:
 
 - Update their email address or change their password (enter your current password and a new password of at least 8 characters).
 - Choose an **Appearance** theme (**System**, **Light**, or **Dark**).
-- Switch **Quick Actions** between **Enabled** and **Disabled** (enabled by default, showing one-tap **Consume** and **Add to Cart** buttons; disable if you scan printed item labels and prefer marking specific units consumed).
+- Switch **Quick Actions** between **Enabled** and **Disabled** (enabled by default, showing one-tap **Open**, **Consume**, and **Add to Cart** buttons; disable if you scan printed labels instead).
 - Choose **Scanner Camera** (**Auto**, **On**, or **Off** — saved on this device/browser only): **Auto** starts the camera on mobile and keeps it off on desktop, **On** always starts it (including desktop webcams), and **Off** keeps it hidden and auto-focuses the barcode input for USB/Bluetooth hardware scanners while leaving the manual **Camera** button available.
 
 ## Managing household users
