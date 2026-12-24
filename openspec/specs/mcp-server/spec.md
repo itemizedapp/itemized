@@ -7,11 +7,15 @@ TBD Purpose. Update Purpose after archive.
 ## Requirements
 
 ### Requirement: MCP server endpoint with streamable HTTP transport
-The system SHALL expose an MCP (Model Context Protocol) server at `/mcp` (joined to the resolved deployment prefix) using streamable HTTP transport. The endpoint SHALL be registered behind the existing authentication middleware. The MCP server SHALL call shared business logic functions in-process rather than proxying through HTTP endpoints.
+The system SHALL expose an MCP (Model Context Protocol) server at `/mcp` (joined to the resolved deployment prefix) using streamable HTTP transport. The endpoint SHALL be registered behind the existing authentication middleware. The MCP server SHALL invoke REST API route handlers in-process with the authenticated context of the current request, rather than calling a separate business logic layer. The endpoint SHALL be stateless.
 
 #### Scenario: Authenticated client connects to MCP endpoint
 - **WHEN** a client sends a streamable HTTP request to `/mcp` with a valid `Authorization: Bearer itm_...` header
 - **THEN** the system establishes an MCP session and responds to JSON-RPC messages (initialize, tools/list, tools/call)
+
+#### Scenario: Each call runs as its caller
+- **WHEN** a client sends a tool call
+- **THEN** it runs as the user who authenticated that request, and no MCP session ID carries identity between requests
 
 #### Scenario: Unauthenticated request to MCP endpoint is rejected
 - **WHEN** a client sends a request to `/mcp` without a valid Bearer token or session cookie
@@ -48,7 +52,7 @@ MCP tools SHALL enforce the same `admin`/`member` role checks as their REST API 
 - **THEN** the system performs the operation and returns the result
 
 ### Requirement: MCP tool surface
-The MCP server SHALL expose tools for the common inventory operations and for creating, updating and deleting products, variants, barcodes, categories, locations and items. Tools SHALL call shared business logic functions in-process. Browser-only authentication flows, SSE events, binary image endpoints, label printing, store layouts, UPC/AI classification, settings management, notification management, custom field definition management and user administration SHALL NOT be included.
+The MCP server SHALL expose tools for the common inventory operations and for creating, updating and deleting products, variants, barcodes, categories, locations and items. Tools SHALL invoke their corresponding REST API handlers in-process. Browser-only authentication flows, SSE events, binary image endpoints, label printing, store layouts, UPC/AI classification, settings management, notification management, custom field definition management and user administration SHALL NOT be included.
 
 #### Scenario: List tools returns available tools
 - **WHEN** an authenticated client sends `tools/list` to the MCP endpoint
@@ -56,7 +60,7 @@ The MCP server SHALL expose tools for the common inventory operations and for cr
 
 #### Scenario: Tool call executes shared business logic
 - **WHEN** an authenticated client sends `tools/call` with a valid tool name and arguments
-- **THEN** the system executes the corresponding shared business logic function in-process and returns the result as MCP tool output
+- **THEN** the system invokes the corresponding REST API handler in-process and returns the result as MCP tool output
 
 #### Scenario: Unknown tool name returns error
 - **WHEN** a client sends `tools/call` with an unrecognized tool name
@@ -67,7 +71,7 @@ The MCP server SHALL expose tools for the common inventory operations and for cr
 - **THEN** the system returns a JSON-RPC error with code -32602 (invalid params) describing the validation failure
 
 ### Requirement: MCP product tools
-The MCP server SHALL expose tools for creating, updating, and deleting products, and for consuming items at the product level. All tools SHALL call shared business logic and enforce the same validation and role checks as their REST equivalents. Deleting a product also deletes its variants, barcodes and items, and the tool description SHALL say so.
+The MCP server SHALL expose tools for creating, updating, and deleting products, and for consuming items at the product level. All tools SHALL invoke their REST API equivalent handlers in-process and enforce the same validation and role checks. Deleting a product also deletes its variants, barcodes and items, and the tool description SHALL say so.
 
 Tools: create_product, update_product, delete_product, consume_next_item, consume_all_items.
 
@@ -100,7 +104,7 @@ Tools: create_product, update_product, delete_product, consume_next_item, consum
 - **THEN** the system consumes all unconsumed items for that product and returns the count
 
 ### Requirement: MCP variant tools
-The MCP server SHALL expose tools for creating, updating, and deleting product variants. All tools SHALL call shared business logic and enforce the same validation and role checks as their REST equivalents.
+The MCP server SHALL expose tools for creating, updating, and deleting product variants. All tools SHALL invoke their REST API equivalent handlers in-process and enforce the same validation and role checks.
 
 Tools: create_variant, update_variant, delete_variant.
 
@@ -117,7 +121,7 @@ Tools: create_variant, update_variant, delete_variant.
 - **THEN** the system deletes the variant and returns success
 
 ### Requirement: MCP barcode tools
-The MCP server SHALL expose tools for creating and deleting barcodes on variants. All tools SHALL call shared business logic and enforce the same validation and role checks as their REST equivalents.
+The MCP server SHALL expose tools for creating and deleting barcodes on variants. All tools SHALL invoke their REST API equivalent handlers in-process and enforce the same validation and role checks.
 
 Tools: create_barcode, delete_barcode.
 
@@ -134,7 +138,7 @@ Tools: create_barcode, delete_barcode.
 - **THEN** the system deletes the barcode and returns success
 
 ### Requirement: MCP category tools
-The MCP server SHALL expose tools for creating, reading, updating, and deleting categories. All tools SHALL call shared business logic and enforce the same validation and role checks as their REST equivalents.
+The MCP server SHALL expose tools for creating, reading, updating, and deleting categories. All tools SHALL invoke their REST API equivalent handlers in-process and enforce the same validation and role checks.
 
 Tools: create_category, get_category, update_category, delete_category.
 
@@ -155,7 +159,7 @@ Tools: create_category, get_category, update_category, delete_category.
 - **THEN** the system deletes the category and returns success
 
 ### Requirement: MCP location tools
-The MCP server SHALL expose tools for creating, reading, updating, and deleting locations. All tools SHALL call shared business logic and enforce the same validation and role checks as their REST equivalents.
+The MCP server SHALL expose tools for creating, reading, updating, and deleting locations. All tools SHALL invoke their REST API equivalent handlers in-process and enforce the same validation and role checks.
 
 Tools: create_location, get_location, update_location, delete_location.
 
@@ -176,9 +180,15 @@ Tools: create_location, get_location, update_location, delete_location.
 - **THEN** the system deletes the location and returns success
 
 ### Requirement: MCP item tools
-The MCP server SHALL expose tools for creating, updating, deleting, opening, and transferring stock items. All tools SHALL call shared business logic and enforce the same validation and role checks as their REST equivalents.
+The MCP server SHALL expose tools for creating, updating, deleting, opening, and transferring stock items. All tools SHALL invoke their REST API equivalent handlers in-process and enforce the same validation and role checks.
 
 Tools: create_items, update_item, delete_item, open_item, transfer_item.
+
+No MCP tool SHALL print labels. Where a REST handler prints, the tool SHALL disable printing or use a non-printing function.
+
+#### Scenario: Stock tools do not print
+- **WHEN** a client creates, opens or transfers items of a product with per-item labels
+- **THEN** no print job is queued
 
 #### Scenario: Create items via MCP
 - **WHEN** an authenticated client calls `create_items` with a valid product_id, quantity, and optional location, dates, and measurements
