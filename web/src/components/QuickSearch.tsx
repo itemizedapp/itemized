@@ -60,6 +60,7 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [activeIndex, setActiveIndex] = useState(0);
 
+  const hasRawQuery = query.length > 0;
   const trimmedQuery = query.trim();
   const hasQuery = trimmedQuery.length > 0;
 
@@ -179,27 +180,22 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
               onChange={(e) => onQueryChange(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={t("quickSearch.searchPlaceholder")}
-              className="w-full bg-transparent py-3 pl-7 pr-8 text-base text-slate-900 placeholder-slate-400 outline-none dark:text-white dark:placeholder-slate-500 sm:text-sm"
+              className="w-full bg-transparent py-3 pl-7 pr-2 text-base text-slate-900 placeholder-slate-400 outline-none dark:text-white dark:placeholder-slate-500 sm:text-sm"
             />
-            {query && (
-              <button
-                type="button"
-                aria-label={t("quickSearch.clearSearch")}
-                onClick={() => {
-                  onQueryChange("");
-                  inputRef.current?.focus();
-                }}
-                className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
           </div>
-          {onClose && (
+          {(hasRawQuery || onClose) && (
             <button
               type="button"
-              aria-label={t("quickSearch.closeQuickSearch")}
-              onClick={onClose}
+              aria-label={hasRawQuery ? t("quickSearch.clearSearch") : t("quickSearch.closeQuickSearch")}
+              title={hasRawQuery ? t("quickSearch.clearSearch") : t("quickSearch.closeQuickSearch")}
+              onClick={
+                hasRawQuery
+                  ? () => {
+                      onQueryChange("");
+                      inputRef.current?.focus();
+                    }
+                  : onClose
+              }
               className="shrink-0 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <X className="h-4 w-4" />

@@ -259,4 +259,67 @@ describe("QuickSearch", () => {
     expect(options[0]).toHaveTextContent("Pasta · Spaghetti 16 oz Box");
     expect(options[1]).toHaveTextContent("Meal Prep · Penne 16 oz Box, Whole Wheat Penne +1 more");
   });
+
+  it("renders a single header X button that clears text or whitespace before dismissing, while Escape dismisses immediately", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ products: [] }), { status: 200 }))
+    );
+
+    const onClose = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <QuickSearchModal open={true} onClose={onClose} onSelectProduct={vi.fn()} />
+      </QueryClientProvider>
+    );
+
+    const input = screen.getByPlaceholderText("Search products...") as HTMLInputElement;
+
+    // Empty modal renders only Close Quick Search
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    const initialBtn = screen.getByRole("button", { name: "Close Quick Search" });
+    expect(initialBtn).toHaveAttribute("title", "Close Quick Search");
+    expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
+
+    // Non-empty text shows only Clear search in the same fixed slot
+    fireEvent.change(input, { target: { value: "milk" } });
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    const clearBtn = screen.getByRole("button", { name: "Clear search" });
+    expect(clearBtn).toHaveAttribute("title", "Clear search");
+    expect(screen.queryByRole("button", { name: "Close Quick Search" })).not.toBeInTheDocument();
+
+    // First click clears text, keeps modal open, and refocuses the input
+    input.blur();
+    fireEvent.click(clearBtn);
+    expect(input.value).toBe("");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(input).toHaveFocus();
+
+    // Second click once empty dismisses the modal
+    const closeBtn = screen.getByRole("button", { name: "Close Quick Search" });
+    expect(closeBtn).toHaveAttribute("title", "Close Quick Search");
+    fireEvent.click(closeBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Whitespace-only input also renders only Clear search and clears first
+    onClose.mockClear();
+    fireEvent.change(input, { target: { value: "   " } });
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Close Quick Search" })).not.toBeInTheDocument();
+    const whitespaceClearBtn = screen.getByRole("button", { name: "Clear search" });
+    expect(whitespaceClearBtn).toHaveAttribute("title", "Clear search");
+
+    input.blur();
+    fireEvent.click(whitespaceClearBtn);
+    expect(input.value).toBe("");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(input).toHaveFocus();
+
+    // Escape still dismisses immediately even when text is entered
+    fireEvent.change(input, { target: { value: "milk" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
