@@ -7,6 +7,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.22.0] - 2026-12-24
+
+1.22.0 brings this fork up to date with upstream v1.21.0, picking up everything upstream shipped in 1.19.0 through 1.21.0: QR code and camera scanning in Quick Search, variant-name search, the one-tap Quick Open action, custom OIDC scopes with group-based admin mapping, UI internationalization, and version-aware update checks. The MCP server for AI assistants (introduced in this fork's 1.18.0) is retained and now runs on the latest upstream code, with category default locations, due-date disabling, and stricter item validation wired through the shared logic both REST and MCP use. No manual migration steps or new required environment variables—pull the new image or replace the binary and restart.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action is required.
+
+### Changed
+
+- **Fork sync with upstream 1.21.0.** This release brings the fork up to date with upstream v1.21.0, picking up all upstream changes from 1.19.0 through 1.21.0 (documented in their own sections below). The MCP server introduced in the fork's 1.18.0 is retained and now runs on the latest upstream code, including category default locations, due-date disabling, and the Quick Open action.
+
+### Fixed
+
+- **MCP calls run as the caller.** An MCP session ID no longer carries the identity of whoever opened it into later requests; the endpoint is now stateless.
+
 ## [1.21.0] - 2026-12-23
 
 1.21.0 upgrades search and inventory workflows. Quick Search now matches product variant names and accepts scanned label QR codes, retail barcodes, and optional camera input, while inventory lists gain a one-tap **Quick Open** action for the next unopened unit. Administrators can configure custom OIDC scopes and map an OIDC group claim to the Admin role, standalone instances check for updates immediately after upgrading, and Quick Search now has a single clear/dismiss button.
@@ -717,7 +734,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.21.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.22.0...HEAD
+[1.22.0]: https://github.com/itemizedapp/itemized/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/itemizedapp/itemized/compare/v1.20.2...v1.21.0
 [1.20.2]: https://github.com/itemizedapp/itemized/compare/v1.20.1...v1.20.2
 [1.20.1]: https://github.com/itemizedapp/itemized/compare/v1.20.0...v1.20.1
