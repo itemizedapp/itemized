@@ -1,1 +1,0 @@
-- **Single clear/dismiss button in Quick Search modal.** Typing in Quick Search now shows a single `X` button that clears the query first and dismisses the modal on a second click, eliminating the duplicate adjacent `X` buttons.

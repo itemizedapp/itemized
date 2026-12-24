@@ -1,1 +1,0 @@
-- **QR code and camera scanning in Quick Search.** Scan itemized label QR codes (`/go/{i,p,l}/{id}`), legacy UUIDs, or retail/custom barcodes directly into Quick Search using a hardware scanner or the new optional camera toggle (off by default on all devices) to jump straight to label quick-action pages or browse matching products.
