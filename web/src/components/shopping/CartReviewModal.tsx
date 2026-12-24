@@ -31,11 +31,13 @@ import {
 import { BarcodeScanner } from "../BarcodeScanner";
 import {
   EMPTY_MEASUREMENT,
+  hasPositiveMeasurement,
   MeasurementDraft,
   measurementFromEntity,
   measurementFromLLM,
   measurementToPayload,
   measurementToVariantWorkflowPayload,
+  resolveItemMeasurementDraft,
 } from "../MeasurementFields";
 import { ModalSheet } from "../ModalBackdrop";
 import { computeDefaultDueISO, localTodayISO } from "../../utils/dueDate";
@@ -203,6 +205,25 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     enabled: activeProductId > 0,
   });
   const variants = productDetail?.variants || [];
+  const effectiveUseItemMeasurements = Boolean(
+    productDetail?.product?.use_item_measurements ?? activeCartItem?.use_item_measurements
+  );
+  const productMeasSource = useMemo(() => {
+    if (productDetail?.product) return productDetail.product;
+    if (activeCartItem) {
+      return {
+        volume_value: activeCartItem.product_volume_value ?? null,
+        volume_unit: activeCartItem.product_volume_unit ?? null,
+        weight_value: activeCartItem.product_weight_value ?? null,
+        weight_unit: activeCartItem.product_weight_unit ?? null,
+        length_value: activeCartItem.product_length_value ?? null,
+        length_unit: activeCartItem.product_length_unit ?? null,
+        count_value: activeCartItem.product_count_value ?? null,
+        count_unit: activeCartItem.product_count_unit ?? null,
+      };
+    }
+    return null;
+  }, [productDetail?.product, activeCartItem]);
   const productCustomFields = useMemo(
     () => (productDetail?.category_custom_fields ?? []).filter((f) => f.scope === "product"),
     [productDetail?.category_custom_fields]
@@ -269,6 +290,9 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       if (cartMeas.type && cartMeas.unit) {
         setItemMeasurement(cartMeas);
         itemMeasInitializedKeyRef.current = activeKey;
+        if (hasPositiveMeasurement(cartMeas)) {
+          userEditedItemMeasRef.current = true;
+        }
       }
       setPriceMode(
         activeCartItem.item_price_cents != null
@@ -402,17 +426,20 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     priceMode,
   ]);
 
-  // Populate measurement draft if a variant is selected and loaded.
+  // Populate variant (and variable item) measurement drafts if a variant is selected and loaded.
   useEffect(() => {
-    if (!variantId || userEditedVarMeasRef.current) return;
+    if (!variantId) return;
     const match = variants.find((v) => v.id === variantId);
-    if (match) {
-      const draft = measurementDraftFromVariant(match);
-      if (draft.type && draft.unit && draft.value) {
-        setVariantMeasurement(draft);
-      }
+    if (!match) return;
+    const draft = measurementDraftFromVariant(match);
+    if (!hasPositiveMeasurement(draft)) return;
+    if (!userEditedVarMeasRef.current) {
+      setVariantMeasurement(draft);
     }
-  }, [variantId, variants]);
+    if (effectiveUseItemMeasurements && !userEditedItemMeasRef.current) {
+      setItemMeasurement(draft);
+    }
+  }, [variantId, variants, effectiveUseItemMeasurements]);
 
   const handleBarcodeScan = async (raw: string) => {
     const trimmed = raw.trim();
@@ -461,9 +488,12 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         if (suggested > 1 && quantity === 1) {
           setQuantity(suggested);
         }
-        const matchedVar = variants.find((v) => v.id === res.variant_id);
+        const matchedVar = res.variant ?? variants.find((v) => v.id === res.variant_id) ?? null;
         if (matchedVar) {
-          setVariantMeasurement(measurementDraftFromVariant(matchedVar));
+          setVariantMeasurement(measurementFromEntity(matchedVar));
+        }
+        if (effectiveUseItemMeasurements && !userEditedItemMeasRef.current) {
+          setItemMeasurement(resolveItemMeasurementDraft(productMeasSource, matchedVar));
         }
         setShowVariantSection(true);
         setUpcHint(null);
@@ -519,6 +549,13 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
             );
             if (!userEditedVarMeasRef.current && llmMeas.type && llmMeas.unit && llmMeas.value) {
               setVariantMeasurement(llmMeas);
+            }
+            if (
+              effectiveUseItemMeasurements &&
+              !userEditedItemMeasRef.current &&
+              hasPositiveMeasurement(llmMeas)
+            ) {
+              setItemMeasurement(llmMeas);
             }
             if (
               !userEditedVarNameRef.current &&
@@ -908,10 +945,13 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               if (id != null) {
                 setVariantCustomFields({});
               }
-              const match = variants.find((v) => v.id === id);
+              const match = id != null ? variants.find((v) => v.id === id) ?? null : null;
               if (match) {
                 setVariantName(match.name === "Default" ? "" : match.name);
                 setVariantMeasurement(measurementDraftFromVariant(match));
+              }
+              if (effectiveUseItemMeasurements && !userEditedItemMeasRef.current) {
+                setItemMeasurement(resolveItemMeasurementDraft(productMeasSource, match));
               }
             }}
             showVariantSection={showVariantSection}
@@ -933,6 +973,17 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
             onVariantMeasurementChange={(next) => {
               userEditedVarMeasRef.current = true;
               setVariantMeasurement(next);
+              if (
+                effectiveUseItemMeasurements &&
+                variantId == null &&
+                !userEditedItemMeasRef.current
+              ) {
+                setItemMeasurement(
+                  hasPositiveMeasurement(next)
+                    ? next
+                    : resolveItemMeasurementDraft(productMeasSource, null)
+                );
+              }
             }}
             scanTarget={scanTarget}
             onToggleScanTarget={setScanTarget}

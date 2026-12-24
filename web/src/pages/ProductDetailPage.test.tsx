@@ -3766,4 +3766,257 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
     expect(within(editModal).getByLabelText("Purchased Date")).toBeInTheDocument();
     expect(within(editModal).getByLabelText("Opened Date")).toBeInTheDocument();
   });
+
+  it("pre-fills Item Measurement from selected measured variants, reverts on unmeasured/default, preserves manual edits, and supports inline variant measurement", async () => {
+    const submittedBodies: Array<Record<string, unknown>> = [];
+    const varProdResponse = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        name: "Olive Oil",
+        default_location_id: 1,
+        use_item_measurements: true,
+        volume_value: null,
+        volume_unit: "ml",
+        weight_value: null,
+        weight_unit: null,
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+      },
+      variants: [
+        {
+          id: 101,
+          product_id: 1,
+          name: "Bottle 750ml",
+          volume_value: 750,
+          volume_unit: "ml",
+          weight_value: null,
+          weight_unit: null,
+          length_value: null,
+          length_unit: null,
+          count_value: null,
+          count_unit: null,
+          barcodes: [],
+        },
+        {
+          id: 102,
+          product_id: 1,
+          name: "Tin 1L",
+          volume_value: 1,
+          volume_unit: "l",
+          weight_value: null,
+          weight_unit: null,
+          length_value: null,
+          length_unit: null,
+          count_value: null,
+          count_unit: null,
+          barcodes: [],
+        },
+        {
+          id: 103,
+          product_id: 1,
+          name: "Unmeasured Refill",
+          volume_value: null,
+          volume_unit: null,
+          weight_value: null,
+          weight_unit: null,
+          length_value: null,
+          length_unit: null,
+          count_value: null,
+          count_unit: null,
+          barcodes: [],
+        },
+      ],
+      items: [],
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/products/1") {
+        return new Response(JSON.stringify(varProdResponse), { status: 200 });
+      }
+      if (url === "/api/locations") {
+        return new Response(
+          JSON.stringify({
+            locations: [{ id: 1, name: "Pantry", hierarchy_name: "Pantry", parent_id: null, is_freezer: false }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/store-layouts") {
+        return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+      }
+      if (url === "/api/workflows/purchase" && init?.method === "POST") {
+        submittedBodies.push(JSON.parse(String(init.body)));
+        return new Response(
+          JSON.stringify({ product: varProdResponse.product, items: [{ id: 99 }], print_warnings: [], pdf_urls: [] }),
+          { status: 201 }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Olive Oil");
+    fireEvent.click(screen.getByRole("button", { name: /Add Item/i }));
+    const modal = await screen.findByTestId("add-item-modal");
+
+    const variantSelect = within(modal).getByLabelText("Existing variant");
+    const measType = within(modal).getByLabelText("Item measurement type") as HTMLSelectElement;
+    const measVal = within(modal).getByLabelText("Item measurement value") as HTMLInputElement;
+    const measUnit = within(modal).getByLabelText("Item measurement unit") as HTMLSelectElement;
+
+    // Initial state: product unit-only default (ml, empty value)
+    expect(measType.value).toBe("volume");
+    expect(measVal.value).toBe("");
+    expect(measUnit.value).toBe("ml");
+
+    // Pick Variant A (750 ml) -> pre-fills
+    fireEvent.change(variantSelect, { target: { value: "101" } });
+    expect(measType.value).toBe("volume");
+    expect(measVal.value).toBe("750");
+    expect(measUnit.value).toBe("ml");
+
+    // Switch to Variant B (1 l) -> updates
+    fireEvent.change(variantSelect, { target: { value: "102" } });
+    expect(measType.value).toBe("volume");
+    expect(measVal.value).toBe("1");
+    expect(measUnit.value).toBe("l");
+
+    // Switch to unmeasured variant -> reverts to product default unit (ml, empty value)
+    fireEvent.change(variantSelect, { target: { value: "103" } });
+    expect(measType.value).toBe("volume");
+    expect(measVal.value).toBe("");
+    expect(measUnit.value).toBe("ml");
+
+    // Inline variant measurement pre-fills Item Measurement when untouched
+    fireEvent.change(variantSelect, { target: { value: "" } });
+    fireEvent.click(within(modal).getByRole("button", { name: /Variant & Barcode Details/i }));
+    fireEvent.click(within(modal).getByRole("button", { name: /Variant Measurement/i }));
+    fireEvent.change(within(modal).getByLabelText("Variant measurement type"), { target: { value: "volume" } });
+    fireEvent.change(within(modal).getByLabelText("Variant measurement value"), { target: { value: "500" } });
+    fireEvent.change(within(modal).getByLabelText("Variant measurement unit"), { target: { value: "ml" } });
+    expect(measVal.value).toBe("500");
+    expect(measUnit.value).toBe("ml");
+
+    // Select Variant A (750 ml), enter Unit price, and tweak before submitting -> persists tweaked value
+    fireEvent.change(variantSelect, { target: { value: "101" } });
+    expect(measVal.value).toBe("750");
+    fireEvent.change(within(modal).getByLabelText("Unit price"), { target: { value: "0.02" } });
+    fireEvent.change(measVal, { target: { value: "725" } });
+
+    // Switching variant after manual edit preserves manual edit (725 ml)
+    fireEvent.change(variantSelect, { target: { value: "102" } });
+    expect(measVal.value).toBe("725");
+    expect(measUnit.value).toBe("ml");
+
+    fireEvent.click(within(modal).getByRole("button", { name: /^Add Item$/i }));
+    await waitFor(() => expect(submittedBodies).toHaveLength(1));
+    expect(submittedBodies[0]).toMatchObject({
+      variant_id: 102,
+      volume_value: 725,
+      volume_unit: "ml",
+      price_cents: 1450,
+    });
+  });
+
+  it("does not populate Item Measurement or show Unit price mode for fixed-measurement products in Add Item", async () => {
+    const fixedProdResponse = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        name: "Fixed Juice",
+        default_location_id: 1,
+        use_item_measurements: false,
+        volume_value: 500,
+        volume_unit: "ml",
+      },
+      variants: [
+        {
+          id: 201,
+          product_id: 1,
+          name: "Bottle 750ml",
+          volume_value: 750,
+          volume_unit: "ml",
+          weight_value: null,
+          weight_unit: null,
+          length_value: null,
+          length_unit: null,
+          count_value: null,
+          count_unit: null,
+          barcodes: [],
+        },
+      ],
+      items: [],
+    };
+    const submittedBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(fixedProdResponse), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(
+            JSON.stringify({
+              locations: [{ id: 1, name: "Fridge", hierarchy_name: "Fridge", parent_id: null, is_freezer: false }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        if (url === "/api/workflows/purchase" && init?.method === "POST") {
+          submittedBodies.push(JSON.parse(String(init.body)));
+          return new Response(
+            JSON.stringify({ product: fixedProdResponse.product, items: [{ id: 88 }], print_warnings: [], pdf_urls: [] }),
+            { status: 201 }
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Fixed Juice");
+    fireEvent.click(screen.getByRole("button", { name: /Add Item/i }));
+    const modal = await screen.findByTestId("add-item-modal");
+
+    fireEvent.change(within(modal).getByLabelText("Existing variant"), { target: { value: "201" } });
+    expect(within(modal).queryByLabelText("Item measurement type")).not.toBeInTheDocument();
+    expect(within(modal).queryByRole("radio", { name: "Unit" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(modal).getByRole("button", { name: /^Add Item$/i }));
+    await waitFor(() => expect(submittedBodies).toHaveLength(1));
+    expect(submittedBodies[0]).toMatchObject({
+      variant_id: 201,
+      volume_value: null,
+      volume_unit: null,
+    });
+  });
 });

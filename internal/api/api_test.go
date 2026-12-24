@@ -2272,6 +2272,80 @@ func TestScanResolveRetailBarcodeEquivalence(t *testing.T) {
 	}
 }
 
+func TestScanResolveIncludesVariantMeasurements(t *testing.T) {
+	_, h, tok, catID, locID := setupCatalogTestServer(t)
+
+	rec := doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name":                  "Olive Oil",
+		"category_id":           catID,
+		"default_location_id":   locID,
+		"use_item_measurements": true,
+		"volume_unit":           "ml",
+		"label_print_mode":      "none",
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create product failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var pResp struct {
+		Product Product `json:"product"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &pResp)
+
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", pResp.Product.ID), map[string]any{
+		"name":         "Bottle",
+		"volume_value": 750,
+		"volume_unit":  "ml",
+		"barcodes": []map[string]any{
+			{"barcode": "076543210987", "default_quantity": 1},
+		},
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create variant failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var vResp struct {
+		Variant Variant `json:"variant"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &vResp)
+
+	rec = doReq(t, h, http.MethodPost, "/api/scan/resolve", map[string]any{"input": "076543210987"}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/scan/resolve expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Kind        string  `json:"kind"`
+		VariantID   int64   `json:"variant_id"`
+		VariantName string  `json:"variant_name"`
+		Variant     struct {
+			ID          int64    `json:"id"`
+			ProductID   int64    `json:"product_id"`
+			Name        string   `json:"name"`
+			VolumeValue *float64 `json:"volume_value"`
+			VolumeUnit  *string  `json:"volume_unit"`
+			WeightValue *float64 `json:"weight_value"`
+			WeightUnit  *string  `json:"weight_unit"`
+			LengthValue *float64 `json:"length_value"`
+			LengthUnit  *string  `json:"length_unit"`
+			CountValue  *float64 `json:"count_value"`
+			CountUnit   *string  `json:"count_unit"`
+		} `json:"variant"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("unmarshal scan resolve: %v", err)
+	}
+	if out.Kind != "barcode" || out.VariantID != vResp.Variant.ID || out.VariantName != "Bottle" {
+		t.Fatalf("unexpected top-level scan resolve fields: %+v", out)
+	}
+	if out.Variant.ID != vResp.Variant.ID || out.Variant.ProductID != pResp.Product.ID || out.Variant.Name != "Bottle" {
+		t.Fatalf("unexpected nested variant identity: %+v", out.Variant)
+	}
+	if out.Variant.VolumeValue == nil || *out.Variant.VolumeValue != 750 || out.Variant.VolumeUnit == nil || *out.Variant.VolumeUnit != "ml" {
+		t.Fatalf("expected 750 ml on variant, got %+v", out.Variant)
+	}
+	if out.Variant.WeightValue != nil || out.Variant.WeightUnit != nil || out.Variant.LengthValue != nil || out.Variant.LengthUnit != nil || out.Variant.CountValue != nil || out.Variant.CountUnit != nil {
+		t.Fatalf("expected unset measurement fields to be nil, got %+v", out.Variant)
+	}
+}
+
 type apiRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f apiRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

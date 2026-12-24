@@ -5126,5 +5126,314 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       disable_due_date: true,
     });
   });
+
+  describe("variant measurement pre-fill in Purchase workflow", () => {
+    const varProduct = {
+      id: 88,
+      name: "Olive Oil",
+      category_id: 1,
+      category_name: "Pantry",
+      default_location_id: 1,
+      default_location_name: "Pantry",
+      default_due_days: 180,
+      calculated_due_days: null,
+      default_due_days_on_open: null,
+      default_due_days_on_freeze: null,
+      default_due_days_on_thaw: null,
+      use_average_for_due_date: false,
+      disable_due_date: false,
+      use_item_measurements: true,
+      label_print_mode: "none" as const,
+      minimum_value: null,
+      manually_added_to_shopping_list: false,
+      volume_value: null,
+      volume_unit: "ml",
+      weight_value: null,
+      weight_unit: null,
+      length_value: null,
+      length_unit: null,
+      count_value: null,
+      count_unit: null,
+      in_stock_count: 0,
+      next_due_on_date: null,
+      on_shopping_list: false,
+      low_stock: false,
+      due_soon: false,
+      overdue: false,
+    };
+
+    const varVariants = [
+      {
+        id: 201,
+        product_id: 88,
+        name: "Bottle 750ml",
+        volume_value: 750,
+        volume_unit: "ml",
+        weight_value: null,
+        weight_unit: null,
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+        barcodes: [],
+      },
+      {
+        id: 202,
+        product_id: 88,
+        name: "Tin 1L",
+        volume_value: 1,
+        volume_unit: "l",
+        weight_value: null,
+        weight_unit: null,
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+        barcodes: [],
+      },
+      {
+        id: 203,
+        product_id: 88,
+        name: "Unmeasured Refill",
+        volume_value: null,
+        volume_unit: null,
+        weight_value: null,
+        weight_unit: null,
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+        barcodes: [],
+      },
+    ];
+
+    const renderScanner = () => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      return render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer
+            open={true}
+            initialMode="purchase"
+            defaultPurchaseDestination="immediate"
+            onClose={() => {}}
+            categories={[{ id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry" }]}
+            locations={[{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }]}
+          />
+        </QueryClientProvider>
+      );
+    };
+
+    it("pre-fills Item Measurement immediately from res.variant on barcode scan and submits in Unit price mode", async () => {
+      const submittedPayloads: Array<Record<string, unknown>> = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init?: RequestInit) => {
+          if (url === "/api/scan/resolve") {
+            return new Response(
+              JSON.stringify({
+                kind: "barcode",
+                variant_id: 201,
+                variant_name: "Bottle 750ml",
+                variant: varVariants[0],
+                barcode: { id: 1, variant_id: 201, barcode: "076543210987", default_quantity: 1 },
+                product: varProduct,
+                items: [],
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/products/88") {
+            return new Response(JSON.stringify({ product: varProduct, variants: varVariants }), { status: 200 });
+          }
+          if (url === "/api/workflows/purchase" && init?.method === "POST") {
+            submittedPayloads.push(JSON.parse(String(init.body)));
+            return new Response(JSON.stringify({ product: varProduct, items: [{ id: 1 }], print_warnings: [] }), { status: 201 });
+          }
+          return new Response(JSON.stringify({ products: [], categories: [], locations: [], store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      renderScanner();
+      const scanInput = screen.getByLabelText("Barcode or search input");
+      fireEvent.change(scanInput, { target: { value: "076543210987" } });
+      fireEvent.submit(scanInput.closest("form")!);
+
+      await screen.findByText(/Confirm & Add: Olive Oil/i);
+      const measVal = screen.getByLabelText("Item measurement value") as HTMLInputElement;
+      const measUnit = screen.getByLabelText("Item measurement unit") as HTMLSelectElement;
+      expect(measVal.value).toBe("750");
+      expect(measUnit.value).toBe("ml");
+
+      fireEvent.change(screen.getByLabelText("Unit price"), { target: { value: "0.02" } });
+      fireEvent.click(screen.getByRole("button", { name: /Confirm & Add/i }));
+      await waitFor(() => expect(submittedPayloads).toHaveLength(1));
+      expect(submittedPayloads[0]).toMatchObject({
+        product_id: 88,
+        variant_id: 201,
+        volume_value: 750,
+        volume_unit: "ml",
+        price_cents: 1500,
+      });
+    });
+
+    it("falls back to async product variants when scan resolve omits variant, and supports switching/reverting/manual edit preservation", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url === "/api/scan/resolve") {
+            return new Response(
+              JSON.stringify({
+                kind: "barcode",
+                variant_id: 201,
+                variant_name: "Bottle 750ml",
+                barcode: { id: 1, variant_id: 201, barcode: "076543210987", default_quantity: 1 },
+                product: varProduct,
+                items: [],
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/products/88") {
+            return new Response(JSON.stringify({ product: varProduct, variants: varVariants }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ products: [], categories: [], locations: [], store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      renderScanner();
+      const scanInput = screen.getByLabelText("Barcode or search input");
+      fireEvent.change(scanInput, { target: { value: "076543210987" } });
+      fireEvent.submit(scanInput.closest("form")!);
+
+      await screen.findByText(/Confirm & Add: Olive Oil/i);
+      const measVal = screen.getByLabelText("Item measurement value") as HTMLInputElement;
+      const measUnit = screen.getByLabelText("Item measurement unit") as HTMLSelectElement;
+
+      await waitFor(() => {
+        expect(measVal.value).toBe("750");
+        expect(measUnit.value).toBe("ml");
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /Variant & Barcode Details/i }));
+      const variantSelect = screen.getByLabelText("Existing variant");
+
+      // Switch to Tin 1L -> updates
+      fireEvent.change(variantSelect, { target: { value: "202" } });
+      expect(measVal.value).toBe("1");
+      expect(measUnit.value).toBe("l");
+
+      // Switch to unmeasured variant -> reverts to product default unit (ml, empty value)
+      fireEvent.change(variantSelect, { target: { value: "203" } });
+      expect(measVal.value).toBe("");
+      expect(measUnit.value).toBe("ml");
+
+      // Clear selection -> stays on default unit, then pick 750ml, edit manually, and switch
+      fireEvent.change(variantSelect, { target: { value: "" } });
+      expect(measVal.value).toBe("");
+      expect(measUnit.value).toBe("ml");
+
+      fireEvent.change(variantSelect, { target: { value: "201" } });
+      expect(measVal.value).toBe("750");
+      fireEvent.change(measVal, { target: { value: "700" } });
+      fireEvent.change(variantSelect, { target: { value: "202" } });
+      expect(measVal.value).toBe("700");
+      expect(measUnit.value).toBe("ml");
+    });
+
+    it("pre-fills Item Measurement from UPC+LLM match on an existing variable-measurement product", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url === "/api/scan/resolve") {
+            return new Response(JSON.stringify({ kind: "unknown", barcode: "011122233344" }), { status: 200 });
+          }
+          if (url === "/api/upc/lookup") {
+            return new Response(
+              JSON.stringify({
+                found: true,
+                result: { title: "Organic Olive Oil", description: "Extra virgin", measurement: "750 ml" },
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/upc/classify") {
+            return new Response(
+              JSON.stringify({
+                enabled: true,
+                classification: {
+                  product_name: "Olive Oil",
+                  matched_product_id: 88,
+                  category_id: 1,
+                  product_value: 750,
+                  product_unit_type: "volume",
+                  product_unit: "ml",
+                },
+                matched_product: varProduct,
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/products/88") {
+            return new Response(JSON.stringify({ product: varProduct, variants: varVariants }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ products: [], categories: [], locations: [], store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      renderScanner();
+      const scanInput = screen.getByLabelText("Barcode or search input");
+      fireEvent.change(scanInput, { target: { value: "011122233344" } });
+      fireEvent.submit(scanInput.closest("form")!);
+
+      await screen.findByText(/Confirm & Add: Olive Oil/i);
+      const measVal = screen.getByLabelText("Item measurement value") as HTMLInputElement;
+      const measUnit = screen.getByLabelText("Item measurement unit") as HTMLSelectElement;
+      await waitFor(() => {
+        expect(measVal.value).toBe("750");
+        expect(measUnit.value).toBe("ml");
+      });
+    });
+
+    it("keeps Item Measurement hidden for fixed-measurement products on barcode scan and variant selection", async () => {
+      const fixedProduct = { ...varProduct, id: 89, name: "Fixed Juice", use_item_measurements: false, volume_value: 500, volume_unit: "ml" };
+      const fixedVariants = [{ ...varVariants[0], id: 211, product_id: 89 }];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url === "/api/scan/resolve") {
+            return new Response(
+              JSON.stringify({
+                kind: "barcode",
+                variant_id: 211,
+                variant_name: "Bottle 750ml",
+                variant: fixedVariants[0],
+                barcode: { id: 2, variant_id: 211, barcode: "076543210999", default_quantity: 1 },
+                product: fixedProduct,
+                items: [],
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/products/89") {
+            return new Response(JSON.stringify({ product: fixedProduct, variants: fixedVariants }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ products: [], categories: [], locations: [], store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      renderScanner();
+      const scanInput = screen.getByLabelText("Barcode or search input");
+      fireEvent.change(scanInput, { target: { value: "076543210999" } });
+      fireEvent.submit(scanInput.closest("form")!);
+
+      await screen.findByText(/Confirm & Add: Fixed Juice/i);
+      expect(screen.queryByLabelText("Item measurement type")).not.toBeInTheDocument();
+      expect(screen.queryByRole("radio", { name: "Unit" })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /Variant & Barcode Details/i }));
+      fireEvent.change(screen.getByLabelText("Existing variant"), { target: { value: "211" } });
+      expect(screen.queryByLabelText("Item measurement type")).not.toBeInTheDocument();
+    });
+  });
 });
 

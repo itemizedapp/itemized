@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
@@ -26,10 +26,12 @@ import { computeDefaultDueISO, localTodayISO } from "../../utils/dueDate";
 import { HierarchyCreateInput } from "../HierarchySelect";
 import {
   EMPTY_MEASUREMENT,
+  hasPositiveMeasurement,
   MeasurementDraft,
   measurementFromEntity,
   measurementToPayload,
   measurementToVariantWorkflowPayload,
+  resolveItemMeasurementDraft,
 } from "../MeasurementFields";
 import { ModalSheet } from "../ModalBackdrop";
 import { PurchaseItemForm } from "../shopping/PurchaseItemForm";
@@ -118,6 +120,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const userEditedItemMeasRef = useRef(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -394,7 +397,10 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             currencyCode={currencyCode}
             useItemMeasurements={Boolean(product.use_item_measurements)}
             itemMeasurement={itemMeasurement}
-            onItemMeasurementChange={setItemMeasurement}
+            onItemMeasurementChange={(next) => {
+              userEditedItemMeasRef.current = true;
+              setItemMeasurement(next);
+            }}
             notes={notes}
             onNotesChange={setNotes}
             showItemName={Boolean(product.use_item_names)}
@@ -420,6 +426,10 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                 setVariantName("");
                 setVariantCustomFieldDraft({});
               }
+              if (product.use_item_measurements && !userEditedItemMeasRef.current) {
+                const match = id != null ? variants.find((v) => v.id === id) ?? null : null;
+                setItemMeasurement(resolveItemMeasurementDraft(product, match));
+              }
             }}
             showVariantSelectorInline={true}
             showVariantSection={showVariantSection}
@@ -435,7 +445,18 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             secondBarcodeQty={secondBarcodeQty}
             onSecondBarcodeQtyChange={setSecondBarcodeQty}
             variantMeasurement={variantMeasurement}
-            onVariantMeasurementChange={setVariantMeasurement}
+            onVariantMeasurementChange={(next) => {
+              setVariantMeasurement(next);
+              if (
+                product.use_item_measurements &&
+                variantId == null &&
+                !userEditedItemMeasRef.current
+              ) {
+                setItemMeasurement(
+                  hasPositiveMeasurement(next) ? next : measurementFromEntity(product)
+                );
+              }
+            }}
             submitLabel={submitting ? t("items.addModal.adding") : t("items.addModal.submit", { count: quantity })}
             submitDisabled={submitting || !purchaseLocId}
           />

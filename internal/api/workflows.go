@@ -108,12 +108,21 @@ func (s *Server) handleScanResolve(w http.ResponseWriter, r *http.Request) {
 		var b Barcode
 		var productID int64
 		var variantName string
+		var volV, wtV, lenV, cntV sql.NullFloat64
+		var volU, wtU, lenU, cntU sql.NullString
 		err := s.DB.QueryRowContext(ctx, `
-			SELECT b.id, b.variant_id, b.barcode, b.default_quantity, b.created_at, b.updated_at, v.product_id, v.name
+			SELECT b.id, b.variant_id, b.barcode, b.default_quantity, b.created_at, b.updated_at,
+			       v.product_id, v.name,
+			       v.volume_value, v.volume_unit, v.weight_value, v.weight_unit,
+			       v.length_value, v.length_unit, v.count_value, v.count_unit
 			FROM barcodes b
 			JOIN variants v ON v.id = b.variant_id
 			WHERE b.barcode = ?
-		`, candidate).Scan(&b.ID, &b.VariantID, &b.Barcode, &b.DefaultQuantity, &b.CreatedAt, &b.UpdatedAt, &productID, &variantName)
+		`, candidate).Scan(
+			&b.ID, &b.VariantID, &b.Barcode, &b.DefaultQuantity, &b.CreatedAt, &b.UpdatedAt,
+			&productID, &variantName,
+			&volV, &volU, &wtV, &wtU, &lenV, &lenU, &cntV, &cntU,
+		)
 		if err == nil {
 			p, _ := s.getProductByID(ctx, productID)
 			items, _ := s.listItemsByProduct(ctx, productID, false)
@@ -122,8 +131,21 @@ func (s *Server) handleScanResolve(w http.ResponseWriter, r *http.Request) {
 				"barcode":      b,
 				"variant_id":   b.VariantID,
 				"variant_name": variantName,
-				"product":      p,
-				"items":        items,
+				"variant": map[string]any{
+					"id":           b.VariantID,
+					"product_id":   productID,
+					"name":         variantName,
+					"volume_value": nullFloatPtr(volV),
+					"volume_unit":  nullStrPtr(volU),
+					"weight_value": nullFloatPtr(wtV),
+					"weight_unit":  nullStrPtr(wtU),
+					"length_value": nullFloatPtr(lenV),
+					"length_unit":  nullStrPtr(lenU),
+					"count_value":  nullFloatPtr(cntV),
+					"count_unit":   nullStrPtr(cntU),
+				},
+				"product": p,
+				"items":   items,
 			})
 			return
 		}

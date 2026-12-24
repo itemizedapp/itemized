@@ -596,11 +596,26 @@ export interface NotificationDeliveryResult {
   pruned: number;
 }
 
+export type ScanResolutionVariant = Pick<
+  Variant,
+  | "id"
+  | "product_id"
+  | "name"
+  | "volume_value"
+  | "volume_unit"
+  | "weight_value"
+  | "weight_unit"
+  | "length_value"
+  | "length_unit"
+  | "count_value"
+  | "count_unit"
+>;
+
 export type ScanResolution =
   | { kind: "item"; item: Item; product: Product }
   | { kind: "product"; product: Product; items: Item[] }
   | { kind: "location"; location: Location; items: Item[] }
-  | { kind: "barcode"; barcode: Barcode; variant_id: number; variant_name: string; product: Product; items: Item[] }
+  | { kind: "barcode"; barcode: Barcode; variant_id: number; variant_name: string; variant?: ScanResolutionVariant; product: Product; items: Item[] }
   | { kind: "unknown"; barcode?: string; input?: string };
 
 export interface StoreLayoutCategoryRule {

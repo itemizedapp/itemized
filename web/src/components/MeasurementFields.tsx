@@ -57,6 +57,25 @@ export function measurementFromEntity(entity: HasMeasurement): MeasurementDraft 
   return { ...EMPTY_MEASUREMENT };
 }
 
+export function hasPositiveMeasurement(draft: MeasurementDraft | null | undefined): boolean {
+  if (!draft || !draft.type || !draft.unit) return false;
+  const parsed = parseDecimalString(draft.value);
+  return parsed !== null && Number.isFinite(parsed) && parsed > 0;
+}
+
+export function resolveItemMeasurementDraft(
+  product: HasMeasurement | null | undefined,
+  variant?: HasMeasurement | null
+): MeasurementDraft {
+  if (variant) {
+    const variantDraft = measurementFromEntity(variant);
+    if (hasPositiveMeasurement(variantDraft)) {
+      return variantDraft;
+    }
+  }
+  return product ? measurementFromEntity(product) : { ...EMPTY_MEASUREMENT };
+}
+
 export function measurementFromLLM(
   value?: number | null,
   unitType?: string | null,
