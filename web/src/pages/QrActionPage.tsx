@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Trans, useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { apiFetch, invalidateInventoryQueries, Item, Location, openPDFForPrint, Product, ScanResolution } from "../api";
 import { HierarchySelect } from "../components/HierarchySelect";
+import i18n from "../i18n";
 
 interface UndoAction {
   message: string;
@@ -47,20 +49,21 @@ function formatItemLabel(productName: string, itemName?: string | null): string 
 
 function dueBadge(dueDate: string | null): { label: string; className: string } {
   if (!dueDate) {
-    return { label: "No due date", className: "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400" };
+    return { label: i18n.t("qr.dueBadge.none"), className: "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400" };
   }
   const today = todayISO();
   if (dueDate < today) {
-    return { label: `Overdue (${dueDate})`, className: "bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/40" };
+    return { label: i18n.t("qr.dueBadge.overdue", { date: dueDate }), className: "bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/40" };
   }
   const soonCutoff = addDaysISO(7);
   if (dueDate <= soonCutoff) {
-    return { label: `Due ${dueDate}`, className: "bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-500/40" };
+    return { label: i18n.t("qr.dueBadge.due", { date: dueDate }), className: "bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-500/40" };
   }
-  return { label: `Due ${dueDate}`, className: "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300" };
+  return { label: i18n.t("qr.dueBadge.due", { date: dueDate }), className: "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300" };
 }
 
 export const QrActionPage: React.FC = () => {
+  const { t } = useTranslation();
   const { kind, id } = useParams<{ kind: string; id: string }>();
   const qc = useQueryClient();
 
@@ -115,10 +118,10 @@ export const QrActionPage: React.FC = () => {
       });
       const label = formatItemLabel(item.product_name, item.name);
       if (res.already_consumed) {
-        setNotice(`${label} was already consumed.`);
+        setNotice(t("qr.alreadyConsumedNotice", { label }));
       } else {
         setUndo({
-          message: `Consumed ${label}`,
+          message: t("qr.consumedUndo", { label }),
           itemId: item.id,
           patch: { consumed_on_date: null },
         });
@@ -129,7 +132,7 @@ export const QrActionPage: React.FC = () => {
       }
       await invalidateAll();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to consume item");
+      setErrorMsg(err instanceof Error ? err.message : t("qr.consumeError"));
     } finally {
       setBusyKey(null);
     }
@@ -146,10 +149,10 @@ export const QrActionPage: React.FC = () => {
       });
       const label = formatItemLabel(item.product_name, item.name);
       if (res.already_consumed) {
-        setNotice(`${label} was already consumed.`);
+        setNotice(t("qr.alreadyConsumedNotice", { label }));
       } else {
         setUndo({
-          message: `Marked spoiled: ${label}`,
+          message: t("qr.markedSpoiledUndo", { label }),
           itemId: item.id,
           patch: { consumed_on_date: null },
         });
@@ -160,7 +163,7 @@ export const QrActionPage: React.FC = () => {
       }
       await invalidateAll();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to mark item spoiled");
+      setErrorMsg(err instanceof Error ? err.message : t("qr.markSpoiledError"));
     } finally {
       setBusyKey(null);
     }
@@ -179,7 +182,7 @@ export const QrActionPage: React.FC = () => {
         await openPDFForPrint(pdfUrl);
       }
       setUndo({
-        message: `Opened ${formatItemLabel(item.product_name, item.name)}`,
+        message: t("qr.openedUndo", { label: formatItemLabel(item.product_name, item.name) }),
         itemId: item.id,
         patch: {
           opened_on_date: res.previous?.opened_on_date ?? null,
@@ -187,11 +190,11 @@ export const QrActionPage: React.FC = () => {
         },
       });
       if (res.print_warnings?.length) {
-        setNotice(`Print warning: ${res.print_warnings.join("; ")}`);
+        setNotice(t("qr.printWarning", { warnings: res.print_warnings.join("; ") }));
       }
       await invalidateAll();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to open item");
+      setErrorMsg(err instanceof Error ? err.message : t("qr.openError"));
     } finally {
       setBusyKey(null);
     }
@@ -207,10 +210,10 @@ export const QrActionPage: React.FC = () => {
         body: JSON.stringify({ consumed_on_date: null }),
       });
       setUndo(null);
-      setNotice(`Restored ${formatItemLabel(item.product_name, item.name)} to in-stock.`);
+      setNotice(t("qr.restoredNotice", { label: formatItemLabel(item.product_name, item.name) }));
       await invalidateAll();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to restore item");
+      setErrorMsg(err instanceof Error ? err.message : t("qr.restoreError"));
     } finally {
       setBusyKey(null);
     }
@@ -226,10 +229,10 @@ export const QrActionPage: React.FC = () => {
         body: JSON.stringify(undo.patch),
       });
       setUndo(null);
-      setNotice("Action undone.");
+      setNotice(t("qr.undoneNotice"));
       await invalidateAll();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to undo action");
+      setErrorMsg(err instanceof Error ? err.message : t("qr.undoError"));
     } finally {
       setBusyKey(null);
     }
@@ -259,10 +262,10 @@ export const QrActionPage: React.FC = () => {
       });
       setEditingNote(false);
       setNoteDraft("");
-      setNotice(trimmed ? "Note saved." : "Note cleared.");
+      setNotice(trimmed ? t("qr.noteSavedNotice") : t("qr.noteClearedNotice"));
       await invalidateAll();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to save note");
+      setErrorMsg(err instanceof Error ? err.message : t("qr.saveNoteError"));
     } finally {
       setBusyKey(null);
     }
@@ -281,14 +284,14 @@ export const QrActionPage: React.FC = () => {
       for (const pdfUrl of res.pdf_urls || []) {
         await openPDFForPrint(pdfUrl);
       }
-      const destName = res.item?.location_name || "new location";
-      const warnSuffix = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
-      setNotice(`Moved ${formatItemLabel(item.product_name, item.name)} to ${destName}.${warnSuffix}`);
+      const destName = res.item?.location_name || t("qr.newLocation");
+      const warnSuffix = res.print_warnings?.length ? t("qr.printWarningSuffix", { warnings: res.print_warnings.join("; ") }) : "";
+      setNotice(t("qr.movedNotice", { label: formatItemLabel(item.product_name, item.name), destination: destName, warnSuffix }));
       setTransferItemId(null);
       setTransferDestId(null);
       await invalidateAll();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to transfer item");
+      setErrorMsg(err instanceof Error ? err.message : t("qr.transferError"));
     } finally {
       setBusyKey(null);
     }
@@ -302,7 +305,7 @@ export const QrActionPage: React.FC = () => {
       await apiFetch(`/api/products/${product.id}/toggle-shopping-list`, { method: "POST" });
       await invalidateAll();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to update shopping list");
+      setErrorMsg(err instanceof Error ? err.message : t("qr.shoppingListError"));
     } finally {
       setBusyKey(null);
     }
@@ -313,13 +316,15 @@ export const QrActionPage: React.FC = () => {
     setErrorMsg(null);
     setNotice(null);
     try {
-      const dueDays = product.calculated_due_days ?? product.default_due_days;
+      const dueDays = product.disable_due_date
+        ? null
+        : (product.calculated_due_days ?? product.default_due_days);
       const payload: Record<string, unknown> = {
         product_id: product.id,
         location_id: product.default_location_id,
         quantity: 1,
       };
-      if (dueDays != null && dueDays > 0) {
+      if (!product.disable_due_date && dueDays != null && dueDays > 0) {
         payload.due_on_date = addDaysISO(dueDays);
       }
       const res = await apiFetch<{ items: Item[]; print_warnings?: string[]; pdf_urls?: string[] }>("/api/items", {
@@ -329,11 +334,11 @@ export const QrActionPage: React.FC = () => {
       for (const pdfUrl of res.pdf_urls || []) {
         await openPDFForPrint(pdfUrl);
       }
-      const warnSuffix = res.print_warnings?.length ? ` (Print warning: ${res.print_warnings.join("; ")})` : "";
-      setNotice(`Added 1 unit of ${product.name}.${warnSuffix}`);
+      const warnSuffix = res.print_warnings?.length ? t("qr.printWarningSuffix", { warnings: res.print_warnings.join("; ") }) : "";
+      setNotice(t("qr.quickAddNotice", { name: product.name, warnSuffix }));
       await invalidateAll();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to add item");
+      setErrorMsg(err instanceof Error ? err.message : t("qr.addItemError"));
     } finally {
       setBusyKey(null);
     }
@@ -363,15 +368,15 @@ export const QrActionPage: React.FC = () => {
       <div className="mx-auto max-w-xl py-8">
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 p-6 text-center">
           <AlertTriangle className="mx-auto mb-3 h-10 w-10 text-amber-700 dark:text-amber-400" />
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Invalid QR link</h2>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">{t("qr.invalidLinkTitle")}</h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            This QR link is not a recognized item, product, or location address.
+            {t("qr.invalidLinkDescription")}
           </p>
           <Link
             to="/"
             className="mt-5 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
           >
-            Back to Inventory
+            {t("common.backToInventory")}
           </Link>
         </div>
       </div>
@@ -381,29 +386,37 @@ export const QrActionPage: React.FC = () => {
   if (isLoading) {
     return (
       <div className="mx-auto max-w-xl py-12 text-center text-sm text-slate-600 dark:text-slate-400">
-        Loading QR quick actions...
+        {t("qr.loading")}
       </div>
     );
   }
 
   if (isError || !resolved || resolved.kind === "unknown") {
-    const entityLabel =
-      normalizedKind === "i" ? "Item" : normalizedKind === "p" ? "Product" : "Location";
+    const notFoundTitle =
+      normalizedKind === "i"
+        ? t("qr.notFound.itemTitle")
+        : normalizedKind === "p"
+          ? t("qr.notFound.productTitle")
+          : t("qr.notFound.locationTitle");
+    const notFoundDescription =
+      normalizedKind === "i"
+        ? t("qr.notFound.itemDescription")
+        : normalizedKind === "p"
+          ? t("qr.notFound.productDescription")
+          : t("qr.notFound.locationDescription");
     return (
       <div className="mx-auto max-w-xl py-8">
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 p-6 text-center">
           <AlertTriangle className="mx-auto mb-3 h-10 w-10 text-amber-700 dark:text-amber-400" />
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">{entityLabel} not found</h2>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">{notFoundTitle}</h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            {isError && error instanceof Error
-              ? error.message
-              : `We couldn't find a matching ${entityLabel.toLowerCase()} for this QR code. It may have been deleted.`}
+            {isError && error instanceof Error ? error.message : notFoundDescription}
           </p>
           <Link
             to="/"
             className="mt-5 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
           >
-            Back to Inventory
+            {t("common.backToInventory")}
           </Link>
         </div>
       </div>
@@ -412,13 +425,13 @@ export const QrActionPage: React.FC = () => {
 
   const renderTransferPanel = (item: Item) => (
     <div className="mt-3 space-y-2.5 rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-slate-50/90 dark:bg-slate-950/80 p-3">
-      <div className="text-xs font-medium text-slate-700 dark:text-slate-300">Move to location</div>
+      <div className="text-xs font-medium text-slate-700 dark:text-slate-300">{t("qr.moveToLocation")}</div>
       <HierarchySelect
         items={allLocations}
         value={transferDestId}
         onChange={setTransferDestId}
-        placeholder="Select destination location..."
-        ariaLabel={`Destination location for ${item.product_name}`}
+        placeholder={t("qr.selectDestinationPlaceholder")}
+        ariaLabel={t("qr.destinationAriaLabel", { name: item.product_name })}
       />
       <div className="flex items-center gap-2">
         <button
@@ -428,7 +441,7 @@ export const QrActionPage: React.FC = () => {
           className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
         >
           <ArrowLeftRight className="h-3.5 w-3.5" />
-          {busyKey === `transfer-${item.id}` ? "Moving..." : "Confirm Transfer"}
+          {busyKey === `transfer-${item.id}` ? t("qr.moving") : t("qr.confirmTransfer")}
         </button>
         <button
           type="button"
@@ -438,7 +451,7 @@ export const QrActionPage: React.FC = () => {
           }}
           className="min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
         >
-          Cancel
+          {t("common.cancel")}
         </button>
       </div>
     </div>
@@ -461,7 +474,7 @@ export const QrActionPage: React.FC = () => {
             onClick={() => void handleUndo()}
             className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
           >
-            <Undo2 className="h-3.5 w-3.5" /> Undo
+            <Undo2 className="h-3.5 w-3.5" /> {t("common.undo")}
           </button>
         </div>
       )}
@@ -493,7 +506,7 @@ export const QrActionPage: React.FC = () => {
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">
-                <Package className="h-3.5 w-3.5" /> Item Quick Action
+                <Package className="h-3.5 w-3.5" /> {t("qr.itemQuickAction")}
               </div>
               <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">{item.product_name}</h2>
               {item.name && (
@@ -501,20 +514,22 @@ export const QrActionPage: React.FC = () => {
               )}
               {item.variant_name && <p className="text-sm text-slate-600 dark:text-slate-400">{item.variant_name}</p>}
             </div>
-            <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${badge.className}`}>
-              {badge.label}
-            </span>
+            {!product?.disable_due_date && (
+              <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${badge.className}`}>
+                {badge.label}
+              </span>
+            )}
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
             <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 px-2.5 py-1">
               <MapPin className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
-              {item.location_name || "No location"}
+              {item.location_name || t("qr.noLocation")}
             </span>
             {isOpened && (
               <span className="inline-flex items-center gap-1 rounded-lg bg-sky-50 dark:bg-sky-500/15 px-2.5 py-1 text-sky-700 dark:text-sky-300">
                 <PackageOpen className="h-3.5 w-3.5" />
-                Opened {item.opened_on_date}
+                {t("qr.openedOn", { date: item.opened_on_date })}
               </span>
             )}
           </div>
@@ -525,8 +540,8 @@ export const QrActionPage: React.FC = () => {
                 rows={2}
                 value={noteDraft}
                 onChange={(e) => setNoteDraft(e.target.value)}
-                placeholder="Add a note for this item..."
-                aria-label="Item notes"
+                placeholder={t("qr.notePlaceholder")}
+                aria-label={t("qr.itemNotesAriaLabel")}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
               />
               <div className="flex justify-end gap-2">
@@ -539,7 +554,7 @@ export const QrActionPage: React.FC = () => {
                   }}
                   className="rounded px-2.5 py-1 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-50"
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </button>
                 <button
                   type="button"
@@ -548,7 +563,7 @@ export const QrActionPage: React.FC = () => {
                   className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  {busyKey === `note-${item.id}` ? "Saving..." : "Save Note"}
+                  {busyKey === `note-${item.id}` ? t("common.saving") : t("qr.saveNote")}
                 </button>
               </div>
             </div>
@@ -557,8 +572,8 @@ export const QrActionPage: React.FC = () => {
               <p className="min-w-0 flex-1 whitespace-pre-wrap break-words">{item.notes}</p>
               <button
                 type="button"
-                aria-label="Edit note"
-                title="Edit note"
+                aria-label={t("qr.editNote")}
+                title={t("qr.editNote")}
                 onClick={() => startEditNote(item)}
                 className="shrink-0 rounded p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
               >
@@ -571,22 +586,26 @@ export const QrActionPage: React.FC = () => {
               onClick={() => startEditNote(item)}
               className="mt-3 inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-400 hover:text-indigo-800 dark:hover:text-indigo-300"
             >
-              <Plus className="h-3.5 w-3.5" /> Add note
+              <Plus className="h-3.5 w-3.5" /> {t("qr.addNote")}
             </button>
           )}
 
           {isConsumed ? (
             <div className="mt-5 space-y-3">
               <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
-                Already consumed on <span className="font-semibold">{item.consumed_on_date}</span>
+                <Trans
+                  i18nKey="qr.alreadyConsumedOn"
+                  values={{ date: item.consumed_on_date }}
+                  components={{ date: <span className="font-semibold" /> }}
+                />
                 {item.consumed_reason === "spoiled" && (
                   <span className="ml-2 rounded-full bg-rose-100 dark:bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                    Spoiled
+                    {t("qr.reasonSpoiled")}
                   </span>
                 )}
                 {item.consumed_reason === "missing" && (
                   <span className="ml-2 rounded-full bg-slate-200 dark:bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                    Missing
+                    {t("qr.reasonMissing")}
                   </span>
                 )}
                 .
@@ -598,7 +617,7 @@ export const QrActionPage: React.FC = () => {
                 className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
               >
                 <RotateCcw className="h-4 w-4" />
-                {busyKey === `restore-${item.id}` ? "Restoring..." : "Restore / Unconsume"}
+                {busyKey === `restore-${item.id}` ? t("qr.restoring") : t("qr.restore")}
               </button>
             </div>
           ) : (
@@ -610,7 +629,7 @@ export const QrActionPage: React.FC = () => {
                 className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-3 text-base font-semibold text-white shadow-sm hover:bg-amber-500 disabled:opacity-50"
               >
                 <PackageCheck className="h-5 w-5" />
-                {busyKey === `consume-${item.id}` ? "Consuming..." : "Consume"}
+                {busyKey === `consume-${item.id}` ? t("qr.consuming") : t("qr.consume")}
               </button>
 
               <button
@@ -620,7 +639,7 @@ export const QrActionPage: React.FC = () => {
                 className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-4 py-2.5 text-sm font-semibold text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/25 disabled:opacity-50"
               >
                 <AlertTriangle className="h-4 w-4" />
-                {busyKey === `spoil-${item.id}` ? "Marking..." : "Mark Spoiled"}
+                {busyKey === `spoil-${item.id}` ? t("qr.marking") : t("qr.markSpoiled")}
               </button>
 
               <div className={`grid gap-2.5 ${isOpened ? "grid-cols-1" : "grid-cols-2"}`}>
@@ -632,7 +651,7 @@ export const QrActionPage: React.FC = () => {
                     className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 px-4 py-2.5 text-sm font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25 disabled:opacity-50"
                   >
                     <PackageOpen className="h-4 w-4" />
-                    {busyKey === `open-${item.id}` ? "Opening..." : "Open"}
+                    {busyKey === `open-${item.id}` ? t("qr.opening") : t("qr.open")}
                   </button>
                 )}
                 <button
@@ -642,7 +661,7 @@ export const QrActionPage: React.FC = () => {
                   }
                   className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700"
                 >
-                  <ArrowLeftRight className="h-4 w-4" /> Transfer
+                  <ArrowLeftRight className="h-4 w-4" /> {t("qr.transfer")}
                 </button>
               </div>
 
@@ -663,14 +682,14 @@ export const QrActionPage: React.FC = () => {
                 }`}
               >
                 <ShoppingCart className="h-3.5 w-3.5" />
-                {product.on_shopping_list ? "On Shopping List" : "Add to Shopping List"}
+                {product.on_shopping_list ? t("qr.onShoppingList") : t("qr.addToShoppingList")}
               </button>
 
               <Link
                 to={`/products/${product.id}`}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-indigo-800 dark:hover:text-indigo-200"
               >
-                View Full Product <ExternalLink className="h-3.5 w-3.5" />
+                {t("qr.viewFullProduct")} <ExternalLink className="h-3.5 w-3.5" />
               </Link>
             </div>
           )}
@@ -692,13 +711,13 @@ export const QrActionPage: React.FC = () => {
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">
-                <Package className="h-3.5 w-3.5" /> Product Quick Action
+                <Package className="h-3.5 w-3.5" /> {t("qr.productQuickAction")}
               </div>
               <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">{product.name}</h2>
               {product.category_name && <p className="text-xs text-slate-600 dark:text-slate-400">{product.category_name}</p>}
             </div>
             <span className="shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
-              {items.length} in stock
+              {t("qr.inStockCount", { count: items.length })}
             </span>
           </div>
 
@@ -712,18 +731,18 @@ export const QrActionPage: React.FC = () => {
               >
                 <span className="flex items-center gap-2 text-base font-semibold">
                   <PackageCheck className="h-5 w-5" />
-                  {busyKey === `consume-${nextItem.id}` ? "Consuming..." : "Consume Next"}
+                  {busyKey === `consume-${nextItem.id}` ? t("qr.consuming") : t("qr.consumeNext")}
                 </span>
                 <span className="text-xs text-amber-50 dark:text-amber-100">
                   {nextItem.name ? `${nextItem.name} · ` : ""}
-                  {nextItem.location_name || "No location"}
-                  {nextItem.due_on_date ? ` · Due ${nextItem.due_on_date}` : ""}
+                  {nextItem.location_name || t("qr.noLocation")}
+                  {!product.disable_due_date && nextItem.due_on_date ? t("qr.dueInline", { date: nextItem.due_on_date }) : ""}
                 </span>
               </button>
             </div>
           ) : (
             <div className="mt-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 text-center text-sm text-slate-600 dark:text-slate-400">
-              Out of stock — add a unit below or put this on your shopping list.
+              {t("qr.outOfStock")}
             </div>
           )}
 
@@ -735,7 +754,7 @@ export const QrActionPage: React.FC = () => {
               className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-indigo-200 dark:border-indigo-500/40 bg-indigo-50 dark:bg-indigo-500/15 px-3 py-2 text-sm font-semibold text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
-              {busyKey === `restock-${product.id}` ? "Adding..." : "Quick Add (+1)"}
+              {busyKey === `restock-${product.id}` ? t("qr.adding") : t("qr.quickAdd")}
             </button>
             <button
               type="button"
@@ -748,14 +767,14 @@ export const QrActionPage: React.FC = () => {
               }`}
             >
               <ShoppingCart className="h-4 w-4" />
-              {product.on_shopping_list ? "On Shopping List" : "Add to Shopping List"}
+              {product.on_shopping_list ? t("qr.onShoppingList") : t("qr.addToShoppingList")}
             </button>
           </div>
 
           {items.length > 0 && (
             <div className="mt-5 space-y-2">
               <div className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-                In-stock items (soonest due first)
+                {product.disable_due_date ? t("qr.inStockItems") : t("qr.inStockItemsSoonest")}
               </div>
               <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40">
                 {items.map((it) => {
@@ -768,19 +787,23 @@ export const QrActionPage: React.FC = () => {
                             {it.name && (
                               <span className="font-semibold text-indigo-700 dark:text-indigo-300">{it.name} ·</span>
                             )}
-                            <span>{it.location_name || "No location"}</span>
+                            <span>{it.location_name || t("qr.noLocation")}</span>
                             {it.variant_name && (
                               <span className="text-xs text-slate-600 dark:text-slate-400">· {it.variant_name}</span>
                             )}
                           </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-                            <span className={`rounded-full px-2 py-0.5 ${badge.className}`}>{badge.label}</span>
-                            {it.opened_on_date && (
-                              <span className="rounded-full bg-sky-50 dark:bg-sky-500/15 px-2 py-0.5 text-sky-700 dark:text-sky-300">
-                                Opened {it.opened_on_date}
-                              </span>
-                            )}
-                          </div>
+                          {(!product.disable_due_date || it.opened_on_date) && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                              {!product.disable_due_date && (
+                                <span className={`rounded-full px-2 py-0.5 ${badge.className}`}>{badge.label}</span>
+                              )}
+                              {it.opened_on_date && (
+                                <span className="rounded-full bg-sky-50 dark:bg-sky-500/15 px-2 py-0.5 text-sky-700 dark:text-sky-300">
+                                  {t("qr.openedOn", { date: it.opened_on_date })}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5">
                           <button
@@ -789,7 +812,7 @@ export const QrActionPage: React.FC = () => {
                             onClick={() => void handleConsume(it)}
                             className="min-h-[38px] rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
                           >
-                            Consume
+                            {t("qr.consume")}
                           </button>
                           <button
                             type="button"
@@ -797,7 +820,7 @@ export const QrActionPage: React.FC = () => {
                             onClick={() => void handleMarkSpoiled(it)}
                             className="min-h-[38px] rounded-lg border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-2.5 py-1.5 text-xs font-semibold text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/25 disabled:opacity-50"
                           >
-                            Mark Spoiled
+                            {t("qr.markSpoiled")}
                           </button>
                           {!it.opened_on_date && (
                             <button
@@ -806,7 +829,7 @@ export const QrActionPage: React.FC = () => {
                               onClick={() => void handleOpen(it)}
                               className="min-h-[38px] rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25 disabled:opacity-50"
                             >
-                              Open
+                              {t("qr.open")}
                             </button>
                           )}
                           <button
@@ -816,7 +839,7 @@ export const QrActionPage: React.FC = () => {
                             }
                             className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
                           >
-                            Transfer
+                            {t("qr.transfer")}
                           </button>
                         </div>
                       </div>
@@ -833,7 +856,7 @@ export const QrActionPage: React.FC = () => {
               to={`/products/${product.id}`}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-indigo-800 dark:hover:text-indigo-200"
             >
-              View Full Product <ExternalLink className="h-3.5 w-3.5" />
+              {t("qr.viewFullProduct")} <ExternalLink className="h-3.5 w-3.5" />
             </Link>
           </div>
         </div>
@@ -853,24 +876,24 @@ export const QrActionPage: React.FC = () => {
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">
-                <MapPin className="h-3.5 w-3.5" /> Location Quick Action
+                <MapPin className="h-3.5 w-3.5" /> {t("qr.locationQuickAction")}
               </div>
               <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">{location.hierarchy_name}</h2>
               {location.is_freezer && (
                 <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-indigo-50 dark:bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-800 dark:text-indigo-300">
-                  <Snowflake className="h-3 w-3" /> Freezer
+                  <Snowflake className="h-3 w-3" /> {t("qr.freezer")}
                 </span>
               )}
             </div>
             <span className="shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
-              {items.length} {items.length === 1 ? "item" : "items"}
+              {t("qr.itemCount", { count: items.length })}
             </span>
           </div>
 
           {childLocations.length > 0 && (
             <div className="mt-4">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-                <FolderOpen className="h-3.5 w-3.5" /> Sub-locations
+                <FolderOpen className="h-3.5 w-3.5" /> {t("qr.subLocations")}
               </div>
               <div className="flex flex-wrap gap-2">
                 {childLocations.map((child) => (
@@ -895,8 +918,8 @@ export const QrActionPage: React.FC = () => {
                 type="search"
                 value={locationFilter}
                 onChange={(e) => setLocationFilter(e.target.value)}
-                placeholder="Filter items in this location..."
-                aria-label="Filter items in location"
+                placeholder={t("qr.filterItemsPlaceholder")}
+                aria-label={t("qr.filterItemsAriaLabel")}
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 py-2.5 pl-9 pr-3 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
               />
             </div>
@@ -925,7 +948,7 @@ export const QrActionPage: React.FC = () => {
                         <span className={`rounded-full px-2 py-0.5 ${badge.className}`}>{badge.label}</span>
                         {it.opened_on_date && (
                           <span className="rounded-full bg-sky-50 dark:bg-sky-500/15 px-2 py-0.5 text-sky-700 dark:text-sky-300">
-                            Opened {it.opened_on_date}
+                            {t("qr.openedOn", { date: it.opened_on_date })}
                           </span>
                         )}
                       </div>
@@ -937,7 +960,7 @@ export const QrActionPage: React.FC = () => {
                         onClick={() => void handleConsume(it)}
                         className="min-h-[38px] rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
                       >
-                        Consume
+                        {t("qr.consume")}
                       </button>
                       <button
                         type="button"
@@ -945,7 +968,7 @@ export const QrActionPage: React.FC = () => {
                         onClick={() => void handleMarkSpoiled(it)}
                         className="min-h-[38px] rounded-lg border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/15 px-2.5 py-1.5 text-xs font-semibold text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/25 disabled:opacity-50"
                       >
-                        Mark Spoiled
+                        {t("qr.markSpoiled")}
                       </button>
                       {!it.opened_on_date && (
                         <button
@@ -954,7 +977,7 @@ export const QrActionPage: React.FC = () => {
                           onClick={() => void handleOpen(it)}
                           className="min-h-[38px] rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25 disabled:opacity-50"
                         >
-                          Open
+                          {t("qr.open")}
                         </button>
                       )}
                       <button
@@ -964,7 +987,7 @@ export const QrActionPage: React.FC = () => {
                         }
                         className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
                       >
-                        Transfer
+                        {t("qr.transfer")}
                       </button>
                     </div>
                   </div>
@@ -974,7 +997,7 @@ export const QrActionPage: React.FC = () => {
             })}
             {filteredLocationItems.length === 0 && (
               <div className="p-6 text-center text-xs text-slate-600 dark:text-slate-400">
-                {items.length === 0 ? "No items stored here." : "No items match your filter."}
+                {items.length === 0 ? t("qr.noItemsStored") : t("qr.noItemsMatchFilter")}
               </div>
             )}
           </div>
@@ -984,7 +1007,7 @@ export const QrActionPage: React.FC = () => {
               to={`/locations/${location.id}`}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-indigo-800 dark:hover:text-indigo-200"
             >
-              View Full Location <ExternalLink className="h-3.5 w-3.5" />
+              {t("qr.viewFullLocation")} <ExternalLink className="h-3.5 w-3.5" />
             </Link>
           </div>
         </div>

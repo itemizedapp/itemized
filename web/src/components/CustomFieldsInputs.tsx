@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Eye, EyeOff, Lock, Upload } from "lucide-react";
 import {
@@ -11,20 +12,23 @@ import {
   CustomFieldValue,
   uploadCustomFieldImage,
 } from "../api";
+import i18n from "../i18n";
 import { downscaleImage } from "../utils/imageResize";
+import { formatCanonicalNumericStringForLocale, parseDecimalString } from "../utils/numberFormat";
+import { OptionalNumberInput } from "./NumberInput";
 
 export type CustomFieldDraftMap = Record<string, string>;
 
 export function formatCustomFieldTypeLabel(fieldType: CustomFieldType): string {
   switch (fieldType) {
     case "boolean":
-      return "Yes/No";
+      return i18n.t("customFields.types.boolean");
     case "number":
-      return "Number";
+      return i18n.t("customFields.types.number");
     case "image":
-      return "Image";
+      return i18n.t("customFields.types.image");
     default:
-      return "Text";
+      return i18n.t("customFields.types.text");
   }
 }
 
@@ -58,7 +62,7 @@ export function validateRequiredCustomFieldsDraft(
     const raw = draft[f.key] ?? "";
     const missing = f.field_type === "number" ? raw.trim() === "" : raw === "";
     if (missing) {
-      return `${f.name} is required.`;
+      return i18n.t("customFields.requiredError", { name: f.name });
     }
   }
   return null;
@@ -69,7 +73,10 @@ export function formatCustomFieldValue(
   value: string | number | boolean | undefined
 ): string {
   if (value === undefined) return "";
-  if (field.field_type === "boolean") return value ? "Yes" : "No";
+  if (field.field_type === "boolean") return value ? i18n.t("common.yes") : i18n.t("common.no");
+  if (field.field_type === "number" && typeof value === "number") {
+    return formatCanonicalNumericStringForLocale(String(value));
+  }
   return String(value);
 }
 
@@ -109,9 +116,9 @@ export function serializeCustomFieldsDraft(
       if (trimmed === "") {
         payload[f.key] = null;
       } else {
-        const parsed = Number(trimmed);
-        if (!Number.isFinite(parsed)) {
-          return { payload: {}, error: `Enter a valid number for ${f.name}.` };
+        const parsed = parseDecimalString(trimmed);
+        if (parsed === null) {
+          return { payload: {}, error: i18n.t("customFields.invalidNumberError", { name: f.name }) };
         }
         payload[f.key] = parsed;
       }
@@ -139,7 +146,7 @@ function formatFileSizeLimit(bytes: number): string {
     const kb = bytes / 1_000;
     return `${Number.isInteger(kb) ? kb : kb.toFixed(1)} KB`;
   }
-  return `${bytes} bytes`;
+  return i18n.t("customFields.sizeBytes", { count: bytes });
 }
 
 interface CustomFieldImageInputProps {
@@ -169,6 +176,7 @@ const CustomFieldImageInput: React.FC<CustomFieldImageInputProps> = ({
   onRevealSensitive,
   isEffectivelyRequired,
 }) => {
+  const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -186,24 +194,24 @@ const CustomFieldImageInput: React.FC<CustomFieldImageInputProps> = ({
     if (!file) return;
     setError(null);
     if (!uploadsEnabled) {
-      setError("Image uploads are disabled in demo mode.");
+      setError(t("customFields.uploadsDisabledDemo"));
       return;
     }
     if (file.type && !ALLOWED_IMAGE_TYPES.has(file.type)) {
-      setError("Only JPEG, PNG, and WebP images are supported.");
+      setError(t("customFields.unsupportedImageType"));
       return;
     }
     setUploading(true);
     try {
       const resized = await downscaleImage(file, { fallbackName: "custom-field-image" });
       if (resized.size > maxFileSize) {
-        setError(`Image is too large (maximum ${formatFileSizeLimit(maxFileSize)}).`);
+        setError(t("customFields.imageTooLarge", { maxSize: formatFileSizeLimit(maxFileSize) }));
         return;
       }
       const res = await uploadCustomFieldImage(resized);
       onChange(field.key, res.image.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to upload image");
+      setError(err instanceof Error ? err.message : t("customFields.uploadFailed"));
     } finally {
       setUploading(false);
     }
@@ -211,12 +219,12 @@ const CustomFieldImageInput: React.FC<CustomFieldImageInputProps> = ({
 
   const showValue = value !== "" && !masked;
   const pickerLabel = uploading
-    ? "Uploading..."
+    ? t("customFields.uploading")
     : masked || value !== ""
-      ? "Replace photo"
+      ? t("customFields.replacePhoto")
       : inheritedImageId || inheritedSensitive
-        ? "Override photo"
-        : "Upload photo";
+        ? t("customFields.overridePhoto")
+        : t("customFields.uploadPhoto");
 
   return (
     <div className="space-y-1.5" data-testid={`image-field-${field.key}`}>
@@ -227,20 +235,20 @@ const CustomFieldImageInput: React.FC<CustomFieldImageInputProps> = ({
         >
           <div className="absolute inset-0 backdrop-blur-md" aria-hidden="true" />
           <div className="relative flex items-center gap-2 rounded-md bg-white/70 px-2 py-1 text-[11px] font-medium text-slate-700 dark:bg-slate-950/70 dark:text-slate-200">
-            <Lock className="h-3.5 w-3.5" aria-label="Sensitive" />
+            <Lock className="h-3.5 w-3.5" aria-label={t("customFields.sensitive")} />
             {onRevealSensitive ? (
               <button
                 type="button"
                 disabled={revealingSensitive}
-                aria-label={`Reveal ${label}`}
+                aria-label={t("customFields.revealAria", { label })}
                 onClick={onRevealSensitive}
                 className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline disabled:opacity-50 dark:text-indigo-300"
               >
                 <Eye className="h-3 w-3" />
-                {revealingSensitive ? "Revealing..." : "Reveal"}
+                {revealingSensitive ? t("customFields.revealing") : t("customFields.reveal")}
               </button>
             ) : (
-              <span>Sensitive image</span>
+              <span>{t("customFields.sensitiveImage")}</span>
             )}
           </div>
         </div>
@@ -248,7 +256,7 @@ const CustomFieldImageInput: React.FC<CustomFieldImageInputProps> = ({
         <div className="inline-block">
           <img
             src={customFieldImageUrl(value)}
-            alt={`${field.name} preview`}
+            alt={t("customFields.imagePreviewAlt", { name: field.name })}
             data-testid={`image-preview-${field.key}`}
             className="h-24 max-w-[160px] rounded-lg border border-slate-200 object-cover dark:border-slate-700"
           />
@@ -262,10 +270,10 @@ const CustomFieldImageInput: React.FC<CustomFieldImageInputProps> = ({
         >
           <img
             src={customFieldImageUrl(inheritedImageId)}
-            alt={`Inherited ${field.name}`}
+            alt={t("customFields.inheritedImageAlt", { name: field.name })}
             className="h-10 w-10 rounded border border-slate-200 object-cover dark:border-slate-700"
           />
-          <span>Inherited from product</span>
+          <span>{t("customFields.inheritedFromProduct")}</span>
         </div>
       )}
       {inheritedSensitive && !value && !masked && (
@@ -274,7 +282,7 @@ const CustomFieldImageInput: React.FC<CustomFieldImageInputProps> = ({
           className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-slate-100 px-2 py-1 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
         >
           <Lock className="h-3 w-3" />
-          Inherited sensitive image
+          {t("customFields.inheritedSensitiveImage")}
         </div>
       )}
 
@@ -290,7 +298,7 @@ const CustomFieldImageInput: React.FC<CustomFieldImageInputProps> = ({
             ref={fileInputRef}
             type="file"
             accept="image/*"
-            aria-label={`${label} photo`}
+            aria-label={t("customFields.photoInputAria", { label })}
             disabled={!uploadsEnabled || uploading}
             required={isEffectivelyRequired && value === ""}
             onChange={(e) => void handleFileChange(e)}
@@ -299,7 +307,7 @@ const CustomFieldImageInput: React.FC<CustomFieldImageInputProps> = ({
         </label>
         {field.sensitive && showValue && sensitiveRevealed && (
           <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
-            <Eye className="h-3 w-3" /> Revealed
+            <Eye className="h-3 w-3" /> {t("customFields.revealed")}
           </span>
         )}
       </div>
@@ -309,7 +317,7 @@ const CustomFieldImageInput: React.FC<CustomFieldImageInputProps> = ({
           data-testid={`image-uploads-disabled-${field.key}`}
           className="text-[11px] text-amber-700 dark:text-amber-300"
         >
-          Image uploads are disabled in demo mode.
+          {t("customFields.uploadsDisabledDemo")}
         </div>
       )}
       {error && (
@@ -342,12 +350,13 @@ export const SensitiveValueDisplay: React.FC<SensitiveValueDisplayProps> = ({
   fieldType = "text",
   testIdPrefix,
 }) => {
+  const { t } = useTranslation();
   const displayPlain =
     value !== undefined
       ? fieldType === "boolean"
         ? value
-          ? "Yes"
-          : "No"
+          ? t("common.yes")
+          : t("common.no")
         : String(value)
       : "";
 
@@ -363,26 +372,26 @@ export const SensitiveValueDisplay: React.FC<SensitiveValueDisplayProps> = ({
         onHide ? (
           <button
             type="button"
-            aria-label={`Hide ${label}`}
-            title={`Hide ${label}`}
+            aria-label={t("customFields.hideAria", { label })}
+            title={t("customFields.hideAria", { label })}
             onClick={onHide}
             className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
           >
             <EyeOff className="h-3 w-3" />
-            <span>Hide</span>
+            <span>{t("customFields.hide")}</span>
           </button>
         ) : null
       ) : (
         <button
           type="button"
           disabled={revealing}
-          aria-label={`Reveal ${label}`}
-          title={`Reveal ${label}`}
+          aria-label={t("customFields.revealAria", { label })}
+          title={t("customFields.revealAria", { label })}
           onClick={onReveal}
           className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
         >
           <Eye className="h-3 w-3" />
-          <span>{revealing ? "Revealing..." : "Reveal"}</span>
+          <span>{revealing ? t("customFields.revealing") : t("customFields.reveal")}</span>
         </button>
       )}
     </span>
@@ -423,6 +432,7 @@ export const CustomFieldInputs: React.FC<CustomFieldInputsProps> = ({
   ariaPrefix = "",
   enforceRequired = true,
 }) => {
+  const { t } = useTranslation();
   const [replacingKeys, setReplacingKeys] = useState<Set<string>>(() => new Set());
 
   if (fields.length === 0) return null;
@@ -479,14 +489,18 @@ export const CustomFieldInputs: React.FC<CustomFieldInputsProps> = ({
                   )}
                 </span>
                 {f.sensitive && (
-                  <Lock className="h-3 w-3 text-slate-400 dark:text-slate-500" aria-label="Sensitive" />
+                  <Lock className="h-3 w-3 text-slate-400 dark:text-slate-500" aria-label={t("customFields.sensitive")} />
                 )}
               </span>
               <span className="inline-flex items-center gap-2">
                 {canClear && onClear && (
                   <button
                     type="button"
-                    aria-label={inheritedValues ? `Clear override for ${f.name}` : `Clear ${f.name}`}
+                    aria-label={
+                      inheritedValues
+                        ? t("customFields.clearOverrideAria", { name: f.name })
+                        : t("customFields.clearFieldAria", { name: f.name })
+                    }
                     onClick={() => {
                       setReplacingKeys((prev) => {
                         const next = new Set(prev);
@@ -497,7 +511,7 @@ export const CustomFieldInputs: React.FC<CustomFieldInputsProps> = ({
                     }}
                     className="text-[11px] font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
                   >
-                    {inheritedValues ? "Inherit" : "Clear"}
+                    {inheritedValues ? t("customFields.inherit") : t("common.clear")}
                   </button>
                 )}
               </span>
@@ -529,12 +543,12 @@ export const CustomFieldInputs: React.FC<CustomFieldInputsProps> = ({
                     <button
                       type="button"
                       disabled={revealingSensitive}
-                      aria-label={`Reveal ${f.name}`}
+                      aria-label={t("customFields.revealAria", { label: f.name })}
                       onClick={onRevealSensitive}
                       className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
                     >
                       <Eye className="h-3 w-3" />
-                      {revealingSensitive ? "Revealing..." : "Reveal"}
+                      {revealingSensitive ? t("customFields.revealing") : t("customFields.reveal")}
                     </button>
                   )}
                   <button
@@ -542,7 +556,7 @@ export const CustomFieldInputs: React.FC<CustomFieldInputsProps> = ({
                     onClick={() => startReplace(f.key)}
                     className="rounded px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
-                    Replace
+                    {t("customFields.replace")}
                   </button>
                 </div>
               </div>
@@ -556,28 +570,27 @@ export const CustomFieldInputs: React.FC<CustomFieldInputsProps> = ({
               >
                 <option value="">
                   {inheritedLabel
-                    ? `Inherit (${inheritedLabel})`
+                    ? t("customFields.inheritValue", { value: inheritedLabel })
                     : isEffectivelyRequired
-                      ? "Select Yes or No"
-                      : "Not set"}
+                      ? t("customFields.selectYesOrNo")
+                      : t("customFields.notSet")}
                 </option>
-                <option value="true">Yes</option>
-                <option value="false">No</option>
+                <option value="true">{t("common.yes")}</option>
+                <option value="false">{t("common.no")}</option>
               </select>
             ) : f.field_type === "number" ? (
-              <input
-                type="number"
-                step="any"
+              <OptionalNumberInput
+                allowDecimal
                 aria-label={label}
                 required={isEffectivelyRequired}
                 value={val}
-                onChange={(e) => onChange(f.key, e.target.value)}
+                onChange={(nextVal) => onChange(f.key, nextVal)}
                 placeholder={
                   inheritedLabel
-                    ? `Inherit (${inheritedLabel})`
+                    ? t("customFields.inheritValue", { value: inheritedLabel })
                     : isEffectivelyRequired
-                      ? "Required"
-                      : "Optional"
+                      ? t("customFields.required")
+                      : t("customFields.optional")
                 }
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500"
               />
@@ -590,10 +603,10 @@ export const CustomFieldInputs: React.FC<CustomFieldInputsProps> = ({
                 onChange={(e) => onChange(f.key, e.target.value)}
                 placeholder={
                   inheritedLabel
-                    ? `Inherit (${inheritedLabel})`
+                    ? t("customFields.inheritValue", { value: inheritedLabel })
                     : isEffectivelyRequired
-                      ? "Required"
-                      : "Optional"
+                      ? t("customFields.required")
+                      : t("customFields.optional")
                 }
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500"
               />

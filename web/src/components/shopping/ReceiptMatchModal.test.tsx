@@ -135,6 +135,9 @@ describe("ReceiptMatchModal", () => {
   it("matches receipt photos, pre-selects matches, reassigns unmatched lines, and applies reviewed prices", async () => {
     const { onApplied, onClose } = renderModal();
 
+    const sheet = screen.getByRole("dialog", { name: "Match Receipt" }).firstElementChild!;
+    expect(sheet.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(sheet.className).toContain("sm:pb-0");
     expect(screen.getByRole("heading", { name: "Match Receipt" })).toBeInTheDocument();
     expect(
       within(screen.getByRole("heading", { name: "Match Receipt" })).getByText("Beta")
@@ -247,6 +250,9 @@ describe("ReceiptMatchModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Analyze Receipt" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("receipt matching failed");
+    const sheet = screen.getByRole("dialog", { name: "Match Receipt" }).firstElementChild!;
+    expect(sheet.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(sheet.className).toContain("sm:pb-0");
     expect(screen.getByRole("heading", { name: "Match Receipt" })).toBeInTheDocument();
   });
 

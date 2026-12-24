@@ -13,6 +13,7 @@ However, itemized is **not open to external code contributions**. The project is
 - **Bug reports**: Open a [GitHub Issue](https://github.com/itemizedapp/itemized/issues) with reproduction steps, environment details, and relevant logs.
 - **Feature ideas**: Open a [GitHub Issue](https://github.com/itemizedapp/itemized/issues) describing the use case and problem you want to solve.
 - **Security vulnerabilities**: Please report privately following [SECURITY.md](SECURITY.md).
+- **Translation fixes & language requests**: Open a [GitHub Issue](https://github.com/itemizedapp/itemized/issues) reporting the locale, awkward phrasing, or a language you would like added. To keep single-copyright-holder status and ensure every release stays 100% translated, itemized maintains UI translations in-repo using LLM-assisted passes backed by a domain glossary ([`web/src/locales/glossary.md`](web/src/locales/glossary.md)) and automated parity checks (`make i18n-check`) rather than accepting external translation pull requests.
 - **Forks**: If you need custom behavior right away, you are always welcome to fork itemized under the terms of the AGPL-3.0 license.
 
 ## Developer & architecture documentation

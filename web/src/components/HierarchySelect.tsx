@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Plus, Search, Snowflake, X } from "lucide-react";
 
 export interface HierarchyCreateInput {
@@ -105,17 +106,21 @@ export function HierarchySelect<T extends HierarchyItem>({
   items,
   value,
   onChange,
-  placeholder = "Select...",
+  placeholder,
   allowEmpty = false,
-  emptyLabel = "None",
+  emptyLabel,
   ariaLabel,
   className = "",
   inlineMenu = false,
   size = "default",
   onCreate,
-  createEntityLabel = "item",
+  createEntityLabel,
   showFreezerOption = false,
 }: HierarchySelectProps<T>) {
+  const { t } = useTranslation();
+  const resolvedPlaceholder = placeholder ?? t("hierarchy.selectPlaceholder");
+  const resolvedEmptyLabel = emptyLabel ?? t("common.none");
+  const resolvedCreateEntityLabel = createEntityLabel ?? t("hierarchy.defaultEntity");
   const [open, setOpen] = useState(false);
   const [drillStack, setDrillStack] = useState<number[]>([]);
   const [query, setQuery] = useState("");
@@ -258,7 +263,7 @@ export function HierarchySelect<T extends HierarchyItem>({
       });
       selectAndClose(created.id);
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : `Failed to create ${createEntityLabel}`);
+      setCreateError(err instanceof Error ? err.message : t("hierarchy.createError", { entity: resolvedCreateEntityLabel }));
     } finally {
       setCreating(false);
     }
@@ -308,18 +313,18 @@ export function HierarchySelect<T extends HierarchyItem>({
             placeholder={
               onCreate
                 ? items.length === 0
-                  ? `Type to create ${createEntityLabel}...`
-                  : "Search or create..."
-                : "Search all..."
+                  ? t("hierarchy.typeToCreatePlaceholder", { entity: resolvedCreateEntityLabel })
+                  : t("hierarchy.searchOrCreatePlaceholder")
+                : t("hierarchy.searchAllPlaceholder")
             }
-            aria-label={`Search ${ariaLabel || "options"}`}
+            aria-label={t("hierarchy.searchAriaLabel", { label: ariaLabel || t("hierarchy.options") })}
             className="w-full rounded-lg border border-slate-300 bg-slate-50 py-1.5 pl-8 pr-7 text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500 dark:focus:border-indigo-500 dark:focus:bg-slate-950"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery("")}
-              aria-label="Clear search"
+              aria-label={t("hierarchy.clearSearch")}
               className="absolute right-2 rounded p-0.5 text-slate-400 hover:text-slate-900 dark:hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
@@ -331,7 +336,7 @@ export function HierarchySelect<T extends HierarchyItem>({
       <div className="flex-1 overflow-y-auto py-1">
         {isSearching ? (
           searchResults.length === 0 ? (
-            <div className="px-3 py-3 text-center text-xs text-slate-500">No matches found</div>
+            <div className="px-3 py-3 text-center text-xs text-slate-500">{t("hierarchy.noMatches")}</div>
           ) : (
             searchResults.map((item) => {
               const isSelected = value === item.id;
@@ -362,7 +367,7 @@ export function HierarchySelect<T extends HierarchyItem>({
                 <div className="flex items-center gap-1 border-b border-slate-200 px-2 py-1.5 dark:border-slate-800">
                   <button
                     type="button"
-                    aria-label="Back"
+                    aria-label={t("common.back")}
                     onClick={() => setDrillStack((prev) => prev.slice(0, -1))}
                     className="flex items-center justify-center rounded-md p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
                   >
@@ -378,12 +383,12 @@ export function HierarchySelect<T extends HierarchyItem>({
                   onClick={() => selectAndClose(currentParent.id)}
                   className="flex w-full items-center justify-between border-b border-slate-200 px-3 py-2 text-left text-sm font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-slate-800 dark:text-indigo-300 dark:hover:bg-indigo-600/20"
                 >
-                  <span className="truncate">Select &ldquo;{currentParent.name}&rdquo;</span>
+                  <span className="truncate">{t("hierarchy.selectParent", { name: currentParent.name })}</span>
                   {value === currentParent.id && <Check className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />}
                 </button>
 
                 <div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  Sub-items
+                  {t("hierarchy.subItems")}
                 </div>
               </>
             ) : (
@@ -393,7 +398,7 @@ export function HierarchySelect<T extends HierarchyItem>({
                   onClick={() => selectAndClose(null)}
                   className="flex w-full items-center justify-between border-b border-slate-200 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  <span>{emptyLabel}</span>
+                  <span>{resolvedEmptyLabel}</span>
                   {value == null && <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />}
                 </button>
               )
@@ -401,7 +406,7 @@ export function HierarchySelect<T extends HierarchyItem>({
 
             {visibleItems.length === 0 ? (
               <div className="px-3 py-3 text-center text-xs text-slate-500">
-                {onCreate ? `Type a name above to create a ${createEntityLabel}.` : "No items available"}
+                {onCreate ? t("hierarchy.emptyCreateHint", { entity: resolvedCreateEntityLabel }) : t("hierarchy.noItemsAvailable")}
               </div>
             ) : (
               visibleItems.map((item) => {
@@ -456,8 +461,9 @@ export function HierarchySelect<T extends HierarchyItem>({
                   <Plus className="h-3.5 w-3.5 shrink-0" />
                 )}
                 <span className="truncate">
-                  Create &ldquo;{trimmedQuery}&rdquo;
-                  {currentParent ? ` in ${currentParent.name}` : ""}
+                  {currentParent
+                    ? t("hierarchy.createInParent", { name: trimmedQuery, parent: currentParent.name })
+                    : t("hierarchy.create", { name: trimmedQuery })}
                 </span>
               </button>
               {showFreezerOption && (
@@ -473,12 +479,13 @@ export function HierarchySelect<T extends HierarchyItem>({
                     <Plus className="h-3.5 w-3.5 shrink-0" />
                   )}
                   <span className="flex min-w-0 items-center gap-1">
-                    <span className="shrink-0">Create Freezer</span>
+                    <span className="shrink-0">{t("hierarchy.createFreezer")}</span>
                     {" "}
                     <Snowflake aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">
-                      &ldquo;{trimmedQuery}&rdquo;
-                      {currentParent ? ` in ${currentParent.name}` : ""}
+                      {currentParent
+                        ? t("hierarchy.quotedInParent", { name: trimmedQuery, parent: currentParent.name })
+                        : t("hierarchy.quoted", { name: trimmedQuery })}
                     </span>
                   </span>
                 </button>
@@ -509,7 +516,7 @@ export function HierarchySelect<T extends HierarchyItem>({
         }`}
       >
         <span className={`truncate ${selectedItem ? "text-slate-900 dark:text-white" : "text-slate-500 dark:text-slate-400"}`}>
-          {selectedItem ? selectedItem.hierarchy_name || selectedItem.name : allowEmpty ? emptyLabel : placeholder}
+          {selectedItem ? selectedItem.hierarchy_name || selectedItem.name : allowEmpty ? resolvedEmptyLabel : resolvedPlaceholder}
         </span>
         <ChevronDown className={`shrink-0 text-slate-400 ${size === "sm" ? "h-3.5 w-3.5" : "h-4 w-4"}`} />
       </button>

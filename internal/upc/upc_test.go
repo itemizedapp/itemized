@@ -204,3 +204,53 @@ func TestCheckRedirectBoundsHops(t *testing.T) {
 		t.Fatal("expected redirect limit error")
 	}
 }
+
+func TestLookupWithLanguage(t *testing.T) {
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return jsonResponse(`{
+				"status": 1,
+				"product": {
+					"product_name": "Organic Whole Milk",
+					"product_name_de": "Bio Vollmilch",
+					"product_name_fr": "   ",
+					"brands": "Hof",
+					"generic_name": "Whole milk",
+					"generic_name_de": "Vollmilch",
+					"quantity": "1 l",
+					"product_type": "food"
+				}
+			}`), nil
+		}),
+	}
+	client := &Client{BaseURL: "https://off.test", HTTPClient: httpClient}
+
+	// German prefers product_name_de and generic_name_de.
+	resDE, err := client.LookupWithLanguage(context.Background(), "4001234567890", "de-DE")
+	if err != nil || resDE == nil {
+		t.Fatalf("de lookup failed: res=%+v err=%v", resDE, err)
+	}
+	if resDE.Title != "Hof Bio Vollmilch" || resDE.Description != "Vollmilch" {
+		t.Fatalf("de lookup got title=%q desc=%q", resDE.Title, resDE.Description)
+	}
+
+	// Whitespace-only localized field falls back to default fields.
+	resFR, err := client.LookupWithLanguage(context.Background(), "4001234567890", "fr")
+	if err != nil || resFR == nil {
+		t.Fatalf("fr lookup failed: res=%+v err=%v", resFR, err)
+	}
+	if resFR.Title != "Hof Organic Whole Milk" || resFR.Description != "Whole milk" {
+		t.Fatalf("fr fallback got title=%q desc=%q", resFR.Title, resFR.Description)
+	}
+
+	// Empty and unsupported languages use default fields.
+	for _, lang := range []string{"", "xx"} {
+		res, err := client.LookupWithLanguage(context.Background(), "4001234567890", lang)
+		if err != nil || res == nil {
+			t.Fatalf("lang=%q lookup failed: res=%+v err=%v", lang, res, err)
+		}
+		if res.Title != "Hof Organic Whole Milk" || res.Description != "Whole milk" {
+			t.Fatalf("lang=%q got title=%q desc=%q", lang, res.Title, res.Description)
+		}
+	}
+}

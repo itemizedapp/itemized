@@ -412,4 +412,53 @@ describe("PurchaseItemForm", () => {
     expect(inheritedSelect.required).toBe(false);
     expect(screen.getByRole("option", { name: "Inherit (No)" })).toHaveValue("");
   });
+
+  it("supports formId and hideSubmit for pinned modal footers", () => {
+    render(
+      <PurchaseItemForm
+        {...baseProps({
+          formId: "external-purchase-form",
+          hideSubmit: true,
+        })}
+      />
+    );
+    expect(document.getElementById("external-purchase-form")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add to Cart (1)" })).not.toBeInTheDocument();
+  });
+
+  it("hides inline due-mode controls and item Due Date when Track due dates is turned OFF", () => {
+    const onTrackChange = vi.fn();
+    render(
+      <PurchaseItemForm
+        {...baseProps({
+          creatingNew: true,
+          onNewProdTrackDueDatesChange: onTrackChange,
+        })}
+      />
+    );
+    expect(screen.getByRole("radiogroup", { name: "Default due date mode" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Due Date")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Track due dates" }));
+    expect(onTrackChange).toHaveBeenCalledWith(false);
+    expect(screen.queryByRole("radiogroup", { name: "Default due date mode" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Due Date")).not.toBeInTheDocument();
+  });
+
+  it("hides Due Date and uses placement-only freezer helper copy when disableDueDate is true", () => {
+    render(
+      <PurchaseItemForm
+        {...baseProps({
+          creatingNew: false,
+          destination: "cart",
+          disableDueDate: true,
+          goingToFreezer: true,
+          defaultDueDaysOnFreeze: 90,
+        })}
+      />
+    );
+    expect(screen.queryByLabelText("Due Date")).not.toBeInTheDocument();
+    expect(screen.getByText("Marks this item for freezer storage at checkout.")).toBeInTheDocument();
+    expect(screen.queryByText(/freeze due days/i)).not.toBeInTheDocument();
+  });
 });

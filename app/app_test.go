@@ -419,3 +419,46 @@ func TestHTTPClientInjection(t *testing.T) {
 		t.Fatalf("UPC client not wired to injected client")
 	}
 }
+
+func TestEmbeddedInstanceIgnoresDefaultLanguageEnvWhenIsolated(t *testing.T) {
+	t.Setenv("DEFAULT_LANGUAGE", "de")
+
+	conn, err := OpenDB(":memory:")
+	if err != nil {
+		t.Fatalf("OpenDB: %v", err)
+	}
+	defer conn.Close()
+
+	inst, err := New(Config{
+		DB:                 conn,
+		StaticFS:           testFS(),
+		DisableEnvFallback: true,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	h := inst.Handler()
+	tok := setupAdmin(t, h)
+
+	status := decode(t, doJSON(t, h, http.MethodGet, "/api/auth/status", nil, tok))
+	if status["default_language"] != "" {
+		t.Fatalf("status default_language = %v, want empty string", status["default_language"])
+	}
+
+	settings := decode(t, doJSON(t, h, http.MethodGet, "/api/settings", nil, tok))
+	if settings["default_language_source"] == "env" {
+		t.Fatalf("default_language_source = env, want non-env when DisableEnvFallback=true")
+	}
+	if settings["default_language"] != "" {
+		t.Fatalf("settings default_language = %v, want empty string", settings["default_language"])
+	}
+
+	rec := doJSON(t, h, http.MethodPatch, "/api/settings", map[string]any{"default_language": "fr"}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH default_language = %d: %s", rec.Code, rec.Body.String())
+	}
+	updated := decode(t, rec)
+	if updated["default_language"] != "fr" || updated["default_language_source"] != "db" {
+		t.Fatalf("updated settings = %+v", updated)
+	}
+}

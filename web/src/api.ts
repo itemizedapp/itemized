@@ -2,6 +2,7 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import { withBase } from "./basePath";
 
 export type ThemePreference = "system" | "light" | "dark";
+export type { LanguagePreference, SupportedLanguage } from "./i18n/languages";
 
 export interface User {
   id: number;
@@ -9,6 +10,7 @@ export interface User {
   role: "admin" | "member";
   theme?: ThemePreference;
   quick_actions_enabled?: boolean;
+  language?: string;
   display_name?: string | null;
   username?: string | null;
   oidc_issuer?: string;
@@ -42,6 +44,7 @@ export interface AuthStatus {
   printers_enabled?: boolean;
   network_printers_enabled?: boolean;
   currency_code?: string;
+  default_language?: string;
   audit_interval_days?: number;
   pairing_enabled?: boolean;
   ha_app_slug?: string;
@@ -79,6 +82,13 @@ export interface Category {
   name: string;
   parent_id: number | null;
   hierarchy_name: string;
+  default_location_id?: number | null;
+  default_location_name?: string;
+  effective_default_location_id?: number | null;
+  effective_default_location_name?: string;
+  default_location_inherited?: boolean;
+  default_location_source_category_id?: number | null;
+  default_location_source_category_name?: string;
 }
 
 export function fetchCategoryFields(categoryId: number): Promise<{ fields: CategoryCustomField[] }> {
@@ -111,6 +121,16 @@ export function updateCategoryField(
   return apiFetch<{ field: CategoryCustomField }>(`/api/categories/${categoryId}/fields/${fieldId}`, {
     method: "PATCH",
     body: JSON.stringify(input),
+  });
+}
+
+export function reorderCategoryFields(
+  categoryId: number,
+  fieldIds: number[]
+): Promise<{ fields: CategoryCustomField[] }> {
+  return apiFetch<{ fields: CategoryCustomField[] }>(`/api/categories/${categoryId}/fields/reorder`, {
+    method: "PUT",
+    body: JSON.stringify({ field_ids: fieldIds }),
   });
 }
 
@@ -204,6 +224,7 @@ export interface Product {
   default_due_days_on_freeze: number | null;
   default_due_days_on_thaw: number | null;
   use_average_for_due_date: boolean;
+  disable_due_date?: boolean;
   use_item_names?: boolean;
   use_item_measurements?: boolean;
   label_print_mode: "none" | "single" | "per_item";
@@ -218,8 +239,10 @@ export interface Product {
   count_value: number | null;
   count_unit: string | null;
   in_stock_count: number;
+  unopened_count: number;
   next_due_on_date: string | null;
   next_location_name?: string;
+  matched_variant_names?: string[];
   matched_item_names?: string[];
   on_shopping_list: boolean;
   low_stock: boolean;
@@ -271,6 +294,21 @@ export interface ProductDetailResponse {
   price_history?: PriceHistory;
   recent_consumed?: Item[];
   category_custom_fields?: CategoryCustomField[];
+}
+
+export interface OpenItemResponse {
+  item: Item;
+  previous: Item;
+  already_opened?: boolean;
+  print_warnings?: string[] | null;
+  pdf_urls?: string[] | null;
+}
+
+/** Open the soonest-due unopened in-stock item of a product. */
+export function openNextProductItem(productId: number): Promise<OpenItemResponse> {
+  return apiFetch<OpenItemResponse>(`/api/products/${productId}/open-next`, {
+    method: "POST",
+  });
 }
 
 export interface ConsumeItemResponse {
@@ -513,6 +551,9 @@ export interface AppSettings {
   timezone_configured: string;
   due_date_average_count: number;
   currency_code?: string;
+  default_language?: string;
+  default_language_source?: "env" | "demo" | "db" | "auto";
+  default_language_configured?: string;
   audit_interval_days?: number;
   app_version?: string;
   update_check_enabled?: boolean;
@@ -523,6 +564,9 @@ export interface AppSettings {
   oidc_issuer: string;
   oidc_client_id: string;
   oidc_has_secret: boolean;
+  oidc_scopes?: string;
+  oidc_groups_claim?: string;
+  oidc_admin_group?: string;
   oidc_auto_provision: boolean;
   oidc_force: boolean;
   llm_managed?: boolean;
@@ -568,11 +612,26 @@ export interface NotificationDeliveryResult {
   pruned: number;
 }
 
+export type ScanResolutionVariant = Pick<
+  Variant,
+  | "id"
+  | "product_id"
+  | "name"
+  | "volume_value"
+  | "volume_unit"
+  | "weight_value"
+  | "weight_unit"
+  | "length_value"
+  | "length_unit"
+  | "count_value"
+  | "count_unit"
+>;
+
 export type ScanResolution =
   | { kind: "item"; item: Item; product: Product }
   | { kind: "product"; product: Product; items: Item[] }
   | { kind: "location"; location: Location; items: Item[] }
-  | { kind: "barcode"; barcode: Barcode; variant_id: number; variant_name: string; product: Product; items: Item[] }
+  | { kind: "barcode"; barcode: Barcode; variant_id: number; variant_name: string; variant?: ScanResolutionVariant; product: Product; items: Item[] }
   | { kind: "unknown"; barcode?: string; input?: string };
 
 export interface StoreLayoutCategoryRule {
@@ -665,6 +724,7 @@ export interface ShoppingListItemView {
   default_due_days: number | null;
   calculated_due_days: number | null;
   default_due_days_on_freeze: number | null;
+  disable_due_date?: boolean;
   label_print_mode: "none" | "single" | "per_item";
   price_hint?: ShoppingPriceHint | null;
 }
@@ -716,6 +776,7 @@ export interface ShoppingCartItem {
   default_due_days: number | null;
   calculated_due_days: number | null;
   default_due_days_on_freeze: number | null;
+  disable_due_date?: boolean;
   quantity: number;
   purchased_on_date: string | null;
   due_on_date: string | null;

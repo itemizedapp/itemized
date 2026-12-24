@@ -206,6 +206,8 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
 
     fireEvent.click(within(bulkBar).getByRole("button", { name: "Edit" }));
     const editDialog = screen.getByTestId("item-edit-modal");
+    expect(editDialog.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(editDialog.className).toContain("sm:pb-0");
     fireEvent.change(within(editDialog).getByLabelText("Edit variant"), { target: { value: "11" } });
     fireEvent.click(within(editDialog).getByRole("button", { name: "Save Changes" }));
     await waitFor(() =>
@@ -493,7 +495,6 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
       })
     );
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15_000 } } });
     const removeSpy = vi.spyOn(qc, "removeQueries");
@@ -513,6 +514,9 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     await waitFor(() => expect(screen.getByText("Coca-Cola Original Taste Soda")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Product actions" }));
     chooseMenuItem("Delete Product");
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Product" });
+    expect(confirmDialog).toHaveTextContent("Delete Coca-Cola Original Taste Soda and all its items?");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Product" }));
 
     expect(await screen.findByText("Inventory Home")).toBeInTheDocument();
     expect(removeSpy).toHaveBeenCalledWith({ queryKey: ["product", "1"] });
@@ -520,6 +524,59 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["product"] });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["quick-search"] });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["location"] });
+  });
+
+  it("cancels header Delete Product and displays inline role=alert error on DELETE failure", async () => {
+    let deleteAttempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/products/1" && init?.method === "DELETE") {
+          deleteAttempts += 1;
+          return new Response(JSON.stringify({ error: "Cannot delete product" }), { status: 409 });
+        }
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(MOCK_PRODUCT_RESPONSE), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+            <Route path="/" element={<div>Inventory Home</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText("Coca-Cola Original Taste Soda")).toBeInTheDocument());
+
+    // Cancel via Escape sends no DELETE
+    fireEvent.click(screen.getByRole("button", { name: "Product actions" }));
+    chooseMenuItem("Delete Product");
+    expect(await screen.findByRole("dialog", { name: "Delete Product" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Delete Product" })).not.toBeInTheDocument()
+    );
+    expect(deleteAttempts).toBe(0);
+
+    // Failed DELETE keeps dialog open with inline alert
+    fireEvent.click(screen.getByRole("button", { name: "Product actions" }));
+    chooseMenuItem("Delete Product");
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Product" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Product" }));
+    expect(await within(confirmDialog).findByRole("alert")).toHaveTextContent("Cannot delete product");
+    expect(deleteAttempts).toBe(1);
+    expect(screen.getByRole("dialog", { name: "Delete Product" })).toBeInTheDocument();
   });
 
   it("renders cleanly when a variant omits barcodes in the API response", async () => {
@@ -2556,8 +2613,6 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const confirmSpy = vi.spyOn(window, "confirm");
-
     const Host: React.FC = () => {
       const [dock, setDock] = useState<React.ReactNode | null>(null);
       return (
@@ -2587,7 +2642,6 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       const bulkBar = screen.getByTestId("items-bulk-bar");
       expect(bulkBar).toHaveTextContent("1 selected:");
 
-      confirmSpy.mockReturnValueOnce(false);
       fireEvent.click(bulkBar.querySelector('button[aria-haspopup="menu"]')!);
       const desktopMenu = screen.getByTestId("items-bulk-more-menu");
       const desktopDelete = within(desktopMenu).getByRole("menuitem", { name: "Delete Item" });
@@ -2595,7 +2649,10 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(desktopDelete.previousElementSibling).toHaveClass("border-t");
       fireEvent.click(desktopDelete);
 
-      expect(confirmSpy).toHaveBeenLastCalledWith("Delete 1 selected item?");
+      const cancelDialog = await screen.findByRole("dialog", { name: "Delete Item" });
+      expect(cancelDialog).toHaveTextContent("Delete 1 selected item?");
+      fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog", { name: "Delete Item" })).not.toBeInTheDocument();
       expect(deleteCalls).toHaveLength(0);
       expect(screen.getByTestId("items-bulk-bar")).toHaveTextContent("1 selected:");
 
@@ -2603,11 +2660,12 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       fireEvent.click(screen.getByLabelText("Select item #6"));
       expect(screen.getByTestId("items-bulk-bar")).toHaveTextContent("2 selected:");
 
-      confirmSpy.mockReturnValueOnce(true);
       fireEvent.click(screen.getByTestId("items-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
       fireEvent.click(within(screen.getByTestId("items-bulk-more-menu")).getByRole("menuitem", { name: "Delete Item" }));
 
-      expect(confirmSpy).toHaveBeenLastCalledWith("Delete 2 selected items?");
+      const pluralDialog = await screen.findByRole("dialog", { name: "Delete Items" });
+      expect(pluralDialog).toHaveTextContent("Delete 2 selected items?");
+      fireEvent.click(within(pluralDialog).getByRole("button", { name: "Delete Items" }));
       await waitFor(() => expect(deleteCalls).toEqual(["/api/items/5", "/api/items/6"]));
       await waitFor(() => expect(screen.queryByTestId("items-bulk-bar")).not.toBeInTheDocument());
       expect(await screen.findByTestId("product-detail-status-toast")).toHaveTextContent("Deleted 2 items.");
@@ -2630,10 +2688,10 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(mobileDelete).toHaveClass("text-rose-700");
       expect(mobileDelete.previousElementSibling).toHaveClass("border-t");
 
-      confirmSpy.mockReturnValueOnce(true);
       fireEvent.click(mobileDelete);
-
-      expect(confirmSpy).toHaveBeenLastCalledWith("Delete 1 selected item?");
+      const mobileDialog = await screen.findByRole("dialog", { name: "Delete Item" });
+      expect(mobileDialog).toHaveTextContent("Delete 1 selected item?");
+      fireEvent.click(within(mobileDialog).getByRole("button", { name: "Delete Item" }));
       await waitFor(() => expect(deleteCalls).toEqual(["/api/items/5"]));
       await waitFor(() => expect(screen.queryByTestId("items-mobile-bulk-dock")).not.toBeInTheDocument());
       expect(await screen.findByTestId("product-detail-status-toast")).toHaveTextContent("Deleted 1 item.");
@@ -2653,9 +2711,10 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       fireEvent.click(screen.getByLabelText("Select item #5"));
       fireEvent.click(screen.getByLabelText("Select item #6"));
 
-      confirmSpy.mockReturnValueOnce(true);
       fireEvent.click(screen.getByTestId("items-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
       fireEvent.click(within(screen.getByTestId("items-bulk-more-menu")).getByRole("menuitem", { name: "Delete Item" }));
+      const partialDialog = await screen.findByRole("dialog", { name: "Delete Items" });
+      fireEvent.click(within(partialDialog).getByRole("button", { name: "Delete Items" }));
 
       await waitFor(() => expect(deleteCalls).toEqual(["/api/items/5", "/api/items/6"]));
       expect(await screen.findByTestId("product-detail-error-toast")).toHaveTextContent(
@@ -2665,7 +2724,6 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(screen.getByTestId("items-bulk-bar")).toHaveTextContent("1 selected:");
       expect(screen.getByLabelText("Select item #6")).toBeChecked();
     } finally {
-      confirmSpy.mockRestore();
       unmount();
     }
   });
@@ -2864,13 +2922,18 @@ describe("ProductDetailPage count measurements", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Add Item" }));
     const modal = await screen.findByTestId("add-item-modal");
+    expect(modal.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(modal.className).toContain("sm:pb-0");
+    const addItemFooter = within(modal).getByTestId("add-item-modal-footer");
+    const addItemForm = document.getElementById("add-item-modal-form")!;
+    expect(addItemForm).not.toContainElement(addItemFooter);
     fireEvent.click(within(modal).getByRole("button", { name: /Variant & Barcode Details/i }));
 
     const variantCal = within(modal).getByLabelText("Variant custom field Calories") as HTMLInputElement;
     expect(variantCal.placeholder).toBe("Inherit (140)");
     fireEvent.change(within(modal).getByLabelText("Variant name"), { target: { value: "Zero Sugar" } });
     fireEvent.change(variantCal, { target: { value: "0" } });
-    fireEvent.click(within(modal).getByRole("button", { name: "Add Item" }));
+    fireEvent.click(within(addItemFooter).getByRole("button", { name: "Add Item" }));
 
     await waitFor(() => expect(purchaseBody).not.toBeNull());
     expect(purchaseBody).toMatchObject({
@@ -3271,7 +3334,26 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
   it("marks a single item spoiled and deletes a single item from the row ActionMenu with confirmation", async () => {
     const fetchMock = vi.fn();
     mockBaseFetch(MOCK_PRODUCT_RESPONSE, fetchMock);
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    let failFirstDelete = true;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/items/5" && init?.method === "DELETE" && failFirstDelete) {
+        failFirstDelete = false;
+        return new Response(JSON.stringify({ error: "Item delete failed" }), { status: 500 });
+      }
+      if (url === "/api/products/1") {
+        return new Response(JSON.stringify(MOCK_PRODUCT_RESPONSE), { status: 200 });
+      }
+      if (url === "/api/locations") {
+        return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+      }
+      if (url === "/api/store-layouts") {
+        return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+      }
+      if (url === "/api/items/bulk") {
+        return new Response(JSON.stringify({ items: [{ id: 5 }], pdf_urls: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
     renderDetail();
     await screen.findByText("Coca-Cola Original Taste Soda");
 
@@ -3291,18 +3373,25 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
     expect(await screen.findByTestId("consume-undo-toast")).toHaveTextContent("Marked spoiled");
 
     // Cancel deletion leaves the item unchanged.
-    confirmSpy.mockReturnValueOnce(false);
     openItemMenu(row, "desktop", 5);
     chooseMenuItem("Delete Item");
-    expect(confirmSpy).toHaveBeenCalledWith("Delete this item?");
+    const cancelDialog = await screen.findByRole("dialog", { name: "Delete Item" });
+    expect(cancelDialog).toHaveTextContent("Delete this item?");
+    fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Delete Item" })).not.toBeInTheDocument();
     expect(
       fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")
     ).toHaveLength(0);
 
-    // Confirm deletion sends DELETE and shows a status toast.
-    confirmSpy.mockReturnValueOnce(true);
+    // Failed DELETE shows inline role=alert error inside ConfirmModal; retry succeeds.
     openItemMenu(row, "desktop", 5);
     chooseMenuItem("Delete Item");
+    const confirmDialog = await screen.findByRole("dialog", { name: "Delete Item" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Item" }));
+    expect(await within(confirmDialog).findByRole("alert")).toHaveTextContent("Item delete failed");
+    expect(screen.getByRole("dialog", { name: "Delete Item" })).toBeInTheDocument();
+
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete Item" }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/items/5",
@@ -3454,5 +3543,480 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
     await waitFor(() => expect(within(shortSection).getByRole("table")).toBeInTheDocument());
     expect(within(shortSection).queryByRole("button", { name: /Show all/ })).not.toBeInTheDocument();
     expect(within(shortSection).queryByRole("button", { name: "Show fewer" })).not.toBeInTheDocument();
+  });
+
+  it("places mobile item checkboxes in the top-right header, spans details full width, labels Due/Overdue pills in the footer, and omits unset due dates", async () => {
+    const response = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        in_stock_count: 3,
+      },
+      items: [
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 101,
+          variant_id: 10,
+          variant_name: "Original",
+          location_name: "Fridge > Top Shelf",
+          purchased_on_date: "2026-12-01",
+          opened_on_date: null,
+          due_on_date: "2099-12-31",
+          store_name: "Aldi",
+          price_cents: 499,
+          notes: "Full width note",
+        },
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 102,
+          variant_id: 10,
+          variant_name: "Spicy",
+          location_name: "Pantry",
+          purchased_on_date: "2020-01-01",
+          opened_on_date: "2020-01-10",
+          due_on_date: "2020-01-15",
+          store_name: null,
+          price_cents: null,
+          notes: null,
+        },
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 103,
+          variant_id: null,
+          variant_name: null,
+          location_name: "Cellar",
+          purchased_on_date: null,
+          opened_on_date: null,
+          due_on_date: null,
+          store_name: null,
+          price_cents: null,
+          notes: null,
+        },
+      ],
+    };
+    const fetchMock = vi.fn();
+    mockBaseFetch(response, fetchMock);
+    const Host: React.FC = () => {
+      const [dock, setDock] = useState<React.ReactNode | null>(null);
+      return (
+        <MobileDockContext.Provider value={{ setMobileDock: setDock }}>
+          <ProductDetailPage />
+          <div data-testid="test-mobile-dock-host">{dock}</div>
+        </MobileDockContext.Provider>
+      );
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<Host />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Coca-Cola Original Taste Soda");
+
+    // Item A (future due date, unopened, with purchase summary and notes)
+    const cardA = screen.getByTestId("item-mobile-card-101");
+    const headerA = screen.getByTestId("item-mobile-header-101");
+    const checkboxA = within(headerA).getByRole("checkbox", { name: "Select item #101" });
+    const checkboxLabelA = checkboxA.closest("label");
+    expect(checkboxLabelA).toHaveClass("-m-2", "p-2");
+    expect(headerA.lastElementChild).toBe(checkboxLabelA);
+    expect(headerA.firstElementChild).toHaveTextContent("Original");
+    expect(headerA.firstElementChild).toHaveTextContent("Fridge > Top Shelf");
+
+    const purchaseA = screen.getByTestId("item-mobile-purchase-101");
+    expect(purchaseA.parentElement).toBe(cardA);
+    expect(within(cardA).getByText("Full width note").parentElement?.parentElement).toBe(cardA);
+
+    const footerA = screen.getByTestId("item-mobile-footer-101");
+    const duePillA = within(footerA).getByText("Due 2099-12-31");
+    expect(duePillA).toHaveClass("bg-slate-100");
+    expect(within(footerA).queryByText(/Opened/)).not.toBeInTheDocument();
+
+    // Card body tap does NOT select; checkbox tap highlights card and shows bulk dock
+    fireEvent.click(purchaseA);
+    expect(checkboxA).not.toBeChecked();
+    expect(screen.queryByTestId("items-mobile-bulk-dock")).not.toBeInTheDocument();
+    fireEvent.click(checkboxA);
+    expect(checkboxA).toBeChecked();
+    expect(cardA).toHaveClass("border-indigo-400");
+    expect(screen.getByTestId("items-mobile-bulk-dock")).toBeInTheDocument();
+    fireEvent.click(checkboxA);
+
+    // Item B (overdue + opened)
+    const footerB = screen.getByTestId("item-mobile-footer-102");
+    const overduePillB = within(footerB).getByText("Overdue 2020-01-15");
+    expect(overduePillB).toHaveClass("bg-rose-100");
+    const openedPillB = within(footerB).getByText("Opened 2020-01-10");
+    expect(openedPillB).toHaveClass("bg-amber-100");
+
+    // Item C (no due date, unopened): omit due badge and "—", actions remain right-aligned via ml-auto
+    const footerC = screen.getByTestId("item-mobile-footer-103");
+    expect(within(footerC).queryByText(/Due/)).not.toBeInTheDocument();
+    expect(within(footerC).queryByText(/Overdue/)).not.toBeInTheDocument();
+    expect(within(footerC).queryByText("—")).not.toBeInTheDocument();
+    const consumeC = within(footerC).getByRole("button", { name: "Consume" });
+    const actionsBtnC = within(footerC).getByRole("button", { name: "Mobile actions for item #103" });
+    expect(consumeC.parentElement).toHaveClass("ml-auto");
+    expect(actionsBtnC.closest("div.ml-auto")).toBe(consumeC.parentElement);
+
+    // Desktop table remains unchanged (still renders "—" in the Due column for item C)
+    const desktopRowC = screen.getByTestId("item-desktop-row-103");
+    const desktopCellsC = within(desktopRowC).getAllByRole("cell");
+    expect(desktopCellsC[4]).toHaveTextContent("—");
+  });
+
+  it("hides due-date tile, desktop Due column, mobile due pills, and modal Due Date inputs when disable_due_date is true", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              printers_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "admin" },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/1") {
+          return new Response(
+            JSON.stringify({
+              ...MOCK_PRODUCT_RESPONSE,
+              product: {
+                ...MOCK_PRODUCT_RESPONSE.product,
+                name: "Paper Towels",
+                disable_due_date: true,
+                default_due_days: 14,
+                in_stock_count: 1,
+              },
+              items: [
+                {
+                  ...MOCK_PRODUCT_RESPONSE.items[0],
+                  id: 201,
+                  due_on_date: "2020-01-15",
+                  opened_on_date: "2026-12-01",
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/locations") {
+          return new Response(
+            JSON.stringify({ locations: [{ id: 1, name: "Closet", parent_id: null, is_freezer: false, hierarchy_name: "Closet" }] }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Paper Towels");
+
+    // Metadata card omits Default Due Days tile.
+    expect(within(screen.getByTestId("product-metadata-card")).queryByText("Default Due Days")).not.toBeInTheDocument();
+
+    // Desktop table omits Due column and moves Opened badge into Item / Variant cell.
+    const table = screen.getByRole("table");
+    const headers = within(table).getAllByRole("columnheader").map((th) => th.textContent?.trim());
+    expect(headers).toEqual(["", "Item / Variant", "Location", "Purchase", "Actions"]);
+    const desktopRow = screen.getByTestId("item-desktop-row-201");
+    const desktopCells = within(desktopRow).getAllByRole("cell");
+    expect(within(desktopCells[1]).getByText("Opened 2026-12-01")).toBeInTheDocument();
+    expect(within(desktopRow).queryByText(/2020-01-15/)).not.toBeInTheDocument();
+
+    // Mobile card suppresses legacy overdue/due pills while keeping Opened badge.
+    const mobileFooter = screen.getByTestId("item-mobile-footer-201");
+    expect(within(mobileFooter).queryByText(/Overdue/i)).not.toBeInTheDocument();
+    expect(within(mobileFooter).queryByText(/Due /i)).not.toBeInTheDocument();
+    expect(within(mobileFooter).getByText("Opened 2026-12-01")).toBeInTheDocument();
+
+    // Add Item modal omits Due Date input.
+    fireEvent.click(screen.getByRole("button", { name: /Add Item/i }));
+    const addModal = await screen.findByTestId("add-item-modal");
+    expect(within(addModal).queryByLabelText("Due Date")).not.toBeInTheDocument();
+    fireEvent.click(within(addModal).getByRole("button", { name: "Close add item modal" }));
+
+    // ItemEditModal omits Due Date input while keeping Purchased Date and Opened Date.
+    editItemViaMenu(table, "desktop", 201);
+    const editModal = await screen.findByTestId("item-edit-modal");
+    expect(within(editModal).queryByLabelText("Due Date")).not.toBeInTheDocument();
+    expect(within(editModal).getByLabelText("Purchased Date")).toBeInTheDocument();
+    expect(within(editModal).getByLabelText("Opened Date")).toBeInTheDocument();
+  });
+
+  it("pre-fills Item Measurement from selected measured variants, reverts on unmeasured/default, preserves manual edits, and supports inline variant measurement", async () => {
+    const submittedBodies: Array<Record<string, unknown>> = [];
+    const varProdResponse = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        name: "Olive Oil",
+        default_location_id: 1,
+        use_item_measurements: true,
+        volume_value: null,
+        volume_unit: "ml",
+        weight_value: null,
+        weight_unit: null,
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+      },
+      variants: [
+        {
+          id: 101,
+          product_id: 1,
+          name: "Bottle 750ml",
+          volume_value: 750,
+          volume_unit: "ml",
+          weight_value: null,
+          weight_unit: null,
+          length_value: null,
+          length_unit: null,
+          count_value: null,
+          count_unit: null,
+          barcodes: [],
+        },
+        {
+          id: 102,
+          product_id: 1,
+          name: "Tin 1L",
+          volume_value: 1,
+          volume_unit: "l",
+          weight_value: null,
+          weight_unit: null,
+          length_value: null,
+          length_unit: null,
+          count_value: null,
+          count_unit: null,
+          barcodes: [],
+        },
+        {
+          id: 103,
+          product_id: 1,
+          name: "Unmeasured Refill",
+          volume_value: null,
+          volume_unit: null,
+          weight_value: null,
+          weight_unit: null,
+          length_value: null,
+          length_unit: null,
+          count_value: null,
+          count_unit: null,
+          barcodes: [],
+        },
+      ],
+      items: [],
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/products/1") {
+        return new Response(JSON.stringify(varProdResponse), { status: 200 });
+      }
+      if (url === "/api/locations") {
+        return new Response(
+          JSON.stringify({
+            locations: [{ id: 1, name: "Pantry", hierarchy_name: "Pantry", parent_id: null, is_freezer: false }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/store-layouts") {
+        return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+      }
+      if (url === "/api/workflows/purchase" && init?.method === "POST") {
+        submittedBodies.push(JSON.parse(String(init.body)));
+        return new Response(
+          JSON.stringify({ product: varProdResponse.product, items: [{ id: 99 }], print_warnings: [], pdf_urls: [] }),
+          { status: 201 }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Olive Oil");
+    fireEvent.click(screen.getByRole("button", { name: /Add Item/i }));
+    const modal = await screen.findByTestId("add-item-modal");
+
+    const variantSelect = within(modal).getByLabelText("Existing variant");
+    const measType = within(modal).getByLabelText("Item measurement type") as HTMLSelectElement;
+    const measVal = within(modal).getByLabelText("Item measurement value") as HTMLInputElement;
+    const measUnit = within(modal).getByLabelText("Item measurement unit") as HTMLSelectElement;
+
+    // Initial state: product unit-only default (ml, empty value)
+    expect(measType.value).toBe("volume");
+    expect(measVal.value).toBe("");
+    expect(measUnit.value).toBe("ml");
+
+    // Pick Variant A (750 ml) -> pre-fills
+    fireEvent.change(variantSelect, { target: { value: "101" } });
+    expect(measType.value).toBe("volume");
+    expect(measVal.value).toBe("750");
+    expect(measUnit.value).toBe("ml");
+
+    // Switch to Variant B (1 l) -> updates
+    fireEvent.change(variantSelect, { target: { value: "102" } });
+    expect(measType.value).toBe("volume");
+    expect(measVal.value).toBe("1");
+    expect(measUnit.value).toBe("l");
+
+    // Switch to unmeasured variant -> reverts to product default unit (ml, empty value)
+    fireEvent.change(variantSelect, { target: { value: "103" } });
+    expect(measType.value).toBe("volume");
+    expect(measVal.value).toBe("");
+    expect(measUnit.value).toBe("ml");
+
+    // Inline variant measurement pre-fills Item Measurement when untouched
+    fireEvent.change(variantSelect, { target: { value: "" } });
+    fireEvent.click(within(modal).getByRole("button", { name: /Variant & Barcode Details/i }));
+    fireEvent.click(within(modal).getByRole("button", { name: /Variant Measurement/i }));
+    fireEvent.change(within(modal).getByLabelText("Variant measurement type"), { target: { value: "volume" } });
+    fireEvent.change(within(modal).getByLabelText("Variant measurement value"), { target: { value: "500" } });
+    fireEvent.change(within(modal).getByLabelText("Variant measurement unit"), { target: { value: "ml" } });
+    expect(measVal.value).toBe("500");
+    expect(measUnit.value).toBe("ml");
+
+    // Select Variant A (750 ml), enter Unit price, and tweak before submitting -> persists tweaked value
+    fireEvent.change(variantSelect, { target: { value: "101" } });
+    expect(measVal.value).toBe("750");
+    fireEvent.change(within(modal).getByLabelText("Unit price"), { target: { value: "0.02" } });
+    fireEvent.change(measVal, { target: { value: "725" } });
+
+    // Switching variant after manual edit preserves manual edit (725 ml)
+    fireEvent.change(variantSelect, { target: { value: "102" } });
+    expect(measVal.value).toBe("725");
+    expect(measUnit.value).toBe("ml");
+
+    fireEvent.click(within(modal).getByRole("button", { name: /^Add Item$/i }));
+    await waitFor(() => expect(submittedBodies).toHaveLength(1));
+    expect(submittedBodies[0]).toMatchObject({
+      variant_id: 102,
+      volume_value: 725,
+      volume_unit: "ml",
+      price_cents: 1450,
+    });
+  });
+
+  it("does not populate Item Measurement or show Unit price mode for fixed-measurement products in Add Item", async () => {
+    const fixedProdResponse = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        name: "Fixed Juice",
+        default_location_id: 1,
+        use_item_measurements: false,
+        volume_value: 500,
+        volume_unit: "ml",
+      },
+      variants: [
+        {
+          id: 201,
+          product_id: 1,
+          name: "Bottle 750ml",
+          volume_value: 750,
+          volume_unit: "ml",
+          weight_value: null,
+          weight_unit: null,
+          length_value: null,
+          length_unit: null,
+          count_value: null,
+          count_unit: null,
+          barcodes: [],
+        },
+      ],
+      items: [],
+    };
+    const submittedBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/products/1") {
+          return new Response(JSON.stringify(fixedProdResponse), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(
+            JSON.stringify({
+              locations: [{ id: 1, name: "Fridge", hierarchy_name: "Fridge", parent_id: null, is_freezer: false }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        if (url === "/api/workflows/purchase" && init?.method === "POST") {
+          submittedBodies.push(JSON.parse(String(init.body)));
+          return new Response(
+            JSON.stringify({ product: fixedProdResponse.product, items: [{ id: 88 }], print_warnings: [], pdf_urls: [] }),
+            { status: 201 }
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/1"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Fixed Juice");
+    fireEvent.click(screen.getByRole("button", { name: /Add Item/i }));
+    const modal = await screen.findByTestId("add-item-modal");
+
+    fireEvent.change(within(modal).getByLabelText("Existing variant"), { target: { value: "201" } });
+    expect(within(modal).queryByLabelText("Item measurement type")).not.toBeInTheDocument();
+    expect(within(modal).queryByRole("radio", { name: "Unit" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(modal).getByRole("button", { name: /^Add Item$/i }));
+    await waitFor(() => expect(submittedBodies).toHaveLength(1));
+    expect(submittedBodies[0]).toMatchObject({
+      variant_id: 201,
+      volume_value: null,
+      volume_unit: null,
+    });
   });
 });

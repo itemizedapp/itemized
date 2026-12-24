@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import {
@@ -25,12 +26,14 @@ import { computeDefaultDueISO, localTodayISO } from "../../utils/dueDate";
 import { HierarchyCreateInput } from "../HierarchySelect";
 import {
   EMPTY_MEASUREMENT,
+  hasPositiveMeasurement,
   MeasurementDraft,
   measurementFromEntity,
   measurementToPayload,
   measurementToVariantWorkflowPayload,
+  resolveItemMeasurementDraft,
 } from "../MeasurementFields";
-import { ModalBackdrop } from "../ModalBackdrop";
+import { ModalSheet } from "../ModalBackdrop";
 import { PurchaseItemForm } from "../shopping/PurchaseItemForm";
 
 interface AddItemModalProps {
@@ -58,6 +61,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   onClose,
   onAdded,
 }) => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
   const currencyCode = useCurrencyCode();
@@ -81,6 +85,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [setAsDefaultLocation, setSetAsDefaultLocation] = useState<boolean>(false);
   const [dueManuallyEdited, setDueManuallyEdited] = useState(false);
   const [dueOn, setDueOn] = useState(() => {
+    if (product.disable_due_date) return "";
     const loc = locations.find((l) => l.id === product.default_location_id);
     return computeDefaultDueISO(
       localTodayISO(),
@@ -115,6 +120,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const userEditedItemMeasRef = useRef(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -130,7 +136,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   }, [submitting, onClose]);
 
   useEffect(() => {
-    if (dueManuallyEdited) return;
+    if (dueManuallyEdited || product.disable_due_date) return;
     const loc = locations.find((l) => l.id === purchaseLocId);
     setDueOn(
       computeDefaultDueISO(
@@ -146,6 +152,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     purchasedOn,
     purchaseLocId,
     locations,
+    product.disable_due_date,
     product.default_due_days,
     product.calculated_due_days,
     product.default_due_days_on_freeze,
@@ -157,7 +164,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     setErrorMsg(null);
 
     if (!purchaseLocId) {
-      setErrorMsg("Please select a location.");
+      setErrorMsg(t("items.addModal.selectLocationError"));
       return;
     }
 
@@ -165,10 +172,10 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     if (parsedPriceInput === "invalid") {
       setErrorMsg(
         priceMode === "total"
-          ? "Enter a valid non-negative total price."
+          ? t("items.addModal.invalidTotalPrice")
           : priceMode === "unit"
-            ? "Enter a valid non-negative unit price."
-            : "Enter a valid non-negative item price."
+            ? t("items.addModal.invalidUnitPrice")
+            : t("items.addModal.invalidItemPrice")
       );
       return;
     }
@@ -182,7 +189,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       parsedPriceInput !== null &&
       measurementValue == null
     ) {
-      setErrorMsg("Enter a positive measurement value for Unit price.");
+      setErrorMsg(t("items.addModal.invalidUnitMeasurement"));
       return;
     }
     const parsedPrice = computeItemPriceMinorUnits(
@@ -268,7 +275,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
           ? { set_as_default_location: true }
           : {}),
         purchased_on_date: purchasedOn || undefined,
-        due_on_date: dueOn || undefined,
+        ...(product.disable_due_date ? {} : { due_on_date: dueOn || undefined }),
         quantity,
         name: itemName.trim() || undefined,
         notes: notes.trim() || undefined,
@@ -292,33 +299,29 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       onAdded({ count: res.items?.length ?? quantity, printWarnings: res.print_warnings });
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to add item");
+      setErrorMsg(err instanceof Error ? err.message : t("items.addModal.failed"));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <ModalBackdrop
+    <ModalSheet
       onClose={() => {
         if (!submitting) onClose();
       }}
-      ariaLabel={`Add item to ${product.name}`}
-      className="flex items-end justify-center sm:items-center"
+      ariaLabel={t("items.addModal.ariaLabel", { name: product.name })}
+      testId="add-item-modal"
     >
-      <div
-        data-testid="add-item-modal"
-        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl"
-      >
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <h2 className="truncate text-base font-semibold text-slate-900 dark:text-white">
-            Add Item
+            {t("items.addModal.title")}
           </h2>
           <button
             type="button"
             disabled={submitting}
             onClick={onClose}
-            aria-label="Close add item modal"
+            aria-label={t("items.addModal.closeAria")}
             className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -336,6 +339,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
           )}
 
           <PurchaseItemForm
+            formId="add-item-modal-form"
+            hideSubmit
             heading={product.name}
             destination="immediate"
             creatingNew={false}
@@ -365,6 +370,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
               setDueOn(val);
               setDueManuallyEdited(true);
             }}
+            disableDueDate={Boolean(product.disable_due_date)}
             labelPrintMode={labelPrintMode}
             onLabelPrintModeChange={setLabelPrintMode}
             goingToFreezer={false}
@@ -391,7 +397,10 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             currencyCode={currencyCode}
             useItemMeasurements={Boolean(product.use_item_measurements)}
             itemMeasurement={itemMeasurement}
-            onItemMeasurementChange={setItemMeasurement}
+            onItemMeasurementChange={(next) => {
+              userEditedItemMeasRef.current = true;
+              setItemMeasurement(next);
+            }}
             notes={notes}
             onNotesChange={setNotes}
             showItemName={Boolean(product.use_item_names)}
@@ -417,6 +426,10 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                 setVariantName("");
                 setVariantCustomFieldDraft({});
               }
+              if (product.use_item_measurements && !userEditedItemMeasRef.current) {
+                const match = id != null ? variants.find((v) => v.id === id) ?? null : null;
+                setItemMeasurement(resolveItemMeasurementDraft(product, match));
+              }
             }}
             showVariantSelectorInline={true}
             showVariantSection={showVariantSection}
@@ -432,12 +445,36 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             secondBarcodeQty={secondBarcodeQty}
             onSecondBarcodeQtyChange={setSecondBarcodeQty}
             variantMeasurement={variantMeasurement}
-            onVariantMeasurementChange={setVariantMeasurement}
-            submitLabel={submitting ? "Adding..." : quantity > 1 ? `Add ${quantity} Items` : "Add Item"}
+            onVariantMeasurementChange={(next) => {
+              setVariantMeasurement(next);
+              if (
+                product.use_item_measurements &&
+                variantId == null &&
+                !userEditedItemMeasRef.current
+              ) {
+                setItemMeasurement(
+                  hasPositiveMeasurement(next) ? next : measurementFromEntity(product)
+                );
+              }
+            }}
+            submitLabel={submitting ? t("items.addModal.adding") : t("items.addModal.submit", { count: quantity })}
             submitDisabled={submitting || !purchaseLocId}
           />
         </div>
-      </div>
-    </ModalBackdrop>
+
+        <div
+          data-testid="add-item-modal-footer"
+          className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-950"
+        >
+          <button
+            type="submit"
+            form="add-item-modal-form"
+            disabled={submitting || !purchaseLocId}
+            className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
+          >
+            {submitting ? t("items.addModal.adding") : t("items.addModal.submit", { count: quantity })}
+          </button>
+        </div>
+    </ModalSheet>
   );
 };

@@ -1135,3 +1135,129 @@ func TestConnectionProbesAcrossProvidersAndSanitization(t *testing.T) {
 		t.Fatalf("unexpected sanitized error: %q", sanitized)
 	}
 }
+
+func TestBuildPromptsRespectLanguageAndAutoMode(t *testing.T) {
+	items := []ReclassifyInput{{ProductID: 1, CurrentName: "Bio Vollmilch"}}
+	cats := []CategoryOption{{ID: 1, Name: "Lebensmittel"}}
+
+	cases := []struct {
+		lang       string
+		wantSubstr string
+		notSubstr  string
+	}{
+		{"de", "German (de)", "Kirkland Signature"},
+		{"fr", "French (fr)", "Kirkland Signature"},
+		{"es", "Spanish (es)", "Kirkland Signature"},
+		{"nl", "Dutch (nl)", "Kirkland Signature"},
+		{"en", "English (en)", "Alnatura"},
+		{"", "Do NOT translate product names into English", "German (de)"},
+	}
+	for _, tc := range cases {
+		classifyPrompt := buildPromptWithContext("Bio Vollmilch", "1 l", cats, ClassifyContext{Language: tc.lang})
+		if !strings.Contains(classifyPrompt, tc.wantSubstr) {
+			t.Errorf("classify lang=%q missing %q in prompt", tc.lang, tc.wantSubstr)
+		}
+		if strings.Contains(classifyPrompt, tc.notSubstr) {
+			t.Errorf("classify lang=%q unexpectedly contained %q", tc.lang, tc.notSubstr)
+		}
+
+		reclassifyPrompt := buildReclassifyPrompt(items, nil, nil, tc.lang)
+		if !strings.Contains(reclassifyPrompt, tc.wantSubstr) {
+			t.Errorf("reclassify lang=%q missing %q in prompt", tc.lang, tc.wantSubstr)
+		}
+		if strings.Contains(reclassifyPrompt, tc.notSubstr) {
+			t.Errorf("reclassify lang=%q unexpectedly contained %q", tc.lang, tc.notSubstr)
+		}
+	}
+
+	// Verify ReclassifyNamesWithLanguage sends localized prompt through the classifier.
+	var capturedPrompt string
+	c := NewClassifier()
+	c.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			var body struct {
+				Messages []struct {
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if len(body.Messages) > 1 {
+				capturedPrompt = body.Messages[1].Content
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"{\"items\":[{\"product_id\":1,\"suggested_name\":\"Milch, Voll\"}]}"}}]}`)),
+			}, nil
+		}),
+	}
+	out, err := c.ReclassifyNamesWithLanguage(context.Background(), Config{Provider: "openai", Model: "gpt-4o-mini"}, items, nil, nil, "de")
+	if err != nil {
+		t.Fatalf("ReclassifyNamesWithLanguage: %v", err)
+	}
+	if len(out) != 1 || out[0].SuggestedName != "Milch, Voll" {
+		t.Fatalf("unexpected suggestions: %+v", out)
+	}
+	if !strings.Contains(capturedPrompt, "German (de)") {
+		t.Fatalf("expected German (de) in sent prompt, got: %s", capturedPrompt)
+	}
+}
+
+func TestMultilingualReceiptPromptCommaDecimalsAndUnitAliases(t *testing.T) {
+	promptDE := buildReceiptPrompt(ReceiptParseInput{CurrencyCode: "EUR", Language: "de"})
+	if !strings.Contains(promptDE, "Household language: German (de)") {
+		t.Fatalf("expected household language line in receipt prompt, got: %s", promptDE)
+	}
+	if !strings.Contains(promptDE, "10,99") || !strings.Contains(promptDE, "1,44 kg") {
+		t.Fatalf("expected comma-decimal guidance in receipt prompt")
+	}
+
+	promptAuto := buildReceiptPrompt(ReceiptParseInput{CurrencyCode: "EUR", Language: ""})
+	if strings.Contains(promptAuto, "Household language:") {
+		t.Fatalf("did not expect Household language line when auto")
+	}
+	if !strings.Contains(promptAuto, "10,99") {
+		t.Fatalf("expected comma-decimal guidance even in auto mode")
+	}
+
+	// parseFlexibleFloat accepts unambiguous comma decimals and rejects ambiguous strings.
+	if v, ok := parseFlexibleFloat(json.RawMessage(`"1,44"`)); !ok || v != 1.44 {
+		t.Fatalf("expected 1.44 for \"1,44\", got (%v, %v)", v, ok)
+	}
+	if v, ok := parseFlexibleFloat(json.RawMessage(`"2,5"`)); !ok || v != 2.5 {
+		t.Fatalf("expected 2.5 for \"2,5\", got (%v, %v)", v, ok)
+	}
+	for _, bad := range []string{`"1,234.56"`, `"1,2,3"`} {
+		if v, ok := parseFlexibleFloat(json.RawMessage(bad)); ok {
+			t.Fatalf("expected rejection for ambiguous %s, got %v", bad, v)
+		}
+	}
+
+	// Tier 1 receipt unit abbreviations normalize to canonical units.
+	unitCases := map[string]string{
+		"Stk.":      "ct",
+		"St.":       "ct",
+		"Stück":     "ct",
+		"stck":      "ct",
+		"pce":       "ct",
+		"pièce":     "ct",
+		"ud.":       "ct",
+		"uds":       "ct",
+		"unidad":    "ct",
+		"stuks":     "ct",
+		"stuk":      "ct",
+		"Gramm":     "g",
+		"gr.":       "g",
+		"Kilogramm": "kg",
+		"kilo":      "kg",
+		"Litro":     "l",
+		"mililitro": "ml",
+		"Zentimeter": "cm",
+		"mètre":     "m",
+	}
+	for raw, want := range unitCases {
+		if got := normalizeReceiptMeasurementUnit(raw); got != want {
+			t.Errorf("normalizeReceiptMeasurementUnit(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

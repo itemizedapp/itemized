@@ -398,7 +398,7 @@ describe("itemized-updates worker", () => {
       day2
     );
     expect(statsRes.status).toBe(200);
-    expect(statsRes.headers.get("Cache-Control")).toBe("public, max-age=3600");
+    expect(statsRes.headers.get("Cache-Control")).toBe("public, max-age=300");
     const statsText = await statsRes.text();
     expect(statsText).not.toContain(UUID_1);
     for (const h of hashes) {

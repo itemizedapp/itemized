@@ -130,6 +130,8 @@ describe("In-app Help and Contextual Help", () => {
     fireEvent.click(learnMoreBtn);
 
     const drawer = await screen.findByTestId("contextual-help-drawer");
+    expect(drawer.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(drawer.className).toContain("lg:pb-0");
     await waitFor(() => {
       expect(drawer.textContent).toContain("Label printing and visual label designer");
     });

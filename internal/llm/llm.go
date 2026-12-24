@@ -48,6 +48,7 @@ type ClassifyContext struct {
 	Description      string             `json:"description,omitempty"`
 	ExistingProducts []ProductCandidate `json:"existing_products,omitempty"`
 	CommonPrefixes   []string           `json:"common_prefixes,omitempty"`
+	Language         string             `json:"language,omitempty"`
 }
 
 type Classification struct {
@@ -192,6 +193,13 @@ func (c *Classifier) ClassifyWithContext(ctx context.Context, cfg Config, upcTit
 
 // ReclassifyNames suggests standardized Item, Variety, Detail names for a batch of existing products.
 func (c *Classifier) ReclassifyNames(ctx context.Context, cfg Config, items []ReclassifyInput, existingProducts []ProductCandidate, commonPrefixes []string) ([]ReclassifySuggestion, error) {
+	return c.ReclassifyNamesWithLanguage(ctx, cfg, items, existingProducts, commonPrefixes, "")
+}
+
+// ReclassifyNamesWithLanguage suggests standardized comma-inverted generic product
+// names in the household's configured language (or preserving existing catalog/input
+// language when language is empty).
+func (c *Classifier) ReclassifyNamesWithLanguage(ctx context.Context, cfg Config, items []ReclassifyInput, existingProducts []ProductCandidate, commonPrefixes []string, language string) ([]ReclassifySuggestion, error) {
 	if !cfg.Enabled() {
 		return nil, fmt.Errorf("llm classification is not configured")
 	}
@@ -205,7 +213,7 @@ func (c *Classifier) ReclassifyNames(ctx context.Context, cfg Config, items []Re
 		if end > len(items) {
 			end = len(items)
 		}
-		batchRes, err := c.reclassifyBatch(ctx, cfg, items[start:end], existingProducts, commonPrefixes)
+		batchRes, err := c.reclassifyBatch(ctx, cfg, items[start:end], existingProducts, commonPrefixes, language)
 		if err != nil {
 			return nil, err
 		}
@@ -225,8 +233,8 @@ func isTimeoutError(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
-func (c *Classifier) reclassifyBatch(ctx context.Context, cfg Config, items []ReclassifyInput, existingProducts []ProductCandidate, commonPrefixes []string) ([]ReclassifySuggestion, error) {
-	prompt := buildReclassifyPrompt(items, existingProducts, commonPrefixes)
+func (c *Classifier) reclassifyBatch(ctx context.Context, cfg Config, items []ReclassifyInput, existingProducts []ProductCandidate, commonPrefixes []string, language string) ([]ReclassifySuggestion, error) {
+	prompt := buildReclassifyPrompt(items, existingProducts, commonPrefixes, language)
 	rawJSON, err := c.invokeProvider(ctx, cfg, prompt, 2048)
 	if err != nil {
 		if ctx.Err() == nil && isTimeoutError(err) {
@@ -239,11 +247,11 @@ func (c *Classifier) reclassifyBatch(ctx context.Context, cfg Config, items []Re
 				}}, nil
 			}
 			mid := len(items) / 2
-			left, lErr := c.reclassifyBatch(ctx, cfg, items[:mid], existingProducts, commonPrefixes)
+			left, lErr := c.reclassifyBatch(ctx, cfg, items[:mid], existingProducts, commonPrefixes, language)
 			if lErr != nil {
 				return nil, lErr
 			}
-			right, rErr := c.reclassifyBatch(ctx, cfg, items[mid:], existingProducts, commonPrefixes)
+			right, rErr := c.reclassifyBatch(ctx, cfg, items[mid:], existingProducts, commonPrefixes, language)
 			if rErr != nil {
 				return nil, rErr
 			}
@@ -265,7 +273,7 @@ func (c *Classifier) reclassifyBatch(ctx context.Context, cfg Config, items []Re
 		// Fallback to per-item classification so one malformed batch doesn't lose all suggestions.
 		results := make([]ReclassifySuggestion, 0, len(items))
 		for _, item := range items {
-			single, sErr := c.reclassifyBatch(ctx, cfg, []ReclassifyInput{item}, existingProducts, commonPrefixes)
+			single, sErr := c.reclassifyBatch(ctx, cfg, []ReclassifyInput{item}, existingProducts, commonPrefixes, language)
 			if sErr != nil || len(single) == 0 {
 				results = append(results, ReclassifySuggestion{
 					ProductID:     item.ProductID,
@@ -720,8 +728,15 @@ func parseFlexibleFloat(raw json.RawMessage) (float64, bool) {
 	}
 	var str string
 	if err := json.Unmarshal(raw, &str); err == nil {
-		if f, err := strconv.ParseFloat(strings.TrimSpace(str), 64); err == nil {
+		trimmed := strings.TrimSpace(str)
+		if f, err := strconv.ParseFloat(trimmed, 64); err == nil {
 			return f, true
+		}
+		// Accept unambiguous European comma decimals (single comma, no dot), e.g. "1,44".
+		if !strings.Contains(trimmed, ".") && strings.Count(trimmed, ",") == 1 {
+			if f, err := strconv.ParseFloat(strings.Replace(trimmed, ",", ".", 1), 64); err == nil {
+				return f, true
+			}
 		}
 	}
 	return 0, false
@@ -764,12 +779,80 @@ func extractJSONObject(s string) string {
 	return s
 }
 
-const namingConventionRules = `Naming rules for standardized generic product names:
-- Format: comma-inverted Title Case "Item", "Item, Variety", or "Item, Variety, Detail" (no brand, store, size, weight, or packaging).
-- Start with the concrete base item or dish noun, NEVER a broad store-department prefix like "Meat,", "Produce,", "Bakery,", "Beverage,", "Snack,", "Prepared Foods,", "Canned,", or "Frozen," (category is tracked separately).
-- ALWAYS preserve the product's actual dish or product-type noun as the leading Item (e.g., "Soup,", "Salad,", "Sauce,", "Stew,", "Chili,", "Broth,", "Juice,", "Soda,"). NEVER change the fundamental product type (for example, do NOT turn a Soup into Beans, a Sauce into Tomatoes, or a Salad into Pasta).
-- Prefer plural for countable items (e.g., "Apples", "Beans", "Peppers", "Chips", "Cookies") and singular for uncountable/mass nouns (e.g., "Milk", "Cheese", "Chicken", "Flour", "Mustard", "Spinach", "Soup").
-- Mirror established prefixes from the household's common catalog prefixes only when they represent the same product type.
+func languageDisplayName(raw string) (code, name string, ok bool) {
+	if strings.TrimSpace(raw) == "" {
+		return "", "", false
+	}
+	norm, err := domain.NormalizeLanguageCode(raw)
+	if err != nil {
+		return "", "", false
+	}
+	switch norm {
+	case "en":
+		return "en", "English", true
+	case "de":
+		return "de", "German", true
+	case "fr":
+		return "fr", "French", true
+	case "es":
+		return "es", "Spanish", true
+	case "nl":
+		return "nl", "Dutch", true
+	default:
+		return "", "", false
+	}
+}
+
+func buildNamingConventionRules(lang string) string {
+	code, name, hasLang := languageDisplayName(lang)
+
+	base := `Naming rules for standardized generic product names:
+- Format: comma-inverted "Item", "Item, Variety", or "Item, Variety, Detail" (no brand, store, size, weight, or packaging).
+- Start with the concrete base item or dish noun, NEVER a broad store-department prefix (category is tracked separately).
+- ALWAYS preserve the product's actual dish or product-type noun as the leading Item (e.g., Soup, Salad, Sauce, Stew, Broth, Juice, Soda). NEVER change the fundamental product type (for example, do NOT turn a Soup into Beans, a Sauce into Tomatoes, or a Salad into Pasta).
+- Prefer plural for countable items and singular for uncountable/mass nouns.
+- Mirror established prefixes from the household's common catalog prefixes only when they represent the same product type.`
+
+	if !hasLang {
+		return base + `
+- Language (auto): match the language of the household's existing_products and categories (or the input product title / current_name when the catalog is empty). Do NOT translate product names into English.
+- Use natural capitalization for that language (Title Case for English, standard noun/sentence casing for other languages).
+- Example keeping product type: "Soup, Italian Bean" -> "Soup, Italian Bean"`
+	}
+
+	switch code {
+	case "de":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural German capitalization (nouns capitalized, adjectives lowercase unless leading a segment).
+- Examples:
+  * "Alnatura Bio Gala Äpfel" -> "Äpfel, Gala"
+  * "Ja! Bio Vollmilch" -> "Milch, Voll"
+  * "Maille Dijon Senf" -> "Senf, Dijon"`, name, code)
+	case "fr":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural French capitalization (do NOT force English Title Case on adjectives or prepositions).
+- Examples:
+  * "Pommes Gala Bio" -> "Pommes, Gala"
+  * "Lait entier bio" -> "Lait, entier"
+  * "Moutarde de Dijon Maille" -> "Moutarde, Dijon"`, name, code)
+	case "es":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural Spanish capitalization (do NOT force English Title Case on adjectives).
+- Examples:
+  * "Manzanas Gala Ecológicas" -> "Manzanas, Gala"
+  * "Leche entera" -> "Leche, entera"
+  * "Mostaza de Dijon" -> "Mostaza, Dijon"`, name, code)
+	case "nl":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural Dutch capitalization (do NOT force English Title Case on adjectives).
+- Examples:
+  * "AH Biologische Gala Appels" -> "Appels, Gala"
+  * "Campina Volle Melk" -> "Melk, vol"
+  * "Maille Dijon Mosterd" -> "Mosterd, Dijon"`, name, code)
+	default:
+		return base + `
+- Language: write product names in English (en) using Title Case.
+- Never start with broad department prefixes like "Meat,", "Produce,", "Bakery,", "Beverage,", "Snack,", "Prepared Foods,", "Canned,", or "Frozen,".
 - Examples:
   * "Kirkland Signature Organic Gala Apples" -> "Apples, Gala"
   * "Burman's Dijon Mustard" -> "Mustard, Dijon"
@@ -777,6 +860,8 @@ const namingConventionRules = `Naming rules for standardized generic product nam
   * "Perdue Boneless Skinless Chicken Breasts" -> "Chicken, Breast"
   * "Bush's Seasoned Black Beans" -> "Beans, Black, Seasoned"
   * "Soup, Italian Bean" -> "Soup, Italian Bean"`
+	}
+}
 
 func buildPrompt(title, quantity string, categories []CategoryOption) string {
 	return buildPromptWithContext(title, quantity, categories, ClassifyContext{})
@@ -806,10 +891,10 @@ Product description: %s
 Product quantity: %s
 Existing catalog products (match if same generic item): %s
 Common catalog prefixes: %s
-Categories: %s`, namingConventionRules, title, catalogCtx.Description, quantity, string(existingJSON), string(prefixesJSON), string(catsJSON))
+Categories: %s`, buildNamingConventionRules(catalogCtx.Language), title, catalogCtx.Description, quantity, string(existingJSON), string(prefixesJSON), string(catsJSON))
 }
 
-func buildReclassifyPrompt(items []ReclassifyInput, existingProducts []ProductCandidate, commonPrefixes []string) string {
+func buildReclassifyPrompt(items []ReclassifyInput, existingProducts []ProductCandidate, commonPrefixes []string, language string) string {
 	itemsJSON, _ := json.Marshal(items)
 	existingJSON, _ := json.Marshal(existingProducts)
 	prefixesJSON, _ := json.Marshal(commonPrefixes)
@@ -823,5 +908,5 @@ func buildReclassifyPrompt(items []ReclassifyInput, existingProducts []ProductCa
 
 Existing catalog products for reference: %s
 Common catalog prefixes: %s
-Products to standardize: %s`, namingConventionRules, string(existingJSON), string(prefixesJSON), string(itemsJSON))
+Products to standardize: %s`, buildNamingConventionRules(language), string(existingJSON), string(prefixesJSON), string(itemsJSON))
 }

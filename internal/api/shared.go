@@ -365,7 +365,7 @@ func (s *Server) ListItems(ctx context.Context, params ListItemsParams) ([]Item,
 	}
 
 	query := `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
@@ -646,8 +646,10 @@ func (s *Server) GetSummary(ctx context.Context) (*SummaryResult, error) {
 
 // CategoryInput holds the fields for creating or replacing a category.
 type CategoryInput struct {
-	Name     string `json:"name"`
-	ParentID *int64 `json:"parent_id"`
+	Name                 string `json:"name"`
+	ParentID             *int64 `json:"parent_id"`
+	DefaultLocationID    *int64 `json:"default_location_id,omitempty"`
+	HasDefaultLocationID bool   `json:"-"`
 }
 
 // CreateCategory inserts a category and returns it with its hierarchy name.
@@ -656,10 +658,13 @@ func (s *Server) CreateCategory(ctx context.Context, in CategoryInput) (*Categor
 	if name == "" {
 		return nil, &apiError{Status: http.StatusUnprocessableEntity, Message: "name is required"}
 	}
+	if err := validateOptionalLocationID(ctx, s.DB, in.DefaultLocationID); err != nil {
+		return nil, &apiError{Status: http.StatusUnprocessableEntity, Message: err.Error()}
+	}
 	now := db.NowUTC()
 	res, err := s.DB.ExecContext(ctx, `
-		INSERT INTO categories (name, parent_id, created_at, updated_at) VALUES (?, ?, ?, ?)
-	`, name, in.ParentID, now, now)
+		INSERT INTO categories (name, parent_id, default_location_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+	`, name, in.ParentID, in.DefaultLocationID, now, now)
 	if err != nil {
 		return nil, &apiError{Status: http.StatusUnprocessableEntity, Message: err.Error()}
 	}
@@ -717,9 +722,22 @@ func (s *Server) UpdateCategory(ctx context.Context, id int64, in CategoryInput)
 		}
 	}
 	now := db.NowUTC()
-	res, err := s.DB.ExecContext(ctx, `
-		UPDATE categories SET name = ?, parent_id = ?, updated_at = ? WHERE id = ?
-	`, name, in.ParentID, now, id)
+	var res sql.Result
+	var err error
+	if in.HasDefaultLocationID {
+		if in.DefaultLocationID != nil {
+			if err := validateOptionalLocationID(ctx, s.DB, in.DefaultLocationID); err != nil {
+				return nil, &apiError{Status: http.StatusUnprocessableEntity, Message: err.Error()}
+			}
+		}
+		res, err = s.DB.ExecContext(ctx, `
+			UPDATE categories SET name = ?, parent_id = ?, default_location_id = ?, updated_at = ? WHERE id = ?
+		`, name, in.ParentID, in.DefaultLocationID, now, id)
+	} else {
+		res, err = s.DB.ExecContext(ctx, `
+			UPDATE categories SET name = ?, parent_id = ?, updated_at = ? WHERE id = ?
+		`, name, in.ParentID, now, id)
+	}
 	if err != nil {
 		return nil, &apiError{Status: http.StatusUnprocessableEntity, Message: err.Error()}
 	}
@@ -1119,6 +1137,13 @@ func (s *Server) DeleteBarcode(ctx context.Context, id int64) error {
 // It returns an *apiError for expected client failures (422 validation,
 // 409 duplicate name) and a plain error for internal failures.
 func (s *Server) CreateProduct(ctx context.Context, req ProductInput) (*Product, error) {
+	if req.CategoryID > 0 || req.DefaultLocationID < 0 {
+		resolvedLocID, err := resolveProductDefaultLocationTx(ctx, s.DB, req.CategoryID, req.DefaultLocationID)
+		if err != nil {
+			return nil, &apiError{Status: http.StatusUnprocessableEntity, Message: err.Error()}
+		}
+		req.DefaultLocationID = resolvedLocID
+	}
 	if err := req.validate(); err != nil {
 		return nil, &apiError{Status: http.StatusUnprocessableEntity, Message: err.Error()}
 	}
@@ -1226,14 +1251,14 @@ func (s *Server) UpdateProduct(ctx context.Context, id int64, req ProductInput) 
 		UPDATE products SET
 			name = ?, category_id = ?, default_location_id = ?,
 			default_due_days = ?, default_due_days_on_open = ?, default_due_days_on_freeze = ?, default_due_days_on_thaw = ?,
-			use_average_for_due_date = ?, use_item_names = ?, use_item_measurements = ?, label_print_mode = ?, minimum_value = ?, manually_added_to_shopping_list = ?,
+			use_average_for_due_date = ?, disable_due_date = ?, use_item_names = ?, use_item_measurements = ?, label_print_mode = ?, minimum_value = ?, manually_added_to_shopping_list = ?,
 			volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?,
 			count_value = ?, count_unit = ?,
 			updated_at = ?
 		WHERE id = ?
 	`, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
-		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
+		boolToInt(req.UseAverageForDueDate), boolToInt(req.DisableDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
 		req.CountValue, req.CountUnit,
 		now, id)
@@ -1312,9 +1337,10 @@ func (s *Server) ConsumeNextItem(ctx context.Context, productID int64, reason st
 	for {
 		var nextID int64
 		err := s.DB.QueryRowContext(ctx, `
-			SELECT id FROM items
-			WHERE product_id = ? AND consumed_on_date IS NULL
-			ORDER BY CASE WHEN due_on_date IS NULL THEN 1 ELSE 0 END, due_on_date ASC, id ASC
+			SELECT i.id FROM items i
+			JOIN products p ON p.id = i.product_id
+			WHERE i.product_id = ? AND i.consumed_on_date IS NULL
+			ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC
 			LIMIT 1
 		`, productID).Scan(&nextID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1374,7 +1400,7 @@ func (s *Server) ConsumeAllItems(ctx context.Context, productID int64, reason st
 	}
 
 	updated, err := s.queryItemsWith(ctx, tx, `
-		SELECT i.id, i.legacy_uuid, i.product_id, p.name, i.name, i.variant_id, COALESCE(v.name, ''),
+		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
 		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
@@ -1385,7 +1411,7 @@ func (s *Server) ConsumeAllItems(ctx context.Context, productID int64, reason st
 		LEFT JOIN variants v ON v.id = i.variant_id
 		LEFT JOIN store_layouts sl ON sl.id = i.store_id
 		WHERE i.product_id = ? AND i.consumed_on_date IS NULL
-		ORDER BY CASE WHEN i.due_on_date IS NULL THEN 1 ELSE 0 END, i.due_on_date ASC, i.id ASC
+		ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC
 	`, productID)
 	if err != nil {
 		return nil, err

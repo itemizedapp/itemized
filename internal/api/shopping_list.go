@@ -452,8 +452,8 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 				return
 			}
 		} else {
-			if req.CategoryID <= 0 || req.DefaultLocation <= 0 {
-				writeError(w, http.StatusUnprocessableEntity, "category_id and default_location_id are required to create a product")
+			if req.CategoryID <= 0 {
+				writeError(w, http.StatusUnprocessableEntity, "category_id is required to create a product")
 				return
 			}
 			var count int
@@ -465,19 +465,16 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 				writeError(w, http.StatusUnprocessableEntity, "category_id does not exist")
 				return
 			}
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM locations WHERE id = ?`, req.DefaultLocation).Scan(&count); err != nil {
-				writeInternalError(w, "shopping list add check location", err)
-				return
-			}
-			if count == 0 {
-				writeError(w, http.StatusUnprocessableEntity, "default_location_id does not exist")
+			resolvedLocID, err := resolveProductDefaultLocationTx(ctx, tx, req.CategoryID, req.DefaultLocation)
+			if err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
 				return
 			}
 
 			product := ProductInput{
 				Name:                        req.Name,
 				CategoryID:                  req.CategoryID,
-				DefaultLocationID:           req.DefaultLocation,
+				DefaultLocationID:           resolvedLocID,
 				MinimumValue:                req.MinimumValue,
 				LabelPrintMode:              "per_item",
 				ManuallyAddedToShoppingList: true,

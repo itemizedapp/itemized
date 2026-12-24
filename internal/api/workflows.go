@@ -108,12 +108,21 @@ func (s *Server) handleScanResolve(w http.ResponseWriter, r *http.Request) {
 		var b Barcode
 		var productID int64
 		var variantName string
+		var volV, wtV, lenV, cntV sql.NullFloat64
+		var volU, wtU, lenU, cntU sql.NullString
 		err := s.DB.QueryRowContext(ctx, `
-			SELECT b.id, b.variant_id, b.barcode, b.default_quantity, b.created_at, b.updated_at, v.product_id, v.name
+			SELECT b.id, b.variant_id, b.barcode, b.default_quantity, b.created_at, b.updated_at,
+			       v.product_id, v.name,
+			       v.volume_value, v.volume_unit, v.weight_value, v.weight_unit,
+			       v.length_value, v.length_unit, v.count_value, v.count_unit
 			FROM barcodes b
 			JOIN variants v ON v.id = b.variant_id
 			WHERE b.barcode = ?
-		`, candidate).Scan(&b.ID, &b.VariantID, &b.Barcode, &b.DefaultQuantity, &b.CreatedAt, &b.UpdatedAt, &productID, &variantName)
+		`, candidate).Scan(
+			&b.ID, &b.VariantID, &b.Barcode, &b.DefaultQuantity, &b.CreatedAt, &b.UpdatedAt,
+			&productID, &variantName,
+			&volV, &volU, &wtV, &wtU, &lenV, &lenU, &cntV, &cntU,
+		)
 		if err == nil {
 			p, _ := s.getProductByID(ctx, productID)
 			items, _ := s.listItemsByProduct(ctx, productID, false)
@@ -122,8 +131,21 @@ func (s *Server) handleScanResolve(w http.ResponseWriter, r *http.Request) {
 				"barcode":      b,
 				"variant_id":   b.VariantID,
 				"variant_name": variantName,
-				"product":      p,
-				"items":        items,
+				"variant": map[string]any{
+					"id":           b.VariantID,
+					"product_id":   productID,
+					"name":         variantName,
+					"volume_value": nullFloatPtr(volV),
+					"volume_unit":  nullStrPtr(volU),
+					"weight_value": nullFloatPtr(wtV),
+					"weight_unit":  nullStrPtr(wtU),
+					"length_value": nullFloatPtr(lenV),
+					"length_unit":  nullStrPtr(lenU),
+					"count_value":  nullFloatPtr(cntV),
+					"count_unit":   nullStrPtr(cntU),
+				},
+				"product": p,
+				"items":   items,
 			})
 			return
 		}
@@ -266,6 +288,14 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if req.NewProduct != nil {
+		if req.NewProduct.CategoryID > 0 || req.NewProduct.DefaultLocationID < 0 {
+			resolvedLocID, err := resolveProductDefaultLocationTx(r.Context(), s.DB, req.NewProduct.CategoryID, req.NewProduct.DefaultLocationID)
+			if err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+			req.NewProduct.DefaultLocationID = resolvedLocID
+		}
 		if err := req.NewProduct.validate(); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
@@ -500,7 +530,7 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 
 	p, _ := s.getProductByID(r.Context(), productID)
 	// Fill auto due date if none was supplied explicitly.
-	if (req.DueOnDate == nil || *req.DueOnDate == "") && p != nil {
+	if (req.DueOnDate == nil || *req.DueOnDate == "") && p != nil && !p.DisableDueDate {
 		if autoDue := s.computeProductDueDate(r.Context(), p, purchDate); autoDue != nil {
 			for _, id := range createdIDs {
 				_, _ = s.DB.ExecContext(r.Context(), `UPDATE items SET due_on_date = ? WHERE id = ?`, *autoDue, id)
@@ -822,11 +852,14 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 				fromFreezer = fl.IsFreezer
 			}
 		}
-		var existingDue *time.Time
-		if prev.DueOnDate != nil {
-			existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+		nextDue := prev.DueOnDate
+		if !prod.DisableDueDate {
+			var existingDue *time.Time
+			if prev.DueOnDate != nil {
+				existingDue, _ = domain.ParseDate(*prev.DueOnDate)
+			}
+			nextDue = domain.FormatDate(domain.CalculateTransferDueDate(today, existingDue, fromFreezer, toLoc.IsFreezer, prod.DefaultDueDaysOnFreeze, prod.DefaultDueDaysOnThaw))
 		}
-		nextDue := domain.FormatDate(domain.CalculateTransferDueDate(today, existingDue, fromFreezer, toLoc.IsFreezer, prod.DefaultDueDaysOnFreeze, prod.DefaultDueDaysOnThaw))
 		transferPlans = append(transferPlans, transferPlan{
 			itemID:  id,
 			prevDue: prev.DueOnDate,
@@ -941,7 +974,8 @@ func (s *Server) handleUPCLookup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "barcode is required")
 		return
 	}
-	res, err := s.UPC.Lookup(r.Context(), req.Barcode)
+	lang := s.resolveDefaultLanguage(r.Context()).Language
+	res, err := s.UPC.LookupWithLanguage(r.Context(), req.Barcode, lang)
 	if err != nil {
 		log.Printf("upc lookup warning: %v", err)
 		// Graceful degradation so Purchase workflow can continue manually.
@@ -989,10 +1023,12 @@ func (s *Server) handleUPCClassify(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "upc classify catalog context", err)
 		return
 	}
+	lang := s.resolveDefaultLanguage(r.Context()).Language
 	out, err := s.LLM.ClassifyWithContext(r.Context(), cfg, req.Title, req.Quantity, opts, llm.ClassifyContext{
 		Description:      strings.TrimSpace(req.Description),
 		ExistingProducts: candidates,
 		CommonPrefixes:   prefixes,
+		Language:         lang,
 	})
 	if err != nil {
 		log.Printf("upc classify warning (provider=%s model=%s): %v", cfg.Provider, cfg.Model, err)
@@ -1839,7 +1875,7 @@ func (s *Server) buildLabelPayload(ctx context.Context, r *http.Request, et stri
 			return printer.LabelPayload{}, err
 		}
 		dueStr := ""
-		if it.DueOnDate != nil {
+		if !it.DisableDueDate && it.DueOnDate != nil {
 			dueStr = *it.DueOnDate
 		}
 		purchStr := ""

@@ -635,4 +635,41 @@ func TestLoadDigestSnapshotNamedItems(t *testing.T) {
 	}
 }
 
+func TestLoadDigestSnapshotDisabledDueDate(t *testing.T) {
+	conn, _, _ := openTestDB(t)
+	now := db.NowUTC()
+	ctx := context.Background()
+
+	resCat, _ := conn.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Household', ?, ?)`, now, now)
+	catID, _ := resCat.LastInsertId()
+	resLoc, _ := conn.Exec(`INSERT INTO locations (name, created_at, updated_at) VALUES ('Closet', ?, ?)`, now, now)
+	locID, _ := resLoc.LastInsertId()
+
+	// Disabled due date product with low stock (min=2, 1 overdue legacy item).
+	resProd, err := conn.Exec(`
+		INSERT INTO products (name, category_id, default_location_id, minimum_value, disable_due_date, created_at, updated_at)
+		VALUES ('Paper Towels', ?, ?, 2, 1, ?, ?)
+	`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert Paper Towels: %v", err)
+	}
+	prodID, _ := resProd.LastInsertId()
+	if _, err := conn.Exec(`INSERT INTO items (product_id, location_id, due_on_date, created_at, updated_at) VALUES (?, ?, '2026-11-20', ?, ?)`,
+		prodID, locID, now, now); err != nil {
+		t.Fatalf("insert item: %v", err)
+	}
+
+	today := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	snap, err := notify.LoadDigestSnapshot(ctx, conn, today)
+	if err != nil {
+		t.Fatalf("LoadDigestSnapshot: %v", err)
+	}
+	if len(snap.Overdue) != 0 || len(snap.DueSoon) != 0 {
+		t.Fatalf("expected disabled product excluded from expiration digest, got overdue=%+v dueSoon=%+v", snap.Overdue, snap.DueSoon)
+	}
+	if len(snap.ShoppingList) != 1 || snap.ShoppingList[0].Name != "Paper Towels" {
+		t.Fatalf("expected disabled product still eligible for shopping list digest, got %+v", snap.ShoppingList)
+	}
+}
+
 func strPtr(s string) *string { return &s }

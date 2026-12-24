@@ -2,14 +2,15 @@ schema: spec-driven
 
 rules:
   tasks:
-    - Include a verification task that runs `go test ./...`, `go vet ./...`, `gopls check` on Go files, `make docs-build` (rebuilding generated docs, in-app help, and `README.md` without regenerating screenshots; screenshots are regenerated only during `release-prepare`), and `make build` (rebuilding `web/dist` and the `itemized` binary)
+    - Include a verification task that runs `go test ./...`, `go vet ./...`, `gopls check` on Go files, `make docs-build` (rebuilding generated docs, in-app help, and `README.md` without regenerating screenshots; screenshots are regenerated only during `release-prepare`), `make docs-check`, and `make build` (rebuilding `web/dist` and the `itemized` binary)
+    - 'For any change that adds or edits documentation under `docs/`, keep `audience: user` guides under 1,000 words (trimming or splitting into a focused guide if `make docs-check` warns at 800+ words), lead with a screenshot, use lowercase `itemized` outside sentence starts, and maintain `capabilities:` and `screens:` front matter coverage'
     - For any user-visible feature, bug fix, config/env change, or security fix, include a final task to add a changelog fragment under `changelog.d/<Security|Added|Changed|Removed|Fixed>/<change-name>.md` following `.agents/rules/changelog.md` (with an indented `Upgrade note:` line for SQLite migrations, new/changed env vars, or operator steps)
 
 operations:
   apply:
     guidance:
       - Before completing implementation, run `go test ./...`, `go vet ./...`, and `gopls check` on modified/all Go files (resolving `gopls` from `PATH` or `$(go env GOPATH)/bin/gopls`) and fix all reported diagnostics
-      - Before completing implementation, run `make docs-build` so generated docs (`dist/docs/`, in-app help, and `README.md`) stay up to date, and run `make build` so `web/dist` and the `./itemized` binary reflect the applied changes
+      - 'Before completing implementation, run `make docs-build` and `make docs-check` so generated docs (`dist/docs/`, in-app help, and `README.md`) stay up to date and pass validation (fixing all reported errors and noting any 800+ word warnings; keep `audience: user` guides under 1,000 words with a leading screenshot, lowercase `itemized` outside sentence starts, and accurate `capabilities:`/`screens:` front matter), and run `make build` so `web/dist` and the `./itemized` binary reflect the applied changes'
       - Do not run `make docs-screenshots` during apply; light and dark screenshots (`docs/assets/` and `web/public/help-assets/`) are regenerated only as part of the `release-prepare` skill to avoid cluttering commit history
   archive:
     guidance:

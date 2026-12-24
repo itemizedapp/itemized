@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { ExternalLink, HelpCircle, RefreshCw } from "lucide-react";
 import { apiFetch, AppSettings, triggerUpdateCheck } from "../../api";
 import { DEFAULT_CURRENCY_CODE, normalizeCurrencyCode, SUPPORTED_CURRENCIES } from "../../utils/currency";
+import { normalizeLanguagePreference, SUPPORTED_LANGUAGES } from "../../i18n/languages";
 import { useHelp } from "../HelpContext";
+import { useLanguage } from "../LanguageContext";
 import { NumberInput } from "../NumberInput";
 import { CARD_CLASS, INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps } from "./styles";
 
@@ -50,6 +53,8 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
   onError,
 }) => {
   const qc = useQueryClient();
+  const { t } = useTranslation();
+  const { resolvedLanguage } = useLanguage();
   const { openHelpForScreen } = useHelp();
 
   const [baseUrl, setBaseUrl] = useState("");
@@ -57,11 +62,17 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
   const [avgCount, setAvgCount] = useState(3);
   const [auditIntervalDays, setAuditIntervalDays] = useState(90);
   const [currencyCode, setCurrencyCode] = useState(DEFAULT_CURRENCY_CODE);
+  const [defaultLanguage, setDefaultLanguage] = useState("");
+  const [defaultLanguageDirty, setDefaultLanguageDirty] = useState(false);
   const [timezone, setTimezone] = useState("");
   const [timezoneDirty, setTimezoneDirty] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [savingUpdateToggle, setSavingUpdateToggle] = useState(false);
   const managed = settings?.base_url_source === "env" || settings?.base_url_source === "managed";
+  const langEnvManaged = settings?.default_language_source === "env";
+  const langDemoLocked =
+    !langEnvManaged && (demoMode || settings?.default_language_source === "demo");
+  const langLocked = langEnvManaged || langDemoLocked;
   const managedBy = settings?.base_url_source === "managed" ? "operator" : "BASE_URL";
   const updateLocked =
     demoMode || settings?.update_check_source === "env" || settings?.update_check_source === "managed";
@@ -72,7 +83,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
   const lastCheckedLabel = (() => {
     if (!settings?.update_checked_at) return null;
     const parsed = new Date(settings.update_checked_at);
-    return Number.isNaN(parsed.getTime()) ? settings.update_checked_at : parsed.toLocaleString();
+    return Number.isNaN(parsed.getTime()) ? settings.update_checked_at : parsed.toLocaleString(resolvedLanguage);
   })();
   const timezoneOptions = useMemo(() => {
     const options = new Set(TIMEZONE_OPTIONS);
@@ -81,7 +92,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
     if (configured) options.add(configured);
     return Array.from(options).sort((a, b) => a.localeCompare(b));
   }, [settings?.timezone_configured]);
-  const serverDefaultTimezone = settings?.timezone?.trim() || "server local timezone";
+  const serverDefaultTimezone = settings?.timezone?.trim() || t("settings.general.serverLocalTimezone");
 
   useEffect(() => {
     if (!settings) return;
@@ -90,6 +101,8 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
     setAvgCount(settings.due_date_average_count);
     setAuditIntervalDays(settings.audit_interval_days ?? 90);
     setCurrencyCode(normalizeCurrencyCode(settings.currency_code));
+    setDefaultLanguage(normalizeLanguagePreference(settings.default_language));
+    setDefaultLanguageDirty(false);
     setTimezone(settings.timezone_configured ?? "");
     setTimezoneDirty(false);
   }, [settings, managed]);
@@ -105,6 +118,9 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
       if (timezoneDirty) {
         payload.timezone = timezone.trim();
       }
+      if (!langLocked && defaultLanguageDirty) {
+        payload.default_language = defaultLanguage;
+      }
       if (!managed && baseUrlDirty) {
         payload.base_url = baseUrl;
       }
@@ -114,9 +130,9 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
       });
       void qc.invalidateQueries({ queryKey: ["settings"] });
       void qc.invalidateQueries({ queryKey: ["auth-status"] });
-      onFlash("General settings saved.");
+      onFlash(t("settings.general.saved"));
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to save general settings");
+      onError(err instanceof Error ? err.message : t("settings.general.saveError"));
     }
   };
 
@@ -129,9 +145,9 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
       });
       void qc.invalidateQueries({ queryKey: ["settings"] });
       void qc.invalidateQueries({ queryKey: ["auth-status"] });
-      onFlash(next ? "Automatic update checks enabled." : "Automatic update checks disabled.");
+      onFlash(next ? t("settings.general.updateCheckEnabled") : t("settings.general.updateCheckDisabled"));
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to update setting");
+      onError(err instanceof Error ? err.message : t("settings.general.updateCheckSaveError"));
     } finally {
       setSavingUpdateToggle(false);
     }
@@ -144,12 +160,12 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
       void qc.invalidateQueries({ queryKey: ["settings"] });
       void qc.invalidateQueries({ queryKey: ["auth-status"] });
       if (isNewerStableVersion(updated.app_version, updated.update_latest_version)) {
-        onFlash(`Update available: v${updated.update_latest_version}`);
+        onFlash(t("settings.general.updateAvailable", { version: updated.update_latest_version }));
       } else {
-        onFlash("You are running the latest stable version.");
+        onFlash(t("settings.general.upToDateLatest"));
       }
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to check for updates");
+      onError(err instanceof Error ? err.message : t("settings.general.updateCheckError"));
     } finally {
       setCheckingUpdates(false);
     }
@@ -160,24 +176,24 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
     <form onSubmit={handleSave} className={CARD_CLASS}>
       <div>
         <div className="flex items-center gap-3">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">Instance Configuration</h2>
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("settings.general.title")}</h2>
           <button
             type="button"
             data-help-screen="settings/instance"
             onClick={() => openHelpForScreen("settings/instance")}
             className={LEARN_MORE_CLASS}
           >
-            <HelpCircle className="h-3.5 w-3.5" /> Learn more
+            <HelpCircle className="h-3.5 w-3.5" /> {t("common.learnMore")}
           </button>
         </div>
         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-          Configure your public URL for printed QR labels, household currency, timezone, and default due-date averaging.
+          {t("settings.general.description")}
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
-          Base URL (encoded in QR labels)
+          {t("settings.general.baseUrlLabel")}
           <input
             value={baseUrl}
             onChange={(e) => {
@@ -191,11 +207,11 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
           />
         </label>
         <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
-          Due Date Rolling Average Count
+          {t("settings.general.avgCountLabel")}
           <NumberInput min={1} fallback={3} required value={avgCount} onChange={setAvgCount} className={INPUT_CLASS} />
         </label>
         <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
-          Location Audit Interval (days)
+          {t("settings.general.auditIntervalLabel")}
           <NumberInput
             min={0}
             max={3650}
@@ -207,7 +223,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
           />
         </label>
         <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
-          Currency
+          {t("settings.general.currencyLabel")}
           <select
             value={currencyCode}
             onChange={(e) => setCurrencyCode(e.target.value)}
@@ -221,7 +237,27 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
           </select>
         </label>
         <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
-          Household Timezone
+          {t("settings.general.defaultLanguage")}
+          <select
+            aria-label={t("settings.general.defaultLanguage")}
+            value={defaultLanguage}
+            disabled={langLocked}
+            onChange={(e) => {
+              setDefaultLanguage(e.target.value);
+              setDefaultLanguageDirty(true);
+            }}
+            className={`${INPUT_CLASS} ${langLocked ? "cursor-not-allowed opacity-70" : ""}`}
+          >
+            <option value="">{t("settings.general.defaultLanguageAuto")}</option>
+            {SUPPORTED_LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.code}>
+                {lang.nativeName}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col justify-between text-xs text-slate-600 dark:text-slate-400">
+          {t("settings.general.timezoneLabel")}
           <select
             value={timezone}
             onChange={(e) => {
@@ -230,7 +266,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
             }}
             className={INPUT_CLASS}
           >
-            <option value="">Server default ({serverDefaultTimezone})</option>
+            <option value="">{t("settings.general.timezoneServerDefault", { timezone: serverDefaultTimezone })}</option>
             {timezoneOptions.map((tz) => (
               <option key={tz} value={tz}>
                 {tz}
@@ -243,8 +279,15 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
       {managed && (
         <p className="text-xs text-slate-500 dark:text-slate-400">
           {managedBy === "operator"
-            ? "Managed by operator"
-            : "Managed by BASE_URL environment variable"}
+            ? t("settings.managedByOperator")
+            : t("settings.general.baseUrlManagedEnv")}
+        </p>
+      )}
+      {langLocked && (
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {langEnvManaged
+            ? t("settings.general.defaultLanguageManaged")
+            : t("settings.general.defaultLanguageDemoLocked")}
         </p>
       )}
 
@@ -252,7 +295,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
         type="submit"
         className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
       >
-        Save General Settings
+        {t("settings.general.saveSettings")}
       </button>
     </form>
 
@@ -260,17 +303,17 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="updates-version-heading" className="text-base font-semibold text-slate-900 dark:text-white">
-            Updates &amp; Version
+            {t("settings.general.updatesTitle")}
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Check for new stable releases using minimal, anonymous technical metadata.{" "}
+            {t("settings.general.updatesDescription")}{" "}
             <a
               href="https://github.com/itemizedapp/itemized/blob/main/PRIVACY.md"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-0.5 text-indigo-700 hover:underline dark:text-indigo-300"
             >
-              Privacy details <ExternalLink className="h-3 w-3" />
+              {t("settings.general.privacyDetails")} <ExternalLink className="h-3 w-3" />
             </a>
           </p>
         </div>
@@ -283,7 +326,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
         {updateAvailable && settings?.update_latest_version ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-indigo-800 dark:text-indigo-300">
-              Update available: v{settings.update_latest_version}
+              {t("settings.general.updateAvailable", { version: settings.update_latest_version })}
             </span>
             {settings.update_release_url && (
               <a
@@ -292,17 +335,17 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 font-medium text-indigo-700 hover:underline dark:text-indigo-300"
               >
-                Release notes <ExternalLink className="h-3.5 w-3.5" />
+                {t("settings.general.releaseNotes")} <ExternalLink className="h-3.5 w-3.5" />
               </a>
             )}
           </div>
         ) : settings?.update_latest_version ? (
-          <span>Up to date (latest stable: v{settings.update_latest_version})</span>
+          <span>{t("settings.general.upToDate", { version: settings.update_latest_version })}</span>
         ) : (
-          <span>No update check recorded yet.</span>
+          <span>{t("settings.general.noUpdateCheck")}</span>
         )}
         {lastCheckedLabel && (
-          <p className="mt-1 text-slate-500 dark:text-slate-400">Last checked: {lastCheckedLabel}</p>
+          <p className="mt-1 text-slate-500 dark:text-slate-400">{t("settings.general.lastChecked", { date: lastCheckedLabel })}</p>
         )}
       </div>
 
@@ -316,9 +359,9 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
           className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900"
         />
         <span>
-          <span className="block font-medium">Check for updates automatically</span>
+          <span className="block font-medium">{t("settings.general.autoCheckLabel")}</span>
           <span className="block text-xs text-slate-500 dark:text-slate-400">
-            Sends an anonymous daily check with version, OS, architecture, and install method. Never sends inventory or user data.
+            {t("settings.general.autoCheckDescription")}
           </span>
         </span>
       </label>
@@ -326,8 +369,8 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
       {updateLocked && (
         <p className="text-xs text-slate-500 dark:text-slate-400">
           {settings?.update_check_source === "env"
-            ? "Managed by DISABLE_UPDATE_CHECK environment variable"
-            : "Managed by operator"}
+            ? t("settings.general.updateCheckManagedEnv")
+            : t("settings.managedByOperator")}
         </p>
       )}
 
@@ -339,7 +382,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdates ? "animate-spin" : ""}`} />
-          {checkingUpdates ? "Checking..." : "Check now"}
+          {checkingUpdates ? t("common.checking") : t("settings.general.checkNow")}
         </button>
       </div>
     </section>

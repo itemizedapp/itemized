@@ -233,6 +233,109 @@ func TestCategoryCustomFieldDefinitionsAndInheritance(t *testing.T) {
 	}
 }
 
+func TestReorderCategoryFields(t *testing.T) {
+	_, h, _, tok, _ := setupCustomFieldsTestServer(t)
+
+	rec := doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Parent"}, tok)
+	var catResp struct{ Category Category }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+	parentID := catResp.Category.ID
+
+	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Child", "parent_id": parentID}, tok)
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+	childID := catResp.Category.ID
+
+	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Empty"}, tok)
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+	emptyID := catResp.Category.ID
+
+	createField := func(catID int64, name string) int64 {
+		r := doReq(t, h, http.MethodPost, fmt.Sprintf("/api/categories/%d/fields", catID), map[string]any{
+			"name": name, "scope": "product", "field_type": "text",
+		}, tok)
+		if r.Code != http.StatusCreated {
+			t.Fatalf("create field %s: %d %s", name, r.Code, r.Body.String())
+		}
+		var resp struct{ Field CategoryCustomField }
+		_ = json.Unmarshal(r.Body.Bytes(), &resp)
+		return resp.Field.ID
+	}
+
+	parentFieldID := createField(parentID, "Origin")
+	idA := createField(childID, "Alpha")
+	idB := createField(childID, "Beta")
+	idC := createField(childID, "Gamma")
+
+	// Empty direct field list succeeds with 200.
+	rec = doReq(t, h, http.MethodPut, fmt.Sprintf("/api/categories/%d/fields/reorder", emptyID), map[string]any{
+		"field_ids": []int64{},
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reorder empty category: got %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+
+	// Unknown category returns 404.
+	rec = doReq(t, h, http.MethodPut, "/api/categories/999999/fields/reorder", map[string]any{
+		"field_ids": []int64{},
+	}, tok)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("reorder unknown category: got %d, want 404 (%s)", rec.Code, rec.Body.String())
+	}
+
+	// Missing field_ids, incomplete set, duplicates, inherited ID, and unknown ID return 422 without mutating order.
+	badPayloads := []struct {
+		name string
+		body map[string]any
+	}{
+		{"missing field_ids", map[string]any{}},
+		{"incomplete set", map[string]any{"field_ids": []int64{idC, idA}}},
+		{"duplicate ids", map[string]any{"field_ids": []int64{idA, idA, idB, idC}}},
+		{"inherited parent id", map[string]any{"field_ids": []int64{parentFieldID, idA, idB, idC}}},
+		{"unknown id", map[string]any{"field_ids": []int64{idA, idB, 999999}}},
+	}
+	for _, tc := range badPayloads {
+		rec = doReq(t, h, http.MethodPut, fmt.Sprintf("/api/categories/%d/fields/reorder", childID), tc.body, tok)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("reorder %s: got %d, want 422 (%s)", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Confirm order was unchanged after rejected requests.
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/categories/%d/fields", childID), nil, tok)
+	var listResp struct{ Fields []CategoryCustomField }
+	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
+	if len(listResp.Fields) != 4 || listResp.Fields[0].ID != parentFieldID || listResp.Fields[1].ID != idA || listResp.Fields[2].ID != idB || listResp.Fields[3].ID != idC {
+		t.Fatalf("unexpected order after failed reorders: %+v", listResp.Fields)
+	}
+
+	// Valid multi-position reorder updates sort_order atomically while keeping inherited field first.
+	rec = doReq(t, h, http.MethodPut, fmt.Sprintf("/api/categories/%d/fields/reorder", childID), map[string]any{
+		"field_ids": []int64{idC, idA, idB},
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reorder child fields: got %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
+	if len(listResp.Fields) != 4 ||
+		!listResp.Fields[0].Inherited || listResp.Fields[0].ID != parentFieldID ||
+		listResp.Fields[1].ID != idC || listResp.Fields[1].SortOrder != 0 ||
+		listResp.Fields[2].ID != idA || listResp.Fields[2].SortOrder != 1 ||
+		listResp.Fields[3].ID != idB || listResp.Fields[3].SortOrder != 2 {
+		t.Fatalf("unexpected order from reorder response: %+v", listResp.Fields)
+	}
+
+	// Subsequent GET reflects persisted sort_order.
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/categories/%d/fields", childID), nil, tok)
+	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
+	if len(listResp.Fields) != 4 ||
+		listResp.Fields[0].ID != parentFieldID ||
+		listResp.Fields[1].ID != idC || listResp.Fields[1].SortOrder != 0 ||
+		listResp.Fields[2].ID != idA || listResp.Fields[2].SortOrder != 1 ||
+		listResp.Fields[3].ID != idB || listResp.Fields[3].SortOrder != 2 {
+		t.Fatalf("unexpected persisted order: %+v", listResp.Fields)
+	}
+}
+
 func TestScopedCustomFieldsWritesResolutionMergeAndRecategorization(t *testing.T) {
 	srv, h, cookie, tok, patTok := setupCustomFieldsTestServer(t)
 
@@ -657,6 +760,12 @@ func TestPATDeniedCategoryCustomFieldMutations(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("PAT clear sensitive: got %d, want 403 (%s)", rec.Code, rec.Body.String())
 	}
+	rec = doReq(t, h, http.MethodPut, fmt.Sprintf("/api/categories/%d/fields/reorder", catID), map[string]any{
+		"field_ids": []int64{fieldID},
+	}, patTok)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("PAT reorder fields: got %d, want 403 (%s)", rec.Code, rec.Body.String())
+	}
 	rec = doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/categories/%d/fields/%d", catID, fieldID), nil, patTok)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("PAT delete field: got %d, want 403 (%s)", rec.Code, rec.Body.String())
@@ -760,6 +869,12 @@ func TestPATDeniedCategoryCustomFieldMutationsHomeAssistantMode(t *testing.T) {
 	}, "10.0.0.5:1234", patHeaders)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("HA PAT clear sensitive: got %d, want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	rec = haRequest(t, h, http.MethodPut, fmt.Sprintf("/api/categories/%d/fields/reorder", catID), map[string]any{
+		"field_ids": []int64{fieldID},
+	}, "10.0.0.5:1234", patHeaders)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("HA PAT reorder fields: got %d, want 403 (%s)", rec.Code, rec.Body.String())
 	}
 	rec = haRequest(t, h, http.MethodDelete, fmt.Sprintf("/api/categories/%d/fields/%d", catID, fieldID), nil, "10.0.0.5:1234", patHeaders)
 	if rec.Code != http.StatusForbidden {

@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { ApiError, apiFetch, Category, fetchCategoryFields, invalidateInventoryQueries, Location, Product, ProductDetailResponse, usePrintersEnabled } from "../api";
 import {
   CustomFieldDraftMap,
@@ -20,6 +22,7 @@ import {
 } from "../components/MeasurementFields";
 
 export const ProductFormPage: React.FC = () => {
+  const { t } = useTranslation();
   const { id } = useParams();
   const isEdit = Boolean(id);
   const location = useLocation();
@@ -48,7 +51,9 @@ export const ProductFormPage: React.FC = () => {
   const [openDays, setOpenDays] = useState("");
   const [freezeDays, setFreezeDays] = useState("");
   const [thawDays, setThawDays] = useState("");
-  const [useAvg, setUseAvg] = useState(!isEdit);
+  const [trackDueDates, setTrackDueDates] = useState(true);
+  const [dueMode, setDueMode] = useState<"rolling" | "fixed" | "manual">("rolling");
+  const [lifecycleOpen, setLifecycleOpen] = useState(false);
   const [useItemNames, setUseItemNames] = useState(false);
   const [useItemMeasurements, setUseItemMeasurements] = useState(false);
   const [minVal, setMinVal] = useState("");
@@ -59,6 +64,7 @@ export const ProductFormPage: React.FC = () => {
   const [cfSensitiveRevealed, setCfSensitiveRevealed] = useState(false);
   const [cfRevealing, setCfRevealing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const locationManuallyEditedRef = useRef(false);
 
   const { data: catFieldsData } = useQuery({
     queryKey: ["category-fields", categoryId],
@@ -110,7 +116,19 @@ export const ProductFormPage: React.FC = () => {
       setOpenDays(p.default_due_days_on_open != null ? String(p.default_due_days_on_open) : "");
       setFreezeDays(p.default_due_days_on_freeze != null ? String(p.default_due_days_on_freeze) : "");
       setThawDays(p.default_due_days_on_thaw != null ? String(p.default_due_days_on_thaw) : "");
-      setUseAvg(p.use_average_for_due_date);
+      setTrackDueDates(!p.disable_due_date);
+      setDueMode(
+        p.use_average_for_due_date
+          ? "rolling"
+          : p.default_due_days != null
+            ? "fixed"
+            : "manual"
+      );
+      setLifecycleOpen(
+        p.default_due_days_on_open != null ||
+          p.default_due_days_on_freeze != null ||
+          p.default_due_days_on_thaw != null
+      );
       setUseItemNames(Boolean(p.use_item_names));
       setUseItemMeasurements(Boolean(p.use_item_measurements));
       setMinVal(p.minimum_value != null ? String(p.minimum_value) : "");
@@ -144,7 +162,7 @@ export const ProductFormPage: React.FC = () => {
         return next;
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reveal sensitive values");
+      setError(err instanceof Error ? err.message : t("productForm.revealSensitiveError"));
     } finally {
       setCfRevealing(false);
     }
@@ -152,10 +170,41 @@ export const ProductFormPage: React.FC = () => {
 
   useEffect(() => {
     if (!isEdit) {
-      if (!categoryId && catData?.categories?.[0]) setCategoryId(catData.categories[0].id);
-      if (!locationId && locData?.locations?.[0]) setLocationId(locData.locations[0].id);
+      if (!categoryId && catData?.categories?.[0]) {
+        const firstCat = catData.categories[0];
+        setCategoryId(firstCat.id);
+        if (!locationManuallyEditedRef.current) {
+          const effLocId = firstCat.effective_default_location_id;
+          if (effLocId && locData?.locations?.some((l) => l.id === effLocId)) {
+            setLocationId(effLocId);
+          } else if (!locationId && locData?.locations?.[0]) {
+            setLocationId(locData.locations[0].id);
+          }
+        }
+        return;
+      }
+      if (!locationId && !locationManuallyEditedRef.current && locData?.locations?.[0]) {
+        const selectedCat = catData?.categories?.find((c) => c.id === categoryId);
+        const effLocId = selectedCat?.effective_default_location_id;
+        if (effLocId && locData.locations.some((l) => l.id === effLocId)) {
+          setLocationId(effLocId);
+        } else {
+          setLocationId(locData.locations[0].id);
+        }
+      }
     }
   }, [isEdit, categoryId, locationId, catData, locData]);
+
+  const handleCategoryChange = (nextCategoryId: number) => {
+    setCategoryId(nextCategoryId);
+    if (!isEdit && !locationManuallyEditedRef.current) {
+      const selectedCat = catData?.categories?.find((c) => c.id === nextCategoryId);
+      const effLocId = selectedCat?.effective_default_location_id;
+      if (effLocId && locData?.locations?.some((l) => l.id === effLocId)) {
+        setLocationId(effLocId);
+      }
+    }
+  };
 
   const handleCreateCategory = async (input: HierarchyCreateInput): Promise<Category> => {
     const res = await apiFetch<{ category: Category }>("/api/categories", {
@@ -170,6 +219,7 @@ export const ProductFormPage: React.FC = () => {
   };
 
   const handleCreateLocation = async (input: HierarchyCreateInput): Promise<Location> => {
+    locationManuallyEditedRef.current = true;
     const res = await apiFetch<{ location: Location }>("/api/locations", {
       method: "POST",
       body: JSON.stringify({
@@ -215,11 +265,12 @@ export const ProductFormPage: React.FC = () => {
       name,
       category_id: categoryId,
       default_location_id: locationId,
-      default_due_days: useAvg ? null : dueDays ? Number(dueDays) : null,
+      default_due_days: dueMode === "fixed" && dueDays ? Number(dueDays) : null,
       default_due_days_on_open: openDays ? Number(openDays) : null,
       default_due_days_on_freeze: freezeDays ? Number(freezeDays) : null,
       default_due_days_on_thaw: thawDays ? Number(thawDays) : null,
-      use_average_for_due_date: useAvg,
+      use_average_for_due_date: dueMode === "rolling",
+      disable_due_date: !trackDueDates,
       use_item_names: useItemNames,
       use_item_measurements: useItemMeasurements,
       minimum_value: minVal ? Number(minVal) : null,
@@ -248,13 +299,13 @@ export const ProductFormPage: React.FC = () => {
           setConflictProduct({ id: ep.id, name: ep.name });
         }
       }
-      setError(err instanceof Error ? err.message : "Save failed");
+      setError(err instanceof Error ? err.message : t("productForm.saveFailed"));
     }
   };
 
   return (
     <form onSubmit={handleSubmit} className="mx-auto max-w-2xl space-y-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-6">
-      <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{isEdit ? "Edit Product" : "New Product"}</h2>
+      <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{isEdit ? t("productForm.editTitle") : t("productForm.newTitle")}</h2>
       {error && (
         <div role="alert" className="rounded-lg bg-rose-50 dark:bg-rose-500/15 px-3 py-2 text-sm text-rose-800 dark:text-rose-200">
           <span>{error}</span>
@@ -262,7 +313,7 @@ export const ProductFormPage: React.FC = () => {
             <>
               {" "}
               <Link to={`/products/${conflictProduct.id}`} className="font-semibold underline hover:text-slate-900 dark:hover:text-white">
-                View {conflictProduct.name}
+                {t("productForm.viewExisting", { name: conflictProduct.name })}
               </Link>
             </>
           )}
@@ -271,24 +322,27 @@ export const ProductFormPage: React.FC = () => {
 
       <div className="space-y-1.5">
         <label className="block text-xs text-slate-600 dark:text-slate-400">
-          Product Name
+          {t("productForm.nameLabel")}
           <input
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Apples, Gala or Mustard, Dijon"
+            placeholder={t("productForm.namePlaceholder")}
             className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
           />
         </label>
         <p className="text-xs text-slate-500">
-          Use comma-inverted format: <span className="text-slate-600 dark:text-slate-400">Item, Variety, Detail</span> (omit brands and category prefixes like Meat or Produce).
+          <Trans
+            i18nKey="productForm.nameHint"
+            components={{ example: <span className="text-slate-600 dark:text-slate-400" /> }}
+          />
         </p>
         {similarProducts.length > 0 && (
           <div
             data-testid="product-form-similar-products"
             className="space-y-1 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3 py-2"
           >
-            <div className="text-xs font-medium text-amber-900 dark:text-amber-200">Similar existing products</div>
+            <div className="text-xs font-medium text-amber-900 dark:text-amber-200">{t("productForm.similarHeading")}</div>
             <ul className="space-y-1">
               {similarProducts.map((p) => {
                 const isExact = p.name.trim().toLowerCase() === name.trim().toLowerCase();
@@ -300,7 +354,7 @@ export const ProductFormPage: React.FC = () => {
                     <span className="flex items-center gap-2">
                       {isExact && (
                         <span className="rounded bg-rose-100 dark:bg-rose-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-rose-800 dark:text-rose-200">
-                          Exact match
+                          {t("productForm.exactMatch")}
                         </span>
                       )}
                       <span className="text-slate-600 dark:text-slate-400">{p.category_name}</span>
@@ -315,84 +369,193 @@ export const ProductFormPage: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="block text-xs text-slate-600 dark:text-slate-400">
-          <div className="mb-1">Category</div>
+          <div className="mb-1">{t("productForm.category")}</div>
           <HierarchySelect
             items={catData?.categories || []}
             value={categoryId || null}
-            onChange={(v) => setCategoryId(v || 0)}
-            placeholder="Select category"
-            ariaLabel="Category"
+            onChange={(v) => handleCategoryChange(v || 0)}
+            placeholder={t("productForm.selectCategory")}
+            ariaLabel={t("productForm.category")}
             onCreate={handleCreateCategory}
-            createEntityLabel="category"
+            createEntityLabel={t("productForm.createCategoryLabel")}
           />
         </div>
         <div className="block text-xs text-slate-600 dark:text-slate-400">
-          <div className="mb-1">Default Location</div>
+          <div className="mb-1">{t("productForm.defaultLocation")}</div>
           <HierarchySelect
             items={locData?.locations || []}
             value={locationId || null}
-            onChange={(v) => setLocationId(v || 0)}
-            placeholder="Select location"
-            ariaLabel="Default Location"
+            onChange={(v) => {
+              locationManuallyEditedRef.current = true;
+              setLocationId(v || 0);
+            }}
+            placeholder={t("productForm.selectLocation")}
+            ariaLabel={t("productForm.defaultLocation")}
             onCreate={handleCreateLocation}
-            createEntityLabel="location"
+            createEntityLabel={t("productForm.createLocationLabel")}
             showFreezerOption
           />
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
-          Due Days
-          <OptionalNumberInput
-            disabled={useAvg}
-            value={useAvg ? "" : dueDays}
-            placeholder={useAvg ? "Auto" : ""}
-            onChange={setDueDays}
-            className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white disabled:cursor-not-allowed disabled:opacity-50"
-          />
-        </label>
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
-          On Open (days)
-          <OptionalNumberInput value={openDays} onChange={setOpenDays} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white" />
-        </label>
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
-          On Freeze (days)
-          <OptionalNumberInput value={freezeDays} onChange={setFreezeDays} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white" />
-        </label>
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
-          On Thaw (days)
-          <OptionalNumberInput value={thawDays} onChange={setThawDays} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white" />
-        </label>
-      </div>
+      {(() => {
+        const lifecycleSummaryParts: string[] = [];
+        if (openDays) lifecycleSummaryParts.push(t("productForm.lifecycleOpen", { days: openDays }));
+        if (freezeDays) lifecycleSummaryParts.push(t("productForm.lifecycleFreeze", { days: freezeDays }));
+        if (thawDays) lifecycleSummaryParts.push(t("productForm.lifecycleThaw", { days: thawDays }));
+        const lifecycleSummary =
+          lifecycleSummaryParts.length > 0
+            ? lifecycleSummaryParts.join(" · ")
+            : t("productForm.lifecycleNone");
+        return (
+          <div
+            data-testid="due-date-tracking-card"
+            className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{t("productForm.dueDateTracking")}</h3>
+                {!trackDueDates && (
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {t("productForm.dueDateDisabledHint")}
+                  </p>
+                )}
+              </div>
+              <label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={trackDueDates}
+                  onChange={(e) => setTrackDueDates(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                {t("productForm.trackDueDates")}
+              </label>
+            </div>
+
+            {trackDueDates && (
+              <>
+                <div className="space-y-2">
+                  <div className="text-xs text-slate-600 dark:text-slate-400">{t("productForm.defaultOnPurchase")}</div>
+                  <div
+                    role="radiogroup"
+                    aria-label={t("productForm.defaultOnPurchase")}
+                    className="grid grid-cols-3 gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-1"
+                  >
+                    {(
+                      [
+                        { value: "rolling", label: t("productForm.dueModeRolling") },
+                        { value: "fixed", label: t("productForm.dueModeFixed") },
+                        { value: "manual", label: t("productForm.dueModeManual") },
+                      ] as const
+                    ).map((opt) => {
+                      const active = dueMode === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setDueMode(opt.value)}
+                          className={`rounded-md px-2 py-1.5 text-xs font-medium leading-tight break-words transition ${
+                            active
+                              ? "bg-indigo-600 text-white shadow-sm"
+                              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {dueMode === "fixed" && (
+                    <label className="block max-w-[180px] text-xs text-slate-600 dark:text-slate-400">
+                      {t("productForm.dueDays")}
+                      <OptionalNumberInput
+                        value={dueDays}
+                        onChange={setDueDays}
+                        placeholder={t("productForm.dueDaysPlaceholder")}
+                        className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                      />
+                    </label>
+                  )}
+                </div>
+
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5">
+                  <button
+                    type="button"
+                    aria-expanded={lifecycleOpen}
+                    onClick={() => setLifecycleOpen((open) => !open)}
+                    className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      {lifecycleOpen ? (
+                        <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 text-slate-500" />
+                      )}
+                      {t("productForm.lifecycleRules")}
+                    </span>
+                    <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                      {lifecycleSummary}
+                    </span>
+                  </button>
+                  {lifecycleOpen && (
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <label className="block text-xs text-slate-600 dark:text-slate-400">
+                        {t("productForm.onOpenDays")}
+                        <OptionalNumberInput
+                          value={openDays}
+                          onChange={setOpenDays}
+                          className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        />
+                      </label>
+                      <label className="block text-xs text-slate-600 dark:text-slate-400">
+                        {t("productForm.onFreezeDays")}
+                        <OptionalNumberInput
+                          value={freezeDays}
+                          onChange={setFreezeDays}
+                          className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        />
+                      </label>
+                      <label className="block text-xs text-slate-600 dark:text-slate-400">
+                        {t("productForm.onThawDays")}
+                        <OptionalNumberInput
+                          value={thawDays}
+                          onChange={setThawDays}
+                          className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })()}
 
       <div className={`grid grid-cols-1 gap-4 ${printersEnabled ? "sm:grid-cols-2" : ""}`}>
         <label className="block text-xs text-slate-600 dark:text-slate-400">
-          Minimum Stock (Shopping List threshold)
+          {t("productForm.minStockLabel")}
           <OptionalNumberInput value={minVal} onChange={setMinVal} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white" />
         </label>
         {printersEnabled && (
           <label className="block text-xs text-slate-600 dark:text-slate-400">
-            Label Print Mode
+            {t("productForm.labelPrintMode")}
             <select value={printMode} onChange={(e) => setPrintMode(e.target.value as "per_item" | "single" | "none")} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white">
-              <option value="per_item">One label per item</option>
-              <option value="single">Single product label</option>
-              <option value="none">No label</option>
+              <option value="per_item">{t("productForm.labelModes.per_item")}</option>
+              <option value="single">{t("productForm.labelModes.single")}</option>
+              <option value="none">{t("productForm.labelModes.none")}</option>
             </select>
           </label>
         )}
       </div>
 
       <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
-        <input type="checkbox" checked={useAvg} onChange={(e) => setUseAvg(e.target.checked)} />
-        Calculate due date from rolling average of recent purchases
-      </label>
-
-      <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
         <input type="checkbox" checked={useItemNames} onChange={(e) => setUseItemNames(e.target.checked)} />
         <span>
-          Name individual items{" "}
-          <span className="text-xs text-slate-500">(for leftovers, homemade batches, or assorted items)</span>
+          {t("productForm.useItemNames")}{" "}
+          <span className="text-xs text-slate-500">{t("productForm.useItemNamesHint")}</span>
         </span>
       </label>
 
@@ -403,15 +566,15 @@ export const ProductFormPage: React.FC = () => {
           onChange={(e) => setUseItemMeasurements(e.target.checked)}
         />
         <span>
-          Variable measurement per item{" "}
-          <span className="text-xs text-slate-500">(for items sold by weight, volume, length, or bulk count)</span>
+          {t("productForm.useItemMeasurements")}{" "}
+          <span className="text-xs text-slate-500">{t("productForm.useItemMeasurementsHint")}</span>
         </span>
       </label>
 
       <MeasurementFields
         value={measurement}
         onChange={setMeasurement}
-        ariaPrefix="Product measurement"
+        ariaPrefix={t("productForm.measurementAriaPrefix")}
         allowUnitOnly={useItemMeasurements}
       />
 
@@ -421,7 +584,9 @@ export const ProductFormPage: React.FC = () => {
           className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800"
         >
           <div className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-            {productFields.some((f) => f.required) ? "Custom Fields" : "Custom Fields (Optional)"}
+            {productFields.some((f) => f.required)
+              ? t("productForm.customFieldsHeading")
+              : t("productForm.customFieldsOptionalHeading")}
           </div>
           <CustomFieldInputs
             fields={productFields}
@@ -447,14 +612,14 @@ export const ProductFormPage: React.FC = () => {
             sensitiveRevealed={cfSensitiveRevealed}
             revealingSensitive={cfRevealing}
             onRevealSensitive={isEdit ? () => void handleRevealSensitive() : undefined}
-            ariaPrefix="Custom field"
+            ariaPrefix={t("productForm.customFieldAriaPrefix")}
           />
         </div>
       )}
 
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={() => navigate(-1)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">Cancel</button>
-        <button type="submit" className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500">Save</button>
+        <button type="button" onClick={() => navigate(-1)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">{t("common.cancel")}</button>
+        <button type="submit" className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500">{t("common.save")}</button>
       </div>
     </form>
   );

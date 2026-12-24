@@ -48,10 +48,17 @@ func TestSeedPopulatesExpectedStatesAndFTS(t *testing.T) {
 		t.Fatalf("expected nested locations, got %d (err=%v)", nestedLocCount, err)
 	}
 
-	// Verify hierarchical categories.
-	var nestedCatCount int
+	// Verify hierarchical categories and seeded default locations.
+	var nestedCatCount, defaultLocCatCount int
 	if err := conn.QueryRow(`SELECT COUNT(1) FROM categories WHERE parent_id IS NOT NULL`).Scan(&nestedCatCount); err != nil || nestedCatCount < 3 {
 		t.Fatalf("expected nested categories, got %d (err=%v)", nestedCatCount, err)
+	}
+	if err := conn.QueryRow(`
+		SELECT COUNT(1)
+		FROM categories c
+		JOIN locations l ON l.id = c.default_location_id
+	`).Scan(&defaultLocCatCount); err != nil || defaultLocCatCount < 4 {
+		t.Fatalf("expected >=4 categories with valid default_location_id, got %d (err=%v)", defaultLocCatCount, err)
 	}
 
 	// Verify item states relative to 2026-11-25.

@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingCart, Sparkles, X } from "lucide-react";
-import { apiFetch, AppSettings, AuthStatus, Category, ConsumeAllItemsResponse, invalidateInventoryQueries, Item, Location, Product, ShoppingListDeleteResponse, ShoppingListMutationResponse } from "../api";
+import { AlertTriangle, ArrowUpDown, Check, CheckCircle2, Clock, GitMerge, HelpCircle, Loader2, PackageOpen, Plus, RotateCcw, ScanBarcode, Search, ShieldAlert, ShoppingCart, Sparkles, X } from "lucide-react";
+import { apiFetch, AppSettings, AuthStatus, Category, ConsumeAllItemsResponse, invalidateInventoryQueries, Item, Location, OpenItemResponse, openPDFForPrint, Product, ShoppingListDeleteResponse, ShoppingListMutationResponse } from "../api";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { useHelp } from "../components/HelpContext";
 import { useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
@@ -28,18 +30,24 @@ type ReclassifyPreviewAction =
   | { kind: "merge_survivor"; mergeCount: number; renamed: boolean }
   | { kind: "merge_batch"; targetId: number; targetName: string };
 
+type ProductsBulkConfirm =
+  | { kind: "delete"; ids: number[] }
+  | { kind: "consume_all"; targets: Product[]; totalUnits: number }
+  | null;
+
 const RECLASSIFY_CHUNK_SIZE = 5;
 
 const SORT_OPTIONS = [
-  { value: "name", label: "Name", selectLabel: "Sort: Name" },
-  { value: "category", label: "Category", selectLabel: "Sort: Category" },
-  { value: "location", label: "Location", selectLabel: "Sort: Location" },
-  { value: "stock", label: "Stock Count", selectLabel: "Sort: Stock Count" },
-  { value: "due_date", label: "Soonest Due", selectLabel: "Sort: Soonest Due" },
-  { value: "shopping_list", label: "Shopping List", selectLabel: "Sort: Shopping List" },
+  { value: "name", labelKey: "common.name" },
+  { value: "category", labelKey: "products.sort.category" },
+  { value: "location", labelKey: "products.sort.location" },
+  { value: "stock", labelKey: "products.sort.stockCount" },
+  { value: "due_date", labelKey: "products.sort.soonestDue" },
+  { value: "shopping_list", labelKey: "products.sort.shoppingList" },
 ] as const;
 
 export const ProductsPage: React.FC = () => {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
@@ -50,8 +58,9 @@ export const ProductsPage: React.FC = () => {
   const [savingLocale, setSavingLocale] = useState(false);
   const [starterError, setStarterError] = useState<string | null>(null);
   const [consumingIds, setConsumingIds] = useState<number[]>([]);
+  const [openingIds, setOpeningIds] = useState<number[]>([]);
   const [quickConsumeError, setQuickConsumeError] = useState<string | null>(null);
-  const [undoToast, setUndoToast] = useState<{ itemIds: number[]; message: string; undoing?: boolean } | null>(null);
+  const [undoToast, setUndoToast] = useState<{ items: Array<{ id: number; patch: Record<string, unknown> }>; message: string; undoing?: boolean } | null>(null);
   const undoTimerRef = useRef<number | null>(null);
   const [statusToast, setStatusToast] = useState<{ message: string; linkTo?: string; linkLabel?: string } | null>(null);
   const statusTimerRef = useRef<number | null>(null);
@@ -91,6 +100,7 @@ export const ProductsPage: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<number[]>(() => consumeListSelection(initialListUrl) ?? []);
   const [bulkAction, setBulkAction] = useState<BulkBusyAction>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkConfirm, setBulkConfirm] = useState<ProductsBulkConfirm>(null);
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [mergeTargetId, setMergeTargetId] = useState<number | null>(null);
   const [merging, setMerging] = useState(false);
@@ -217,16 +227,23 @@ export const ProductsPage: React.FC = () => {
     setStatusToast(null);
   };
 
-  const showUndoToast = (itemIds: number[], message: string) => {
+  const showUndoToast = (items: Array<{ id: number; patch: Record<string, unknown> }>, message: string) => {
     dismissStatusToast();
     if (undoTimerRef.current) {
       window.clearTimeout(undoTimerRef.current);
     }
-    setUndoToast({ itemIds, message });
+    setUndoToast({ items, message });
     undoTimerRef.current = window.setTimeout(() => {
       setUndoToast(null);
       undoTimerRef.current = null;
     }, 8000);
+  };
+
+  const showConsumeUndoToast = (itemIds: number[], message: string) => {
+    showUndoToast(
+      itemIds.map((id) => ({ id, patch: { consumed_on_date: null } })),
+      message
+    );
   };
 
   const showStatusToast = (message: string, linkTo?: string, linkLabel?: string) => {
@@ -241,8 +258,47 @@ export const ProductsPage: React.FC = () => {
     }, 8000);
   };
 
+  const handleQuickOpen = async (product: Product) => {
+    if (openingIds.includes(product.id) || consumingIds.includes(product.id)) return;
+    setOpeningIds((prev) => [...prev, product.id]);
+    setQuickConsumeError(null);
+    try {
+      const res = await apiFetch<OpenItemResponse>(`/api/products/${product.id}/open-next`, {
+        method: "POST",
+      });
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
+      void invalidateInventoryQueries(qc);
+      void qc.invalidateQueries({ queryKey: ["product", String(product.id)] });
+      const label = res.item?.product_name || product.name;
+      const locSuffix = res.item?.location_name
+        ? t("products.toasts.fromLocation", { location: res.item.location_name })
+        : "";
+      showUndoToast(
+        [
+          {
+            id: res.item.id,
+            patch: {
+              opened_on_date: res.previous?.opened_on_date ?? null,
+              due_on_date: res.previous?.due_on_date ?? null,
+            },
+          },
+        ],
+        t("products.toasts.openedSingle", { name: label, location: locSuffix })
+      );
+      if (res.print_warnings?.length) {
+        setQuickConsumeError(t("products.toasts.printWarning", { warnings: res.print_warnings.join("; ") }));
+      }
+    } catch (err) {
+      setQuickConsumeError(err instanceof Error ? err.message : t("products.toasts.openError"));
+    } finally {
+      setOpeningIds((prev) => prev.filter((id) => id !== product.id));
+    }
+  };
+
   const handleQuickConsume = async (product: Product) => {
-    if (consumingIds.includes(product.id)) return;
+    if (consumingIds.includes(product.id) || openingIds.includes(product.id)) return;
     setConsumingIds((prev) => [...prev, product.id]);
     setQuickConsumeError(null);
     try {
@@ -252,10 +308,12 @@ export const ProductsPage: React.FC = () => {
       void invalidateInventoryQueries(qc);
       void qc.invalidateQueries({ queryKey: ["product", String(product.id)] });
       const label = res.item?.product_name || product.name;
-      const locSuffix = res.item?.location_name ? ` from ${res.item.location_name}` : "";
-      showUndoToast([res.item.id], `Consumed 1 ${label}${locSuffix}`);
+      const locSuffix = res.item?.location_name
+        ? t("products.toasts.fromLocation", { location: res.item.location_name })
+        : "";
+      showConsumeUndoToast([res.item.id], t("products.toasts.consumedSingle", { name: label, location: locSuffix }));
     } catch (err) {
-      setQuickConsumeError(err instanceof Error ? err.message : "Failed to consume item");
+      setQuickConsumeError(err instanceof Error ? err.message : t("products.toasts.consumeError"));
     } finally {
       setConsumingIds((prev) => prev.filter((id) => id !== product.id));
     }
@@ -263,15 +321,15 @@ export const ProductsPage: React.FC = () => {
 
   const handleUndoConsume = async () => {
     if (!undoToast || undoToast.undoing) return;
-    const itemIds = undoToast.itemIds;
+    const undoItems = undoToast.items;
     setUndoToast((prev) => (prev ? { ...prev, undoing: true } : null));
     setQuickConsumeError(null);
     try {
       const results = await Promise.allSettled(
-        itemIds.map((itemId) =>
-          apiFetch(`/api/items/${itemId}`, {
+        undoItems.map((entry) =>
+          apiFetch(`/api/items/${entry.id}`, {
             method: "PATCH",
-            body: JSON.stringify({ consumed_on_date: null }),
+            body: JSON.stringify(entry.patch),
           })
         )
       );
@@ -282,14 +340,14 @@ export const ProductsPage: React.FC = () => {
         const firstErr = failed[0] as PromiseRejectedResult;
         setUndoToast((prev) => (prev ? { ...prev, undoing: false } : null));
         setQuickConsumeError(
-          firstErr.reason instanceof Error ? firstErr.reason.message : "Failed to undo consume"
+          firstErr.reason instanceof Error ? firstErr.reason.message : t("products.toasts.undoError")
         );
       } else {
         dismissUndoToast();
       }
     } catch (err) {
       setUndoToast((prev) => (prev ? { ...prev, undoing: false } : null));
-      setQuickConsumeError(err instanceof Error ? err.message : "Failed to undo consume");
+      setQuickConsumeError(err instanceof Error ? err.message : t("products.toasts.undoError"));
     }
   };
 
@@ -314,7 +372,8 @@ export const ProductsPage: React.FC = () => {
   const locations = locData?.locations || [];
   const listData = data;
   const listIsLoading = isLoading;
-  const activeSortLabel = SORT_OPTIONS.find((opt) => opt.value === sort)?.label || "Name";
+  const activeSortOpt = SORT_OPTIONS.find((opt) => opt.value === sort);
+  const activeSortLabel = activeSortOpt ? t(activeSortOpt.labelKey) : t("common.name");
   const hasActiveFilters = Boolean(categoryId || locationId || q);
   const isEmptyCatalog = data?.status_counts?.all === 0 && !hasActiveFilters;
   const { data: adminSettings } = useQuery({
@@ -361,7 +420,7 @@ export const ProductsPage: React.FC = () => {
       void qc.invalidateQueries({ queryKey: ["categories"] });
       void qc.invalidateQueries({ queryKey: ["locations"] });
     } catch (err) {
-      setStarterError(err instanceof Error ? err.message : "Failed to load starter setup");
+      setStarterError(err instanceof Error ? err.message : t("products.onboarding.starterError"));
     } finally {
       setSeedingStarter(false);
     }
@@ -378,7 +437,7 @@ export const ProductsPage: React.FC = () => {
       void qc.invalidateQueries({ queryKey: ["settings"] });
       void qc.invalidateQueries({ queryKey: ["auth-status"] });
     } catch (err) {
-      setStarterError(err instanceof Error ? err.message : "Failed to save timezone");
+      setStarterError(err instanceof Error ? err.message : t("products.onboarding.timezoneSaveError"));
     } finally {
       setSavingLocale(false);
     }
@@ -395,6 +454,7 @@ export const ProductsPage: React.FC = () => {
     Boolean(p.manually_added_to_shopping_list && !p.low_stock);
 
   const inStockSelectedCount = activeSelectedProducts.filter((p) => p.in_stock_count > 0).length;
+  const unopenedSelectedCount = activeSelectedProducts.filter((p) => (p.unopened_count ?? 0) > 0).length;
   const hasMultiStockSelected = activeSelectedProducts.some((p) => p.in_stock_count > 1);
   const removableManualCount = activeSelectedProducts.filter(isRemovableManual).length;
   const addableToListCount = activeSelectedProducts.filter(
@@ -460,6 +520,82 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
+  const handleBulkOpen = async () => {
+    const targets = activeSelectedProducts.filter((p) => (p.unopened_count ?? 0) > 0);
+    if (targets.length === 0) return;
+    setBulkAction("open");
+    setBulkError(null);
+    try {
+      const results = await Promise.allSettled(
+        targets.map((p) =>
+          apiFetch<OpenItemResponse>(`/api/products/${p.id}/open-next`, {
+            method: "POST",
+          })
+        )
+      );
+      const openedEntries: Array<{ item: Item; previous: Item; productName: string }> = [];
+      const pdfUrls: string[] = [];
+      const printWarnings: string[] = [];
+      const failedIds: number[] = [];
+      results.forEach((res, idx) => {
+        if (res.status === "fulfilled" && res.value?.item) {
+          openedEntries.push({
+            item: res.value.item,
+            previous: res.value.previous,
+            productName: targets[idx].name,
+          });
+          if (res.value.pdf_urls?.length) {
+            pdfUrls.push(...res.value.pdf_urls);
+          }
+          if (res.value.print_warnings?.length) {
+            printWarnings.push(...res.value.print_warnings);
+          }
+        } else {
+          failedIds.push(targets[idx].id);
+        }
+      });
+      for (const pdfUrl of pdfUrls) {
+        await openPDFForPrint(pdfUrl);
+      }
+      setSelectedIds(failedIds);
+      const errorParts: string[] = [];
+      if (failedIds.length > 0) {
+        errorParts.push(
+          t("products.bulk.openFailed", { failed: failedIds.length, total: targets.length })
+        );
+      }
+      if (printWarnings.length > 0) {
+        errorParts.push(t("products.toasts.printWarning", { warnings: printWarnings.join("; ") }));
+      }
+      if (errorParts.length > 0) {
+        setBulkError(errorParts.join(" "));
+      }
+      if (openedEntries.length > 0) {
+        const undoItems = openedEntries.map(({ item, previous }) => ({
+          id: item.id,
+          patch: {
+            opened_on_date: previous?.opened_on_date ?? null,
+            due_on_date: previous?.due_on_date ?? null,
+          },
+        }));
+        if (openedEntries.length === 1) {
+          const { item, productName } = openedEntries[0];
+          const label = item.product_name || productName;
+          const locSuffix = item.location_name
+            ? t("products.toasts.fromLocation", { location: item.location_name })
+            : "";
+          showUndoToast(undoItems, t("products.toasts.openedSingle", { name: label, location: locSuffix }));
+        } else {
+          showUndoToast(undoItems, t("products.toasts.openedMany", { count: openedEntries.length }));
+        }
+      }
+      invalidateInventoryQueries(qc);
+      void qc.invalidateQueries({ queryKey: ["product"] });
+    } finally {
+      setBulkAction(null);
+    }
+  };
+
   const handleBulkConsume = async () => {
     const targets = activeSelectedProducts.filter((p) => p.in_stock_count > 0);
     if (targets.length === 0) return;
@@ -484,18 +620,22 @@ export const ProductsPage: React.FC = () => {
       });
       setSelectedIds(failedIds);
       if (failedIds.length > 0) {
-        setBulkError(`Failed to consume ${failedIds.length} of ${targets.length} product(s).`);
+        setBulkError(
+          t("products.bulk.consumeFailed", { failed: failedIds.length, total: targets.length })
+        );
       }
       if (consumedItems.length > 0) {
         if (consumedItems.length === 1) {
           const item = consumedItems[0];
           const label = item.product_name || targets[0].name;
-          const locSuffix = item.location_name ? ` from ${item.location_name}` : "";
-          showUndoToast([item.id], `Consumed 1 ${label}${locSuffix}`);
+          const locSuffix = item.location_name
+            ? t("products.toasts.fromLocation", { location: item.location_name })
+            : "";
+          showConsumeUndoToast([item.id], t("products.toasts.consumedSingle", { name: label, location: locSuffix }));
         } else {
-          showUndoToast(
+          showConsumeUndoToast(
             consumedItems.map((item) => item.id),
-            `Consumed ${consumedItems.length} items`
+            t("products.toasts.consumedMany", { count: consumedItems.length })
           );
         }
       }
@@ -506,17 +646,14 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
-  const handleBulkConsumeAll = async () => {
+  const handleBulkConsumeAll = () => {
     const targets = activeSelectedProducts.filter((p) => p.in_stock_count > 0);
-    if (targets.length === 0) return;
+    if (targets.length === 0 || bulkAction !== null) return;
     const totalUnits = targets.reduce((sum, p) => sum + p.in_stock_count, 0);
-    const confirmMsg =
-      targets.length === 1
-        ? `Consume all ${totalUnits} item${totalUnits === 1 ? "" : "s"} for 1 selected product (${targets[0].name})?`
-        : `Consume all ${totalUnits} item${totalUnits === 1 ? "" : "s"} across ${targets.length} selected products?`;
-    if (!window.confirm(confirmMsg)) {
-      return;
-    }
+    setBulkConfirm({ kind: "consume_all", targets, totalUnits });
+  };
+
+  const executeBulkConsumeAll = async (targets: Product[]) => {
     setBulkAction("consume_all");
     setBulkError(null);
     try {
@@ -539,7 +676,7 @@ export const ProductsPage: React.FC = () => {
       setSelectedIds(failedIds);
       if (failedIds.length > 0) {
         setBulkError(
-          `Failed to consume all items for ${failedIds.length} of ${targets.length} product(s).`
+          t("products.bulk.consumeAllFailed", { failed: failedIds.length, total: targets.length })
         );
       }
       if (consumedItems.length > 0) {
@@ -547,15 +684,20 @@ export const ProductsPage: React.FC = () => {
         if (consumedItems.length === 1) {
           const item = consumedItems[0];
           const label = item.product_name || targets[0].name;
-          const locSuffix = item.location_name ? ` from ${item.location_name}` : "";
-          message = `Consumed 1 ${label}${locSuffix}`;
+          const locSuffix = item.location_name
+            ? t("products.toasts.fromLocation", { location: item.location_name })
+            : "";
+          message = t("products.toasts.consumedSingle", { name: label, location: locSuffix });
         } else if (targets.length === 1) {
           const label = consumedItems[0].product_name || targets[0].name;
-          message = `Consumed all ${consumedItems.length} ${label}`;
+          message = t("products.toasts.consumedAllSingleProduct", {
+            count: consumedItems.length,
+            name: label,
+          });
         } else {
-          message = `Consumed ${consumedItems.length} items`;
+          message = t("products.toasts.consumedMany", { count: consumedItems.length });
         }
-        showUndoToast(
+        showConsumeUndoToast(
           consumedItems.map((item) => item.id),
           message
         );
@@ -592,14 +734,16 @@ export const ProductsPage: React.FC = () => {
       });
       setSelectedIds(failedIds);
       if (failedIds.length > 0) {
-        setBulkError(`Failed to mark spoiled ${failedIds.length} of ${targets.length} product(s).`);
+        setBulkError(
+          t("products.bulk.markSpoiledFailed", { failed: failedIds.length, total: targets.length })
+        );
       }
       if (spoiledItems.length > 0) {
-        showUndoToast(
+        showConsumeUndoToast(
           spoiledItems.map((item) => item.id),
           spoiledItems.length === 1
-            ? `Marked spoiled: ${spoiledItems[0].product_name || targets[0].name}`
-            : `Marked ${spoiledItems.length} items spoiled`
+            ? t("products.toasts.markedSpoiledSingle", { name: spoiledItems[0].product_name || targets[0].name })
+            : t("products.toasts.markedSpoiledMany", { count: spoiledItems.length })
         );
       }
       invalidateInventoryQueries(qc);
@@ -634,13 +778,15 @@ export const ProductsPage: React.FC = () => {
       });
       setSelectedIds(failedIds);
       if (failedIds.length > 0) {
-        setBulkError(`Failed to add ${failedIds.length} of ${idsToMark.length} item(s) to cart.`);
+        setBulkError(
+          t("products.bulk.addToCartFailed", { failed: failedIds.length, total: idsToMark.length })
+        );
       }
       if (succeededCount > 0) {
         showStatusToast(
-          `Added ${succeededCount} item${succeededCount === 1 ? "" : "s"} to Cart`,
+          t("products.bulk.addedToCart", { count: succeededCount }),
           "/shopping?tab=cart",
-          "View"
+          t("products.bulk.view")
         );
       }
       invalidateInventoryQueries(qc);
@@ -674,13 +820,15 @@ export const ProductsPage: React.FC = () => {
       });
       setSelectedIds(failedIds);
       if (failedIds.length > 0) {
-        setBulkError(`Failed to add ${failedIds.length} of ${targets.length} item(s) to Shopping List.`);
+        setBulkError(
+          t("products.bulk.addToListFailed", { failed: failedIds.length, total: targets.length })
+        );
       }
       if (succeededCount > 0) {
         showStatusToast(
-          `Added ${succeededCount} item${succeededCount === 1 ? "" : "s"} to Shopping List`,
+          t("products.bulk.addedToList", { count: succeededCount }),
           "/shopping",
-          "View"
+          t("products.bulk.view")
         );
       }
       invalidateInventoryQueries(qc);
@@ -719,18 +867,23 @@ export const ProductsPage: React.FC = () => {
       });
       setSelectedIds(failedIds);
       if (failedIds.length > 0) {
-        setBulkError(`Failed to remove ${failedIds.length} of ${targets.length} item(s) from Shopping List.`);
+        setBulkError(
+          t("products.bulk.removeFromListFailed", { failed: failedIds.length, total: targets.length })
+        );
       }
       const keptCount = stillOnListCount + skippedLowStockCount;
       let notice: string | null = null;
       if (stillOnListCount === 1 && targets.length === 1 && skippedLowStockCount === 0) {
-        notice = "Still on the list because stock is below its minimum.";
+        notice = t("products.bulk.stillOnListLowStock");
       } else if (keptCount > 0 && removedCount > 0) {
-        notice = `Removed ${removedCount} manual item${removedCount === 1 ? "" : "s"}; ${keptCount} low-stock item${keptCount === 1 ? "" : "s"} stayed on the list.`;
+        notice = t("products.bulk.removedManualKeptLowStock", {
+          removedText: t("products.bulk.manualItemCount", { count: removedCount }),
+          keptText: t("products.bulk.lowStockItemCount", { count: keptCount }),
+        });
       } else if (keptCount > 0 && removedCount === 0) {
-        notice = "Selected low-stock items stayed on the list.";
+        notice = t("products.bulk.lowStockStayedOnList");
       } else if (removedCount > 0) {
-        notice = `Removed ${removedCount} item${removedCount === 1 ? "" : "s"} from Shopping List.`;
+        notice = t("products.bulk.removedFromList", { count: removedCount });
       }
       if (notice) {
         showStatusToast(notice);
@@ -738,16 +891,17 @@ export const ProductsPage: React.FC = () => {
       invalidateInventoryQueries(qc);
     } finally {
       setBulkAction(null);
+      setBulkConfirm(null);
     }
   };
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = () => {
     const idsToDelete = [...activeSelectedIds];
-    const count = idsToDelete.length;
-    if (count === 0) return;
-    if (!window.confirm(`Delete ${count} selected product${count === 1 ? "" : "s"} and all ${count === 1 ? "its" : "their"} items?`)) {
-      return;
-    }
+    if (idsToDelete.length === 0 || bulkAction !== null) return;
+    setBulkConfirm({ kind: "delete", ids: idsToDelete });
+  };
+
+  const executeBulkDelete = async (idsToDelete: number[]) => {
     setBulkAction("delete");
     setBulkError(null);
     try {
@@ -762,11 +916,14 @@ export const ProductsPage: React.FC = () => {
       });
       setSelectedIds(failedIds);
       if (failedIds.length > 0) {
-        setBulkError(`Failed to delete ${failedIds.length} of ${idsToDelete.length} product(s).`);
+        setBulkError(
+          t("products.bulk.deleteFailed", { failed: failedIds.length, total: idsToDelete.length })
+        );
       }
       invalidateInventoryQueries(qc);
     } finally {
       setBulkAction(null);
+      setBulkConfirm(null);
     }
   };
 
@@ -802,7 +959,7 @@ export const ProductsPage: React.FC = () => {
       setSelectedIds([]);
       invalidateInventoryQueries(qc);
     } catch (err) {
-      setMergeError(err instanceof Error ? err.message : "Failed to merge products.");
+      setMergeError(err instanceof Error ? err.message : t("products.merge.error"));
     } finally {
       setMerging(false);
     }
@@ -886,13 +1043,13 @@ export const ProductsPage: React.FC = () => {
                 newName: current,
                 included: false,
                 inStockCount: prod.in_stock_count ?? 0,
-                error: "no suggestion returned",
+                error: t("products.reclassify.noSuggestion"),
               });
             }
           }
         } catch (err) {
           if (reclassifySeqRef.current !== seq) return;
-          const errMsg = err instanceof Error ? err.message : "classification unavailable";
+          const errMsg = err instanceof Error ? err.message : t("products.reclassify.unavailable");
           for (const prod of chunk) {
             const current = prod.name.trim();
             collected.push({
@@ -912,9 +1069,7 @@ export const ProductsPage: React.FC = () => {
       if (reclassifySeqRef.current === seq) {
         const failedCount = collected.filter((r) => Boolean(r.error)).length;
         if (failedCount > 0) {
-          setReclassifyError(
-            `${failedCount} product${failedCount === 1 ? "" : "s"} failed to classify. You can retry failed items or apply the rest.`
-          );
+          setReclassifyError(t("products.reclassify.partialFailure", { count: failedCount }));
         }
       }
     } finally {
@@ -976,13 +1131,13 @@ export const ProductsPage: React.FC = () => {
               updatedByID.set(prevRow.productId, {
                 ...prevRow,
                 included: false,
-                error: "no suggestion returned",
+                error: t("products.reclassify.noSuggestion"),
               });
             }
           }
         } catch (err) {
           if (reclassifySeqRef.current !== seq) return;
-          const errMsg = err instanceof Error ? err.message : "classification unavailable";
+          const errMsg = err instanceof Error ? err.message : t("products.reclassify.unavailable");
           for (const prevRow of chunk) {
             updatedByID.set(prevRow.productId, {
               ...prevRow,
@@ -1001,9 +1156,7 @@ export const ProductsPage: React.FC = () => {
           if (next.error) remainingFailed += 1;
         }
         if (remainingFailed > 0) {
-          setReclassifyError(
-            `${remainingFailed} product${remainingFailed === 1 ? "" : "s"} still failed to classify. You can retry again or apply the rest.`
-          );
+          setReclassifyError(t("products.reclassify.stillFailed", { count: remainingFailed }));
         }
       }
     } finally {
@@ -1114,7 +1267,7 @@ export const ProductsPage: React.FC = () => {
       setSelectedIds([]);
       invalidateInventoryQueries(qc);
     } catch (err) {
-      setReclassifyError(err instanceof Error ? err.message : "Failed to apply reclassification.");
+      setReclassifyError(err instanceof Error ? err.message : t("products.reclassify.applyError"));
     } finally {
       setReclassifyApplying(false);
     }
@@ -1158,26 +1311,26 @@ export const ProductsPage: React.FC = () => {
         <div
           data-testid="products-mobile-status-tabs"
           role="tablist"
-          aria-label="Inventory status views"
+          aria-label={t("products.statusTabs.ariaLabel")}
           className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900"
         >
           {[
-            { value: "in_stock", label: "In Stock", badgeColor: "", dotColor: "" },
+            { value: "in_stock", label: t("products.statusTabs.inStock"), badgeColor: "", dotColor: "" },
             {
               value: "due_soon",
-              label: "Due Soon",
+              label: t("products.statusTabs.dueSoon"),
               count: data?.status_counts?.due_soon ?? 0,
               badgeColor: "bg-amber-100 text-amber-800 dark:bg-amber-500/25 dark:text-amber-300",
               dotColor: "bg-amber-500 dark:bg-amber-400",
             },
             {
               value: "overdue",
-              label: "Overdue",
+              label: t("products.statusTabs.overdue"),
               count: data?.status_counts?.overdue ?? 0,
               badgeColor: "bg-rose-100 text-rose-800 dark:bg-rose-500/25 dark:text-rose-300",
               dotColor: "bg-rose-500 dark:bg-rose-400",
             },
-            { value: "all", label: "All", badgeColor: "", dotColor: "" },
+            { value: "all", label: t("products.statusTabs.all"), badgeColor: "", dotColor: "" },
           ].map((tab) => {
             const active = status === tab.value;
             const hasCount = tab.count != null && tab.count > 0;
@@ -1187,7 +1340,7 @@ export const ProductsPage: React.FC = () => {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                title={hasCount ? `${tab.label}: ${tab.count}` : undefined}
+                title={hasCount ? t("products.statusTabs.countTitle", { label: tab.label, count: tab.count }) : undefined}
                 onClick={() => setStatusFilter(tab.value)}
                 className={`flex h-9 flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition @[420px]:px-2.5 sm:text-sm ${active
                     ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
@@ -1224,7 +1377,7 @@ export const ProductsPage: React.FC = () => {
             <input
               value={q}
               onChange={(e) => handleQueryChange(e.target.value)}
-              placeholder="Filter products..."
+              placeholder={t("products.filterPlaceholder")}
               className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-2 pl-9 pr-3 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
             />
           </div>
@@ -1233,12 +1386,12 @@ export const ProductsPage: React.FC = () => {
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value)}
-              aria-label="Sort products"
+              aria-label={t("products.sort.ariaLabel")}
               className="hidden shrink-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 @[540px]:block"
             >
               {SORT_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
-                  {opt.selectLabel}
+                  {t("products.sort.selectLabel", { label: t(opt.labelKey) })}
                 </option>
               ))}
             </select>
@@ -1247,10 +1400,10 @@ export const ProductsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSortMenuOpen((open) => !open)}
-                aria-label="Sort products"
+                aria-label={t("products.sort.ariaLabel")}
                 aria-haspopup="listbox"
                 aria-expanded={sortMenuOpen}
-                title={`Sort: ${activeSortLabel}`}
+                title={t("products.sort.selectLabel", { label: activeSortLabel })}
                 className="flex h-full min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ArrowUpDown className="h-4 w-4" />
@@ -1258,7 +1411,7 @@ export const ProductsPage: React.FC = () => {
               {sortMenuOpen && (
                 <div
                   role="listbox"
-                  aria-label="Sort options"
+                  aria-label={t("products.sort.optionsAriaLabel")}
                   className="absolute right-0 z-20 mt-1.5 w-44 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-xl"
                 >
                   {SORT_OPTIONS.map((opt) => {
@@ -1278,7 +1431,7 @@ export const ProductsPage: React.FC = () => {
                             : "text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                           }`}
                       >
-                        <span>{opt.label}</span>
+                        <span>{t(opt.labelKey)}</span>
                         {active && <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />}
                       </button>
                     );
@@ -1294,18 +1447,18 @@ export const ProductsPage: React.FC = () => {
               onClick={clearFilters}
               className="hidden shrink-0 items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 @[640px]:flex"
             >
-              <X className="h-3.5 w-3.5" /> Clear Filters
+              <X className="h-3.5 w-3.5" /> {t("products.clearFilters")}
             </button>
           )}
 
           <Link
             to="/products/new"
-            aria-label="New Product"
-            title="New Product"
+            aria-label={t("products.newProduct")}
+            title={t("products.newProduct")}
             className="flex min-h-[38px] min-w-[38px] shrink-0 self-stretch items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 @[540px]:min-w-0 @[540px]:self-auto @[540px]:px-3.5 @[540px]:py-2"
           >
             <Plus className="h-4 w-4 shrink-0" />
-            <span className="hidden @[540px]:inline">New Product</span>
+            <span className="hidden @[540px]:inline">{t("products.newProduct")}</span>
           </Link>
         </div>
 
@@ -1315,7 +1468,9 @@ export const ProductsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={clearLocationFilter}
-                aria-label={`Remove ${activeLocation.hierarchy_name || activeLocation.name} filter`}
+                aria-label={t("products.removeFilterAria", {
+                  name: activeLocation.hierarchy_name || activeLocation.name,
+                })}
                 className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-800 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
               >
                 <span>{activeLocation.hierarchy_name || activeLocation.name}</span>
@@ -1326,7 +1481,9 @@ export const ProductsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={clearCategoryFilter}
-                aria-label={`Remove ${activeCategory.hierarchy_name || activeCategory.name} filter`}
+                aria-label={t("products.removeFilterAria", {
+                  name: activeCategory.hierarchy_name || activeCategory.name,
+                })}
                 className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-800 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
               >
                 <span>{activeCategory.hierarchy_name || activeCategory.name}</span>
@@ -1343,14 +1500,14 @@ export const ProductsPage: React.FC = () => {
               onClick={clearFilters}
               className="flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 text-xs text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
             >
-              <X className="h-3.5 w-3.5" /> Clear Filters
+              <X className="h-3.5 w-3.5" /> {t("products.clearFilters")}
             </button>
           </div>
         )}
       </div>
 
       {isLoading ? (
-        <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">Loading inventory...</div>
+        <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">{t("products.loading")}</div>
       ) : products.length === 0 ? (
         isEmptyCatalog ? (
           <div
@@ -1358,9 +1515,9 @@ export const ProductsPage: React.FC = () => {
             className="mx-auto max-w-2xl space-y-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 p-6 shadow-xl"
           >
             <div>
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Welcome to itemized</h2>
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{t("products.onboarding.welcome")}</h2>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                Get your household inventory up and running in a few quick steps.
+                {t("products.onboarding.subtitle")}
               </p>
             </div>
 
@@ -1374,26 +1531,36 @@ export const ProductsPage: React.FC = () => {
               <div className="flex flex-col gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-start gap-3">
                   {hasTaxonomySetup ? (
-                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="Completed" />
+                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label={t("products.onboarding.completedAria")} />
                   ) : (
                     <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-600/20 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
                       1
                     </span>
                   )}
                   <div>
-                    <div className="text-sm font-medium text-slate-900 dark:text-white">Set up locations &amp; categories</div>
+                    <div className="text-sm font-medium text-slate-900 dark:text-white">{t("products.onboarding.setupTitle")}</div>
                     <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                      {hasTaxonomySetup
-                        ? `${locations.length} location${locations.length === 1 ? "" : "s"} and ${categories.length} categor${categories.length === 1 ? "y" : "ies"} ready. Customize anytime in `
-                        : "Load a ready-to-use grocery-store category list and household locations, or create your own in "}
-                      <Link to="/locations" className="text-indigo-700 dark:text-indigo-300 hover:underline">
-                        Locations
-                      </Link>{" "}
-                      &amp;{" "}
-                      <Link to="/categories" className="text-indigo-700 dark:text-indigo-300 hover:underline">
-                        Categories
-                      </Link>
-                      .
+                      {hasTaxonomySetup ? (
+                        <Trans
+                          i18nKey="products.onboarding.setupReady"
+                          values={{
+                            locations: t("products.onboarding.locationCount", { count: locations.length }),
+                            categories: t("products.onboarding.categoryCount", { count: categories.length }),
+                          }}
+                          components={{
+                            locationsLink: <Link to="/locations" className="text-indigo-700 dark:text-indigo-300 hover:underline" />,
+                            categoriesLink: <Link to="/categories" className="text-indigo-700 dark:text-indigo-300 hover:underline" />,
+                          }}
+                        />
+                      ) : (
+                        <Trans
+                          i18nKey="products.onboarding.setupIntro"
+                          components={{
+                            locationsLink: <Link to="/locations" className="text-indigo-700 dark:text-indigo-300 hover:underline" />,
+                            categoriesLink: <Link to="/categories" className="text-indigo-700 dark:text-indigo-300 hover:underline" />,
+                          }}
+                        />
+                      )}
                     </p>
                   </div>
                 </div>
@@ -1405,7 +1572,7 @@ export const ProductsPage: React.FC = () => {
                     className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
                   >
                     {seedingStarter ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                    {seedingStarter ? "Loading..." : "Load Starter Setup"}
+                    {seedingStarter ? t("products.onboarding.loadingStarter") : t("products.onboarding.loadStarter")}
                   </button>
                 )}
               </div>
@@ -1417,22 +1584,22 @@ export const ProductsPage: React.FC = () => {
                 >
                   <div className="flex items-start gap-3">
                     {hasTimezoneConfigured ? (
-                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="Completed" />
+                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label={t("products.onboarding.completedAria")} />
                     ) : (
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-600/20 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
                         2
                       </span>
                     )}
                     <div>
-                      <div className="text-sm font-medium text-slate-900 dark:text-white">Confirm timezone &amp; currency</div>
+                      <div className="text-sm font-medium text-slate-900 dark:text-white">{t("products.onboarding.localeTitle")}</div>
                       <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                        {hasTimezoneConfigured
-                          ? `Using ${effectiveTimezone} and ${effectiveCurrency}. Customize anytime in `
-                          : `Currently ${effectiveTimezone} · ${effectiveCurrency}. Confirm your timezone for accurate due dates, or update currency in `}
-                        <Link to="/settings?tab=general" className="text-indigo-700 dark:text-indigo-300 hover:underline">
-                          General Settings
-                        </Link>
-                        .
+                        <Trans
+                          i18nKey={hasTimezoneConfigured ? "products.onboarding.localeReady" : "products.onboarding.localeIntro"}
+                          values={{ timezone: effectiveTimezone, currency: effectiveCurrency }}
+                          components={{
+                            settingsLink: <Link to="/settings?tab=general" className="text-indigo-700 dark:text-indigo-300 hover:underline" />,
+                          }}
+                        />
                       </p>
                     </div>
                   </div>
@@ -1445,8 +1612,8 @@ export const ProductsPage: React.FC = () => {
                     >
                       {savingLocale && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       {browserTimezone && browserTimezone !== effectiveTimezone
-                        ? `Use ${browserTimezone}`
-                        : `Confirm ${effectiveTimezone}`}
+                        ? t("products.onboarding.useTimezone", { timezone: browserTimezone })
+                        : t("products.onboarding.confirmTimezone", { timezone: effectiveTimezone })}
                     </button>
                   )}
                 </div>
@@ -1459,7 +1626,7 @@ export const ProductsPage: React.FC = () => {
                 >
                   <div className="flex items-start gap-3">
                     {aiConfigured ? (
-                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="Completed" />
+                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label={t("products.onboarding.completedAria")} />
                     ) : (
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-600/20 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
                         3
@@ -1467,23 +1634,24 @@ export const ProductsPage: React.FC = () => {
                     )}
                     <div>
                       <div className="text-sm font-medium text-slate-900 dark:text-white">
-                        Enable AI naming &amp; receipt matching (Optional)
+                        {t("products.onboarding.aiTitle")}
                       </div>
                       <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
                         {aiConfigured ? (
-                          <>
-                            {llmEnabled && receiptScanEnabled
-                              ? "Product classification and receipt matching enabled. Adjust anytime in "
-                              : llmEnabled
-                                ? "Product classification enabled. Add a vision model for receipt matching in "
-                                : "Receipt matching enabled. Add a classification model for barcode naming in "}
-                            <Link to="/settings?tab=ai" className="text-indigo-700 dark:text-indigo-300 hover:underline">
-                              AI Settings
-                            </Link>
-                            .
-                          </>
+                          <Trans
+                            i18nKey={
+                              llmEnabled && receiptScanEnabled
+                                ? "products.onboarding.aiBothEnabled"
+                                : llmEnabled
+                                  ? "products.onboarding.aiClassificationEnabled"
+                                  : "products.onboarding.aiReceiptEnabled"
+                            }
+                            components={{
+                              settingsLink: <Link to="/settings?tab=ai" className="text-indigo-700 dark:text-indigo-300 hover:underline" />,
+                            }}
+                          />
                         ) : (
-                          "Clean up scanned barcode names and match receipt photos to cart prices. Preset providers have free tiers available with no credit card."
+                          t("products.onboarding.aiIntro")
                         )}
                       </p>
                     </div>
@@ -1493,7 +1661,7 @@ export const ProductsPage: React.FC = () => {
                       to="/settings?tab=ai"
                       className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
                     >
-                      <Sparkles className="h-3.5 w-3.5" /> Set up AI
+                      <Sparkles className="h-3.5 w-3.5" /> {t("products.onboarding.setupAi")}
                     </Link>
                   )}
                 </div>
@@ -1505,9 +1673,9 @@ export const ProductsPage: React.FC = () => {
                     {addItemStepNumber}
                   </span>
                   <div>
-                    <div className="text-sm font-medium text-slate-900 dark:text-white">Add your first item</div>
+                    <div className="text-sm font-medium text-slate-900 dark:text-white">{t("products.onboarding.addItemTitle")}</div>
                     <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                      Scan a retail barcode with Purchase mode or create a product manually. You can also create new categories and locations inline as you go.
+                      {t("products.onboarding.addItemDescription")}
                     </p>
                   </div>
                 </div>
@@ -1517,13 +1685,13 @@ export const ProductsPage: React.FC = () => {
                     onClick={() => openScanner("purchase")}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
                   >
-                    <ScanBarcode className="h-3.5 w-3.5" /> Scan
+                    <ScanBarcode className="h-3.5 w-3.5" /> {t("products.onboarding.scan")}
                   </button>
                   <Link
                     to="/products/new"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
                   >
-                    <Plus className="h-3.5 w-3.5" /> New Product
+                    <Plus className="h-3.5 w-3.5" /> {t("products.newProduct")}
                   </Link>
                 </div>
               </div>
@@ -1536,18 +1704,20 @@ export const ProductsPage: React.FC = () => {
               >
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-800 dark:text-amber-300" />
                 <div>
-                  <span className="font-semibold">Camera scanning requires HTTPS on mobile browsers.</span>{" "}
-                  You are currently viewing itemized over plain HTTP. Serve it behind a reverse proxy with TLS to use phone camera scanning.{" "}
-                  <Link to="/help/use/barcode-scanning" className="font-semibold underline hover:text-slate-900 dark:hover:text-white">
-                    Learn how to set up HTTPS
-                  </Link>
+                  <Trans
+                    i18nKey="products.onboarding.httpsWarning"
+                    components={{
+                      lead: <span className="font-semibold" />,
+                      guideLink: <Link to="/help/use/barcode-scanning" className="font-semibold underline hover:text-slate-900 dark:hover:text-white" />,
+                    }}
+                  />
                 </div>
               </div>
             )}
           </div>
         ) : (
           <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 py-16 text-center text-sm text-slate-600 dark:text-slate-400">
-            No products match this view.
+            {t("products.emptyFiltered")}
           </div>
         )
       ) : (
@@ -1585,7 +1755,7 @@ export const ProductsPage: React.FC = () => {
                         <input
                           type="checkbox"
                           checked={checked}
-                          aria-label={`Select ${p.name}`}
+                          aria-label={t("products.selectProductAria", { name: p.name })}
                           onChange={() => toggleSelectProduct(p.id)}
                           className="h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
                         />
@@ -1600,39 +1770,55 @@ export const ProductsPage: React.FC = () => {
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                        {p.in_stock_count} in stock
+                        {t("products.inStockCount", { count: p.in_stock_count })}
                       </span>
                       {p.overdue && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 dark:bg-rose-500/15 px-2 py-0.5 text-xs font-medium text-rose-700 dark:text-rose-300">
-                          <AlertTriangle className="h-3 w-3" /> Overdue ({p.next_due_on_date})
+                          <AlertTriangle className="h-3 w-3" /> {t("products.badges.overdueWithDate", { date: p.next_due_on_date })}
                         </span>
                       )}
                       {!p.overdue && p.due_soon && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300">
-                          <Clock className="h-3 w-3" /> Due {p.next_due_on_date}
+                          <Clock className="h-3 w-3" /> {t("products.badges.dueWithDate", { date: p.next_due_on_date })}
                         </span>
                       )}
                       {!p.overdue && !p.due_soon && p.next_due_on_date && (
-                        <span className="text-xs text-slate-500">Next due: {p.next_due_on_date}</span>
+                        <span className="text-xs text-slate-500">{t("products.badges.nextDueWithDate", { date: p.next_due_on_date })}</span>
                       )}
                       {p.on_shopping_list && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
                           <ShoppingCart className="h-3 w-3" />
-                          {p.low_stock_amount ? `Need ${p.low_stock_amount}` : "Shopping List"}
+                          {p.low_stock_amount
+                            ? t("products.badges.needCount", { count: p.low_stock_amount })
+                            : t("products.badges.shoppingList")}
                         </span>
                       )}
                     </div>
                     {quickActionsEnabled && p.in_stock_count > 0 && (
-                      <button
-                        type="button"
-                        disabled={consumingIds.includes(p.id)}
-                        aria-label={`Quick consume ${p.name}`}
-                        onClick={() => void handleQuickConsume(p)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
-                      >
-                        <Check className="h-3 w-3" />
-                        <span>Consume</span>
-                      </button>
+                      <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
+                        {(p.unopened_count ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            disabled={openingIds.includes(p.id) || consumingIds.includes(p.id)}
+                            aria-label={t("products.quickOpenAria", { name: p.name })}
+                            onClick={() => void handleQuickOpen(p)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
+                          >
+                            <PackageOpen className="h-3 w-3" />
+                            <span>{t("products.open")}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={consumingIds.includes(p.id) || openingIds.includes(p.id)}
+                          aria-label={t("products.quickConsumeAria", { name: p.name })}
+                          onClick={() => void handleQuickConsume(p)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>{t("products.consume")}</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1652,7 +1838,7 @@ export const ProductsPage: React.FC = () => {
                     <input
                       ref={selectAllRef}
                       type="checkbox"
-                      aria-label="Select all products"
+                      aria-label={t("products.selectAllAria")}
                       checked={allSelected}
                       onChange={toggleSelectAll}
                       className="cursor-pointer rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950"
@@ -1668,7 +1854,7 @@ export const ProductsPage: React.FC = () => {
                       className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "name" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
                         }`}
                     >
-                      <span>Product</span>
+                      <span>{t("products.table.product")}</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
                     </button>
                   </th>
@@ -1682,7 +1868,7 @@ export const ProductsPage: React.FC = () => {
                       className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "category" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
                         }`}
                     >
-                      <span>Category</span>
+                      <span>{t("products.table.category")}</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
                     </button>
                   </th>
@@ -1696,7 +1882,7 @@ export const ProductsPage: React.FC = () => {
                       className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "location" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
                         }`}
                     >
-                      <span>Location</span>
+                      <span>{t("products.table.location")}</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
                     </button>
                   </th>
@@ -1710,7 +1896,7 @@ export const ProductsPage: React.FC = () => {
                       className={`inline-flex items-center justify-end gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "stock" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
                         }`}
                     >
-                      <span>Stock</span>
+                      <span>{t("products.table.stock")}</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
                     </button>
                   </th>
@@ -1724,7 +1910,7 @@ export const ProductsPage: React.FC = () => {
                       className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "due_date" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
                         }`}
                     >
-                      <span>Next Due</span>
+                      <span>{t("products.table.nextDue")}</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
                     </button>
                   </th>
@@ -1738,13 +1924,13 @@ export const ProductsPage: React.FC = () => {
                       className={`inline-flex items-center gap-1 font-semibold uppercase transition hover:text-slate-900 dark:hover:text-white ${sort === "shopping_list" ? "text-indigo-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-400"
                         }`}
                     >
-                      <span>Shopping List</span>
+                      <span>{t("products.table.shoppingList")}</span>
                       <ArrowUpDown className="h-3.5 w-3.5" />
                     </button>
                   </th>
                   {quickActionsEnabled && (
-                    <th className="w-24 whitespace-nowrap py-2.5 pr-4 text-right font-semibold">
-                      <span className="sr-only">Actions</span>
+                    <th className="w-px whitespace-nowrap py-2.5 pr-4 text-right font-semibold">
+                      <span className="sr-only">{t("common.actions")}</span>
                     </th>
                   )}
                 </tr>
@@ -1766,7 +1952,7 @@ export const ProductsPage: React.FC = () => {
                         <input
                           type="checkbox"
                           checked={checked}
-                          aria-label={`Select ${p.name}`}
+                          aria-label={t("products.selectProductAria", { name: p.name })}
                           onChange={() => toggleSelectProduct(p.id)}
                           className="cursor-pointer rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950"
                         />
@@ -1796,11 +1982,11 @@ export const ProductsPage: React.FC = () => {
                       <td className="whitespace-nowrap py-2.5 pr-3">
                         {p.overdue ? (
                           <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 dark:bg-rose-500/15 px-2 py-0.5 text-xs font-medium text-rose-700 dark:text-rose-300">
-                            <AlertTriangle className="h-3 w-3" /> Overdue ({p.next_due_on_date})
+                            <AlertTriangle className="h-3 w-3" /> {t("products.badges.overdueWithDate", { date: p.next_due_on_date })}
                           </span>
                         ) : p.due_soon ? (
                           <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300">
-                            <Clock className="h-3 w-3" /> Due {p.next_due_on_date}
+                            <Clock className="h-3 w-3" /> {t("products.badges.dueWithDate", { date: p.next_due_on_date })}
                           </span>
                         ) : p.next_due_on_date ? (
                           <span className="text-xs text-slate-600 dark:text-slate-400">{p.next_due_on_date}</span>
@@ -1812,7 +1998,9 @@ export const ProductsPage: React.FC = () => {
                         {p.on_shopping_list ? (
                           <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
                             <ShoppingCart className="h-3 w-3" />
-                            {p.low_stock_amount ? `Need ${p.low_stock_amount}` : "Shopping List"}
+                            {p.low_stock_amount
+                              ? t("products.badges.needCount", { count: p.low_stock_amount })
+                              : t("products.badges.shoppingList")}
                           </span>
                         ) : (
                           <span className="text-slate-500">—</span>
@@ -1824,16 +2012,30 @@ export const ProductsPage: React.FC = () => {
                           onClick={(e) => e.stopPropagation()}
                         >
                           {p.in_stock_count > 0 ? (
-                            <button
-                              type="button"
-                              disabled={consumingIds.includes(p.id)}
-                              aria-label={`Quick consume ${p.name}`}
-                              onClick={() => void handleQuickConsume(p)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
-                            >
-                              <Check className="h-3 w-3" />
-                              <span>Consume</span>
-                            </button>
+                            <div className="flex shrink-0 items-center justify-end gap-1.5">
+                              {(p.unopened_count ?? 0) > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={openingIds.includes(p.id) || consumingIds.includes(p.id)}
+                                  aria-label={t("products.quickOpenAria", { name: p.name })}
+                                  onClick={() => void handleQuickOpen(p)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
+                                >
+                                  <PackageOpen className="h-3 w-3" />
+                                  <span>{t("products.open")}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={consumingIds.includes(p.id) || openingIds.includes(p.id)}
+                                aria-label={t("products.quickConsumeAria", { name: p.name })}
+                                onClick={() => void handleQuickConsume(p)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/20 dark:hover:text-amber-200"
+                              >
+                                <Check className="h-3 w-3" />
+                                <span>{t("products.consume")}</span>
+                              </button>
+                            </div>
                           ) : null}
                         </td>
                       )}
@@ -1851,6 +2053,7 @@ export const ProductsPage: React.FC = () => {
         totalVisibleCount={visibleItems.length}
         allSelected={allSelected}
         inStockSelectedCount={inStockSelectedCount}
+        unopenedSelectedCount={unopenedSelectedCount}
         hasMultiStockSelected={hasMultiStockSelected}
         removableManualCount={removableManualCount}
         addableToListCount={addableToListCount}
@@ -1861,6 +2064,7 @@ export const ProductsPage: React.FC = () => {
           clearListSelection(currentListUrl);
         }}
         onToggleSelectAll={toggleSelectAll}
+        onOpen={() => void handleBulkOpen()}
         onConsume={() => void handleBulkConsume()}
         onConsumeAll={() => void handleBulkConsumeAll()}
         onMarkSpoiled={() => void handleBulkMarkSpoiled()}
@@ -1875,27 +2079,27 @@ export const ProductsPage: React.FC = () => {
       {mergeModalOpen && activeSelectedProducts.length >= 2 && (
         <ModalBackdrop
           onClose={closeMergeModal}
-          ariaLabel="Merge Products"
+          ariaLabel={t("products.merge.title")}
           className="flex items-center justify-center p-4"
         >
           <div className="w-full max-w-lg rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
               <div className="flex items-center gap-2">
                 <GitMerge className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">Merge Products</h2>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("products.merge.title")}</h2>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => openHelpForScreen("dialog/merge-products")}
-                  aria-label="Help for Merge Products"
+                  aria-label={t("products.merge.helpAria")}
                   className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-200"
                 >
-                  <HelpCircle className="h-4 w-4" /> Help
+                  <HelpCircle className="h-4 w-4" /> {t("products.merge.help")}
                 </button>
                 <button
                   type="button"
-                  aria-label="Close merge dialog"
+                  aria-label={t("products.merge.closeAria")}
                   disabled={merging}
                   onClick={closeMergeModal}
                   className="rounded-lg p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-50"
@@ -1907,9 +2111,7 @@ export const ProductsPage: React.FC = () => {
 
             <div className="space-y-4 px-5 py-4">
               <p className="text-sm text-slate-700 dark:text-slate-300">
-                Choose the destination product to keep. All variants, retail barcodes, and items from the other{" "}
-                {activeSelectedProducts.length - 1} selected product{activeSelectedProducts.length - 1 === 1 ? "" : "s"}{" "}
-                will be moved into it, and old product QR codes will redirect to it.
+                {t("products.merge.description", { count: activeSelectedProducts.length - 1 })}
               </p>
 
               {mergeError && (
@@ -1921,7 +2123,7 @@ export const ProductsPage: React.FC = () => {
                 </div>
               )}
 
-              <div className="max-h-64 space-y-2 overflow-y-auto" role="radiogroup" aria-label="Destination product">
+              <div className="max-h-64 space-y-2 overflow-y-auto" role="radiogroup" aria-label={t("products.merge.destinationAria")}>
                 {activeSelectedProducts.map((p) => {
                   const selected = mergeTargetId === p.id;
                   return (
@@ -1948,7 +2150,7 @@ export const ProductsPage: React.FC = () => {
                         </div>
                       </div>
                       <span className="shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-200">
-                        {p.in_stock_count} in stock
+                        {t("products.inStockCount", { count: p.in_stock_count })}
                       </span>
                     </label>
                   );
@@ -1963,7 +2165,7 @@ export const ProductsPage: React.FC = () => {
                 onClick={closeMergeModal}
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -1972,7 +2174,7 @@ export const ProductsPage: React.FC = () => {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
               >
                 <GitMerge className="h-4 w-4" />
-                {merging ? "Merging..." : "Confirm Merge"}
+                {merging ? t("products.merge.merging") : t("products.merge.confirm")}
               </button>
             </div>
           </div>
@@ -1982,27 +2184,27 @@ export const ProductsPage: React.FC = () => {
       {reclassifyModalOpen && (
         <ModalBackdrop
           onClose={closeReclassifyModal}
-          ariaLabel="Reclassify Products"
+          ariaLabel={t("products.reclassify.title")}
           className="flex items-center justify-center p-4"
         >
           <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-amber-700 dark:text-amber-400" />
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">Reclassify Products</h2>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("products.reclassify.title")}</h2>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => openHelpForScreen("dialog/reclassify-products")}
-                  aria-label="Help for Reclassify Products"
+                  aria-label={t("products.reclassify.helpAria")}
                   className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-800 dark:hover:text-indigo-200"
                 >
-                  <HelpCircle className="h-4 w-4" /> Help
+                  <HelpCircle className="h-4 w-4" /> {t("products.merge.help")}
                 </button>
                 <button
                   type="button"
-                  aria-label="Close reclassify dialog"
+                  aria-label={t("products.reclassify.closeAria")}
                   disabled={reclassifyApplying}
                   onClick={closeReclassifyModal}
                   className="rounded-lg p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-50"
@@ -2014,7 +2216,7 @@ export const ProductsPage: React.FC = () => {
 
             <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
               <p className="text-sm text-slate-700 dark:text-slate-300">
-                Review standardized names below. Tweak any name or uncheck rows to exclude them. Products resolving to the same name (or matching an existing product) will be merged automatically.
+                {t("products.reclassify.description")}
               </p>
 
               {reclassifyLoading && (
@@ -2024,7 +2226,10 @@ export const ProductsPage: React.FC = () => {
                 >
                   <Loader2 className="h-4 w-4 animate-spin text-amber-700 dark:text-amber-400" />
                   <span>
-                    Classifying {reclassifyProgress.done} / {reclassifyProgress.total} products...
+                    {t("products.reclassify.classifyingProgress", {
+                      done: reclassifyProgress.done,
+                      total: reclassifyProgress.total,
+                    })}
                   </span>
                 </div>
               )}
@@ -2043,10 +2248,10 @@ export const ProductsPage: React.FC = () => {
                   <table className="w-full text-left text-sm">
                     <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-semibold uppercase text-slate-600 dark:text-slate-400">
                       <tr>
-                        <th className="w-10 py-2.5 pl-3 pr-2">Use</th>
-                        <th className="py-2.5 pr-3">Current Name</th>
-                        <th className="py-2.5 pr-3">New Name</th>
-                        <th className="py-2.5 pr-3">Action</th>
+                        <th className="w-10 py-2.5 pl-3 pr-2">{t("products.reclassify.colUse")}</th>
+                        <th className="py-2.5 pr-3">{t("products.reclassify.colCurrentName")}</th>
+                        <th className="py-2.5 pr-3">{t("products.reclassify.colNewName")}</th>
+                        <th className="py-2.5 pr-3">{t("products.reclassify.colAction")}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
@@ -2059,7 +2264,7 @@ export const ProductsPage: React.FC = () => {
                                 type="checkbox"
                                 checked={row.included}
                                 disabled={reclassifyApplying}
-                                aria-label={`Include ${row.currentName}`}
+                                aria-label={t("products.reclassify.includeAria", { name: row.currentName })}
                                 onChange={(e) => {
                                   const checked = e.target.checked;
                                   setReclassifyRows((prev) =>
@@ -2082,7 +2287,7 @@ export const ProductsPage: React.FC = () => {
                                 type="text"
                                 value={row.newName}
                                 disabled={reclassifyApplying}
-                                aria-label={`New name for ${row.currentName}`}
+                                aria-label={t("products.reclassify.newNameAria", { name: row.currentName })}
                                 onChange={(e) => {
                                   const val = e.target.value;
                                   setReclassifyRows((prev) =>
@@ -2099,32 +2304,37 @@ export const ProductsPage: React.FC = () => {
                             <td className="whitespace-nowrap py-2.5 pr-3 text-xs">
                               {action.kind === "rename" && (
                                 <span className="inline-flex rounded-md bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 font-medium text-indigo-700 dark:text-indigo-300">
-                                  Rename
+                                  {t("products.reclassify.actionRename")}
                                 </span>
                               )}
                               {action.kind === "merge_existing" && (
                                 <span className="inline-flex rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 font-medium text-amber-900 dark:text-amber-200">
-                                  Merge into existing: {action.targetName}
+                                  {t("products.reclassify.actionMergeExisting", { name: action.targetName })}
                                 </span>
                               )}
                               {action.kind === "merge_survivor" && (
                                 <span className="inline-flex rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 font-medium text-amber-900 dark:text-amber-200">
-                                  {action.renamed ? "Rename" : "Keep"} &amp; merge (+{action.mergeCount})
+                                  {t("products.reclassify.actionMergeSurvivor", {
+                                    prefix: action.renamed
+                                      ? t("products.reclassify.actionRename")
+                                      : t("products.reclassify.actionKeep"),
+                                    count: action.mergeCount,
+                                  })}
                                 </span>
                               )}
                               {action.kind === "merge_batch" && (
                                 <span className="inline-flex rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 font-medium text-amber-900 dark:text-amber-200">
-                                  Merge into {action.targetName}
+                                  {t("products.reclassify.actionMergeBatch", { name: action.targetName })}
                                 </span>
                               )}
                               {action.kind === "no_change" && (
-                                <span className="text-slate-600 dark:text-slate-400">No change</span>
+                                <span className="text-slate-600 dark:text-slate-400">{t("products.reclassify.actionNoChange")}</span>
                               )}
                               {action.kind === "excluded" && (
-                                <span className="text-slate-500">Excluded</span>
+                                <span className="text-slate-500">{t("products.reclassify.actionExcluded")}</span>
                               )}
                               {action.kind === "invalid" && (
-                                <span className="text-rose-700 dark:text-rose-300">Name required</span>
+                                <span className="text-rose-700 dark:text-rose-300">{t("products.reclassify.actionInvalid")}</span>
                               )}
                             </td>
                           </tr>
@@ -2138,12 +2348,14 @@ export const ProductsPage: React.FC = () => {
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800 px-5 py-3.5">
               <div className="text-xs text-slate-600 dark:text-slate-400">
-                {reclassifyPreview.renameCount} rename{reclassifyPreview.renameCount === 1 ? "" : "s"},{" "}
-                {reclassifyPreview.mergeCount} merge{reclassifyPreview.mergeCount === 1 ? "" : "s"}
+                {t("products.reclassify.renameCount", { count: reclassifyPreview.renameCount })},{" "}
+                {t("products.reclassify.mergeCount", { count: reclassifyPreview.mergeCount })}
                 {reclassifyRows.some((r) => Boolean(r.error)) && (
                   <span className="text-amber-800 dark:text-amber-300">
                     {", "}
-                    {reclassifyRows.filter((r) => Boolean(r.error)).length} failed
+                    {t("products.reclassify.failedCount", {
+                      count: reclassifyRows.filter((r) => Boolean(r.error)).length,
+                    })}
                   </span>
                 )}
               </div>
@@ -2156,7 +2368,7 @@ export const ProductsPage: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/15 px-3.5 py-2 text-sm font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25 disabled:opacity-50"
                   >
                     <RotateCcw className="h-4 w-4" />
-                    Retry Failed
+                    {t("products.reclassify.retryFailed")}
                   </button>
                 )}
                 <button
@@ -2165,7 +2377,7 @@ export const ProductsPage: React.FC = () => {
                   onClick={closeReclassifyModal}
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </button>
                 <button
                   type="button"
@@ -2180,7 +2392,7 @@ export const ProductsPage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
                 >
                   <Sparkles className="h-4 w-4" />
-                  {reclassifyApplying ? "Applying..." : "Apply Changes"}
+                  {reclassifyApplying ? t("products.reclassify.applying") : t("products.reclassify.applyChanges")}
                 </button>
               </div>
             </div>
@@ -2188,82 +2400,120 @@ export const ProductsPage: React.FC = () => {
         </ModalBackdrop>
       )}
 
-      {(bulkError || quickConsumeError) && (
-        <div
-          role="alert"
-          data-testid="products-error-toast"
-          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 shadow-2xl dark:border-rose-500/40 dark:bg-rose-950/95 dark:text-rose-200 lg:bottom-6"
-        >
-          <span>{bulkError || quickConsumeError}</span>
-          <button
-            type="button"
-            aria-label="Dismiss error"
-            onClick={() => {
-              setBulkError(null);
-              setQuickConsumeError(null);
-            }}
-            className="rounded p-0.5 hover:bg-rose-200/60 dark:hover:bg-rose-900"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+      {bulkConfirm?.kind === "delete" && (
+        <ConfirmModal
+          title={t("products.confirm.deleteTitle", { count: bulkConfirm.ids.length })}
+          description={t("products.confirm.deleteDescription", { count: bulkConfirm.ids.length })}
+          confirmLabel={t("products.confirm.deleteConfirm", { count: bulkConfirm.ids.length })}
+          busy={bulkAction === "delete"}
+          onCancel={() => setBulkConfirm(null)}
+          onConfirm={() => void executeBulkDelete(bulkConfirm.ids)}
+        />
       )}
 
-      {undoToast && (
-        <div
-          role="status"
-          data-testid="quick-consume-toast"
-          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 lg:bottom-6"
-        >
-          <span className="truncate font-medium">{undoToast.message}</span>
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              disabled={undoToast.undoing}
-              onClick={() => void handleUndoConsume()}
-              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
-            >
-              <RotateCcw className="h-3 w-3" />
-              {undoToast.undoing ? "Undoing..." : "Undo"}
-            </button>
-            <button
-              type="button"
-              aria-label="Dismiss toast"
-              onClick={dismissUndoToast}
-              className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
+      {bulkConfirm?.kind === "consume_all" && (
+        <ConfirmModal
+          title={t("products.confirm.consumeAllTitle")}
+          description={
+            bulkConfirm.targets.length === 1
+              ? t("products.confirm.consumeAllSingleDescription", {
+                  count: bulkConfirm.totalUnits,
+                  name: bulkConfirm.targets[0].name,
+                })
+              : t("products.confirm.consumeAllMultiDescription", {
+                  count: bulkConfirm.totalUnits,
+                  productCount: bulkConfirm.targets.length,
+                })
+          }
+          confirmLabel={t("products.confirm.consumeAllConfirm")}
+          busyLabel={t("products.confirm.consumeAllBusy")}
+          variant="primary"
+          busy={bulkAction === "consume_all"}
+          onCancel={() => setBulkConfirm(null)}
+          onConfirm={() => void executeBulkConsumeAll(bulkConfirm.targets)}
+        />
       )}
 
-      {statusToast && (
-        <div
-          role="status"
-          data-testid="bulk-status-toast"
-          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 lg:bottom-6"
-        >
-          <span className="truncate font-medium">{statusToast.message}</span>
-          <div className="flex shrink-0 items-center gap-2">
-            {statusToast.linkTo && statusToast.linkLabel && (
-              <Link
-                to={statusToast.linkTo}
-                onClick={dismissStatusToast}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
+      {(bulkError || quickConsumeError || undoToast || statusToast) && (
+        <div className="pointer-events-none fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md flex-col gap-2 lg:bottom-6">
+          {(bulkError || quickConsumeError) && (
+            <div
+              role="alert"
+              data-testid="products-error-toast"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 shadow-2xl dark:border-rose-500/40 dark:bg-rose-950/95 dark:text-rose-200"
+            >
+              <span>{bulkError || quickConsumeError}</span>
+              <button
+                type="button"
+                aria-label={t("products.toasts.dismissErrorAria")}
+                onClick={() => {
+                  setBulkError(null);
+                  setQuickConsumeError(null);
+                }}
+                className="rounded p-0.5 hover:bg-rose-200/60 dark:hover:bg-rose-900"
               >
-                {statusToast.linkLabel}
-              </Link>
-            )}
-            <button
-              type="button"
-              aria-label="Dismiss status toast"
-              onClick={dismissStatusToast}
-              className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {undoToast && (
+            <div
+              role="status"
+              data-testid="quick-consume-toast"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100"
             >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+              <span className="truncate font-medium">{undoToast.message}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={undoToast.undoing}
+                  onClick={() => void handleUndoConsume()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {undoToast.undoing ? t("products.toasts.undoing") : t("products.toasts.undo")}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("products.toasts.dismissToastAria")}
+                  onClick={dismissUndoToast}
+                  className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {statusToast && (
+            <div
+              role="status"
+              data-testid="bulk-status-toast"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100"
+            >
+              <span className="truncate font-medium">{statusToast.message}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                {statusToast.linkTo && statusToast.linkLabel && (
+                  <Link
+                    to={statusToast.linkTo}
+                    onClick={dismissStatusToast}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
+                  >
+                    {statusToast.linkLabel}
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  aria-label={t("products.toasts.dismissStatusAria")}
+                  onClick={dismissStatusToast}
+                  className="rounded p-0.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

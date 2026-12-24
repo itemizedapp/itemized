@@ -23,7 +23,7 @@ When itemized runs from the `itemized-ha-app` add-on with `AUTH_MODE=home_assist
 
 - No separate itemized sign-in, setup, logout, OIDC, user creation, role editing, or password reset is shown or accepted; those endpoints return HTTP 403.
 - The signed-in user is identified by Home Assistant's immutable user ID. **Admin** comes from the `system-admin` group and all other users are **Member**; role and display-name changes in Home Assistant apply on the next request.
-- **Account & Preferences** shows a read-only “Managed by Home Assistant” identity summary while keeping **Appearance** and **Quick Actions** editable.
+- **Account & Preferences** shows a read-only “Managed by Home Assistant” identity summary while keeping **Appearance**, **Quick Actions**, and device-local **Scanner Camera** editable.
 - **Users & SSO** hides the OIDC card, Add User form, and role dropdowns, but administrators can still delete departed or legacy accounts.
 - Personal API tokens (`itm_...`) continue to work for Home Assistant integrations, blueprints, and REST sensors, and can be approved directly in the browser via `/pair/<code>` (`POST /api/auth/pairing`). Other Bearer tokens, including legacy itemized session tokens, are rejected with HTTP 401. Forwarded host/proto headers are honored only from peers in `HA_TRUSTED_PROXIES`.
 
@@ -35,7 +35,8 @@ Every user can open **Settings → Account & Preferences** to:
 
 - Update their email address or change their password (enter your current password and a new password of at least 8 characters).
 - Choose an **Appearance** theme (**System**, **Light**, or **Dark**).
-- Switch **Quick Actions** between **Enabled** and **Disabled** (enabled by default, showing one-tap **Consume** and **Add to Cart** buttons; disable if you scan printed item labels and prefer marking specific units consumed).
+- Switch **Quick Actions** between **Enabled** and **Disabled** (enabled by default, showing one-tap **Open**, **Consume**, and **Add to Cart** buttons; disable if you scan printed labels instead).
+- Choose **Scanner Camera** (**Auto**, **On**, or **Off** — saved on this device/browser only): **Auto** starts the camera on mobile and keeps it off on desktop, **On** always starts it (including desktop webcams), and **Off** keeps it hidden and auto-focuses the barcode input for USB/Bluetooth hardware scanners while leaving the manual **Camera** button available.
 
 ## Managing household users
 
@@ -53,9 +54,11 @@ Under **Settings → Users & SSO → OIDC Single Sign-On (Optional)**, enter you
 
 When itemized runs beneath a static subpath, `BASE_URL` must include that subpath (for example `https://home.example.com/itemized`) so the registered redirect URI matches the public URL. OIDC is not available in `AUTH_MODE=home_assistant`, and it is not guaranteed behind Home Assistant's dynamic Ingress prefixes with local authentication because each session receives a different callback URL; use a stable direct subpath for OIDC.
 
-Once Issuer URL and Client ID are set, you can optionally enable:
+Once Issuer URL and Client ID are set, you can optionally configure:
 
+- **OIDC Scopes** (defaults to `openid profile email`; `openid` is always included) to request extra scopes such as `groups` or `entitlements`.
 - **Auto-provision new household members on OIDC login** to create `member` accounts automatically on first sign-in.
 - **Force OIDC login** to redirect the login screen directly to your IdP and disable local password sign-in.
+- **Assign Admin role from OIDC group** (disabled by default) to set a **Groups claim** (defaults to `groups`; supports nested dot-paths like `realm_access.roles` and falls back to the UserInfo endpoint when absent from the ID token) and an exact **Admin group** value. Matching users become **Admin** and all other OIDC users become **Member** on every sign-in. Access gating stays in your identity provider, and the last remaining Admin is never demoted.
 
 Select **Save OIDC Settings** to apply your changes.

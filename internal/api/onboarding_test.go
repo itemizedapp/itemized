@@ -86,7 +86,49 @@ func TestStarterTaxonomyFullAndIdempotent(t *testing.T) {
 		t.Fatalf("expected Kitchen > Freezer and Garage > Chest Freezer to be marked freezer, got %v", freezerPaths)
 	}
 
-	// Re-running is idempotent and creates 0 duplicates.
+	// Verify curated direct and inherited default locations.
+	catByPath := map[string]Category{}
+	for _, c := range resp.Categories {
+		catByPath[c.HierarchyName] = c
+	}
+	wantDirect := map[string]string{
+		"Groceries":                          "Kitchen > Pantry",
+		"Groceries > Dairy & Eggs":           "Kitchen > Refrigerator",
+		"Groceries > Delicatessen":           "Kitchen > Refrigerator",
+		"Groceries > Meat & Seafood":         "Kitchen > Refrigerator",
+		"Groceries > Prepared Foods":         "Kitchen > Refrigerator",
+		"Groceries > Produce":                "Kitchen > Refrigerator",
+		"Groceries > Frozen Foods":           "Kitchen > Freezer",
+		"Household > Beauty & Personal Care": "Bathroom > Cabinet",
+		"Household > Medical Supplies":       "Bathroom > Cabinet",
+		"Household > Cleaning Supplies":      "Laundry",
+	}
+	for path, wantLoc := range wantDirect {
+		c, ok := catByPath[path]
+		if !ok {
+			t.Fatalf("missing starter category %q", path)
+		}
+		if c.DefaultLocationID == nil || c.DefaultLocationName != wantLoc || c.DefaultLocationInherited {
+			t.Fatalf("category %q direct default = %q (id=%+v inherited=%v), want %q", path, c.DefaultLocationName, c.DefaultLocationID, c.DefaultLocationInherited, wantLoc)
+		}
+	}
+	baking := catByPath["Groceries > Baking Essentials"]
+	if baking.DefaultLocationID != nil || !baking.DefaultLocationInherited || baking.EffectiveDefaultLocationName != "Kitchen > Pantry" {
+		t.Fatalf("expected Baking Essentials to inherit Kitchen > Pantry, got %+v", baking)
+	}
+
+	// Customize/clear a starter category default, then verify re-running preserves it.
+	dairy := catByPath["Groceries > Dairy & Eggs"]
+	rec = doReq(t, h, http.MethodPatch, "/api/categories/"+jsonNumber(dairy.ID), map[string]any{
+		"name":                dairy.Name,
+		"parent_id":           dairy.ParentID,
+		"default_location_id": nil,
+	}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear dairy default expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Re-running is idempotent and creates 0 duplicates without overwriting existing defaults.
 	rec = doReq(t, h, http.MethodPost, "/api/onboarding/starter-taxonomy", nil, token)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("second call expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -99,6 +141,56 @@ func TestStarterTaxonomyFullAndIdempotent(t *testing.T) {
 	}
 	if len(resp.Categories) != 24 || len(resp.Locations) != 11 {
 		t.Fatalf("expected totals unchanged, got cats=%d locs=%d", len(resp.Categories), len(resp.Locations))
+	}
+	for _, c := range resp.Categories {
+		if c.ID == dairy.ID && c.DefaultLocationID != nil {
+			t.Fatalf("expected re-run to preserve cleared default on Dairy & Eggs, got %+v", c.DefaultLocationID)
+		}
+	}
+}
+
+func jsonNumber(v int64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func TestStarterTaxonomyCategoriesOnlyUsesExistingLocations(t *testing.T) {
+	h, token := setupTestAuthedHandler(t)
+
+	// Seed locations first.
+	rec := doReq(t, h, http.MethodPost, "/api/onboarding/starter-taxonomy", map[string]any{
+		"categories": false,
+		"locations":  true,
+	}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("locations-only expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Then seed only categories: curated defaults should resolve against the already-seeded locations.
+	rec = doReq(t, h, http.MethodPost, "/api/onboarding/starter-taxonomy", map[string]any{
+		"categories": true,
+		"locations":  false,
+	}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("categories-only expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Categories []Category `json:"categories"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	foundFrozen := false
+	for _, c := range resp.Categories {
+		if c.HierarchyName == "Groceries > Frozen Foods" {
+			foundFrozen = true
+			if c.DefaultLocationName != "Kitchen > Freezer" {
+				t.Fatalf("expected Frozen Foods default Kitchen > Freezer, got %q", c.DefaultLocationName)
+			}
+		}
+	}
+	if !foundFrozen {
+		t.Fatalf("expected Groceries > Frozen Foods in seeded categories")
 	}
 }
 

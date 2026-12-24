@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { KeyRound } from "lucide-react";
 import { apiFetch, User } from "../api";
 import { withBase } from "../basePath";
@@ -22,6 +23,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   onAuthenticated,
   onOidcRedirect,
 }) => {
+  const { t } = useTranslation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       });
       onAuthenticated(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Authentication failed");
+      setError(err instanceof Error ? err.message : t("auth.authenticationFailed"));
     } finally {
       setLoading(false);
     }
@@ -71,22 +73,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">itemized</h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
             {homeAssistantMode
-              ? "Home Assistant access required"
+              ? t("auth.homeAssistantRequired")
               : forceOidc
-                ? "Redirecting to your identity provider..."
+                ? t("auth.redirectingOidc")
                 : initialized
-                  ? "Sign in to your household inventory"
-                  : "First-run setup: create your administrator account"}
+                  ? t("auth.signInSubtitle")
+                  : t("auth.setupSubtitle")}
           </p>
         </div>
 
         {homeAssistantMode ? (
           <div className="space-y-3 text-center">
             <p className="text-sm text-slate-700 dark:text-slate-300">
-              This itemized instance is managed by Home Assistant.
+              {t("auth.homeAssistantManaged")}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Open it from the Home Assistant sidebar or app panel. Direct local sign-in is disabled.
+              {t("auth.homeAssistantInstructions")}
             </p>
           </div>
         ) : forceOidc ? (
@@ -95,7 +97,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               href={oidcLoginHref}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
             >
-              <KeyRound className="h-4 w-4" /> Sign in with OIDC
+              <KeyRound className="h-4 w-4" /> {t("auth.signInWithOidc")}
             </a>
           </div>
         ) : (
@@ -108,7 +110,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Email address
+                {t("auth.emailAddress")}
                 <input
                   type="email"
                   required
@@ -119,7 +121,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 />
               </label>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Password {!initialized && <span className="text-slate-500">(min 8 chars)</span>}
+                {t("auth.password")} {!initialized && <span className="text-slate-500">{t("auth.minPasswordHint")}</span>}
                 <input
                   type="password"
                   required
@@ -134,7 +136,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 disabled={loading}
                 className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:opacity-50"
               >
-                {loading ? "Please wait..." : initialized ? "Sign In" : "Create Admin Account"}
+                {loading ? t("auth.pleaseWait") : initialized ? t("auth.signIn") : t("auth.createAdminAccount")}
               </button>
             </form>
 
@@ -144,7 +146,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   href={oidcLoginHref}
                   className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
                 >
-                  <KeyRound className="h-4 w-4" /> Sign in with OIDC
+                  <KeyRound className="h-4 w-4" /> {t("auth.signInWithOidc")}
                 </a>
               </div>
             )}

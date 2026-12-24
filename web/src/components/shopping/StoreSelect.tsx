@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Plus, X } from "lucide-react";
 import { apiFetch, StoreLayout } from "../../api";
@@ -19,16 +20,19 @@ const CREATE_OPTION_VALUE = "__create_new_store__";
 
 export const StoreSelect: React.FC<StoreSelectProps> = ({
   id,
-  ariaLabel = "Store",
+  ariaLabel,
   stores,
   value,
   onChange,
   onStoreCreated,
   disabled = false,
   className = "w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white",
-  placeholder = "No store",
+  placeholder,
 }) => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
+  const resolvedAriaLabel = ariaLabel ?? t("stores.select.ariaLabel");
+  const resolvedPlaceholder = placeholder ?? t("stores.select.placeholder");
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -42,7 +46,7 @@ export const StoreSelect: React.FC<StoreSelectProps> = ({
   const handleCreate = async () => {
     const trimmed = newName.trim();
     if (!trimmed) {
-      setError("Store name is required.");
+      setError(t("stores.select.nameRequired"));
       return;
     }
     setSaving(true);
@@ -59,7 +63,7 @@ export const StoreSelect: React.FC<StoreSelectProps> = ({
       setCreating(false);
       setNewName("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to create store.");
+      setError(err instanceof Error ? err.message : t("stores.select.createError"));
     } finally {
       setSaving(false);
     }
@@ -84,8 +88,8 @@ export const StoreSelect: React.FC<StoreSelectProps> = ({
                 setError(null);
               }
             }}
-            placeholder="New store name"
-            aria-label="New store name"
+            placeholder={t("stores.select.newStoreNamePlaceholder")}
+            aria-label={t("stores.select.newStoreNameAria")}
             autoFocus
             disabled={saving}
             className="min-w-0 flex-1 rounded-lg border border-indigo-400 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:outline-none dark:border-indigo-500 dark:bg-slate-950 dark:text-white"
@@ -94,8 +98,8 @@ export const StoreSelect: React.FC<StoreSelectProps> = ({
             type="button"
             onClick={() => void handleCreate()}
             disabled={saving}
-            aria-label="Save new store"
-            title="Save store"
+            aria-label={t("stores.select.saveNewStoreAria")}
+            title={t("stores.select.saveStoreTitle")}
             className="inline-flex shrink-0 items-center justify-center rounded-lg bg-indigo-600 px-2.5 text-white hover:bg-indigo-700 disabled:opacity-50"
           >
             <Check className="h-4 w-4" />
@@ -108,8 +112,8 @@ export const StoreSelect: React.FC<StoreSelectProps> = ({
               setError(null);
             }}
             disabled={saving}
-            aria-label="Cancel new store"
-            title="Cancel"
+            aria-label={t("stores.select.cancelNewStoreAria")}
+            title={t("common.cancel")}
             className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-300 px-2.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
@@ -128,7 +132,7 @@ export const StoreSelect: React.FC<StoreSelectProps> = ({
     <div className="flex items-stretch gap-1.5">
       <select
         id={id}
-        aria-label={ariaLabel}
+        aria-label={resolvedAriaLabel}
         value={value != null ? String(value) : ""}
         disabled={disabled}
         onChange={(e) => {
@@ -142,13 +146,13 @@ export const StoreSelect: React.FC<StoreSelectProps> = ({
         }}
         className={`${className} min-w-0 flex-1`}
       >
-        <option value="">{placeholder}</option>
+        <option value="">{resolvedPlaceholder}</option>
         {sortedStores.map((store) => (
           <option key={store.id} value={String(store.id)}>
             {store.name}
           </option>
         ))}
-        <option value={CREATE_OPTION_VALUE}>+ New store...</option>
+        <option value={CREATE_OPTION_VALUE}>{t("stores.select.newStoreOption")}</option>
       </select>
       <button
         type="button"
@@ -157,8 +161,8 @@ export const StoreSelect: React.FC<StoreSelectProps> = ({
           setCreating(true);
           setError(null);
         }}
-        aria-label="Quick create store"
-        title="New store"
+        aria-label={t("stores.select.quickCreateAria")}
+        title={t("stores.select.newStoreTitle")}
         className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-300 px-2.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
       >
         <Plus className="h-4 w-4" />

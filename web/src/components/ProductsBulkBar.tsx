@@ -1,10 +1,12 @@
 import React from "react";
+import { useTranslation } from "react-i18next";
 import {
   GitMerge,
   ListMinus,
   ListPlus,
   PackageCheck,
   PackageMinus,
+  PackageOpen,
   PackageX,
   ShoppingBag,
   Sparkles,
@@ -18,6 +20,7 @@ import {
 } from "./BulkActionBar";
 
 export type BulkBusyAction =
+  | "open"
   | "consume"
   | "consume_all"
   | "mark_spoiled"
@@ -34,6 +37,7 @@ export interface ProductsBulkBarProps {
   totalVisibleCount: number;
   allSelected: boolean;
   inStockSelectedCount: number;
+  unopenedSelectedCount: number;
   hasMultiStockSelected: boolean;
   removableManualCount: number;
   addableToListCount: number;
@@ -41,6 +45,7 @@ export interface ProductsBulkBarProps {
   busyAction: BulkBusyAction;
   onClearSelection: () => void;
   onToggleSelectAll: () => void;
+  onOpen: () => void;
   onConsume: () => void;
   onConsumeAll: () => void;
   onMarkSpoiled: () => void;
@@ -64,6 +69,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   totalVisibleCount,
   allSelected,
   inStockSelectedCount,
+  unopenedSelectedCount,
   hasMultiStockSelected,
   removableManualCount,
   addableToListCount,
@@ -71,6 +77,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   busyAction,
   onClearSelection,
   onToggleSelectAll,
+  onOpen,
   onConsume,
   onConsumeAll,
   onMarkSpoiled,
@@ -81,6 +88,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   onReclassify,
   onDelete,
 }) => {
+  const { t } = useTranslation();
   const busy = busyAction !== null;
   const canConsume = inStockSelectedCount > 0;
   const canAddToList = addableToListCount > 0;
@@ -110,8 +118,8 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
     if (kind === "consume") {
       return {
         key: "consume",
-        label: "Consume",
-        busyLabel: "Consuming...",
+        label: t("products.bulk.consume"),
+        busyLabel: t("products.bulk.consuming"),
         icon: PackageCheck,
         desktopColorClass: "bg-amber-600 hover:bg-amber-700 dark:hover:bg-amber-500",
         mobileColorClass: "bg-amber-600 active:bg-amber-700",
@@ -122,8 +130,8 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
     if (kind === "add_to_list") {
       return {
         key: "add_to_list",
-        label: "Add to List",
-        busyLabel: "Adding...",
+        label: t("products.bulk.addToList"),
+        busyLabel: t("products.bulk.adding"),
         icon: ListPlus,
         desktopColorClass: "bg-indigo-600 hover:bg-indigo-700 dark:hover:bg-indigo-500",
         mobileColorClass: "bg-indigo-600 active:bg-indigo-700",
@@ -134,21 +142,21 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
     if (kind === "remove_from_list") {
       return {
         key: "remove_from_list",
-        label: "Remove from List",
-        mobileLabel: "Remove",
-        busyLabel: "Removing...",
+        label: t("products.bulk.removeFromList"),
+        mobileLabel: t("products.bulk.removeShort"),
+        busyLabel: t("products.bulk.removing"),
         icon: ListMinus,
         desktopColorClass: "bg-slate-600 hover:bg-slate-700",
         mobileColorClass: "bg-slate-600 active:bg-slate-700",
-        mobileAriaLabel: "Remove from List",
+        mobileAriaLabel: t("products.bulk.removeFromList"),
         isBusy: busyAction === "remove_from_list",
         onClick: onRemoveFromList,
       };
     }
     return {
       key: "mark_bought",
-      label: "Add to Cart",
-      busyLabel: "Adding...",
+      label: t("products.bulk.addToCart"),
+      busyLabel: t("products.bulk.adding"),
       icon: ShoppingBag,
       desktopColorClass: "bg-emerald-600 hover:bg-emerald-700",
       mobileColorClass: "bg-emerald-600 active:bg-emerald-700",
@@ -158,11 +166,21 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   });
 
   const stockItems: BulkOverflowItem[] = [];
+  if (unopenedSelectedCount > 0) {
+    stockItems.push({
+      key: "open",
+      label: t("products.bulk.open"),
+      busyLabel: t("products.bulk.opening"),
+      icon: PackageOpen,
+      isBusy: busyAction === "open",
+      onClick: onOpen,
+    });
+  }
   if (canConsume && hasMultiStockSelected) {
     stockItems.push({
       key: "consume_all",
-      label: "Consume All",
-      busyLabel: "Consuming all...",
+      label: t("products.bulk.consumeAll"),
+      busyLabel: t("products.bulk.consumingAll"),
       icon: PackageMinus,
       isBusy: busyAction === "consume_all",
       onClick: onConsumeAll,
@@ -171,7 +189,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   if (canConsume) {
     stockItems.push({
       key: "mark_spoiled",
-      label: "Mark Spoiled",
+      label: t("products.bulk.markSpoiled"),
       icon: PackageX,
       onClick: onMarkSpoiled,
     });
@@ -181,7 +199,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   if (!hasMarkBoughtPrimary) {
     shoppingItems.push({
       key: "mark_bought",
-      label: "Add to Cart",
+      label: t("products.bulk.addToCart"),
       icon: ShoppingBag,
       onClick: onMarkBought,
     });
@@ -189,7 +207,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   if (canAddToList && !hasAddToListPrimary) {
     shoppingItems.push({
       key: "add_to_list",
-      label: "Add to List",
+      label: t("products.bulk.addToList"),
       icon: ListPlus,
       onClick: onAddToList,
     });
@@ -197,7 +215,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   if (canRemoveFromList && !hasRemoveFromListPrimary) {
     shoppingItems.push({
       key: "remove_from_list",
-      label: "Remove from List",
+      label: t("products.bulk.removeFromList"),
       icon: ListMinus,
       onClick: onRemoveFromList,
     });
@@ -207,7 +225,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   if (canMerge) {
     catalogItems.push({
       key: "merge",
-      label: "Merge",
+      label: t("products.bulk.merge"),
       icon: GitMerge,
       onClick: onMerge,
     });
@@ -215,7 +233,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   if (canReclassify) {
     catalogItems.push({
       key: "reclassify",
-      label: "Reclassify",
+      label: t("products.bulk.reclassify"),
       icon: Sparkles,
       onClick: onReclassify,
     });
@@ -230,8 +248,8 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
       items: [
         {
           key: "delete",
-          label: "Delete Product",
-          busyLabel: "Deleting...",
+          label: t("products.bulk.deleteProduct"),
+          busyLabel: t("products.bulk.deleting"),
           icon: Trash2,
           destructive: true,
           isBusy: busyAction === "delete",
@@ -246,7 +264,10 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
       selectedCount={selectedCount}
       totalCount={totalVisibleCount}
       allSelected={allSelected}
-      entityLabel={{ singular: "product", plural: "products" }}
+      entityLabel={{
+        singular: t("products.bulk.entitySingular"),
+        plural: t("products.bulk.entityPlural"),
+      }}
       busy={busy}
       testIds={PRODUCTS_BULK_TEST_IDS}
       primaryActions={primaryActions}

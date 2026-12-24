@@ -1,4 +1,4 @@
-.PHONY: test build docs-build docs-check docs-screenshots docs-a11y release-prepare release-check check
+.PHONY: test build docs-build docs-check docs-screenshots docs-a11y i18n-check release-prepare release-check check
 
 test:
 	go vet ./...
@@ -28,4 +28,7 @@ release-prepare:
 release-check:
 	go run ./scripts/release --check
 
-check: docs-check release-check test
+i18n-check:
+	cd web && npm run i18n:check
+
+check: docs-check i18n-check release-check test

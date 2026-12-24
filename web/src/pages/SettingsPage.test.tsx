@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SettingsPage } from "./SettingsPage";
 import { PrinterRecord, User } from "../api";
 import { ThemeProvider } from "../components/ThemeContext";
+import { LanguageProvider, LANGUAGE_STORAGE_KEY } from "../components/LanguageContext";
+import { SCANNER_CAMERA_DEFAULT_STORAGE_KEY } from "../utils/scannerPreferences";
 
 const MEMBER_USER: User = {
   id: 2,
@@ -62,6 +64,7 @@ function getDesktopNav() {
 describe("SettingsPage role-based visibility and navigation", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
   it("shows only Personal panels, falls back from admin tab URLs, and skips admin API calls for member users", () => {
@@ -252,11 +255,14 @@ describe("SettingsPage role-based visibility and navigation", () => {
       );
     });
 
-    // Both OIDC checkboxes disabled until issuer and client ID are populated
+    // All OIDC checkboxes disabled until issuer and client ID are populated
     const autoProvCheckbox = screen.getByLabelText(/Auto-provision new household members on OIDC login/i) as HTMLInputElement;
     const forceCheckbox = screen.getByLabelText(/Force OIDC login/i) as HTMLInputElement;
+    const roleMappingCheckbox = screen.getByLabelText(/Assign Admin role from OIDC group/i) as HTMLInputElement;
     expect(autoProvCheckbox).toBeDisabled();
     expect(forceCheckbox).toBeDisabled();
+    expect(roleMappingCheckbox).toBeDisabled();
+    expect(screen.getByPlaceholderText("openid profile email")).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText("Issuer URL"), {
       target: { value: "https://idp.example.com" },
@@ -266,6 +272,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     });
     expect(autoProvCheckbox).not.toBeDisabled();
     expect(forceCheckbox).not.toBeDisabled();
+    expect(roleMappingCheckbox).not.toBeDisabled();
 
     fireEvent.click(forceCheckbox);
     fireEvent.click(screen.getByRole("button", { name: "Save OIDC Settings" }));
@@ -276,6 +283,9 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(patchPayloads[0]).toEqual({
       oidc_issuer: "https://idp.example.com",
       oidc_client_id: "itemized",
+      oidc_scopes: "",
+      oidc_groups_claim: "",
+      oidc_admin_group: "",
       oidc_auto_provision: "false",
       oidc_force: "true",
     });
@@ -628,6 +638,8 @@ describe("SettingsPage role-based visibility and navigation", () => {
     fireEvent.click(within(nav).getByRole("button", { name: "Users & SSO" }));
     expect(screen.getByPlaceholderText("Issuer URL")).toBeDisabled();
     expect(screen.getByPlaceholderText("Client ID")).toBeDisabled();
+    expect(screen.getByPlaceholderText("openid profile email")).toBeDisabled();
+    expect(screen.getByLabelText(/Assign Admin role from OIDC group/i)).toBeDisabled();
 
     fireEvent.click(within(nav).getByRole("button", { name: "AI & Classification" }));
     expect(screen.getByText("Disabled in demo mode")).toBeInTheDocument();
@@ -636,6 +648,97 @@ describe("SettingsPage role-based visibility and navigation", () => {
     expect(screen.getByPlaceholderText("Managed by environment")).toBeDisabled();
     expect(screen.getByPlaceholderText("Not configured")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Save AI Settings" })).toBeDisabled();
+  });
+
+  it("configures OIDC scopes and toggles Admin group role mapping on and off", async () => {
+    const patchPayloads: Array<Record<string, unknown>> = [];
+    let currentSettings: Record<string, unknown> = {
+      base_url: "https://itemized.example.com",
+      due_date_average_count: 3,
+      oidc_issuer: "https://idp.example.com",
+      oidc_client_id: "itemized",
+      oidc_has_secret: true,
+      oidc_scopes: "openid profile email",
+      oidc_groups_claim: "",
+      oidc_admin_group: "",
+      oidc_auto_provision: true,
+      oidc_force: false,
+      llm_provider: "",
+      llm_model: "",
+      llm_base_url: "",
+      llm_has_api_key: false,
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/settings" && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify(currentSettings), { status: 200 });
+      }
+      if (url === "/api/settings" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patchPayloads.push(body);
+        currentSettings = {
+          ...currentSettings,
+          ...body,
+          oidc_auto_provision: body.oidc_auto_provision === "true" || body.oidc_auto_provision === true,
+          oidc_force: body.oidc_force === "true" || body.oidc_force === true,
+        };
+        return new Response(JSON.stringify(currentSettings), { status: 200 });
+      }
+      if (url === "/api/users") {
+        return new Response(JSON.stringify({ users: [ADMIN_USER] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=users-sso" });
+
+    await screen.findByDisplayValue("https://idp.example.com");
+    const scopesInput = screen.getByPlaceholderText("openid profile email");
+    const roleToggle = screen.getByLabelText(/Assign Admin role from OIDC group/i) as HTMLInputElement;
+    expect(roleToggle).not.toBeDisabled();
+    expect(roleToggle.checked).toBe(false);
+    expect(screen.queryByPlaceholderText("groups")).not.toBeInTheDocument();
+
+    fireEvent.change(scopesInput, { target: { value: "openid profile email entitlements" } });
+    fireEvent.click(roleToggle);
+
+    const claimInput = screen.getByPlaceholderText("groups");
+    const groupInput = screen.getByPlaceholderText("itemized-admins");
+    fireEvent.change(claimInput, { target: { value: "entitlements" } });
+    fireEvent.change(groupInput, { target: { value: "itemized-admins" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save OIDC Settings" }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toHaveLength(1);
+    });
+    expect(patchPayloads[0]).toEqual({
+      oidc_issuer: "https://idp.example.com",
+      oidc_client_id: "itemized",
+      oidc_scopes: "openid profile email entitlements",
+      oidc_groups_claim: "entitlements",
+      oidc_admin_group: "itemized-admins",
+      oidc_auto_provision: "true",
+      oidc_force: "false",
+    });
+
+    // Unchecking clears oidc_admin_group on save.
+    await screen.findByText("OIDC settings saved.");
+    fireEvent.click(roleToggle);
+    await waitFor(() => {
+      expect(screen.queryByPlaceholderText("itemized-admins")).not.toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save OIDC Settings" }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toHaveLength(2);
+    });
+    expect(patchPayloads[1]).toEqual(
+      expect.objectContaining({
+        oidc_admin_group: "",
+        oidc_groups_claim: "entitlements",
+        oidc_scopes: "openid profile email entitlements",
+      })
+    );
   });
 
   it("keeps env-configured LLM fields read-only and never shows the API key in demo mode", async () => {
@@ -1562,5 +1665,368 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     expect(screen.getByLabelText(/Check for updates automatically/i)).toBeDisabled();
     expect(screen.getByRole("button", { name: "Check now" })).toBeDisabled();
     window.localStorage.removeItem("itemized_dismissed_update_version");
+  });
+
+  it("supports drag-and-drop reordering in Label Designer mobile cards and desktop table without affecting other cells or QR", async () => {
+    const initialSpec = {
+      padding_mm: 2,
+      qr: { enabled: true, position: "middle_right", size: "sm" },
+      fields: [
+        { field: "product_name", enabled: true, position: "middle_right", align: "left", size: "md", bold: true, max_lines: 2 },
+        { field: "location_name", enabled: true, position: "top_left", align: "left", size: "sm", bold: false, max_lines: 1 },
+        { field: "item_name", enabled: true, position: "middle_right", align: "left", size: "sm", bold: false, max_lines: 2 },
+        { field: "freezer_badge", enabled: false, position: "middle_right", align: "left", size: "sm", bold: false, max_lines: 1 },
+        { field: "due_date", enabled: true, position: "middle_right", align: "left", size: "sm", bold: false, max_lines: 1 },
+      ],
+    };
+    let savedContent = "";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/settings") return new Response(JSON.stringify({}), { status: 200 });
+        if (url === "/api/printers") return new Response(JSON.stringify({ printers: [] }), { status: 200 });
+        if (url === "/api/label-templates" && (!init?.method || init.method === "GET")) {
+          return new Response(
+            JSON.stringify({
+              templates: [
+                { entity_type: "item", content: JSON.stringify(initialSpec), is_custom: true },
+                { entity_type: "product", content: JSON.stringify(initialSpec), is_custom: false },
+                { entity_type: "location", content: JSON.stringify(initialSpec), is_custom: false },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/label-templates/item" && init?.method === "PUT") {
+          savedContent = (JSON.parse(String(init.body)) as { content: string }).content;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url === "/api/label-templates/preview") {
+          return new Response(new Blob(["png"], { type: "image/png" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const makePointer = (type: string, clientY: number) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(ev, {
+        clientY: { value: clientY },
+        pointerId: { value: 1 },
+        button: { value: 0 },
+        pointerType: { value: "mouse" },
+      });
+      return ev;
+    };
+
+    const mockRects = (container: HTMLElement, selector: string) => {
+      container.querySelectorAll<HTMLElement>(selector).forEach((el, idx) => {
+        vi.spyOn(el, "getBoundingClientRect").mockReturnValue({
+          top: 100 + idx * 40,
+          bottom: 140 + idx * 40,
+          left: 0,
+          right: 400,
+          width: 400,
+          height: 40,
+          x: 0,
+          y: 100 + idx * 40,
+          toJSON: () => ({}),
+        });
+      });
+    };
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=printing" });
+    fireEvent.click(await screen.findByRole("button", { name: "Select Middle Right cell" }));
+
+    const mobileList = await screen.findByTestId("label-elements-mobile-list");
+    const desktopTable = screen.getByTestId("label-elements-desktop-table");
+
+    // QR Code has no drag handle in either layout.
+    expect(within(mobileList).queryByRole("button", { name: "Drag to reorder QR Code" })).not.toBeInTheDocument();
+    expect(within(desktopTable).queryByRole("button", { name: "Drag to reorder QR Code" })).not.toBeInTheDocument();
+
+    // Drag Due Date (pos 2) to top (pos 0) in mobile cards -> [due_date, product_name, item_name]
+    mockRects(mobileList, "[data-testid^='label-mobile-field-']");
+    fireEvent(within(mobileList).getByRole("button", { name: "Drag to reorder Due Date" }), makePointer("pointerdown", 200));
+    act(() => {
+      window.dispatchEvent(makePointer("pointermove", 105));
+      window.dispatchEvent(makePointer("pointerup", 105));
+    });
+    expect(
+      Array.from(mobileList.querySelectorAll("[data-testid^='label-mobile-field-']")).map((el) =>
+        el.getAttribute("data-testid")
+      )
+    ).toEqual([
+      "label-mobile-field-due_date",
+      "label-mobile-field-product_name",
+      "label-mobile-field-item_name",
+    ]);
+
+    // Drag Due Date (pos 0) to bottom (pos 2) in desktop table -> [product_name, item_name, due_date]
+    mockRects(desktopTable, "[data-testid^='label-desktop-field-']");
+    fireEvent(within(desktopTable).getByRole("button", { name: "Drag to reorder Due Date" }), makePointer("pointerdown", 120));
+    act(() => {
+      window.dispatchEvent(makePointer("pointermove", 215));
+      window.dispatchEvent(makePointer("pointerup", 215));
+    });
+    expect(
+      Array.from(desktopTable.querySelectorAll("[data-testid^='label-desktop-field-']")).map((el) =>
+        el.getAttribute("data-testid")
+      )
+    ).toEqual([
+      "label-desktop-field-product_name",
+      "label-desktop-field-item_name",
+      "label-desktop-field-due_date",
+    ]);
+
+    // Up button still works: move Due Date up -> [product_name, due_date, item_name]
+    fireEvent.click(within(desktopTable).getByRole("button", { name: "Move Due Date up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Template" }));
+    await waitFor(() => expect(savedContent).not.toBe(""));
+
+    const parsed = JSON.parse(savedContent) as { fields: Array<{ field: string; position: string; enabled: boolean }> };
+    // Other cell (location_name at index 1) and disabled field (freezer_badge at index 3) stay untouched in their exact slots.
+    expect(parsed.fields.map((f) => f.field)).toEqual([
+      "product_name",
+      "location_name",
+      "due_date",
+      "freezer_badge",
+      "item_name",
+    ]);
+  });
+
+  it("persists device-local Scanner Camera preference (Auto | On | Off) without calling /api/auth/account", async () => {
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ tokens: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Invalid stored value falls back cleanly to Auto
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "invalid-value");
+    const { unmount } = renderSettings(MEMBER_USER);
+
+    const group = screen.getByRole("radiogroup", { name: "Scanner camera" });
+    expect(within(group).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
+    expect(within(group).getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "false");
+    expect(within(group).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "false");
+
+    // Selecting Off persists locally without hitting /api/auth/account
+    fireEvent.click(within(group).getByRole("radio", { name: "Off" }));
+    expect(window.localStorage.getItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY)).toBe("off");
+    expect(screen.getByText("Scanner camera preference saved for this device.")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/api/auth/account"))).toBe(false);
+
+    // Persists across remount / reload
+    unmount();
+    const { unmount: unmount2 } = renderSettings(MEMBER_USER);
+    const reloadedGroup = screen.getByRole("radiogroup", { name: "Scanner camera" });
+    expect(within(reloadedGroup).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+
+    // Selecting On works in Demo Mode and Home Assistant auth mode
+    unmount2();
+    const { unmount: unmount3 } = renderSettings(MEMBER_USER, { demoMode: true });
+    const demoGroup = screen.getByRole("radiogroup", { name: "Scanner camera" });
+    fireEvent.click(within(demoGroup).getByRole("radio", { name: "On" }));
+    expect(window.localStorage.getItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY)).toBe("on");
+    expect(within(demoGroup).getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+
+    unmount3();
+    renderSettings(MEMBER_USER, { authMode: "home_assistant" });
+    const haGroup = screen.getByRole("radiogroup", { name: "Scanner camera" });
+    expect(within(haGroup).getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(haGroup).getByRole("radio", { name: "Off" }));
+    expect(window.localStorage.getItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY)).toBe("off");
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/api/auth/account"))).toBe(false);
+  });
+
+  it("persists account language preference, resets to default, and handles demo mode locally", async () => {
+    window.localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
+
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes("/api/auth/account") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        return Promise.resolve(
+          new Response(JSON.stringify({ user: { ...MEMBER_USER, language: body.language } }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <LanguageProvider>
+          <MemoryRouter initialEntries={["/settings"]}>
+            <SettingsPage user={MEMBER_USER} />
+          </MemoryRouter>
+        </LanguageProvider>
+      </QueryClientProvider>
+    );
+
+    const select = screen.getByRole("combobox", { name: "Language" });
+    expect(select).toHaveValue("");
+    fireEvent.change(select, { target: { value: "de" } });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/auth/account"),
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ language: "de" }),
+        })
+      )
+    );
+    expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("de");
+
+    fireEvent.change(select, { target: { value: "" } });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/auth/account"),
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ language: "" }),
+        })
+      )
+    );
+    expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBeNull();
+
+    unmount();
+    fetchMock.mockClear();
+    render(
+      <QueryClientProvider client={qc}>
+        <LanguageProvider>
+          <MemoryRouter initialEntries={["/settings"]}>
+            <SettingsPage user={MEMBER_USER} demoMode />
+          </MemoryRouter>
+        </LanguageProvider>
+      </QueryClientProvider>
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "es" } });
+    expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("es");
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/api/auth/account"))).toBe(false);
+  });
+
+  it("saves admin default language and locks selector when env-managed", async () => {
+    let settingsPayload = {
+      base_url: "https://itemized.example.com",
+      base_url_source: "db",
+      base_url_configured: "https://itemized.example.com",
+      timezone: "UTC",
+      timezone_configured: "",
+      due_date_average_count: 3,
+      currency_code: "USD",
+      default_language: "nl",
+      default_language_source: "env",
+      default_language_configured: "",
+      oidc_issuer: "",
+      oidc_client_id: "",
+      oidc_has_secret: false,
+      oidc_auto_provision: false,
+      oidc_force: false,
+      llm_provider: "",
+      llm_model: "",
+      llm_receipt_model: "",
+      llm_base_url: "",
+      llm_has_api_key: false,
+    };
+
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes("/api/settings") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        settingsPayload = { ...settingsPayload, ...body };
+        return Promise.resolve(new Response(JSON.stringify(settingsPayload), { status: 200 }));
+      }
+      if (url.includes("/api/settings")) {
+        return Promise.resolve(new Response(JSON.stringify(settingsPayload), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { unmount } = renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+    const envSelect = await screen.findByRole("combobox", { name: "Household Language" });
+    await waitFor(() => expect(envSelect).toHaveValue("nl"));
+    expect(envSelect).toBeDisabled();
+    expect(screen.getByText("Managed by DEFAULT_LANGUAGE environment variable")).toBeInTheDocument();
+
+    unmount();
+    settingsPayload = { ...settingsPayload, default_language: "", default_language_source: "auto" };
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+    const select = await screen.findByRole("combobox", { name: "Household Language" });
+    expect(select).not.toBeDisabled();
+    fireEvent.change(select, { target: { value: "fr" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/settings"),
+        expect.objectContaining({
+          method: "PATCH",
+          body: expect.stringContaining('"default_language":"fr"'),
+        })
+      )
+    );
+  });
+
+  it("locks Household Language selector for DEFAULT_LANGUAGE=auto and in Demo Mode", async () => {
+    let settingsPayload = {
+      base_url: "https://itemized.example.com",
+      base_url_source: "db",
+      base_url_configured: "https://itemized.example.com",
+      timezone: "UTC",
+      timezone_configured: "",
+      due_date_average_count: 3,
+      currency_code: "USD",
+      default_language: "",
+      default_language_source: "env",
+      default_language_configured: "fr",
+      oidc_issuer: "",
+      oidc_client_id: "",
+      oidc_has_secret: false,
+      oidc_auto_provision: false,
+      oidc_force: false,
+      llm_provider: "",
+      llm_model: "",
+      llm_receipt_model: "",
+      llm_base_url: "",
+      llm_has_api_key: false,
+    };
+
+    let lastPatchBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes("/api/settings") && init?.method === "PATCH") {
+        lastPatchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return Promise.resolve(new Response(JSON.stringify(settingsPayload), { status: 200 }));
+      }
+      if (url.includes("/api/settings")) {
+        return Promise.resolve(new Response(JSON.stringify(settingsPayload), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // DEFAULT_LANGUAGE=auto locks selector to Auto with env notice.
+    const { unmount } = renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=general" });
+    const autoEnvSelect = await screen.findByRole("combobox", { name: "Household Language" });
+    await waitFor(() => expect(autoEnvSelect).toHaveValue(""));
+    expect(autoEnvSelect).toBeDisabled();
+    expect(screen.getByText("Managed by DEFAULT_LANGUAGE environment variable")).toBeInTheDocument();
+
+    // Demo Mode locks selector to Auto with demo notice and omits default_language on save.
+    unmount();
+    settingsPayload = { ...settingsPayload, default_language: "", default_language_source: "demo", default_language_configured: "" };
+    renderSettings(ADMIN_USER, { demoMode: true, initialEntry: "/settings?tab=general" });
+    const demoSelect = await screen.findByRole("combobox", { name: "Household Language" });
+    await waitFor(() => expect(demoSelect).toHaveValue(""));
+    expect(demoSelect).toBeDisabled();
+    expect(
+      screen.getByText("Locked in demo mode. Use Account → Language to preview other languages locally.")
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));
+    await waitFor(() => expect(lastPatchBody).not.toBeNull());
+    expect(lastPatchBody).not.toHaveProperty("default_language");
   });
 });

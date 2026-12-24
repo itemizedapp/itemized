@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"itemized/internal/auth"
@@ -87,6 +88,9 @@ type Server struct {
 	// afterConsumeAllCommitHook is an optional test hook invoked immediately after
 	// handleConsumeAllProductItems commits its transaction.
 	afterConsumeAllCommitHook func()
+
+	langWarnMu             sync.Mutex
+	lastInvalidDefaultLang string
 }
 
 func NewServer(conn *sql.DB, staticFS fs.FS) *Server {
@@ -209,6 +213,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	authed.HandleFunc("GET /api/categories/{id}/fields", s.handleListCategoryFields)
 	authed.HandleFunc("POST /api/categories/{id}/fields", interactiveOnly(s.handleCreateCategoryField))
+	authed.HandleFunc("PUT /api/categories/{id}/fields/reorder", interactiveOnly(s.handleReorderCategoryFields))
 	authed.HandleFunc("PATCH /api/categories/{id}/fields/{fieldId}", interactiveOnly(s.handleUpdateCategoryField))
 	authed.HandleFunc("DELETE /api/categories/{id}/fields/{fieldId}", interactiveOnly(s.handleDeleteCategoryField))
 
@@ -236,6 +241,7 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("DELETE /api/products/{id}", s.handleDeleteProduct)
 	authed.HandleFunc("POST /api/products/{id}/toggle-shopping-list", s.handleToggleShoppingList)
 	authed.HandleFunc("POST /api/products/{id}/consume-next", s.handleConsumeNextProductItem)
+	authed.HandleFunc("POST /api/products/{id}/open-next", s.handleOpenNextProductItem)
 	authed.HandleFunc("POST /api/products/{id}/consume-all", s.handleConsumeAllProductItems)
 	authed.HandleFunc("POST /api/products/{id}/print-label", s.handlePrintProductLabel)
 	authed.HandleFunc("POST /api/products/{id}/variants", s.handleCreateVariant)
@@ -681,6 +687,9 @@ func (s *Server) oidcConfig(ctx context.Context, r *http.Request) auth.OIDCConfi
 		ClientID:      s.getSetting(ctx, "oidc_client_id", "OIDC_CLIENT_ID", ""),
 		ClientSecret:  s.getSetting(ctx, "oidc_client_secret", "OIDC_CLIENT_SECRET", ""),
 		RedirectURL:   s.baseURL(ctx, r) + "/api/auth/oidc/callback",
+		Scopes:        s.getSetting(ctx, "oidc_scopes", "OIDC_SCOPES", ""),
+		GroupsClaim:   s.getSetting(ctx, "oidc_groups_claim", "OIDC_GROUPS_CLAIM", ""),
+		AdminGroup:    s.getSetting(ctx, "oidc_admin_group", "OIDC_ADMIN_GROUP", ""),
 		AutoProvision: autoProv,
 		Force:         force,
 	}
@@ -752,6 +761,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			"printers_enabled":         printersEnabled,
 			"network_printers_enabled": !s.DisableNetworkPrinters,
 			"currency_code":            s.currencyCode(r.Context()),
+			"default_language":         s.resolveDefaultLanguage(r.Context()).Language,
 			"audit_interval_days":      s.auditIntervalDays(r.Context()),
 			"pairing_enabled":          false,
 			"demo_mode":                true,
@@ -798,6 +808,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"printers_enabled":         printersEnabled,
 		"network_printers_enabled": !s.DisableNetworkPrinters,
 		"currency_code":            s.currencyCode(r.Context()),
+		"default_language":         s.resolveDefaultLanguage(r.Context()).Language,
 		"audit_interval_days":      s.auditIntervalDays(r.Context()),
 		"pairing_enabled":          true,
 		"demo_mode":                false,
@@ -971,10 +982,25 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "oidc authentication failed")
 		return
 	}
-	user, err := s.Auth.FindOrLinkOIDCUser(r.Context(), res.Issuer, res.Subject, res.Email, cfg.AutoProvision)
+	opts := auth.OIDCUserOptions{
+		AutoProvision: cfg.AutoProvision,
+	}
+	if cfg.AdminGroupEnabled() {
+		opts.SyncRole = true
+		if cfg.MatchesAdminGroup(res.Groups) {
+			opts.Role = auth.RoleAdmin
+		} else {
+			opts.Role = auth.RoleMember
+		}
+	}
+	userRes, err := s.Auth.FindOrLinkOIDCUserWithOptions(r.Context(), res.Issuer, res.Subject, res.Email, opts)
 	if err != nil {
 		writeError(w, http.StatusForbidden, "no matching household account")
 		return
+	}
+	user := userRes.User
+	if userRes.RoleDemotionSkipped {
+		log.Printf("oidc: skipped demoting last admin user %s (not in admin group %q)", user.Email, strings.TrimSpace(cfg.AdminGroup))
 	}
 	raw, _, err := s.Auth.CreateSession(r.Context(), user.ID, res.SessionKind, r.UserAgent(), clientIP(r, s.TrustProxy), auth.DefaultSessionTTL)
 	if err != nil {
@@ -1002,8 +1028,9 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 		Email               string `json:"email"`
 		CurrentPassword     string `json:"current_password"`
 		NewPassword         string `json:"new_password"`
-		Theme               string `json:"theme"`
-		QuickActionsEnabled *bool  `json:"quick_actions_enabled"`
+		Theme               string  `json:"theme"`
+		QuickActionsEnabled *bool   `json:"quick_actions_enabled"`
+		Language            *string `json:"language"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -1013,7 +1040,7 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	if sess := auth.SessionFromContext(r.Context()); sess != nil {
 		sessID = sess.ID
 	}
-	updated, err := s.Auth.UpdateAccount(r.Context(), u.ID, sessID, req.Email, req.CurrentPassword, req.NewPassword, req.Theme, req.QuickActionsEnabled)
+	updated, err := s.Auth.UpdateAccount(r.Context(), u.ID, sessID, req.Email, req.CurrentPassword, req.NewPassword, req.Theme, req.QuickActionsEnabled, req.Language)
 	if errors.Is(err, auth.ErrForbidden) {
 		writeError(w, http.StatusForbidden, "email and password are managed by Home Assistant")
 		return
@@ -1024,6 +1051,10 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, auth.ErrInvalidTheme) {
 		writeError(w, http.StatusUnprocessableEntity, "theme must be one of system, light, or dark")
+		return
+	}
+	if errors.Is(err, auth.ErrInvalidLanguage) {
+		writeError(w, http.StatusUnprocessableEntity, "language must be empty or one of en, de, fr, es, nl")
 		return
 	}
 	if errors.Is(err, auth.ErrDuplicateEmail) {
@@ -1213,15 +1244,19 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	resolution := s.resolveBaseURL(ctx, r)
 	_, resolvedTZ := s.NotifyStore.ResolveLocation(ctx)
 	updateRes := s.resolveUpdateCheck(ctx)
+	langRes := s.resolveDefaultLanguage(ctx)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"timezone":               resolvedTZ,
-		"timezone_configured":    s.getSetting(ctx, "timezone", "", ""),
-		"base_url":               resolution.URL,
-		"base_url_source":        resolution.Source,
-		"base_url_configured":    resolution.Configured,
-		"due_date_average_count": s.dueDateAverageCount(ctx),
-		"currency_code":          s.currencyCode(ctx),
-		"audit_interval_days":    s.auditIntervalDays(ctx),
+		"timezone":                    resolvedTZ,
+		"timezone_configured":         s.getSetting(ctx, "timezone", "", ""),
+		"base_url":                    resolution.URL,
+		"base_url_source":             resolution.Source,
+		"base_url_configured":         resolution.Configured,
+		"due_date_average_count":      s.dueDateAverageCount(ctx),
+		"currency_code":               s.currencyCode(ctx),
+		"default_language":            langRes.Language,
+		"default_language_source":     langRes.Source,
+		"default_language_configured": langRes.Configured,
+		"audit_interval_days":         s.auditIntervalDays(ctx),
 		"app_version":            updateRes.AppVersion,
 		"update_check_enabled":   updateRes.Enabled,
 		"update_check_source":    updateRes.Source,
@@ -1231,6 +1266,9 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"oidc_issuer":            oidcCfg.Issuer,
 		"oidc_client_id":         oidcCfg.ClientID,
 		"oidc_has_secret":        oidcCfg.ClientSecret != "",
+		"oidc_scopes":            oidcCfg.Scopes,
+		"oidc_groups_claim":      oidcCfg.GroupsClaim,
+		"oidc_admin_group":       oidcCfg.AdminGroup,
 		"oidc_auto_provision":    oidcCfg.AutoProvision,
 		"oidc_force":             oidcCfg.ForceActive(),
 		"llm_managed":            llmManaged,
@@ -1249,7 +1287,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.isHomeAssistantMode() {
-		for _, key := range []string{"oidc_issuer", "oidc_client_id", "oidc_client_secret", "oidc_auto_provision", "oidc_force"} {
+		for _, key := range []string{"oidc_issuer", "oidc_client_id", "oidc_client_secret", "oidc_scopes", "oidc_groups_claim", "oidc_admin_group", "oidc_auto_provision", "oidc_force"} {
 			if _, ok := req[key]; ok {
 				writeError(w, http.StatusForbidden, "OIDC is disabled in Home Assistant mode")
 				return
@@ -1322,16 +1360,54 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if rawLang, hasLang := req["default_language"]; hasLang {
+		langStr, ok := rawLang.(string)
+		if !ok {
+			writeError(w, http.StatusUnprocessableEntity, "invalid default_language")
+			return
+		}
+		normLang := ""
+		if strings.TrimSpace(langStr) != "" {
+			var err error
+			normLang, err = domain.NormalizeLanguageCode(langStr)
+			if err != nil {
+				writeError(w, http.StatusUnprocessableEntity, "default_language must be empty or one of en, de, fr, es, nl")
+				return
+			}
+		}
+		langRes := s.resolveDefaultLanguage(r.Context())
+		if langRes.Source == "env" {
+			if normLang != langRes.Language {
+				writeError(w, http.StatusConflict, "default_language is managed by the DEFAULT_LANGUAGE environment variable")
+				return
+			}
+			// Identical to the env-managed value: accept without persisting.
+			delete(req, "default_language")
+		} else if s.DemoMode {
+			if normLang != langRes.Language {
+				writeError(w, http.StatusForbidden, "default_language cannot be changed in demo mode")
+				return
+			}
+			delete(req, "default_language")
+		} else {
+			req["default_language"] = normLang
+		}
+	}
+
 	allowed := map[string]bool{
 		"base_url":               true,
 		"timezone":               true,
 		"due_date_average_count": true,
 		"currency_code":          true,
+		"default_language":       !s.DemoMode,
 		"audit_interval_days":    true,
 		"update_check_enabled":   !s.DemoMode && s.UpdateChecker != nil,
 		"oidc_issuer":            !s.DemoMode,
 		"oidc_client_id":         !s.DemoMode,
 		"oidc_client_secret":     !s.DemoMode,
+		"oidc_scopes":            !s.DemoMode,
+		"oidc_groups_claim":      !s.DemoMode,
+		"oidc_admin_group":       !s.DemoMode,
 		"oidc_auto_provision":    !s.DemoMode,
 		"oidc_force":             !s.DemoMode,
 		"llm_provider":           !s.DemoMode,
@@ -1446,6 +1522,34 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				err = s.deleteSetting(r.Context(), k)
 			} else {
 				err = s.setSetting(r.Context(), k, tzStr)
+			}
+			if err != nil {
+				writeInternalError(w, "update setting", err)
+				return
+			}
+			continue
+		}
+		if k == "oidc_scopes" {
+			normalized := strings.Join(strings.Fields(fmt.Sprintf("%v", v)), " ")
+			var err error
+			if normalized == "" {
+				err = s.deleteSetting(r.Context(), k)
+			} else {
+				err = s.setSetting(r.Context(), k, normalized)
+			}
+			if err != nil {
+				writeInternalError(w, "update setting", err)
+				return
+			}
+			continue
+		}
+		if k == "oidc_groups_claim" || k == "oidc_admin_group" {
+			normalized := strings.TrimSpace(fmt.Sprintf("%v", v))
+			var err error
+			if normalized == "" {
+				err = s.deleteSetting(r.Context(), k)
+			} else {
+				err = s.setSetting(r.Context(), k, normalized)
 			}
 			if err != nil {
 				writeInternalError(w, "update setting", err)

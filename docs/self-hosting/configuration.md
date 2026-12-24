@@ -8,12 +8,13 @@ capabilities:
   - self-hosted-deployment
   - subpath-ingress
   - update-checks
+  - ui-internationalization
 screens: []
 ---
 
 **No environment variable is mandatory.** Itemized starts out of the box with sensible defaults (`PORT=8080`, `DB_PATH=/data/itemized.db`).
 
-Settings marked **Editable in UI** can be changed anytime under the **Admin** panels in **Settings** (**General**, **Users & SSO**, and **AI & Classification**); values saved in the database take precedence over environment variable defaults, with one exception: **`BASE_URL` is authoritative**. When `BASE_URL` is set, it overrides any Base URL saved in Settings and renders that field read-only in the UI. When `BASE_URL` is unset, the Base URL saved in Settings is used, falling back to the request host.
+Settings marked **Editable in UI** can be changed anytime under the **Admin** panels in **Settings** (**General**, **Users & SSO**, and **AI & Classification**); values saved in the database take precedence over environment variable defaults, with authoritative exceptions: **`BASE_URL`**, **`DEFAULT_LANGUAGE`**, and **`DISABLE_UPDATE_CHECK`**. When `BASE_URL` or `DEFAULT_LANGUAGE` is set (including `DEFAULT_LANGUAGE=auto`), it overrides the value saved in Settings and renders that field read-only in the UI. When `BASE_URL` is unset, the Base URL saved in Settings is used, falling back to the request host. When `DEFAULT_LANGUAGE` is unset, the **Household Language** saved in Settings is used, falling back to the browser language and then English (or locked to browser auto-detection in Demo Mode).
 
 ## Environment variables
 
@@ -37,6 +38,9 @@ Settings marked **Editable in UI** can be changed anytime under the **Admin** pa
 | `OIDC_CLIENT_SECRET` | *(empty)* | `secret-value` | Yes | [Household accounts and OIDC SSO](../configure/accounts-and-sso.md) |
 | `OIDC_AUTO_PROVISION` | `false` | `true` | Yes | [Household accounts and OIDC SSO](../configure/accounts-and-sso.md) |
 | `OIDC_FORCE` | `false` | `true` | Yes | [Household accounts and OIDC SSO](../configure/accounts-and-sso.md) |
+| `OIDC_SCOPES` | `openid profile email` | `openid profile email groups` | Yes | [Household accounts and OIDC SSO](../configure/accounts-and-sso.md) |
+| `OIDC_GROUPS_CLAIM` | `groups` *(when admin group set)* | `entitlements` | Yes | [Household accounts and OIDC SSO](../configure/accounts-and-sso.md) |
+| `OIDC_ADMIN_GROUP` | *(disabled)* | `itemized-admins` | Yes | [Household accounts and OIDC SSO](../configure/accounts-and-sso.md) |
 | `LLM_PROVIDER` | *(disabled)* | `openai-compatible` | Yes | [UPC lookup and AI classification](../configure/upc-and-ai.md) |
 | `LLM_MODEL` | *(empty)* | `llama3.2` | Yes | [UPC lookup and AI classification](../configure/upc-and-ai.md) |
 | `LLM_RECEIPT_MODEL` | *(empty)* | `gpt-4o` | Yes | Vision model for receipt matching; leave empty to disable. [UPC lookup and AI classification](../configure/upc-and-ai.md) |
@@ -45,6 +49,7 @@ Settings marked **Editable in UI** can be changed anytime under the **Admin** pa
 | `DEMO_MODE` | `false` | `true` | No | [Demo mode](../get-started/demo-mode.md) |
 | `DEMO_RESET_INTERVAL` | `1h` | `30m` | No | [Demo mode](../get-started/demo-mode.md) |
 | `DISABLE_UPDATE_CHECK` | `false` | `true` | Only when unset | [Updates and privacy](README.md#updates-and-privacy) |
+| `DEFAULT_LANGUAGE` | *(auto / browser)* | `de` or `auto` | Only when unset | [Settings overview](../configure/settings.md) |
 
 ### Custom field images
 

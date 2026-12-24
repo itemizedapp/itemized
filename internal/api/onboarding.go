@@ -13,8 +13,9 @@ import (
 )
 
 type starterCategoryNode struct {
-	Name     string
-	Children []starterCategoryNode
+	Name                string
+	DefaultLocationPath string
+	Children            []starterCategoryNode
 }
 
 type starterLocationNode struct {
@@ -25,7 +26,8 @@ type starterLocationNode struct {
 
 var starterCategories = []starterCategoryNode{
 	{
-		Name: "Groceries",
+		Name:                "Groceries",
+		DefaultLocationPath: "Kitchen > Pantry",
 		Children: []starterCategoryNode{
 			{Name: "Baked Goods"},
 			{Name: "Baking Essentials"},
@@ -34,24 +36,24 @@ var starterCategories = []starterCategoryNode{
 			{Name: "Breakfast"},
 			{Name: "Canned Goods & Soups"},
 			{Name: "Condiments & Sauces"},
-			{Name: "Dairy & Eggs"},
-			{Name: "Delicatessen"},
+			{Name: "Dairy & Eggs", DefaultLocationPath: "Kitchen > Refrigerator"},
+			{Name: "Delicatessen", DefaultLocationPath: "Kitchen > Refrigerator"},
 			{Name: "Dry Goods, Grains, & Pasta"},
-			{Name: "Frozen Foods"},
+			{Name: "Frozen Foods", DefaultLocationPath: "Kitchen > Freezer"},
 			{Name: "Herbs & Spices"},
-			{Name: "Meat & Seafood"},
+			{Name: "Meat & Seafood", DefaultLocationPath: "Kitchen > Refrigerator"},
 			{Name: "Oils & Vinegars"},
-			{Name: "Prepared Foods"},
-			{Name: "Produce"},
+			{Name: "Prepared Foods", DefaultLocationPath: "Kitchen > Refrigerator"},
+			{Name: "Produce", DefaultLocationPath: "Kitchen > Refrigerator"},
 			{Name: "Snacks & Candy"},
 		},
 	},
 	{
 		Name: "Household",
 		Children: []starterCategoryNode{
-			{Name: "Beauty & Personal Care"},
-			{Name: "Cleaning Supplies"},
-			{Name: "Medical Supplies"},
+			{Name: "Beauty & Personal Care", DefaultLocationPath: "Bathroom > Cabinet"},
+			{Name: "Cleaning Supplies", DefaultLocationPath: "Laundry"},
+			{Name: "Medical Supplies", DefaultLocationPath: "Bathroom > Cabinet"},
 			{Name: "Office & Craft"},
 			{Name: "Paper Goods"},
 		},
@@ -129,15 +131,6 @@ func (s *Server) handleStarterTaxonomy(w http.ResponseWriter, r *http.Request) {
 	categoriesCreated := 0
 	locationsCreated := 0
 
-	if seedCategories {
-		n, err := seedStarterCategoriesTx(ctx, tx, starterCategories, nil, now)
-		if err != nil {
-			writeInternalError(w, "seed starter categories", err)
-			return
-		}
-		categoriesCreated = n
-	}
-
 	if seedLocations {
 		n, err := seedStarterLocationsTx(ctx, tx, starterLocations, nil, now)
 		if err != nil {
@@ -145,6 +138,20 @@ func (s *Server) handleStarterTaxonomy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		locationsCreated = n
+	}
+
+	if seedCategories {
+		locIDByPath, err := locationIDByLowerPathTx(ctx, tx)
+		if err != nil {
+			writeInternalError(w, "starter taxonomy load location paths", err)
+			return
+		}
+		n, err := seedStarterCategoriesTx(ctx, tx, starterCategories, nil, locIDByPath, now)
+		if err != nil {
+			writeInternalError(w, "seed starter categories", err)
+			return
+		}
+		categoriesCreated = n
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -179,11 +186,30 @@ func (s *Server) handleStarterTaxonomy(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func seedStarterCategoriesTx(ctx context.Context, tx *sql.Tx, nodes []starterCategoryNode, parentID *int64, now string) (int, error) {
+func locationIDByLowerPathTx(ctx context.Context, tx *sql.Tx) (map[string]int64, error) {
+	paths, err := locationHierarchyMap(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int64, len(paths))
+	for id, p := range paths {
+		out[strings.ToLower(strings.TrimSpace(p))] = id
+	}
+	return out, nil
+}
+
+func seedStarterCategoriesTx(ctx context.Context, tx *sql.Tx, nodes []starterCategoryNode, parentID *int64, locIDByPath map[string]int64, now string) (int, error) {
 	created := 0
 	for _, node := range nodes {
 		name := strings.TrimSpace(node.Name)
-		id, wasCreated, err := findOrInsertCategoryTx(ctx, tx, name, parentID, now)
+		var defaultLocID *int64
+		if node.DefaultLocationPath != "" {
+			if locID, ok := locIDByPath[strings.ToLower(strings.TrimSpace(node.DefaultLocationPath))]; ok {
+				v := locID
+				defaultLocID = &v
+			}
+		}
+		id, wasCreated, err := findOrInsertCategoryTx(ctx, tx, name, parentID, defaultLocID, now)
 		if err != nil {
 			return created, err
 		}
@@ -191,7 +217,7 @@ func seedStarterCategoriesTx(ctx context.Context, tx *sql.Tx, nodes []starterCat
 			created++
 		}
 		if len(node.Children) > 0 {
-			childCreated, err := seedStarterCategoriesTx(ctx, tx, node.Children, &id, now)
+			childCreated, err := seedStarterCategoriesTx(ctx, tx, node.Children, &id, locIDByPath, now)
 			if err != nil {
 				return created, err
 			}
@@ -201,7 +227,7 @@ func seedStarterCategoriesTx(ctx context.Context, tx *sql.Tx, nodes []starterCat
 	return created, nil
 }
 
-func findOrInsertCategoryTx(ctx context.Context, tx *sql.Tx, name string, parentID *int64, now string) (int64, bool, error) {
+func findOrInsertCategoryTx(ctx context.Context, tx *sql.Tx, name string, parentID *int64, defaultLocID *int64, now string) (int64, bool, error) {
 	var existingID int64
 	var err error
 	if parentID == nil {
@@ -225,9 +251,9 @@ func findOrInsertCategoryTx(ctx context.Context, tx *sql.Tx, name string, parent
 	}
 
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO categories (name, parent_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?)
-	`, name, parentID, now, now)
+		INSERT INTO categories (name, parent_id, default_location_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, name, parentID, defaultLocID, now, now)
 	if err != nil {
 		return 0, false, err
 	}

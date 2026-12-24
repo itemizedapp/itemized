@@ -199,20 +199,7 @@ func MatchProductSearch(name, cleanQuery string, keywords []string) SearchMatch 
 	// Tier 1: Per-word typo tolerance (every keyword matches as substring or word trigram >= 0.4)
 	allWordFuzzy := true
 	for _, kw := range keywords {
-		if strings.Contains(lowerName, kw) {
-			continue
-		}
-		if len([]rune(kw)) < 3 {
-			allWordFuzzy = false
-			break
-		}
-		best := 0.0
-		for _, w := range nameWords {
-			if ws := TrigramSimilarity(w, kw); ws > best {
-				best = ws
-			}
-		}
-		if best < WordSimilarityThreshold {
+		if !keywordMatchesText(kw, lowerName, nameWords) {
 			allWordFuzzy = false
 			break
 		}
@@ -222,4 +209,66 @@ func MatchProductSearch(name, cleanQuery string, keywords []string) SearchMatch 
 	}
 
 	return SearchMatch{Matched: false, Tier: MatchTierNone, Similarity: sim}
+}
+
+func keywordMatchesText(kw, lowerText string, textWords []string) bool {
+	if strings.Contains(lowerText, kw) {
+		return true
+	}
+	if len([]rune(kw)) < 3 {
+		return false
+	}
+	for _, w := range textWords {
+		if TrigramSimilarity(w, kw) >= WordSimilarityThreshold {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchProductChildSearch evaluates whether a child name (such as a variant name or active
+// item name) matches cleanQuery/keywords either standalone or via guarded cross-field matching
+// against productName + " " + childName for multi-word queries.
+//
+// Cross-field matching only triggers when len(keywords) >= 2 and at least one keyword matches
+// childName and at least one keyword matches productName, preventing product-only queries from
+// falsely matching unrelated variants or items.
+func MatchProductChildSearch(productName, childName, cleanQuery string, keywords []string) SearchMatch {
+	if cleanQuery == "" || len(keywords) == 0 {
+		return SearchMatch{}
+	}
+	if m := MatchProductSearch(childName, cleanQuery, keywords); m.Matched {
+		return m
+	}
+	if len(keywords) < 2 {
+		return SearchMatch{}
+	}
+
+	lowerChild := strings.ToLower(childName)
+	childWords := extractWords(childName)
+	childHit := false
+	for _, kw := range keywords {
+		if keywordMatchesText(kw, lowerChild, childWords) {
+			childHit = true
+			break
+		}
+	}
+	if !childHit {
+		return SearchMatch{}
+	}
+
+	lowerProduct := strings.ToLower(productName)
+	productWords := extractWords(productName)
+	productHit := false
+	for _, kw := range keywords {
+		if keywordMatchesText(kw, lowerProduct, productWords) {
+			productHit = true
+			break
+		}
+	}
+	if !productHit {
+		return SearchMatch{}
+	}
+
+	return MatchProductSearch(productName+" "+childName, cleanQuery, keywords)
 }

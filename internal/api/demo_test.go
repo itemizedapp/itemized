@@ -480,6 +480,9 @@ func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
 		"due_date_average_count": 5,
 		"oidc_issuer":            "http://169.254.169.254/latest",
 		"oidc_client_id":         "evil",
+		"oidc_scopes":            "openid groups",
+		"oidc_groups_claim":      "entitlements",
+		"oidc_admin_group":       "itemized-admins",
 		"oidc_force":             "true",
 		"llm_provider":           "openai-compatible",
 		"llm_model":              "llama3",
@@ -492,7 +495,7 @@ func TestDemoModeAuthBypassSandboxingAndReset(t *testing.T) {
 	}
 	var settingsResp map[string]any
 	_ = json.NewDecoder(rec.Body).Decode(&settingsResp)
-	if settingsResp["oidc_issuer"] != "" || settingsResp["llm_provider"] != "" || settingsResp["llm_base_url"] != "" || settingsResp["llm_receipt_model"] != "" {
+	if settingsResp["oidc_issuer"] != "" || settingsResp["oidc_scopes"] != "" || settingsResp["oidc_groups_claim"] != "" || settingsResp["oidc_admin_group"] != "" || settingsResp["llm_provider"] != "" || settingsResp["llm_base_url"] != "" || settingsResp["llm_receipt_model"] != "" {
 		t.Fatalf("expected OIDC/LLM settings to remain empty in demo mode, got %+v", settingsResp)
 	}
 	rec = doReq(t, h, http.MethodPost, "/api/upc/classify", map[string]string{"title": "Milk"}, "")

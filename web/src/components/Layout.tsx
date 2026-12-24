@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -24,11 +26,13 @@ import {
 import { apiFetch, Category, Location, ShoppingState, UpdateAvailable, User } from "../api";
 import { BrandLogo } from "./BrandLogo";
 import { useHelp } from "./HelpContext";
+import { useLanguage } from "./LanguageContext";
 import { buildHierarchyTree, flattenHierarchyTree } from "./HierarchySelect";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { QuickSearchModal } from "./QuickSearch";
 import { ScanMode, ScannerDrawer } from "./ScannerDrawer";
 import { PurchaseDestination } from "./shopping/PurchaseItemForm";
+import i18n from "../i18n";
 import { getLastInventoryUrl, saveMainScrollPosition, setLastInventoryUrl } from "../scrollRestore";
 import { screenIdForPathname } from "../screens";
 import { KEYBOARD_SHORTCUTS } from "../shortcuts";
@@ -91,34 +95,67 @@ function writeDismissedUpdateVersion(version: string): void {
   }
 }
 
-function formatDemoCountdown(resetAtIso: string | undefined, nowMs: number): string {
+function shortcutLabel(keys: string, fallback: string, t: TFunction): string {
+  switch (keys) {
+    case "g i": return t("shortcuts.items.goInStock.label", { defaultValue: fallback });
+    case "g s": return t("shortcuts.items.goShopping.label", { defaultValue: fallback });
+    case "g d": return t("shortcuts.items.goDueSoon.label", { defaultValue: fallback });
+    case "g o": return t("shortcuts.items.goOverdue.label", { defaultValue: fallback });
+    case "g a": return t("shortcuts.items.goAllItems.label", { defaultValue: fallback });
+    case "g ?": return t("shortcuts.items.openUserGuide.label", { defaultValue: fallback });
+    case "Cmd/Ctrl+K or /": return t("shortcuts.items.quickSearch.label", { defaultValue: fallback });
+    case "n": return t("shortcuts.items.newProduct.label", { defaultValue: fallback });
+    case "Esc": return t("shortcuts.items.backClose.label", { defaultValue: fallback });
+    case "?": return t("shortcuts.items.cheatSheet.label", { defaultValue: fallback });
+    default: return fallback;
+  }
+}
+
+function shortcutDescription(keys: string, fallback: string, t: TFunction): string {
+  switch (keys) {
+    case "g i": return t("shortcuts.items.goInStock.description", { defaultValue: fallback });
+    case "g s": return t("shortcuts.items.goShopping.description", { defaultValue: fallback });
+    case "g d": return t("shortcuts.items.goDueSoon.description", { defaultValue: fallback });
+    case "g o": return t("shortcuts.items.goOverdue.description", { defaultValue: fallback });
+    case "g a": return t("shortcuts.items.goAllItems.description", { defaultValue: fallback });
+    case "g ?": return t("shortcuts.items.openUserGuide.description", { defaultValue: fallback });
+    case "Cmd/Ctrl+K or /": return t("shortcuts.items.quickSearch.description", { defaultValue: fallback });
+    case "n": return t("shortcuts.items.newProduct.description", { defaultValue: fallback });
+    case "Esc": return t("shortcuts.items.backClose.description", { defaultValue: fallback });
+    case "?": return t("shortcuts.items.cheatSheet.description", { defaultValue: fallback });
+    default: return fallback;
+  }
+}
+
+function formatDemoCountdown(resetAtIso: string | undefined, nowMs: number, locale?: string): string {
   if (!resetAtIso) {
-    return "Sample data resets every hour";
+    return i18n.t("nav.demoResetHourly");
   }
   const targetMs = Date.parse(resetAtIso);
   if (Number.isNaN(targetMs)) {
-    return "Sample data resets every hour";
+    return i18n.t("nav.demoResetHourly");
   }
   const diffMs = targetMs - nowMs;
   if (diffMs <= 0) {
-    return "Resetting sample data...";
+    return i18n.t("nav.demoResetting");
   }
   const totalSec = Math.ceil(diffMs / 1000);
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
-  const timeLabel = new Date(targetMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const timeLabel = new Date(targetMs).toLocaleTimeString(locale || undefined, { hour: "2-digit", minute: "2-digit" });
   if (mins >= 60) {
     const hrs = Math.floor(mins / 60);
     const remMins = mins % 60;
-    return `Sample data resets in ${hrs}h ${remMins}m (at ${timeLabel})`;
+    return i18n.t("nav.demoResetInHours", { hours: hrs, minutes: remMins, time: timeLabel });
   }
   if (mins >= 1) {
-    return `Sample data resets in ${mins}m (at ${timeLabel})`;
+    return i18n.t("nav.demoResetInMinutes", { minutes: mins, time: timeLabel });
   }
-  return `Sample data resets in ${secs}s (at ${timeLabel})`;
+  return i18n.t("nav.demoResetInSeconds", { seconds: secs, time: timeLabel });
 }
 
 export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode = false, demoResetAt, authMode = "local", updateAvailable = null, headerActions, splitPane = false, children }) => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const loc = useLocation();
@@ -153,6 +190,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
     [openScanner]
   );
   const mobileDockValue = useMemo(() => ({ setMobileDock }), []);
+  const { resolvedLanguage } = useLanguage();
   const [helpOpen, setHelpOpen] = useState(false);
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(() => readDismissedUpdateVersion());
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -316,10 +354,10 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
       <nav className="flex-1 space-y-5 overflow-y-auto p-3">
         <div className="space-y-1">
           {[
-            { id: "in_stock", label: "In Stock", icon: LayoutGrid },
-            { id: "due_soon", label: "Due Soon", icon: Clock, badge: counts.due_soon },
-            { id: "overdue", label: "Overdue", icon: AlertTriangle, badge: counts.overdue },
-            { id: "all", label: "All Items", icon: Box },
+            { id: "in_stock", label: t("nav.inStock"), icon: LayoutGrid },
+            { id: "due_soon", label: t("nav.dueSoon"), icon: Clock, badge: counts.due_soon },
+            { id: "overdue", label: t("nav.overdue"), icon: AlertTriangle, badge: counts.overdue },
+            { id: "all", label: t("nav.allItems"), icon: Box },
           ].map((item) => {
             const Icon = item.icon;
             const active = loc.pathname === "/" && activeStatus === item.id;
@@ -354,7 +392,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             onClick={() => openScanner()}
             className="hidden w-full items-center gap-2.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 lg:flex"
           >
-            <ScanBarcode className="h-4 w-4" /> Scan
+            <ScanBarcode className="h-4 w-4" /> {t("nav.scan")}
           </button>
           <Link
             to="/shopping"
@@ -367,7 +405,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
           >
             <span className="flex items-center gap-2.5">
               <Store className="h-4 w-4" />
-              Shopping
+              {t("nav.shopping")}
             </span>
             {activeShoppingCount > 0 ? (
               <span
@@ -383,7 +421,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             onClick={() => setSearchOpen(true)}
             className="hidden w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white lg:flex"
           >
-            <Search className="h-4 w-4" /> Quick Search
+            <Search className="h-4 w-4" /> {t("nav.quickSearch")}
           </button>
         </div>
 
@@ -395,22 +433,22 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
               onClick={() => setTreeTab("locations")}
               className={`rounded-md py-1.5 ${treeTab === "locations" ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white dark:shadow-none" : "text-slate-600 dark:text-slate-400"}`}
             >
-              Locations
+              {t("nav.locations")}
             </button>
             <button
               type="button"
               onClick={() => setTreeTab("categories")}
               className={`rounded-md py-1.5 ${treeTab === "categories" ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white dark:shadow-none" : "text-slate-600 dark:text-slate-400"}`}
             >
-              Categories
+              {t("nav.categories")}
             </button>
           </div>
 
           {treeTab === "locations" ? (
             <div className="space-y-0.5">
               <div className="flex items-center justify-between px-2 py-1 text-xs text-slate-600 dark:text-slate-400">
-                <span>Filter by location</span>
-                <Link to="/locations" onClick={() => setMobileMenuOpen(false)} className="text-indigo-700 hover:underline dark:text-indigo-300">Manage</Link>
+                <span>{t("nav.filterByLocation")}</span>
+                <Link to="/locations" onClick={() => setMobileMenuOpen(false)} className="text-indigo-700 hover:underline dark:text-indigo-300">{t("nav.manage")}</Link>
               </div>
               {flattenHierarchyTree(buildHierarchyTree(locations)).map(({ item: l, depth }) => {
                 const isSelected = activeLocId === String(l.id);
@@ -420,7 +458,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                     to={buildFilterUrl({ location_id: isSelected ? null : String(l.id), category_id: null })}
                     onClick={() => setMobileMenuOpen(false)}
                     style={{ paddingLeft: `${depth * 14 + 10}px` }}
-                    title={isSelected ? "Click to clear filter" : l.hierarchy_name}
+                    title={isSelected ? t("nav.clearFilterHint") : l.hierarchy_name}
                     className={`flex items-center justify-between rounded-lg py-1.5 pr-2.5 text-xs transition ${
                       isSelected ? "bg-indigo-50 font-medium text-indigo-800 dark:bg-indigo-600/20 dark:text-indigo-200" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                     }`}
@@ -439,8 +477,8 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
           ) : (
             <div className="space-y-0.5">
               <div className="flex items-center justify-between px-2 py-1 text-xs text-slate-600 dark:text-slate-400">
-                <span>Filter by category</span>
-                <Link to="/categories" onClick={() => setMobileMenuOpen(false)} className="text-indigo-700 hover:underline dark:text-indigo-300">Manage</Link>
+                <span>{t("nav.filterByCategory")}</span>
+                <Link to="/categories" onClick={() => setMobileMenuOpen(false)} className="text-indigo-700 hover:underline dark:text-indigo-300">{t("nav.manage")}</Link>
               </div>
               {flattenHierarchyTree(buildHierarchyTree(categories)).map(({ item: c, depth }) => {
                 const isSelected = activeCatId === String(c.id);
@@ -450,7 +488,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                     to={buildFilterUrl({ category_id: isSelected ? null : String(c.id), location_id: null })}
                     onClick={() => setMobileMenuOpen(false)}
                     style={{ paddingLeft: `${depth * 14 + 10}px` }}
-                    title={isSelected ? "Click to clear filter" : c.hierarchy_name}
+                    title={isSelected ? t("nav.clearFilterHint") : c.hierarchy_name}
                     className={`flex items-center gap-1.5 rounded-lg py-1.5 pr-2.5 text-xs transition ${
                       isSelected ? "bg-indigo-50 font-medium text-indigo-800 dark:bg-indigo-600/20 dark:text-indigo-200" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                     }`}
@@ -477,12 +515,12 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
               className="flex min-w-0 flex-1 items-center gap-1.5 hover:underline"
             >
               <ArrowUpCircle className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-300" />
-              <span className="truncate">v{updateAvailable.latest_version} available</span>
+              <span className="truncate">{t("nav.updateAvailable", { version: updateAvailable.latest_version })}</span>
             </Link>
             <button
               type="button"
               onClick={() => handleDismissUpdate(updateAvailable.latest_version)}
-              aria-label="Dismiss update notification"
+              aria-label={t("nav.dismissUpdate")}
               className="shrink-0 rounded p-0.5 text-indigo-600 hover:bg-indigo-100 hover:text-indigo-900 dark:text-indigo-300 dark:hover:bg-indigo-500/25 dark:hover:text-white"
             >
               <X className="h-3 w-3" />
@@ -499,7 +537,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
           }`}
         >
           <BookOpen className="h-4 w-4 shrink-0" />
-          <span>User Guide</span>
+          <span>{t("nav.userGuide")}</span>
         </Link>
         <div className="flex items-center justify-between gap-1 text-xs">
           <Link
@@ -518,7 +556,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             <button
               type="button"
               onClick={onLogout}
-              aria-label="Logout"
+              aria-label={t("nav.logout")}
               className="shrink-0 rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <LogOut className="h-4 w-4" />
@@ -535,7 +573,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[80] focus:rounded-lg focus:bg-indigo-600 focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
       >
-        Skip to content
+        {t("nav.skipToContent")}
       </a>
       {demoMode && (
         <div
@@ -545,7 +583,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
         >
           <RefreshCw className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
           <span>
-            <strong className="font-semibold text-amber-950 dark:text-amber-100">Demo Mode</strong> — {formatDemoCountdown(demoResetAt, nowMs)}
+            <strong className="font-semibold text-amber-950 dark:text-amber-100">{t("nav.demoMode")}</strong> — {formatDemoCountdown(demoResetAt, nowMs, resolvedLanguage)}
           </span>
         </div>
       )}
@@ -583,7 +621,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(true)}
-                    aria-label="Open navigation"
+                    aria-label={t("nav.openNavigation")}
                     className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 lg:hidden"
                   >
                     <Menu className="h-5 w-5" />
@@ -594,7 +632,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                         {title}
                       </h1>
                       <nav
-                        aria-label="Workspace navigation"
+                        aria-label={t("nav.workspaceNavigation")}
                         className="flex h-full items-stretch gap-5 lg:hidden"
                       >
                         <Link
@@ -606,7 +644,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                               : "border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                           }`}
                         >
-                          Inventory
+                          {t("nav.inventory")}
                         </Link>
                         <Link
                           to="/shopping"
@@ -618,7 +656,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                               : "border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                           }`}
                         >
-                          <span>Shopping</span>
+                          <span>{t("nav.shopping")}</span>
                           {activeShoppingCount > 0 ? (
                             <span
                               data-testid="mobile-header-shopping-badge"
@@ -639,8 +677,8 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                   <button
                     type="button"
                     onClick={() => setSearchOpen(true)}
-                    aria-label="Quick Search"
-                    title="Quick Search"
+                    aria-label={t("nav.quickSearch")}
+                    title={t("nav.quickSearch")}
                     className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white lg:hidden"
                   >
                     <Search className="h-4 w-4 text-slate-600 dark:text-slate-300" />
@@ -649,12 +687,12 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                     <button
                       type="button"
                       onClick={() => openHelpForScreen(screenIdForPathname(loc.pathname))}
-                      aria-label="Help for this screen"
-                      title="Help"
+                      aria-label={t("nav.helpForScreen")}
+                      title={t("nav.help")}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
                     >
                       <HelpCircle className="h-4 w-4 text-indigo-600 dark:text-indigo-300" />
-                      <span className="hidden sm:inline">Help</span>
+                      <span className="hidden sm:inline">{t("nav.help")}</span>
                     </button>
                   )}
                 </div>
@@ -682,7 +720,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             {/* Mobile Bottom Dock (pure actions; omitted on Settings & Help) */}
             {!hideMobileBottomDock && (
               <nav
-                aria-label="Mobile navigation"
+                aria-label={t("nav.mobileNavigation")}
                 className="fixed inset-x-0 bottom-0 z-40 grid h-[calc(4rem+env(safe-area-inset-bottom))] grid-cols-1 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden"
               >
                 {mobileDock ? (
@@ -694,7 +732,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                     className="flex flex-col items-center justify-center gap-0.5 bg-indigo-600 px-1 text-xs font-semibold text-white transition active:bg-indigo-700"
                   >
                     <ScanBarcode className="h-5 w-5" />
-                    <span>Scan</span>
+                    <span>{t("nav.scan")}</span>
                   </button>
                 )}
               </nav>
@@ -735,24 +773,28 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
           setSearchOpen(false);
           navigate(`/products/${p.id}`);
         }}
+        onNavigate={(path) => {
+          setSearchOpen(false);
+          navigate(path);
+        }}
       />
 
       {/* Keyboard Shortcuts Help Modal */}
       {helpOpen && (
         <ModalBackdrop
           onClose={() => setHelpOpen(false)}
-          ariaLabel="Keyboard Shortcuts"
+          ariaLabel={t("shortcuts.title")}
           className="flex items-center justify-center p-4"
         >
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="font-semibold text-slate-900 dark:text-white">Keyboard Shortcuts</h2>
+              <h2 className="font-semibold text-slate-900 dark:text-white">{t("shortcuts.title")}</h2>
               <button type="button" onClick={() => setHelpOpen(false)} className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"><X className="h-4 w-4" /></button>
             </div>
             <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
               {KEYBOARD_SHORTCUTS.map((s) => (
-                <li key={s.keys} className="flex justify-between gap-3">
-                  <span>{s.label}</span>
+                <li key={s.keys} title={shortcutDescription(s.keys, s.description, t)} className="flex justify-between gap-3">
+                  <span>{shortcutLabel(s.keys, s.label, t)}</span>
                   <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-800 dark:bg-slate-800 dark:text-slate-200">{s.keys}</kbd>
                 </li>
               ))}
@@ -763,7 +805,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                 onClick={() => setHelpOpen(false)}
                 className="text-xs font-medium text-indigo-700 hover:text-indigo-800 hover:underline dark:text-indigo-400 dark:hover:text-indigo-300"
               >
-                Open User Guide →
+                {t("shortcuts.openUserGuideLink")}
               </Link>
             </div>
           </div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
 import { MoreHorizontal, X } from "lucide-react";
 
 export interface ActionMenuItem {
@@ -118,12 +119,14 @@ export const ActionMenuSheet: React.FC<ActionMenuSheetProps> = ({
   busy = false,
   leadingItem,
   ariaLabel,
-  closeAriaLabel = "Close actions",
+  closeAriaLabel,
   testId,
   dialogRef,
   onItemClick,
 }) => {
+  const { t } = useTranslation();
   const visibleGroups = visibleActionGroups(groups);
+  const resolvedCloseAriaLabel = closeAriaLabel ?? t("actionMenu.closeActions");
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs lg:hidden"
@@ -142,7 +145,7 @@ export const ActionMenuSheet: React.FC<ActionMenuSheetProps> = ({
           <span className="text-sm font-semibold text-slate-900 dark:text-white">{title}</span>
           <button
             type="button"
-            aria-label={closeAriaLabel}
+            aria-label={resolvedCloseAriaLabel}
             onClick={onClose}
             className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >

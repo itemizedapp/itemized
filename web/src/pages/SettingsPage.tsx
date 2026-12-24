@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { Bell, KeyRound, Printer, SlidersHorizontal, Sparkles, User as UserIcon, Users } from "lucide-react";
 import { apiFetch, AppSettings, User } from "../api";
 import { NotificationsCard } from "../components/NotificationsCard";
@@ -21,17 +22,25 @@ export type SettingsTabId =
   | "ai"
   | "printing";
 
-const PERSONAL_ITEMS: SectionNavItem[] = [
-  { id: "account", label: "Account & Preferences", icon: UserIcon },
-  { id: "notifications", label: "Notifications", icon: Bell },
-  { id: "api-tokens", label: "API Tokens", icon: KeyRound },
+const PERSONAL_ITEMS: Array<{
+  id: SettingsTabId;
+  labelKey: "settings.tabs.account" | "settings.tabs.notifications" | "settings.tabs.apiTokens";
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "account", labelKey: "settings.tabs.account", icon: UserIcon },
+  { id: "notifications", labelKey: "settings.tabs.notifications", icon: Bell },
+  { id: "api-tokens", labelKey: "settings.tabs.apiTokens", icon: KeyRound },
 ];
 
-const ADMIN_ITEMS: SectionNavItem[] = [
-  { id: "general", label: "General", icon: SlidersHorizontal },
-  { id: "users-sso", label: "Users & SSO", icon: Users },
-  { id: "ai", label: "AI & Classification", icon: Sparkles },
-  { id: "printing", label: "Label Printing", icon: Printer },
+const ADMIN_ITEMS: Array<{
+  id: SettingsTabId;
+  labelKey: "settings.tabs.general" | "settings.tabs.usersSso" | "settings.tabs.ai" | "settings.tabs.printing";
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "general", labelKey: "settings.tabs.general", icon: SlidersHorizontal },
+  { id: "users-sso", labelKey: "settings.tabs.usersSso", icon: Users },
+  { id: "ai", labelKey: "settings.tabs.ai", icon: Sparkles },
+  { id: "printing", labelKey: "settings.tabs.printing", icon: Printer },
 ];
 
 interface SettingsPageProps {
@@ -42,18 +51,29 @@ interface SettingsPageProps {
 }
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = false, authMode = "local", haAppSlug }) => {
+  const { t } = useTranslation();
   const isAdmin = user.role === "admin";
   const [searchParams, setSearchParams] = useSearchParams();
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const navGroups: SectionNavGroup[] = useMemo(() => {
-    const groups: SectionNavGroup[] = [{ id: "personal", label: "Personal", items: PERSONAL_ITEMS }];
+    const personalItems: SectionNavItem[] = PERSONAL_ITEMS.map((item) => ({
+      id: item.id,
+      label: t(item.labelKey),
+      icon: item.icon,
+    }));
+    const groups: SectionNavGroup[] = [{ id: "personal", label: t("settings.groups.personal"), items: personalItems }];
     if (isAdmin) {
-      groups.push({ id: "admin", label: "Admin", items: ADMIN_ITEMS });
+      const adminItems: SectionNavItem[] = ADMIN_ITEMS.map((item) => ({
+        id: item.id,
+        label: t(item.labelKey),
+        icon: item.icon,
+      }));
+      groups.push({ id: "admin", label: t("settings.groups.admin"), items: adminItems });
     }
     return groups;
-  }, [isAdmin]);
+  }, [isAdmin, t]);
 
   const visibleTabIds = useMemo(
     () => new Set(navGroups.flatMap((g) => g.items.map((item) => item.id))),
@@ -97,12 +117,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = fal
       groups={navGroups}
       activeId={activeTab}
       onSelect={selectTab}
-      navAriaLabel="Settings navigation"
-      mobileSelectLabel="Settings section"
+      navAriaLabel={t("settings.navAriaLabel")}
+      mobileSelectLabel={t("settings.mobileSelectLabel")}
     >
       {demoMode && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200">
-          Demo mode is active: Account changes, Push Notifications, API Tokens, OIDC, LLM configuration (LLM features may still run when the operator configures them via environment variables), and outbound printer connections are disabled.
+          {t("settings.demoBanner")}
         </div>
       )}
       {notice && (

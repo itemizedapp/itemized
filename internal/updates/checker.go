@@ -101,6 +101,14 @@ func (c *Checker) httpClient() *http.Client {
 	return &http.Client{Timeout: c.requestTimeout()}
 }
 
+func normalizeVersion(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "v") || strings.HasPrefix(s, "V") {
+		s = s[1:]
+	}
+	return s
+}
+
 func (c *Checker) isDevVersion() bool {
 	v := strings.TrimSpace(c.AppVersion)
 	return v == "" || strings.EqualFold(v, "dev")
@@ -164,7 +172,17 @@ func (c *Checker) Start(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			c.checkIfDue(ctx)
+			nextWait := c.checkIfDue(ctx)
+			if nextWait > 0 && nextWait < interval {
+				waitTimer := time.NewTimer(nextWait)
+				select {
+				case <-ctx.Done():
+					waitTimer.Stop()
+					return
+				case <-waitTimer.C:
+					c.checkIfEnabled(ctx)
+				}
+			}
 		}
 
 		ticker := time.NewTicker(interval)
@@ -180,24 +198,28 @@ func (c *Checker) Start(ctx context.Context) {
 	}()
 }
 
-func (c *Checker) checkIfDue(ctx context.Context) {
+func (c *Checker) checkIfDue(ctx context.Context) time.Duration {
+	interval := c.interval()
 	if ctx.Err() != nil {
-		return
+		return interval
 	}
 	enabled, _ := c.Resolution(ctx)
 	if !enabled || c.isDevVersion() {
-		return
+		return interval
 	}
 	cached := c.CachedStatus(ctx)
-	if cached.LatestVersion != "" && cached.CheckedAt != "" {
+	currentVer := normalizeVersion(c.AppVersion)
+	checkedVer := normalizeVersion(cached.CheckedVersion)
+	if cached.LatestVersion != "" && cached.CheckedAt != "" && checkedVer != "" && strings.EqualFold(checkedVer, currentVer) {
 		if checkedAt, err := time.Parse(time.RFC3339, cached.CheckedAt); err == nil {
 			age := c.now().Sub(checkedAt.UTC())
-			if age >= 0 && age < c.interval() {
-				return
+			if age >= 0 && age < interval {
+				return interval - age
 			}
 		}
 	}
 	_, _ = c.CheckNow(ctx)
+	return interval
 }
 
 func (c *Checker) checkIfEnabled(ctx context.Context) {
@@ -281,9 +303,10 @@ func (c *Checker) CheckNow(ctx context.Context) (CachedStatus, error) {
 	}
 
 	status := CachedStatus{
-		LatestVersion: version,
-		ReleaseURL:    releaseURL,
-		CheckedAt:     c.now().Format(time.RFC3339),
+		LatestVersion:  version,
+		ReleaseURL:     releaseURL,
+		CheckedAt:      c.now().Format(time.RFC3339),
+		CheckedVersion: normalizeVersion(c.AppVersion),
 	}
 	if err := saveCachedStatus(ctx, c.DB, status); err != nil {
 		return CachedStatus{}, err

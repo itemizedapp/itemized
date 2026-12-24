@@ -1,7 +1,7 @@
 {
   "name": "itemized-web",
   "private": true,
-  "version": "1.18.0",
+  "version": "1.21.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,13 +10,16 @@
     "docs:build": "tsx scripts/docs/build.ts",
     "docs:check": "tsx scripts/docs/check.ts",
     "docs:screenshots": "tsx scripts/docs/screenshots.ts",
-    "docs:a11y": "tsx scripts/docs/a11y.ts"
+    "docs:a11y": "tsx scripts/docs/a11y.ts",
+    "i18n:check": "tsx scripts/i18n/check.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.66.0",
+    "i18next": "^27.2.16",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "react-i18next": "^18.0.4",
     "react-router-dom": "^7.1.5",
     "zxing-wasm": "^3.1.7"
   },

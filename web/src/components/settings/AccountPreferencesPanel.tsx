@@ -1,9 +1,22 @@
 import React, { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Trans, useTranslation } from "react-i18next";
 import { HelpCircle, Monitor, Moon, Sun } from "lucide-react";
 import { apiFetch, AuthStatus, ThemePreference, User } from "../../api";
 import { useHelp } from "../HelpContext";
+import { useLanguage } from "../LanguageContext";
 import { useTheme } from "../ThemeContext";
+import {
+  getLanguageNativeName,
+  LanguagePreference,
+  normalizeLanguagePreference,
+  SUPPORTED_LANGUAGES,
+} from "../../i18n/languages";
+import {
+  readScannerCameraDefault,
+  ScannerCameraDefault,
+  writeScannerCameraDefault,
+} from "../../utils/scannerPreferences";
 import { CARD_CLASS, INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps } from "./styles";
 
 interface AccountPreferencesPanelProps extends SettingsFeedbackProps {
@@ -13,12 +26,12 @@ interface AccountPreferencesPanelProps extends SettingsFeedbackProps {
 
 const THEME_OPTIONS: Array<{
   value: ThemePreference;
-  label: string;
+  labelKey: "common.system" | "common.light" | "common.dark";
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { value: "system", label: "System", icon: Monitor },
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
+  { value: "system", labelKey: "common.system", icon: Monitor },
+  { value: "light", labelKey: "common.light", icon: Sun },
+  { value: "dark", labelKey: "common.dark", icon: Moon },
 ];
 
 export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = ({
@@ -29,8 +42,14 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
   onError,
 }) => {
   const qc = useQueryClient();
+  const { t } = useTranslation();
   const { openHelpForScreen } = useHelp();
   const { preference, setPreference } = useTheme();
+  const {
+    preference: languagePreference,
+    defaultResolvedLanguage,
+    setPreference: setLanguagePreference,
+  } = useLanguage();
   const homeAssistantMode = authMode === "home_assistant";
   const displayLabel = user.display_name || user.username || user.email;
 
@@ -38,8 +57,12 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [savingTheme, setSavingTheme] = useState(false);
+  const [savingLanguage, setSavingLanguage] = useState(false);
   const [quickActionsEnabled, setQuickActionsEnabled] = useState(user.quick_actions_enabled !== false);
   const [savingQuickActions, setSavingQuickActions] = useState(false);
+  const [scannerCameraDefault, setScannerCameraDefault] = useState<ScannerCameraDefault>(() =>
+    readScannerCameraDefault()
+  );
 
   useEffect(() => {
     setAccountEmail(user.email);
@@ -54,7 +77,7 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
     const previous = preference;
     setPreference(next);
     if (demoMode) {
-      onFlash("Theme updated locally for this browser.");
+      onFlash(t("settings.account.themeDemoNotice"));
       return;
     }
     setSavingTheme(true);
@@ -66,10 +89,10 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
       qc.setQueryData<AuthStatus>(["auth-status"], (prev) =>
         prev ? { ...prev, user: res.user ?? (prev.user ? { ...prev.user, theme: next } : null) } : prev
       );
-      onFlash("Theme preference saved.");
+      onFlash(t("settings.account.themeSaved"));
     } catch (err) {
       setPreference(previous);
-      onError(err instanceof Error ? err.message : "Failed to save theme preference");
+      onError(err instanceof Error ? err.message : t("settings.account.themeSaveError"));
     } finally {
       setSavingTheme(false);
     }
@@ -83,7 +106,7 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
       qc.setQueryData<AuthStatus>(["auth-status"], (prev) =>
         prev && prev.user ? { ...prev, user: { ...prev.user, quick_actions_enabled: next } } : prev
       );
-      onFlash("Quick actions preference updated locally for this session.");
+      onFlash(t("settings.account.quickActionsDemoNotice"));
       return;
     }
     setSavingQuickActions(true);
@@ -95,13 +118,47 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
       qc.setQueryData<AuthStatus>(["auth-status"], (prev) =>
         prev ? { ...prev, user: res.user ?? (prev.user ? { ...prev.user, quick_actions_enabled: next } : null) } : prev
       );
-      onFlash("Quick actions preference saved.");
+      onFlash(t("settings.account.quickActionsSaved"));
     } catch (err) {
       setQuickActionsEnabled(previous);
-      onError(err instanceof Error ? err.message : "Failed to save quick actions preference");
+      onError(err instanceof Error ? err.message : t("settings.account.quickActionsSaveError"));
     } finally {
       setSavingQuickActions(false);
     }
+  };
+
+  const handleSelectLanguage = async (raw: string) => {
+    const next: LanguagePreference = normalizeLanguagePreference(raw);
+    if (next === languagePreference || savingLanguage) return;
+    const previous = languagePreference;
+    setLanguagePreference(next);
+    if (demoMode) {
+      onFlash(t("settings.account.languageDemoNotice"));
+      return;
+    }
+    setSavingLanguage(true);
+    try {
+      const res = await apiFetch<{ user: User }>("/api/auth/account", {
+        method: "PATCH",
+        body: JSON.stringify({ language: next }),
+      });
+      qc.setQueryData<AuthStatus>(["auth-status"], (prev) =>
+        prev ? { ...prev, user: res.user ?? (prev.user ? { ...prev.user, language: next } : null) } : prev
+      );
+      onFlash(t("settings.account.languageSaved"));
+    } catch (err) {
+      setLanguagePreference(previous);
+      onError(err instanceof Error ? err.message : t("settings.account.languageSaveError"));
+    } finally {
+      setSavingLanguage(false);
+    }
+  };
+
+  const handleSelectScannerCamera = (next: ScannerCameraDefault) => {
+    if (next === scannerCameraDefault) return;
+    writeScannerCameraDefault(next);
+    setScannerCameraDefault(next);
+    onFlash(t("settings.account.scannerCameraSaved"));
   };
 
   const saveAccount = async (e: React.FormEvent) => {
@@ -116,9 +173,9 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
       });
       setCurrentPassword("");
       setNewPassword("");
-      onFlash("Account updated.");
+      onFlash(t("settings.account.accountUpdated"));
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Failed to update account");
+      onError(err instanceof Error ? err.message : t("settings.account.accountUpdateError"));
     }
   };
 
@@ -127,42 +184,46 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
       {homeAssistantMode ? (
         <section className={CARD_CLASS}>
           <div className="flex items-center gap-3">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Account</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("settings.account.title")}</h2>
             <button
               type="button"
               data-help-screen="settings/account"
               onClick={() => openHelpForScreen("settings/account")}
               className={LEARN_MORE_CLASS}
             >
-              <HelpCircle className="h-3.5 w-3.5" /> Learn more
+              <HelpCircle className="h-3.5 w-3.5" /> {t("common.learnMore")}
             </button>
           </div>
           <p className="text-sm text-slate-700 dark:text-slate-300">
-            Signed in as <span className="font-medium">{displayLabel}</span>
+            <Trans
+              i18nKey="settings.account.signedInAs"
+              values={{ displayLabel }}
+              components={{ name: <span className="font-medium" /> }}
+            />
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Managed by Home Assistant. Email and password are changed in Home Assistant, not here.
+            {t("settings.account.haManaged")}
           </p>
         </section>
       ) : (
       <form onSubmit={saveAccount} className={CARD_CLASS}>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Account</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("settings.account.title")}</h2>
             <button
               type="button"
               data-help-screen="settings/account"
               onClick={() => openHelpForScreen("settings/account")}
               className={LEARN_MORE_CLASS}
             >
-              <HelpCircle className="h-3.5 w-3.5" /> Learn more
+              <HelpCircle className="h-3.5 w-3.5" /> {t("common.learnMore")}
             </button>
           </div>
-          {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">Disabled in demo mode</span>}
+          {demoMode && <span className="text-xs text-amber-700 dark:text-amber-300">{t("settings.disabledInDemoMode")}</span>}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="block text-xs text-slate-600 dark:text-slate-400">
-            Email address
+            {t("settings.account.emailLabel")}
             <input
               type="email"
               required
@@ -173,25 +234,25 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
             />
           </label>
           <label className="block text-xs text-slate-600 dark:text-slate-400">
-            Current password
+            {t("settings.account.currentPasswordLabel")}
             <input
               type="password"
               disabled={demoMode}
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
-              placeholder="Required to change password"
+              placeholder={t("settings.account.currentPasswordPlaceholder")}
               className={INPUT_CLASS}
             />
           </label>
           <label className="block text-xs text-slate-600 dark:text-slate-400">
-            New password
+            {t("settings.account.newPasswordLabel")}
             <input
               type="password"
               disabled={demoMode}
               minLength={newPassword ? 8 : undefined}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Leave blank to keep current"
+              placeholder={t("settings.account.newPasswordPlaceholder")}
               className={INPUT_CLASS}
             />
           </label>
@@ -201,7 +262,7 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
           disabled={demoMode}
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Update Account
+          {t("settings.account.updateAccount")}
         </button>
       </form>
       )}
@@ -209,16 +270,16 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
       <section className={CARD_CLASS}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Appearance</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("settings.account.appearance")}</h2>
             <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
               {demoMode
-                ? "Choose a theme for this browser. Changes apply locally in this demo session."
-                : "Choose how itemized looks. System automatically follows your device's light or dark setting."}
+                ? t("settings.account.appearanceDemoDescription")
+                : t("settings.account.appearanceDescription")}
             </p>
           </div>
           <div
             role="radiogroup"
-            aria-label="Theme mode"
+            aria-label={t("settings.account.themeModeAriaLabel")}
             className="inline-grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-950"
           >
             {THEME_OPTIONS.map((opt) => {
@@ -239,7 +300,7 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{opt.label}</span>
+                  <span>{t(opt.labelKey)}</span>
                 </button>
               );
             })}
@@ -248,24 +309,24 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Quick Actions</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("settings.account.quickActions")}</h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Show one-tap Consume and Add to Cart buttons on list views. Disable if you scan printed item labels to mark specific units.
+              {t("settings.account.quickActionsDescription")}
             </p>
           </div>
           <div
             role="radiogroup"
-            aria-label="Quick actions"
+            aria-label={t("settings.account.quickActionsAriaLabel")}
             className="inline-grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-950"
           >
             {[
-              { value: true, label: "Enabled" },
-              { value: false, label: "Disabled" },
+              { value: true, label: t("common.enabled") },
+              { value: false, label: t("common.disabled") },
             ].map((opt) => {
               const selected = quickActionsEnabled === opt.value;
               return (
                 <button
-                  key={opt.label}
+                  key={String(opt.value)}
                   type="button"
                   role="radio"
                   aria-checked={selected}
@@ -275,6 +336,73 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
                       void handleToggleQuickActions(opt.value);
                     }
                   }}
+                  className={`inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                    selected
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-indigo-600 dark:text-white dark:shadow-none"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+              {t("settings.account.language")}
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              {t("settings.account.languageDescription")}
+            </p>
+          </div>
+          <select
+            aria-label={t("settings.account.language")}
+            disabled={savingLanguage}
+            value={languagePreference}
+            onChange={(e) => void handleSelectLanguage(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          >
+            <option value="">
+              {t("settings.account.languageDefault", {
+                language: getLanguageNativeName(defaultResolvedLanguage),
+              })}
+            </option>
+            {SUPPORTED_LANGUAGES.map((opt) => (
+              <option key={opt.code} value={opt.code}>
+                {opt.nativeName}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("settings.account.scannerCamera")}</h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              {t("settings.account.scannerCameraDescription")}
+            </p>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label={t("settings.account.scannerCameraAriaLabel")}
+            className="inline-grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-950"
+          >
+            {([
+              { value: "auto", label: t("common.auto") },
+              { value: "on", label: t("common.on") },
+              { value: "off", label: t("common.off") },
+            ] as Array<{ value: ScannerCameraDefault; label: string }>).map((opt) => {
+              const selected = scannerCameraDefault === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => handleSelectScannerCamera(opt.value)}
                   className={`inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     selected
                       ? "bg-white text-slate-900 shadow-xs dark:bg-indigo-600 dark:text-white dark:shadow-none"

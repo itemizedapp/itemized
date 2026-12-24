@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, SkipForward, X } from "lucide-react";
 import {
@@ -30,13 +31,15 @@ import {
 import { BarcodeScanner } from "../BarcodeScanner";
 import {
   EMPTY_MEASUREMENT,
+  hasPositiveMeasurement,
   MeasurementDraft,
   measurementFromEntity,
   measurementFromLLM,
   measurementToPayload,
   measurementToVariantWorkflowPayload,
+  resolveItemMeasurementDraft,
 } from "../MeasurementFields";
-import { ModalBackdrop } from "../ModalBackdrop";
+import { ModalSheet } from "../ModalBackdrop";
 import { computeDefaultDueISO, localTodayISO } from "../../utils/dueDate";
 import { classifyUpcProduct, formatUpcHint, lookupUpcBarcode } from "../../utils/upcLookup";
 import { PurchaseItemForm } from "./PurchaseItemForm";
@@ -71,6 +74,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
   onShoppingUpdated,
   onFinishAndPrint,
 }) => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
   const currencyCode = useCurrencyCode();
@@ -117,7 +121,10 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     target.kind === "add_from_list" ? target.item : null;
 
   const activeProductId = activeCartItem?.product_id ?? activeListItem?.product_id ?? 0;
-  const activeProductName = activeCartItem?.product_name ?? activeListItem?.name ?? "Item";
+  const activeProductName =
+    activeCartItem?.product_name ??
+    activeListItem?.name ??
+    t("shopping.review.fallbackItemName");
   const activePriceHint = activeCartItem?.price_hint ?? activeListItem?.price_hint ?? null;
   const activeMeta = useMemo(() => {
     if (activeCartItem) {
@@ -125,6 +132,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         defaultDueDays: activeCartItem.default_due_days,
         calculatedDueDays: activeCartItem.calculated_due_days,
         defaultDueDaysOnFreeze: activeCartItem.default_due_days_on_freeze,
+        disableDueDate: Boolean(activeCartItem.disable_due_date),
         defaultLocationIsFreezer: activeCartItem.default_location_is_freezer,
         labelPrintMode: activeCartItem.label_print_mode,
       };
@@ -134,6 +142,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         defaultDueDays: activeListItem.default_due_days,
         calculatedDueDays: activeListItem.calculated_due_days,
         defaultDueDaysOnFreeze: activeListItem.default_due_days_on_freeze,
+        disableDueDate: Boolean(activeListItem.disable_due_date),
         defaultLocationIsFreezer: activeListItem.default_location_is_freezer,
         labelPrintMode: activeListItem.label_print_mode,
       };
@@ -142,6 +151,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       defaultDueDays: null,
       calculatedDueDays: null,
       defaultDueDaysOnFreeze: null,
+      disableDueDate: false,
       defaultLocationIsFreezer: false,
       labelPrintMode: "per_item" as const,
     };
@@ -195,6 +205,25 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     enabled: activeProductId > 0,
   });
   const variants = productDetail?.variants || [];
+  const effectiveUseItemMeasurements = Boolean(
+    productDetail?.product?.use_item_measurements ?? activeCartItem?.use_item_measurements
+  );
+  const productMeasSource = useMemo(() => {
+    if (productDetail?.product) return productDetail.product;
+    if (activeCartItem) {
+      return {
+        volume_value: activeCartItem.product_volume_value ?? null,
+        volume_unit: activeCartItem.product_volume_unit ?? null,
+        weight_value: activeCartItem.product_weight_value ?? null,
+        weight_unit: activeCartItem.product_weight_unit ?? null,
+        length_value: activeCartItem.product_length_value ?? null,
+        length_unit: activeCartItem.product_length_unit ?? null,
+        count_value: activeCartItem.product_count_value ?? null,
+        count_unit: activeCartItem.product_count_unit ?? null,
+      };
+    }
+    return null;
+  }, [productDetail?.product, activeCartItem]);
   const productCustomFields = useMemo(
     () => (productDetail?.category_custom_fields ?? []).filter((f) => f.scope === "product"),
     [productDetail?.category_custom_fields]
@@ -227,7 +256,10 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       setQuantity(Math.max(1, activeCartItem.quantity));
       setPurchasedOn(pDate);
       setGoingToFreezer(activeCartItem.going_to_freezer);
-      if (activeCartItem.due_on_date) {
+      if (activeCartItem.disable_due_date) {
+        setDueOn("");
+        setDueManuallyEdited(false);
+      } else if (activeCartItem.due_on_date) {
         setDueOn(activeCartItem.due_on_date);
         setDueManuallyEdited(true);
       } else {
@@ -258,6 +290,9 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       if (cartMeas.type && cartMeas.unit) {
         setItemMeasurement(cartMeas);
         itemMeasInitializedKeyRef.current = activeKey;
+        if (hasPositiveMeasurement(cartMeas)) {
+          userEditedItemMeasRef.current = true;
+        }
       }
       setPriceMode(
         activeCartItem.item_price_cents != null
@@ -292,13 +327,15 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       setPurchasedOn(today);
       setGoingToFreezer(activeListItem.default_location_is_freezer);
       setDueOn(
-        computeDefaultDueISO(
-          today,
-          activeListItem.default_location_is_freezer,
-          activeListItem.default_due_days,
-          activeListItem.calculated_due_days,
-          activeListItem.default_due_days_on_freeze
-        )
+        activeListItem.disable_due_date
+          ? ""
+          : computeDefaultDueISO(
+              today,
+              activeListItem.default_location_is_freezer,
+              activeListItem.default_due_days,
+              activeListItem.calculated_due_days,
+              activeListItem.default_due_days_on_freeze
+            )
       );
       setDueManuallyEdited(false);
       setLabelPrintMode(activeListItem.label_print_mode);
@@ -319,7 +356,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
 
   // Keep Due Date synced with Purchased Date & Going to Freezer until manually edited.
   useEffect(() => {
-    if (dueManuallyEdited || activeProductId <= 0) return;
+    if (dueManuallyEdited || activeProductId <= 0 || activeMeta.disableDueDate) return;
     setDueOn(
       computeDefaultDueISO(
         purchasedOn || localTodayISO(),
@@ -334,6 +371,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     goingToFreezer,
     dueManuallyEdited,
     activeProductId,
+    activeMeta.disableDueDate,
     activeMeta.defaultDueDays,
     activeMeta.calculatedDueDays,
     activeMeta.defaultDueDaysOnFreeze,
@@ -388,17 +426,20 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     priceMode,
   ]);
 
-  // Populate measurement draft if a variant is selected and loaded.
+  // Populate variant (and variable item) measurement drafts if a variant is selected and loaded.
   useEffect(() => {
-    if (!variantId || userEditedVarMeasRef.current) return;
+    if (!variantId) return;
     const match = variants.find((v) => v.id === variantId);
-    if (match) {
-      const draft = measurementDraftFromVariant(match);
-      if (draft.type && draft.unit && draft.value) {
-        setVariantMeasurement(draft);
-      }
+    if (!match) return;
+    const draft = measurementDraftFromVariant(match);
+    if (!hasPositiveMeasurement(draft)) return;
+    if (!userEditedVarMeasRef.current) {
+      setVariantMeasurement(draft);
     }
-  }, [variantId, variants]);
+    if (effectiveUseItemMeasurements && !userEditedItemMeasRef.current) {
+      setItemMeasurement(draft);
+    }
+  }, [variantId, variants, effectiveUseItemMeasurements]);
 
   const handleBarcodeScan = async (raw: string) => {
     const trimmed = raw.trim();
@@ -410,14 +451,14 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       setPrimaryBarcode(trimmed);
       setScanTarget(null);
       setShowVariantSection(true);
-      setStatusMsg(`Captured barcode ${trimmed}`);
+      setStatusMsg(t("shopping.review.capturedBarcode", { code: trimmed }));
       return;
     }
     if (scanTarget === "second_barcode") {
       setSecondBarcode(trimmed);
       setScanTarget(null);
       setShowVariantSection(true);
-      setStatusMsg(`Captured second barcode ${trimmed}`);
+      setStatusMsg(t("shopping.review.capturedSecondBarcode", { code: trimmed }));
       return;
     }
 
@@ -432,7 +473,10 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       if (res.kind === "barcode") {
         if (res.product.id !== activeProductId) {
           setErrorMsg(
-            `Scanned barcode belongs to ${res.product.name}, not ${activeProductName}.`
+            t("shopping.review.wrongProductBarcode", {
+              actual: res.product.name,
+              expected: activeProductName,
+            })
           );
           return;
         }
@@ -444,24 +488,30 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         if (suggested > 1 && quantity === 1) {
           setQuantity(suggested);
         }
-        const matchedVar = variants.find((v) => v.id === res.variant_id);
+        const matchedVar = res.variant ?? variants.find((v) => v.id === res.variant_id) ?? null;
         if (matchedVar) {
-          setVariantMeasurement(measurementDraftFromVariant(matchedVar));
+          setVariantMeasurement(measurementFromEntity(matchedVar));
+        }
+        if (effectiveUseItemMeasurements && !userEditedItemMeasRef.current) {
+          setItemMeasurement(resolveItemMeasurementDraft(productMeasSource, matchedVar));
         }
         setShowVariantSection(true);
         setUpcHint(null);
-        setStatusMsg(`Matched variant: ${res.variant_name}`);
+        setStatusMsg(t("shopping.review.matchedVariant", { name: res.variant_name }));
         return;
       }
 
       if (res.kind === "product" || res.kind === "item") {
         if (res.product.id !== activeProductId) {
           setErrorMsg(
-            `Scanned code belongs to ${res.product.name}, not ${activeProductName}.`
+            t("shopping.review.wrongProductCode", {
+              actual: res.product.name,
+              expected: activeProductName,
+            })
           );
           return;
         }
-        setStatusMsg(`Confirmed ${res.product.name}`);
+        setStatusMsg(t("shopping.review.confirmedProduct", { name: res.product.name }));
         return;
       }
 
@@ -501,6 +551,13 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               setVariantMeasurement(llmMeas);
             }
             if (
+              effectiveUseItemMeasurements &&
+              !userEditedItemMeasRef.current &&
+              hasPositiveMeasurement(llmMeas)
+            ) {
+              setItemMeasurement(llmMeas);
+            }
+            if (
               !userEditedVarNameRef.current &&
               !title &&
               classified.classification.product_name
@@ -508,10 +565,10 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               setVariantName(classified.classification.product_name);
             }
           }
-          setStatusMsg(`Captured barcode ${trimmed} — ready to save variant details.`);
+          setStatusMsg(t("shopping.review.capturedBarcodeReady", { code: trimmed }));
         } catch {
           if (lookupSeqRef.current === seq) {
-            setStatusMsg(`Captured barcode ${trimmed}`);
+            setStatusMsg(t("shopping.review.capturedBarcode", { code: trimmed }));
           }
         } finally {
           if (lookupSeqRef.current === seq) {
@@ -521,11 +578,11 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         return;
       }
 
-      setStatusMsg(`No barcode match for "${trimmed}"`);
+      setStatusMsg(t("shopping.review.noBarcodeMatch", { code: trimmed }));
     } catch (err) {
       if (lookupSeqRef.current === seq) {
         setLookupPhase("idle");
-        setErrorMsg(err instanceof Error ? err.message : "Scan lookup failed");
+        setErrorMsg(err instanceof Error ? err.message : t("shopping.review.scanLookupFailed"));
       }
     }
   };
@@ -538,10 +595,10 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     if (parsedPriceInput === "invalid") {
       setErrorMsg(
         priceMode === "total"
-          ? "Enter a valid non-negative total price."
+          ? t("shopping.review.invalidTotalPrice")
           : priceMode === "unit"
-            ? "Enter a valid non-negative unit price."
-            : "Enter a valid non-negative item price."
+            ? t("shopping.review.invalidUnitPrice")
+            : t("shopping.review.invalidItemPrice")
       );
       return;
     }
@@ -552,7 +609,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       return Number.isFinite(n) && n > 0 ? n : null;
     })();
     if (priceMode === "unit" && parsedPriceInput !== null && measurementValue == null) {
-      setErrorMsg("Enter a positive measurement value for Unit price.");
+      setErrorMsg(t("shopping.review.unitPriceRequiresMeasurement"));
       return;
     }
     const parsedItemPrice = computeItemPriceMinorUnits(
@@ -612,7 +669,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               item_price_cents: parsedItemPrice,
               quantity,
               purchased_on_date: purchasedOn || null,
-              due_on_date: dueOn || null,
+              due_on_date: activeMeta.disableDueDate ? null : dueOn || null,
               going_to_freezer: goingToFreezer,
               notes: notes.trim() || null,
               label_print_mode: labelPrintMode,
@@ -663,7 +720,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               item_price_cents: parsedItemPrice,
               quantity,
               purchased_on_date: purchasedOn || localTodayISO(),
-              due_on_date: dueOn || null,
+              due_on_date: activeMeta.disableDueDate ? null : dueOn || null,
               going_to_freezer: goingToFreezer,
               notes: notes.trim() || null,
               label_print_mode: labelPrintMode,
@@ -694,7 +751,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         onClose();
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to save item details");
+      setErrorMsg(err instanceof Error ? err.message : t("shopping.review.saveFailed"));
     } finally {
       setSubmitting(false);
     }
@@ -714,34 +771,29 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
 
   const headerTitle =
     target.kind === "queue"
-      ? `Review ${queueIndex + 1} of ${queueItems.length}`
+      ? t("shopping.review.titleQueue", { current: queueIndex + 1, total: queueItems.length })
       : target.kind === "add_from_list"
-        ? `Add ${activeProductName} to Cart`
+        ? t("shopping.review.titleAddFromList", { name: activeProductName })
         : activeCartItem && !activeCartItem.details_confirmed
-          ? `Review ${activeProductName}`
-          : `Edit ${activeProductName}`;
+          ? t("shopping.review.titleReview", { name: activeProductName })
+          : t("shopping.review.titleEdit", { name: activeProductName });
 
   const submitLabel = submitting
-    ? "Saving..."
+    ? t("common.saving")
     : target.kind === "queue"
       ? isQueueLast
-        ? "Save & Finish & Print"
-        : "Save & Next"
+        ? t("shopping.review.submitSaveFinishPrint")
+        : t("shopping.review.submitSaveNext")
       : target.kind === "add_from_list"
-        ? `Add to Cart (${quantity})`
-        : "Save Details";
+        ? t("shopping.review.submitAddToCart", { count: quantity })
+        : t("shopping.review.submitSaveDetails");
 
   if (target.kind === "queue" && !activeCartItem) {
     return null;
   }
 
   return (
-    <ModalBackdrop
-      onClose={onClose}
-      ariaLabel={headerTitle}
-      className="flex items-end justify-center sm:items-center"
-    >
-      <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:rounded-2xl">
+    <ModalSheet onClose={onClose} ariaLabel={headerTitle}>
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div className="min-w-0">
@@ -751,12 +803,12 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               </h2>
               {activeCartItem && !activeCartItem.details_confirmed && (
                 <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                  Needs details
+                  {t("shopping.review.needsDetailsBadge")}
                 </span>
               )}
               {activeCartItem && activeCartItem.details_confirmed && (
                 <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                  Confirmed
+                  {t("shopping.review.confirmedBadge")}
                 </span>
               )}
             </div>
@@ -769,7 +821,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close review modal"
+            aria-label={t("shopping.review.closeAria")}
             className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -782,7 +834,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
             active={true}
             defaultCameraEnabled={false}
             allowQrCodes={false}
-            placeholder="Scan package barcode to enrich variant & dates..."
+            placeholder={t("shopping.review.scannerPlaceholder")}
             onScan={handleBarcodeScan}
           />
 
@@ -791,8 +843,8 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               <span>
                 {lookupPhase === "upc"
-                  ? "Looking up barcode..."
-                  : "Extracting variant details..."}
+                  ? t("shopping.review.lookingUpBarcode")
+                  : t("shopping.review.extractingVariant")}
               </span>
             </div>
           )}
@@ -816,6 +868,8 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
           )}
 
           <PurchaseItemForm
+            formId="cart-review-modal-form"
+            hideSubmit
             heading={activeProductName}
             destination="cart"
             creatingNew={false}
@@ -844,6 +898,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               setDueOn(val);
               setDueManuallyEdited(true);
             }}
+            disableDueDate={activeMeta.disableDueDate}
             labelPrintMode={labelPrintMode}
             onLabelPrintModeChange={setLabelPrintMode}
             goingToFreezer={goingToFreezer}
@@ -890,10 +945,13 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               if (id != null) {
                 setVariantCustomFields({});
               }
-              const match = variants.find((v) => v.id === id);
+              const match = id != null ? variants.find((v) => v.id === id) ?? null : null;
               if (match) {
                 setVariantName(match.name === "Default" ? "" : match.name);
                 setVariantMeasurement(measurementDraftFromVariant(match));
+              }
+              if (effectiveUseItemMeasurements && !userEditedItemMeasRef.current) {
+                setItemMeasurement(resolveItemMeasurementDraft(productMeasSource, match));
               }
             }}
             showVariantSection={showVariantSection}
@@ -915,36 +973,60 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
             onVariantMeasurementChange={(next) => {
               userEditedVarMeasRef.current = true;
               setVariantMeasurement(next);
+              if (
+                effectiveUseItemMeasurements &&
+                variantId == null &&
+                !userEditedItemMeasRef.current
+              ) {
+                setItemMeasurement(
+                  hasPositiveMeasurement(next)
+                    ? next
+                    : resolveItemMeasurementDraft(productMeasSource, null)
+                );
+              }
             }}
             scanTarget={scanTarget}
             onToggleScanTarget={setScanTarget}
             submitLabel={submitLabel}
             submitDisabled={submitting}
-            footer={
-              target.kind === "queue" ? (
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleSkip}
-                    disabled={submitting}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                  >
-                    <SkipForward className="h-3.5 w-3.5" />
-                    Skip
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="inline-flex flex-1 items-center justify-center rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-                  >
-                    {submitLabel}
-                  </button>
-                </div>
-              ) : undefined
-            }
           />
         </div>
-      </div>
-    </ModalBackdrop>
+
+        <div
+          data-testid="cart-review-modal-footer"
+          className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-950"
+        >
+          {target.kind === "queue" ? (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleSkip}
+                disabled={submitting}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+                {t("shopping.review.skip")}
+              </button>
+              <button
+                type="submit"
+                form="cart-review-modal-form"
+                disabled={submitting}
+                className="inline-flex flex-1 items-center justify-center rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                {submitLabel}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="submit"
+              form="cart-review-modal-form"
+              disabled={submitting}
+              className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-indigo-500"
+            >
+              {submitLabel}
+            </button>
+          )}
+        </div>
+    </ModalSheet>
   );
 };

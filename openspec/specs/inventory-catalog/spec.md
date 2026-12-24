@@ -41,7 +41,7 @@ The system SHALL support nested `Category` and `Location` trees via optional `pa
 - **THEN** the system rejects the request with HTTP 422 Unprocessable Entity and leaves the hierarchy unchanged
 
 ### Requirement: Products, variants, and retail barcodes
-The system SHALL store `Product` records with a category, default location, optional single measurement type (volume, weight, length, or count—using nullable `count_value` and `count_unit` with `"ct"` as the valid unit), `use_item_measurements` (boolean defaulting to `false`), due-date defaults (`default_due_days`, `default_due_days_on_open`, `default_due_days_on_freeze`, `default_due_days_on_thaw`, `use_average_for_due_date`), `label_print_mode` (`none`, `single`, `per_item`), `minimum_value`, and `manually_added_to_shopping_list`. When `use_item_measurements` is `true`, a `Product` MAY store a unit-only default measurement (`unit` set with `value = null`) in addition to a valued measurement or no measurement; when `use_item_measurements` is `false`, a `Product` measurement MUST provide both a positive `value` and a valid `unit`. Toggling `use_item_measurements` from `false` to `true` on an existing product with a fixed product measurement SHALL preserve the product's `unit`, clear its product `value` to `null`, and atomically backfill that prior product measurement onto existing `items` of that product that have neither an item measurement nor a variant measurement. Creating a new product or renaming an existing product to a name that matches another existing product case-insensitively (after trimming whitespace) SHALL be rejected with HTTP 409 Conflict including the conflicting product's `id` and `name`. Editing non-name fields of an existing product without changing its normalized name SHALL be permitted even if a pre-existing legacy duplicate exists in the database. Each `Product` MAY have multiple `Variant` records (with optional measurement overrides, including `count_value` and `count_unit`), and each `Variant` MAY have multiple globally unique `Barcode` records with a `default_quantity`. Purchase workflow (`POST /api/workflows/purchase`) and shopping cart (`POST /api/shopping/cart`, `PATCH /api/shopping/cart/{cartItemId}`) endpoints SHALL also accept optional `variant_count_value` and `variant_count_unit` alongside existing variant measurement fields. Creating a variant via `POST /api/products/:id/variants` SHALL accept an optional `barcodes` array (`[{ barcode, default_quantity }]`) persisted atomically in the same transaction, rejecting blank barcodes with HTTP 422 Unprocessable Entity and duplicate barcodes with HTTP 409 Conflict while rolling back the variant creation. API responses that serialize `Variant` records (including `GET /api/products/:id` and variant creation/update responses) SHALL always include the `barcodes` field as a JSON array (`[]` when the variant has no barcodes) rather than omitting it.
+The system SHALL store `Product` records with a category, default location, optional single measurement type (volume, weight, length, or count—using nullable `count_value` and `count_unit` with `"ct"` as the valid unit), `use_item_measurements` (boolean defaulting to `false`), `disable_due_date` (boolean defaulting to `false`), due-date defaults (`default_due_days`, `default_due_days_on_open`, `default_due_days_on_freeze`, `default_due_days_on_thaw`, `use_average_for_due_date`), `label_print_mode` (`none`, `single`, `per_item`), `minimum_value`, and `manually_added_to_shopping_list`. Updating `disable_due_date` SHALL be non-destructive: setting `disable_due_date` to `true` SHALL preserve any stored `default_due_days`, `default_due_days_on_open`, `default_due_days_on_freeze`, `default_due_days_on_thaw`, and `use_average_for_due_date` values on the product (as well as existing `items.due_on_date` values) so re-enabling due dates restores prior settings. Omitting `disable_due_date` on create or update requests SHALL default it to `false` for backwards compatibility. When `use_item_measurements` is `true`, a `Product` MAY store a unit-only default measurement (`unit` set with `value = null`) in addition to a valued measurement or no measurement; when `use_item_measurements` is `false`, a `Product` measurement MUST provide both a positive `value` and a valid `unit`. Toggling `use_item_measurements` from `false` to `true` on an existing product with a fixed product measurement SHALL preserve the product's `unit`, clear its product `value` to `null`, and atomically backfill that prior product measurement onto existing `items` of that product that have neither an item measurement nor a variant measurement. Creating a new product or renaming an existing product to a name that matches another existing product case-insensitively (after trimming whitespace) SHALL be rejected with HTTP 409 Conflict including the conflicting product's `id` and `name`. Editing non-name fields of an existing product without changing its normalized name SHALL be permitted even if a pre-existing legacy duplicate exists in the database. Each `Product` MAY have multiple `Variant` records (with optional measurement overrides, including `count_value` and `count_unit`), and each `Variant` MAY have multiple globally unique `Barcode` records with a `default_quantity`. Purchase workflow (`POST /api/workflows/purchase`) and shopping cart (`POST /api/shopping/cart`, `PATCH /api/shopping/cart/{cartItemId}`) endpoints SHALL also accept optional `variant_count_value` and `variant_count_unit` alongside existing variant measurement fields. Creating a variant via `POST /api/products/:id/variants` SHALL accept an optional `barcodes` array (`[{ barcode, default_quantity }]`) persisted atomically in the same transaction, rejecting blank barcodes with HTTP 422 Unprocessable Entity and duplicate barcodes with HTTP 409 Conflict while rolling back the variant creation. API responses that serialize `Variant` records (including `GET /api/products/:id` and variant creation/update responses) SHALL always include the `barcodes` field as a JSON array (`[]` when the variant has no barcodes) rather than omitting it.
 
 #### Scenario: Enforce unique retail barcode
 - **WHEN** a user attempts to associate a retail barcode that already exists on another variant
@@ -66,6 +66,12 @@ The system SHALL store `Product` records with a category, default location, opti
 #### Scenario: Enabling use_item_measurements on an existing fixed-measurement product backfills items
 - **WHEN** an existing product has `use_item_measurements: false`, `weight_value: 1`, `weight_unit: "lb"`, one item with no item/variant measurement, and another item with a `2 lb` variant, and a client sends `PATCH /api/products/{id}` with `use_item_measurements: true`
 - **THEN** in one transaction the system sets `use_item_measurements = true` and `weight_value = null` while keeping `weight_unit = "lb"` on the product, backfills `weight_value = 1, weight_unit = "lb"` onto the unmeasured item, and leaves the variant-measured item's item measurement unset
+
+#### Scenario: Disabling due dates on a product is non-destructive and defaults false when omitted
+- **WHEN** an existing product has `default_due_days: 14`, `default_due_days_on_open: 5`, `default_due_days_on_freeze: 90`, `default_due_days_on_thaw: 3`, and `use_average_for_due_date: false`, and a client sends `PATCH /api/products/{id}` with `disable_due_date: true`
+- **THEN** the system persists `disable_due_date = true` while preserving all stored due-day defaults and existing items' `due_on_date` values
+- **AND** subsequently sending `PATCH /api/products/{id}` with `disable_due_date: false` restores active due-date tracking using the preserved settings
+- **AND** creating a product via `POST /api/products`, `POST /api/workflows/purchase` (`new_product`), or `POST /api/shopping/cart` (`new_product`) without `disable_due_date` persists `disable_due_date = false`
 
 #### Scenario: Reject creating a product with an exact case-insensitive duplicate name
 - **WHEN** a product named `"Mustard, Dijon"` exists and a client submits `POST /api/products` or `POST /api/workflows/purchase` (with `new_product`) using `"  mustard, dijon  "`
@@ -92,14 +98,21 @@ The system SHALL store `Product` records with a category, default location, opti
 - **THEN** the system returns HTTP 409 Conflict and rolls back the transaction so neither the variant nor the first barcode is persisted
 
 ### Requirement: Individual item lifecycle and due-date rules
-The system SHALL track physical units as `Item` records with integer primary keys, optional `legacy_uuid`, `product_id`, optional `variant_id`, `location_id`, optional `store_id` (with derived `store_name`), optional `price_cents` (integer minor units), optional single per-item measurement (`volume_value`/`volume_unit`, `weight_value`/`weight_unit`, `length_value`/`length_unit`, or `count_value`/`count_unit`), purchase/open/due/consumed dates, optional `consumed_reason` (`"used"`, `"spoiled"`, `"missing"`, or `null` when in stock), and `notes`. `Product` and `Location` records SHALL use integer IDs and optional unique `legacy_uuid`. When `use_average_for_due_date` is enabled on a product, the system SHALL expose its rolling-average `calculated_due_days` from the last `due_date_average_count` purchases. Updating an item via `PATCH /api/items/:id` with a `notes` field SHALL trim leading and trailing whitespace and store `null` when the resulting value is empty or explicitly `null`. Updating an item via `PATCH /api/items/:id` SHALL also allow setting or clearing `store_id`, `price_cents`, and item measurement fields (rejecting unknown `store_id`, negative `price_cents`, invalid/incomplete/non-positive item measurements, or multi-type measurements with HTTP 422), and setting or clearing `consumed_reason` (`"used"`, `"spoiled"`, `"missing"`) when `consumed_on_date` is set (automatically clearing `consumed_reason` to `null` whenever `consumed_on_date` is cleared). Bulk updating items via `POST /api/items/bulk` (`action: "update"`) SHALL accept a partial `fields` object (`variant_id`, `location_id`, `store_id`, `price_cents`, item measurement fields, `purchased_on_date`, `opened_on_date`, `due_on_date`, `notes`), updating only keys present in `fields`, validating referenced IDs, non-negative prices, and measurements with HTTP 422 before committing, applying freeze/thaw due-date recalculation (and label reprint collection) when `location_id` changes without an explicit `due_on_date` key in `fields`, and trimming/clearing `notes`. Opening an item via `POST /api/items/:id/open` SHALL NOT overwrite `opened_on_date` or `due_on_date` (and SHALL NOT trigger label reprints) when the item already has `opened_on_date` set, returning HTTP 200 with `already_opened: true` and the unchanged item; a fresh open SHALL return HTTP 200 with `already_opened: false`. Bulk opening via `POST /api/items/bulk` (`action: "open"`) SHALL skip items that already have `opened_on_date` or `consumed_on_date` set.
+The system SHALL track physical units as `Item` records with integer primary keys, optional `legacy_uuid`, `product_id`, optional `variant_id`, `location_id`, optional `store_id` (with derived `store_name`), optional `price_cents` (integer minor units), optional single per-item measurement (`volume_value`/`volume_unit`, `weight_value`/`weight_unit`, `length_value`/`length_unit`, or `count_value`/`count_unit`), purchase/open/due/consumed dates, optional `consumed_reason` (`"used"`, `"spoiled"`, `"missing"`, or `null` when in stock), and `notes`. `Product` and `Location` records SHALL use integer IDs and optional unique `legacy_uuid`. When `use_average_for_due_date` is enabled on a product and `disable_due_date` is `false`, the system SHALL expose its rolling-average `calculated_due_days` from the last `due_date_average_count` purchases. When `disable_due_date` is `true` on a product, the system SHALL return `calculated_due_days: null`, skip automatic due-date calculation on item creation, purchase, open, freezer/thaw transfer, and bulk location update (without triggering due-date-change label reprints), and omit due dates from printed item labels even if a legacy item retains a stored `due_on_date`. Updating an item via `PATCH /api/items/:id` with a `notes` field SHALL trim leading and trailing whitespace and store `null` when the resulting value is empty or explicitly `null`. Updating an item via `PATCH /api/items/:id` SHALL also allow setting or clearing `store_id`, `price_cents`, and item measurement fields (rejecting unknown `store_id`, negative `price_cents`, invalid/incomplete/non-positive item measurements, or multi-type measurements with HTTP 422), and setting or clearing `consumed_reason` (`"used"`, `"spoiled"`, `"missing"`) when `consumed_on_date` is set (automatically clearing `consumed_reason` to `null` whenever `consumed_on_date` is cleared). Bulk updating items via `POST /api/items/bulk` (`action: "update"`) SHALL accept a partial `fields` object (`variant_id`, `location_id`, `store_id`, `price_cents`, item measurement fields, `purchased_on_date`, `opened_on_date`, `due_on_date`, `notes`), updating only keys present in `fields`, validating referenced IDs, non-negative prices, and measurements with HTTP 422 before committing, applying freeze/thaw due-date recalculation (and label reprint collection) when `location_id` changes without an explicit `due_on_date` key in `fields` (unless the product has `disable_due_date = true`), and trimming/clearing `notes`. Opening an item via `POST /api/items/:id/open` SHALL NOT overwrite `opened_on_date` or `due_on_date` (and SHALL NOT trigger label reprints) when the item already has `opened_on_date` set, returning HTTP 200 with `already_opened: true` and the unchanged item; a fresh open SHALL return HTTP 200 with `already_opened: false`. Bulk opening via `POST /api/items/bulk` (`action: "open"`) SHALL skip items that already have `opened_on_date` or `consumed_on_date` set.
 
 #### Scenario: Automatic due-date calculation on purchase
-- **WHEN** an item is created without an explicit `due_on_date` and the product has `use_average_for_due_date` enabled
+- **WHEN** an item is created without an explicit `due_on_date` and the product has `use_average_for_due_date` enabled and `disable_due_date` is `false`
 - **THEN** the system computes `due_on_date` from the average offset of the most recent `N` items (where `N` is the instance `due_date_average_count` setting, defaulting to 3), falling back to `default_due_days`
 
+#### Scenario: Disabled due dates suppress calculation, reprints, and label due dates
+- **WHEN** a product has `disable_due_date = true` (even with saved `default_due_days`, `default_due_days_on_open`, `default_due_days_on_freeze`, `default_due_days_on_thaw`, or `use_average_for_due_date = true`)
+- **THEN** `GET /api/products/:id` returns `calculated_due_days: null`
+- **AND** creating or purchasing an item without an explicit `due_on_date` stores `due_on_date = null`
+- **AND** opening the item or transferring it between freezer and non-freezer locations (single, workflow, or bulk update) leaves `due_on_date` unchanged and does not trigger due-date-change label reprints
+- **AND** printing a label for an item of that product omits any due date even if the item has a legacy stored `due_on_date`
+
 #### Scenario: Opening an item recalculates due date
-- **WHEN** an unopened item is marked opened via `POST /api/items/:id/open` and its product defines `default_due_days_on_open`
+- **WHEN** an unopened item is marked opened via `POST /api/items/:id/open` and its product defines `default_due_days_on_open` with `disable_due_date = false`
 - **THEN** the system sets `opened_on_date`, updates `due_on_date` based on the open date plus `default_due_days_on_open` when earlier than the existing due date (or when unset), and returns HTTP 200 with `already_opened: false`
 
 #### Scenario: Re-opening an already-opened item preserves dates and reports already_opened
@@ -111,11 +124,11 @@ The system SHALL track physical units as `Item` records with integer primary key
 - **THEN** only the unopened item is marked opened (and counted in `processed`), while the already-opened item's `opened_on_date` and `due_on_date` remain unchanged
 
 #### Scenario: Freezing or thawing recalculates due date
-- **WHEN** an item is transferred into a location with `is_freezer=true` from a non-freezer location (or vice versa)
+- **WHEN** an item is transferred into a location with `is_freezer=true` from a non-freezer location (or vice versa) and its product has `disable_due_date = false`
 - **THEN** the system updates `due_on_date` using `default_due_days_on_freeze` or `default_due_days_on_thaw` when configured on the product
 
 #### Scenario: Calculated rolling-average due days exposed on product
-- **WHEN** a product has `use_average_for_due_date = true` and recent purchased items with offsets of 10, 12, and 8 days (with `due_date_average_count = 3`)
+- **WHEN** a product has `use_average_for_due_date = true`, `disable_due_date = false`, and recent purchased items with offsets of 10, 12, and 8 days (with `due_date_average_count = 3`)
 - **THEN** `GET /api/products/:id` returns `calculated_due_days = 10`
 
 #### Scenario: Updating and clearing item notes
@@ -143,7 +156,7 @@ The system SHALL track physical units as `Item` records with integer primary key
 - **THEN** both items have `store_id`, `price_cents`, trimmed `notes`, and cleared `opened_on_date` updated in one transaction, omitted keys (`variant_id`, `location_id`, `purchased_on_date`, `due_on_date`, and item measurement fields) remain unchanged on each item, and the response returns HTTP 200 with `processed: 2`
 
 #### Scenario: Bulk update with location change preserves explicit due date or applies freeze/thaw rules
-- **WHEN** a client sends `POST /api/items/bulk` with `action: "update"` updating `location_id` into a freezer location without `due_on_date` in `fields`
+- **WHEN** a client sends `POST /api/items/bulk` with `action: "update"` updating `location_id` into a freezer location without `due_on_date` in `fields` on a product with `disable_due_date = false`
 - **THEN** the system recalculates `due_on_date` using freeze/thaw rules and includes any resulting label `pdf_urls` / `print_warnings`
 - **AND** when `due_on_date` is also present in `fields`, the explicit `due_on_date` takes precedence over freeze/thaw recalculation
 
@@ -152,11 +165,15 @@ The system SHALL track physical units as `Item` records with integer primary key
 - **THEN** the system returns HTTP 422 Unprocessable Entity and leaves all items unchanged
 
 ### Requirement: Authenticated item listing for integrations
-The system SHALL provide `GET /api/items` for authenticated clients, returning an `items` array whose entries contain `id`, `product_id`, `product_name`, `name`, `variant_id`, `variant_name`, `location_id`, `location_name`, `status`, `due_on_date`, `opened_on_date`, `consumed_on_date`, `consumed_reason`, `notes`, `custom_fields`, and `created_at`. `custom_fields` SHALL contain resolved effective non-sensitive custom field values (`Product` defaults overlaid by `Variant` overrides plus `Item` values, and `{}` when empty) and SHALL omit all `sensitive` fields. Results SHALL use deterministic next-due ordering and SHALL be `[]` when no items match.
+The system SHALL provide `GET /api/items` for authenticated clients, returning an `items` array whose entries contain `id`, `product_id`, `product_name`, `name`, `variant_id`, `variant_name`, `location_id`, `location_name`, `status`, `due_on_date`, `opened_on_date`, `consumed_on_date`, `consumed_reason`, `notes`, `custom_fields`, and `created_at`. For items belonging to products with `disable_due_date = true`, `GET /api/items` SHALL return `due_on_date: null` even if a legacy item row retains a stored date, and SHALL sort them after items with effective due dates. `custom_fields` SHALL contain resolved effective non-sensitive custom field values (`Product` defaults overlaid by `Variant` overrides plus `Item` values, and `{}` when empty) and SHALL omit all `sensitive` fields. Results SHALL use deterministic next-due ordering and SHALL be `[]` when no items match.
 
 #### Scenario: Default item response supports calendar and notification clients
 - **WHEN** an authenticated client requests `GET /api/items` and unconsumed items exist
 - **THEN** the system returns HTTP 200 with every matching item's integer `id` and `product_id`, string `product_name` (strictly the product's name) and `status`, nullable string `name`, nullable integer `variant_id`, nullable string `variant_name`, integer-or-null `location_id`, hierarchy-aware string-or-null `location_name`, nullable ISO date strings `due_on_date`, `opened_on_date`, and `consumed_on_date`, nullable `consumed_reason` (`null` while in stock), nullable `notes`, non-sensitive `custom_fields` object (`{}` when empty), and an RFC3339 `created_at` timestamp
+
+#### Scenario: Disabled-product items emit null due_on_date in integration listing
+- **WHEN** a product has `disable_due_date = true` and a legacy item row still stores `due_on_date = "2026-12-01"`, and an authenticated client requests `GET /api/items`
+- **THEN** that item is returned with `"due_on_date": null` and sorted after items with active due dates
 
 #### Scenario: Resolved custom_fields merges product, variant, and item values while omitting sensitive fields
 - **WHEN** an item belongs to a product with `calories: 180`, a variant overriding `calories: 220`, an item-scoped non-sensitive field `note_tag: "snack"`, and a sensitive field `pin: "0451"`, and a client requests `GET /api/items`
@@ -164,7 +181,7 @@ The system SHALL provide `GET /api/items` for authenticated clients, returning a
 
 #### Scenario: Items have deterministic next-due ordering
 - **WHEN** multiple items match the request
-- **THEN** the system orders them by `due_on_date` ascending, places items without a due date after dated items, and breaks remaining ties by item `id` ascending
+- **THEN** the system orders them by effective `due_on_date` ascending, places items without an effective due date (including disabled-product items) after dated items, and breaks remaining ties by item `id` ascending
 
 #### Scenario: Empty inventory returns an empty array
 - **WHEN** an authenticated client requests `GET /api/items` and no items match
@@ -198,7 +215,7 @@ The system SHALL track an optional `consumed_reason` (`"used"`, `"spoiled"`, or 
 - **THEN** the response includes `recent_consumed` containing the 20 most recently consumed items ordered by `consumed_on_date DESC, id DESC` with their `consumed_reason` and metadata
 
 ### Requirement: Item list filters and date semantics
-`GET /api/items` SHALL support combinable `status`, `product_id`, `location_id`, `due_after`, `due_before`, `consumed_after`, and `consumed_before` filters. Date bounds SHALL be inclusive `YYYY-MM-DD` calendar dates compared directly with `due_on_date` or `consumed_on_date`, without timezone conversion, and malformed filters SHALL return HTTP 400.
+`GET /api/items` SHALL support combinable `status`, `product_id`, `location_id`, `due_after`, `due_before`, `consumed_after`, and `consumed_before` filters. Date bounds SHALL be inclusive `YYYY-MM-DD` calendar dates compared directly with `due_on_date` or `consumed_on_date`, without timezone conversion, and malformed filters SHALL return HTTP 400. When `due_after` or `due_before` is supplied, items belonging to products with `disable_due_date = true` SHALL be excluded even if a legacy row retains a stored `due_on_date`.
 
 #### Scenario: Default and in-stock lifecycle filters
 - **WHEN** a client omits `status` or requests `status=in_stock`
@@ -214,11 +231,11 @@ The system SHALL track an optional `consumed_reason` (`"used"`, `"spoiled"`, or 
 
 #### Scenario: Inclusive due-date range has no timezone shift
 - **WHEN** a client requests `due_after=2026-12-01&due_before=2026-12-07`
-- **THEN** the system includes items due from `2026-12-01` through `2026-12-07` inclusively, excludes items with no due date, and performs no client- or server-timezone conversion on either bound
+- **THEN** the system includes items due from `2026-12-01` through `2026-12-07` inclusively, excludes items with no due date or whose product has `disable_due_date = true`, and performs no client- or server-timezone conversion on either bound
 
 #### Scenario: Single due-date bound also excludes undated items
 - **WHEN** a client supplies only `due_after` or only `due_before`
-- **THEN** the system applies that inclusive bound and excludes items whose `due_on_date` is `null`
+- **THEN** the system applies that inclusive bound and excludes items whose `due_on_date` is `null` or whose product has `disable_due_date = true`
 
 #### Scenario: Inclusive consumed-date range excludes unconsumed items
 - **WHEN** a client requests `status=consumed&consumed_after=2026-12-01&consumed_before=2026-12-07` (or supplies only one of `consumed_after` or `consumed_before` with `status=all`)
@@ -229,7 +246,7 @@ The system SHALL track an optional `consumed_reason` (`"used"`, `"spoiled"`, or 
 - **THEN** the system rejects the request with HTTP 400 and the standard JSON error response without returning partial results
 
 ### Requirement: Shopping list and stock status filters
-The system SHALL compute stock counts from unconsumed items (`consumed_on_date IS NULL`), determine each product's `next_due_on_date` and `next_location_name` from the unconsumed item with the soonest due date (treating unset due dates last and breaking ties by first entered), identify low-stock (`in_stock_count < minimum_value`), overdue, and due-soon products, and include a product on the shopping list when `manually_added_to_shopping_list` is true or it is low stock.
+The system SHALL compute stock counts from unconsumed items (`consumed_on_date IS NULL`), determine each product's `next_due_on_date` and `next_location_name` from the unconsumed item with the soonest due date (treating unset due dates last and breaking ties by first entered), identify low-stock (`in_stock_count < minimum_value`), overdue, and due-soon products, and include a product on the shopping list when `manually_added_to_shopping_list` is true or it is low stock. When a product has `disable_due_date = true`, the system SHALL expose `next_due_on_date: null`, `due_soon: false`, and `overdue: false` across catalog, resolve, and summary responses and determine `next_location_name` and `next_item_id` using FIFO entry order (`id ASC`).
 
 #### Scenario: Low-stock product appears on shopping list
 - **WHEN** a product has `minimum_value = 2` and 1 unconsumed item
@@ -242,6 +259,11 @@ The system SHALL compute stock counts from unconsumed items (`consumed_on_date I
 #### Scenario: Tie-breaking when due dates are equal or unset
 - **WHEN** a product has two unconsumed items with no due date (or the same due date), with item 1 entered first in `"Kitchen"` and item 2 entered later in `"Garage"`
 - **THEN** the product's `next_location_name` is `"Kitchen"` (the first item entered)
+
+#### Scenario: Disabled due dates suppress next due, due-soon, and overdue status
+- **WHEN** a product has `disable_due_date = true` and an unconsumed legacy item with `due_on_date` in the past
+- **THEN** catalog, resolve, and summary responses return `next_due_on_date: null`, `due_soon: false`, and `overdue: false` for that product
+- **AND** filtering products by `overdue` or `due_soon` excludes that product
 
 ### Requirement: Product list sorting
 `GET /api/products` SHALL support sorting results via the `sort` query parameter across all six inventory table columns: `name` (default), `category`, `location`, `stock`, `due_date`, and `shopping_list`. Unknown or omitted `sort` values SHALL preserve the default order (case-insensitive `name` ascending, or fuzzy search relevance when `q` is non-empty).
@@ -267,7 +289,7 @@ The system SHALL compute stock counts from unconsumed items (`consumed_on_date I
 - **THEN** products with `on_shopping_list = true` appear before products with `on_shopping_list = false`, with shopping-list products ordered by `low_stock_amount` descending (higher shortage first, manually added with no shortage after) and remaining ties broken by `name` ascending (case-insensitive)
 
 ### Requirement: Fuzzy product search
-The system SHALL support case-insensitive fuzzy and multi-word search on `GET /api/products?q=...`. Text queries SHALL strip punctuation, match via trigram similarity (`>= 0.3`), per-word typo similarity (`>= 0.4` for 3+ char tokens), or all-keyword substrings in any order, return empty if punctuation-only, and sort by tier (exact → prefix → whole-word → substring → fuzzy), similarity desc, then name asc (unless an explicit non-name `sort` of `category`, `location`, `stock`, `due_date`, or `shopping_list` is requested). Numeric 8–14 digit queries SHALL check barcodes first.
+The system SHALL support case-insensitive fuzzy and multi-word search on `GET /api/products?q=...`. Text queries SHALL strip punctuation, match via trigram similarity (`>= 0.3`), per-word typo similarity (`>= 0.4` for 3+ char tokens), or all-keyword substrings in any order, return empty if punctuation-only, and sort by tier (exact → prefix → whole-word → substring → fuzzy), similarity desc, then name asc (unless an explicit non-name `sort` of `category`, `location`, `stock`, `due_date`, or `shopping_list` is requested). Numeric 8–14 digit queries SHALL check barcodes first (including leading-zero-normalized UPC/EAN equivalents). For any non-empty query outside the 8–14 digit numeric path, the system SHALL also check for an exact trimmed match in `barcodes.barcode` before fuzzy text matching so non-8–14-digit or alphanumeric custom barcodes (such as Code128, Code39, or 6–7 digit codes) return their associated product(s) consistently with `POST /api/scan/resolve`, omitting `matched_variant_names` and `matched_item_names` when matched by barcode.
 
 #### Scenario: Partial substring product search
 - **WHEN** a user searches for a partial product name (e.g., `"cash"` for `"Nuts, Cashews, Whole"`)
@@ -300,6 +322,11 @@ The system SHALL support case-insensitive fuzzy and multi-word search on `GET /a
 #### Scenario: Barcode query matches associated product
 - **WHEN** a product has a variant with barcode `"012345678905"` and a user searches `GET /api/products?q=0012345678905` (13-digit EAN-13 with leading zero) or `q=012345678905`
 - **THEN** the system returns that product
+
+#### Scenario: Exact custom non-8-to-14-digit barcode matches associated product
+- **WHEN** a product has a variant with a custom barcode such as `"SKU-ABC-123"` or `"123456"` and a user requests `GET /api/products?status=all&q=SKU-ABC-123` or `GET /api/products?status=all&q=123456`
+- **THEN** the system returns that product with `matched_variant_names` and `matched_item_names` omitted
+- **AND** when no `barcodes.barcode` matches the trimmed query exactly, the system proceeds with normal fuzzy product, variant, and active item name search
 
 ### Requirement: Instance settings
 The system SHALL persist instance-wide configuration in `Setting` records, including `base_url`, `due_date_average_count`, `currency_code` (default `"USD"`), `audit_interval_days` (default `90`, `0..3650`), optional LLM settings, and optional OIDC settings. Updating settings (`PATCH /api/settings`) SHALL be restricted to administrators, and `audit_interval_days` SHALL be exposed in `GET /api/settings` and `GET /api/auth/status`.
@@ -367,11 +394,11 @@ The system SHALL provide `POST /api/products/merge` accepting a `target_product_
 - **THEN** the system rejects the request with HTTP 422 Unprocessable Entity or HTTP 404 Not Found and leaves all products, variants, items, and merge aliases unchanged
 
 ### Requirement: Idempotent starter taxonomy seeding
-The system SHALL provide `POST /api/onboarding/starter-taxonomy` for authenticated users to atomically seed curated grocery-store categories (`Groceries`, `Household`) and universal household locations (`Kitchen`, `Garage`, `Bathroom`, `Laundry` with freezer flags). It SHALL accept optional `categories` and `locations` booleans (defaulting to `true`), skip existing case-insensitive trimmed names under the same parent, and return HTTP 200 with created counts.
+The system SHALL provide `POST /api/onboarding/starter-taxonomy` for authenticated users to atomically seed curated grocery-store categories (`Groceries`, `Household`) and universal household locations (`Kitchen`, `Garage`, `Bathroom`, `Laundry` with freezer flags). It SHALL accept optional `categories` and `locations` booleans (defaulting to `true`), skip existing case-insensitive trimmed names under the same parent, seed locations before categories when both are requested, attach curated default locations only to newly created starter categories whose target starter location exists (never overwriting `default_location_id` on existing categories), and return HTTP 200 with created counts.
 
 #### Scenario: Loading full starter taxonomy on a fresh instance
 - **WHEN** an authenticated user sends `POST /api/onboarding/starter-taxonomy` with an empty body `{}` on an instance with zero categories and zero locations
-- **THEN** the system inserts the curated `Groceries` and `Household` category trees and the `Kitchen`, `Garage`, `Bathroom`, and `Laundry` location trees (with `Kitchen > Freezer` and `Garage > Chest Freezer` marked `is_freezer = true`) in a single transaction
+- **THEN** the system inserts the curated `Kitchen`, `Garage`, `Bathroom`, and `Laundry` location trees (with `Kitchen > Freezer` and `Garage > Chest Freezer` marked `is_freezer = true`) and the `Groceries` and `Household` category trees in a single transaction, setting curated `default_location_id` values on newly created starter categories whose target locations exist (e.g., `Groceries` to `Kitchen > Pantry`, `Dairy & Eggs` and `Produce` to `Kitchen > Refrigerator`, `Frozen Foods` to `Kitchen > Freezer`, `Beauty & Personal Care` and `Medical Supplies` to `Bathroom > Cabinet`, `Cleaning Supplies` to `Laundry`)
 - **AND** returns HTTP 200 with `categories_created > 0` and `locations_created > 0`
 
 #### Scenario: Re-running starter taxonomy is idempotent
@@ -379,9 +406,14 @@ The system SHALL provide `POST /api/onboarding/starter-taxonomy` for authenticat
 - **THEN** existing categories and locations matching by case-insensitive trimmed name under the same parent are preserved without creating duplicates
 - **AND** only missing starter nodes are inserted, returning HTTP 200 with accurate created counts (including `0` when all starter nodes already exist)
 
+#### Scenario: Re-running starter taxonomy preserves customized category defaults
+- **WHEN** an existing starter category has a customized or cleared `default_location_id` and a user re-runs `POST /api/onboarding/starter-taxonomy`
+- **THEN** the existing category's `default_location_id` is left unchanged
+
 #### Scenario: Loading only categories or only locations
 - **WHEN** an authenticated user sends `POST /api/onboarding/starter-taxonomy` with `{ "categories": true, "locations": false }` (or vice versa)
 - **THEN** the system seeds only the requested taxonomy type and leaves the other table untouched
+- **AND** when seeding only categories while matching starter locations already exist, newly created starter categories still receive their curated `default_location_id`
 
 #### Scenario: Unauthenticated request is rejected
 - **WHEN** an unauthenticated client sends `POST /api/onboarding/starter-taxonomy`
@@ -405,6 +437,49 @@ The system SHALL provide `POST /api/products/{id}/consume-next` to consume the s
 #### Scenario: Consuming a non-existent product
 - **WHEN** a client sends `POST /api/products/{id}/consume-next` for a product ID that does not exist
 - **THEN** the system responds with HTTP 404 Not Found
+
+### Requirement: Product unopened stock count
+`GET /api/products` and `GET /api/products/{id}` SHALL include `unopened_count` on each product object, representing the integer count of items for that product where `consumed_on_date IS NULL` and `opened_on_date` is `NULL` or empty (`0` when no unopened in-stock items exist). `unopened_count` SHALL be computed from the same unconsumed-items aggregation used for `in_stock_count`.
+
+#### Scenario: Mixed opened, unopened, and consumed items
+- **WHEN** a product has 2 unopened in-stock items, 1 opened in-stock item, and 1 consumed unopened item
+- **THEN** `GET /api/products` and `GET /api/products/{id}` return `in_stock_count: 3` and `unopened_count: 2` for that product
+
+#### Scenario: All in-stock items are already opened
+- **WHEN** a product has 2 in-stock items and both have `opened_on_date` set
+- **THEN** `GET /api/products` and `GET /api/products/{id}` return `in_stock_count: 2` and `unopened_count: 0`
+
+#### Scenario: Product is out of stock
+- **WHEN** a product has zero unconsumed items
+- **THEN** `GET /api/products` and `GET /api/products/{id}` return `in_stock_count: 0` and `unopened_count: 0`
+
+### Requirement: Quick open next-due unopened item for a product
+The system SHALL provide `POST /api/products/{id}/open-next` to open the soonest-due unopened, unconsumed item (`consumed_on_date IS NULL` and `opened_on_date IS NULL OR opened_on_date = ''`) for the specified product using the existing FEFO order (soonest `due_on_date` ascending, unset due dates or items of products with `disable_due_date = true` last, ties broken by lowest `id`). It SHALL set `opened_on_date` to today's UTC date (`YYYY-MM-DD`), recalculate `due_on_date` using `default_due_days_on_open` when earlier than the existing due date (or when unset) unless `disable_due_date` is `true`, trigger due-date-change label reprints and collect `print_warnings` and `pdf_urls`, publish an inventory change event, and return HTTP 200 with `{ "item", "previous", "print_warnings", "pdf_urls" }`. The endpoint SHALL return HTTP 400 for an invalid product ID, HTTP 401 when unauthenticated outside demo mode, HTTP 404 when the product does not exist, and HTTP 409 when the product has no unopened in-stock items (whether out of stock or all in-stock items are already opened).
+
+#### Scenario: Opening the soonest-due unopened item skips already-opened items
+- **WHEN** a product has opened item A (due `2026-12-01`), unopened item B (due `2026-12-20`), and unopened item C (due `2026-12-05`), and an authenticated client sends `POST /api/products/{id}/open-next`
+- **THEN** the system leaves item A and item B unchanged, sets `opened_on_date` on item C, and returns HTTP 200 with the updated `item` (item C) and its unopened `previous` state
+
+#### Scenario: Tie-breaking with unset due dates or disable_due_date enabled
+- **WHEN** a product has two unopened unconsumed items with unset due dates (or `disable_due_date = true`, with item 1 created before item 2) and an authenticated client sends `POST /api/products/{id}/open-next`
+- **THEN** the system opens item 1 (the lowest `id`), leaves `due_on_date` unchanged when `disable_due_date = true`, does not trigger due-date-change label reprints, and returns HTTP 200
+
+#### Scenario: Recalculating due date on open returns previous state and label reprint info
+- **WHEN** an authenticated client sends `POST /api/products/{id}/open-next` for a product with `default_due_days_on_open: 7` and `disable_due_date = false` whose soonest-due unopened item has a later `due_on_date`
+- **THEN** the system sets `opened_on_date` to today's UTC date, updates `due_on_date` to today plus 7 days, triggers label reprint handling when applicable, and returns HTTP 200 with `previous.opened_on_date: null`, the original `previous.due_on_date`, `print_warnings`, and `pdf_urls`
+
+#### Scenario: Opening when default_due_days_on_open is unset
+- **WHEN** an authenticated client sends `POST /api/products/{id}/open-next` for a product without `default_due_days_on_open` configured
+- **THEN** the system sets `opened_on_date` to today's UTC date, preserves the item's existing `due_on_date`, and returns HTTP 200
+
+#### Scenario: Opening when all in-stock items are already opened or stock is zero
+- **WHEN** an authenticated client sends `POST /api/products/{id}/open-next` for an existing product where all in-stock items already have `opened_on_date` set (or where `in_stock_count === 0`)
+- **THEN** the system responds with HTTP 409 Conflict without modifying any records
+
+#### Scenario: Missing product or unauthenticated request
+- **WHEN** an authenticated client sends `POST /api/products/{id}/open-next` for a non-existent product ID
+- **THEN** the system responds with HTTP 404 Not Found
+- **AND** when an unauthenticated client sends `POST /api/products/{id}/open-next` outside demo mode, the system responds with HTTP 401 Unauthorized
 
 ### Requirement: Consume all unconsumed items for a product
 The system SHALL provide `POST /api/products/{id}/consume-all` to atomically mark every unconsumed (`consumed_on_date IS NULL`) item for the specified product as consumed with today's UTC date (`YYYY-MM-DD`) and `consumed_reason` (`"used"` by default, or `"spoiled"` when specified in the optional JSON request body), leaving already-consumed items untouched. The endpoint SHALL verify product existence, resolve location hierarchy names, capture the FEFO-ordered unconsumed item snapshot, execute the update, and derive `consumed_count` from the update's affected row count all within a single transaction before committing, with zero database queries performed after commit. Any failure prior to commit SHALL roll back the transaction cleanly and return HTTP 500 without modifying any items. Once the transaction commits, the endpoint SHALL publish a single inventory change event and return HTTP 200 with `{ "items", "consumed_count" }` where `items` contains all newly consumed items in deterministic FEFO order (soonest `due_on_date` ascending, unset due dates last, ties broken by lowest `id`), unaffected by subsequent database unavailability, context cancellation, or concurrent item modifications or deletions. The endpoint SHALL return HTTP 400 for an invalid product ID, HTTP 401 when unauthenticated outside demo mode, HTTP 404 when the product does not exist, HTTP 409 when the product has zero unconsumed items in stock, and HTTP 422 when `reason` is unsupported (leaving all item records unchanged).
@@ -721,11 +796,16 @@ Each `Product` SHALL store `use_item_names` (default `false`), and each `Item` S
 - **THEN** the system clears `name` to `null` and returns the updated item
 
 ### Requirement: Product search matches active named items
-`GET /api/products?q=...` SHALL match non-barcode text queries against unconsumed in-stock items' `name` values in addition to product names, returning the parent product without mutating its `name` while ignoring consumed items' `name` values. For non-barcode text queries with matching active item names on a returned product, that `Product` SHALL include `matched_item_names` with distinct matched trimmed item names deduplicated case-insensitively and ordered by match relevance; otherwise it SHALL be omitted.
+`GET /api/products?q=...` SHALL match non-barcode text queries against unconsumed in-stock items' `name` values in addition to product names (both standalone and cross-field with the product name for multi-word queries when at least one keyword matches the product name and at least one matches the active item name), returning the parent product without mutating its `name` while ignoring consumed items' `name` values. For non-barcode text queries with matching active item names on a returned product, that `Product` SHALL include `matched_item_names` with distinct matched trimmed item names deduplicated case-insensitively and ordered by match relevance; otherwise it SHALL be omitted.
 
 #### Scenario: Searching by active item name returns its parent product
 - **WHEN** product `"Leftovers"` has an unconsumed item named `"Chicken Tortilla Soup"` and a user requests `GET /api/products?q=tortilla`
 - **THEN** the response includes `"Leftovers"` with its `name` unchanged and `matched_item_names` equal to `["Chicken Tortilla Soup"]`
+
+#### Scenario: Multi-word cross-field product and active item search
+- **WHEN** product `"Leftovers"` has an unconsumed item named `"Chicken Tortilla Soup"` and a user requests `GET /api/products?q=leftovers+soup`
+- **THEN** the response includes `"Leftovers"` with `matched_item_names` equal to `["Chicken Tortilla Soup"]`
+- **AND** when a user requests `GET /api/products?q=leftovers`, `matched_item_names` is omitted
 
 #### Scenario: Multiple and duplicate active item name matches are deduplicated and relevance-ordered
 - **WHEN** `"Leftovers"` has two unconsumed items named `"Chicken Tortilla Soup"` and one unconsumed item named `"Tortilla Espanola"` and a user requests `GET /api/products?q=tortilla`
@@ -735,6 +815,30 @@ Each `Product` SHALL store `use_item_names` (default `false`), and each `Item` S
 - **WHEN** `"Leftovers"` has only consumed items named `"Beef Chili"` and no unconsumed items matching `"chili"`
 - **THEN** `GET /api/products?q=chili` does not match `"Leftovers"`
 - **AND** when `GET /api/products` is called with an empty `q` or a query matching only the product name (or barcode), `matched_item_names` is omitted
+
+### Requirement: Product search matches variant names
+`GET /api/products?q=...` SHALL match non-barcode text queries against all defined `variants.name` values (regardless of stock status), both standalone and cross-field with the product name for multi-word queries when at least one keyword matches each. Matching products SHALL keep `name` unchanged and return distinct trimmed matches in `matched_variant_names` (case-insensitively deduplicated, relevance-ordered), omitting it otherwise.
+
+#### Scenario: Searching by standalone variant name returns its parent product
+- **WHEN** product `"Pasta"` has a variant `"Spaghetti 16 oz Box"` (even if that variant has zero unconsumed items) and a user requests `GET /api/products?status=all&q=spaghetti`
+- **THEN** the response includes `"Pasta"` with its `name` unchanged and `matched_variant_names` equal to `["Spaghetti 16 oz Box"]`
+
+#### Scenario: Product-level status filters continue to apply
+- **WHEN** product `"Pasta"` has zero unconsumed items overall and a variant `"Spaghetti 16 oz Box"`
+- **THEN** `GET /api/products?status=in_stock&q=spaghetti` omits `"Pasta"` while `GET /api/products?status=all&q=spaghetti` includes it
+
+#### Scenario: Multi-word cross-field product and variant search
+- **WHEN** product `"Sparkling Water"` has variants `"Lime 12-Pack"` and `"Grapefruit 16 fl_oz Can"` and a user requests `GET /api/products?status=all&q=lime+water`
+- **THEN** the response includes `"Sparkling Water"` with `matched_variant_names` equal to `["Lime 12-Pack"]`
+- **AND** when a user requests `GET /api/products?status=all&q=water` (matching only the product name), `matched_variant_names` is omitted
+
+#### Scenario: Multiple and duplicate variant name matches are deduplicated and relevance-ordered
+- **WHEN** `"Pasta"` has two variants named `"Spaghetti 16 oz Box"` and `"spaghetti 16 oz box"` plus a variant `"Organic Spaghetti 12 oz"` and a user requests `GET /api/products?status=all&q=spaghetti`
+- **THEN** `"Pasta"` includes `matched_variant_names` with the duplicate collapsed case-insensitively and all matches ordered by match tier descending, trigram similarity descending, and case-insensitive name ascending
+
+#### Scenario: Empty, product-only, and barcode queries omit matched_variant_names
+- **WHEN** `GET /api/products` is called with an empty `q`, a query matching only the product name, or a numeric barcode query
+- **THEN** `matched_variant_names` is omitted from the JSON response
 
 ### Requirement: Opt-in default storage location update on direct purchase and item creation
 `POST /api/workflows/purchase` (when purchasing an existing product) and `POST /api/items` SHALL accept an optional boolean `set_as_default_location` (default `false`). When `set_as_default_location` is `true` and an explicit valid `location_id` differing from the product's current `default_location_id` is provided, the server SHALL update `products.default_location_id` to that `location_id` in the same database transaction as inserting the created `items` row(s) and clearing shopping-list/cart state, and `POST /api/workflows/purchase` SHALL return the updated `product`. When `set_as_default_location` is `false` or omitted, or when `location_id` is omitted or invalid, `products.default_location_id` SHALL remain unchanged.
@@ -746,3 +850,59 @@ Each `Product` SHALL store `use_item_names` (default `false`), and each `Item` S
 #### Scenario: Direct purchase or item creation without opt-in or with invalid location leaves default unchanged
 - **WHEN** a client omits `set_as_default_location` or sends `set_as_default_location: false` (or sends an invalid `location_id` causing HTTP 422) on `POST /api/workflows/purchase` or `POST /api/items`
 - **THEN** `products.default_location_id` remains unchanged
+
+### Requirement: Category default locations and inheritance
+Categories SHALL support an optional `default_location_id` referencing `locations(id)` with `ON DELETE SET NULL`. An unset (`null`) `default_location_id` SHALL inherit from the nearest ancestor category with a non-null `default_location_id` (two-state inheritance with no explicit "block inheritance" state). Updating a category's `default_location_id` SHALL affect only future product-creation suggestions and fallbacks and SHALL NOT retroactively modify existing products.
+
+`POST /api/categories` SHALL accept an optional nullable `default_location_id`, rejecting unknown or non-positive location IDs with HTTP 422 Unprocessable Entity. `PATCH /api/categories/{id}` SHALL treat `default_location_id` as presence-aware: omitting the key SHALL preserve the stored value, explicit `null` SHALL clear it, and a non-null ID SHALL be validated against `locations` (returning HTTP 422 on unknown or non-positive IDs). Category responses (`GET /api/categories`, `GET /api/categories/{id}`, `POST /api/categories`, and `PATCH /api/categories/{id}`) SHALL include:
+- `default_location_id` (`integer | null`, direct setting)
+- `default_location_name` (`string`, omitted when unset; full location `hierarchy_name` when directly set)
+- `effective_default_location_id` (`integer | null`, resolved from self or nearest ancestor)
+- `effective_default_location_name` (`string`, omitted when unresolved; full location `hierarchy_name` when resolved)
+- `default_location_inherited` (`boolean`, `true` when resolved from an ancestor rather than directly set)
+- `default_location_source_category_id` (`integer`, omitted unless inherited; ID of the ancestor providing the effective default)
+- `default_location_source_category_name` (`string`, omitted unless inherited; short `name` of the ancestor providing the effective default)
+
+#### Scenario: Creating a category with a direct default location
+- **WHEN** an authenticated user sends `POST /api/categories` with `name: "Dairy & Eggs"` and `default_location_id` pointing to `Kitchen > Refrigerator`
+- **THEN** the system persists `default_location_id` and returns HTTP 201 with `default_location_id`, `default_location_name: "Kitchen > Refrigerator"`, `effective_default_location_id`, `effective_default_location_name: "Kitchen > Refrigerator"`, and `default_location_inherited: false`
+
+#### Scenario: Child category inherits nearest ancestor default location
+- **WHEN** `Groceries` has `default_location_id` set to `Kitchen > Pantry`, child `Dairy & Eggs` has `default_location_id` set to `Kitchen > Refrigerator`, and grandchild `Cheese` has `default_location_id: null`
+- **THEN** `GET /api/categories` returns `Cheese` with `default_location_id: null`, `effective_default_location_id` matching `Kitchen > Refrigerator`, `effective_default_location_name: "Kitchen > Refrigerator"`, `default_location_inherited: true`, `default_location_source_category_id` matching `Dairy & Eggs`, and `default_location_source_category_name: "Dairy & Eggs"`
+
+#### Scenario: Omitting default_location_id on PATCH preserves it while null clears it
+- **WHEN** a category has a direct `default_location_id` and a client sends `PATCH /api/categories/{id}` with `{"name": "Renamed", "parent_id": null}` (omitting `default_location_id`)
+- **THEN** the stored `default_location_id` is preserved unchanged
+- **AND** when the client subsequently sends `PATCH /api/categories/{id}` with `{"name": "Renamed", "parent_id": null, "default_location_id": null}`, the direct `default_location_id` is cleared and inheritance from any ancestor resumes
+
+#### Scenario: Rejecting unknown default_location_id on category create or update
+- **WHEN** a client sends `POST /api/categories` or `PATCH /api/categories/{id}` with a non-existent or non-positive `default_location_id`
+- **THEN** the system rejects the request with HTTP 422 Unprocessable Entity without modifying categories
+
+#### Scenario: Deleting a location clears category default references without blocking deletion
+- **WHEN** a location is referenced only by a category's `default_location_id` (and by no products) and a client sends `DELETE /api/locations/{id}`
+- **THEN** the location is deleted with HTTP 200 and the category's `default_location_id` becomes `null` (falling back to any ancestor default location or none)
+
+#### Scenario: Changing a category default location does not modify existing products
+- **WHEN** product `Milk` already has `default_location_id` set to `Garage > Fridge` and a user changes `Dairy & Eggs`'s `default_location_id` to `Kitchen > Refrigerator`
+- **THEN** `Milk`'s stored `default_location_id` remains `Garage > Fridge`
+
+### Requirement: Category default location fallback on product creation
+Product creation endpoints (`POST /api/products`, `POST /api/workflows/purchase` with `new_product`, `POST /api/shopping/cart` with `new_product`, and `POST /api/shopping-list` creating a product by `name`) SHALL keep `products.default_location_id` non-null and SHALL fall back to the specified category's `effective_default_location_id` when `default_location_id` is omitted or `0`/`null`. An explicitly provided `default_location_id` SHALL always take precedence (and unknown or non-positive values other than omitted/`0`/`null` SHALL be rejected with HTTP 422). When neither the request nor the category's ancestry provides a location, the system SHALL reject the request with HTTP 422 Unprocessable Entity.
+
+#### Scenario: Creating a product without default_location_id inherits from category ancestry
+- **WHEN** `Groceries` has `default_location_id` set to `Kitchen > Pantry`, child `Baking` has `default_location_id: null`, and a client sends `POST /api/products` with `name: "Flour"`, `category_id` for `Baking`, and omits `default_location_id`
+- **THEN** the system resolves `default_location_id` to `Kitchen > Pantry`, persists the product with `default_location_id` pointing to `Kitchen > Pantry`, and returns HTTP 201
+
+#### Scenario: Explicit default_location_id overrides category default
+- **WHEN** `Dairy & Eggs` has `default_location_id` set to `Kitchen > Refrigerator` and a client sends `POST /api/products` with `category_id` for `Dairy & Eggs` and `default_location_id` pointing to `Garage > Fridge`
+- **THEN** the product is saved with `default_location_id` pointing to `Garage > Fridge`
+
+#### Scenario: Omitting default_location_id when category ancestry has no default fails with 422
+- **WHEN** a category and all of its ancestors have `default_location_id: null` and a client sends `POST /api/products`, `POST /api/workflows/purchase` (`new_product`), `POST /api/shopping/cart` (`new_product`), or `POST /api/shopping-list` (`name`) without `default_location_id`
+- **THEN** the system rejects the request with HTTP 422 Unprocessable Entity without creating a product
+
+#### Scenario: Fallback applies across purchase, cart, and shopping-list product creation
+- **WHEN** `Frozen Foods` has `effective_default_location_id` set to `Kitchen > Freezer` and a client creates a new product via `POST /api/workflows/purchase` (`new_product`), `POST /api/shopping/cart` (`new_product`), or `POST /api/shopping-list` (`name`) omitting `default_location_id`
+- **THEN** the newly created product persists `default_location_id` pointing to `Kitchen > Freezer`

@@ -26,12 +26,15 @@ Use sidebar filters for **In Stock**, **Shopping List**, **Due Soon**, **Overdue
 
 ## Due-date rules
 
-- **Rolling-average due days** default on new products (`~X` days) from recent purchases (configure in **Settings → General**); uncheck for manual **Default Due Days**.
-- **Open, freeze, thaw rules**: Optional offsets recalculate due dates on opening or freezer transfers.
+Product forms group all due-date controls into a single **Due Date Tracking** card:
+
+- **Track due dates**: Toggle on by default for new products. Turn it off for non-perishables (like paper goods or cleaning supplies) to hide due-date inputs, metadata tiles, table columns, label due dates, and expiration reminders across the app. Disabling is non-destructive—saved rules and existing dates remain preserved if you turn tracking back on later.
+- **Default on purchase**: Choose **Rolling average** (`~X` days from recent purchases, configured in **Settings → General**), **Fixed days** (enter a manual `Due Days` value), or **Manual** (no auto-fill; enter package dates yourself).
+- **Lifecycle rules (On Open, Freeze, Thaw)**: Expand to set optional day offsets that recalculate due dates on opening or freezer transfers (auto-expanded when any rule is set).
 
 ## Managing items
 
-List rows offer one-tap **Consume** with **Undo** (**Settings → Account & Preferences** → **Quick Actions** scans QR labels instead). Bulk-select products for **Consume**, **Add to List**, or **More** (**Consume All**, **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, **Delete Product**).
+List rows offer one-tap **Open** (when unopened stock exists) and **Consume** with **Undo** (**Settings → Account & Preferences** → **Quick Actions** scans QR labels instead). Bulk-select products for **Consume**, **Add to List**, or **More** (**Open**, **Consume All**, **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, **Delete Product**).
 
 Open a product for metadata, **Measurement**, variants, barcodes, **Items in Stock**, **Price History**, and collapsible **Consumed History** (**Spoiled** / **Missing** badges and **Restore**). Select items for **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, **Reprint Labels**, or **Mark Spoiled**.
 

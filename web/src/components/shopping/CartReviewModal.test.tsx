@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CartReviewModal, CartReviewTarget } from "./CartReviewModal";
 import { ShoppingCartItem, ShoppingState } from "../../api";
@@ -665,6 +665,327 @@ describe("CartReviewModal", () => {
       variant_id: null,
       barcode: "070960000112",
       variant_custom_fields: { organic: false },
+    });
+  });
+
+  it("pins footer actions outside the scrollable form body in single-item and queue modes", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ shopping: EMPTY_SHOPPING, store_layouts: [] }), { status: 200 }))
+    );
+
+    const { unmount } = renderModal({ kind: "single", cartItem: makeCartItem() });
+    const singleSheet = screen.getByRole("dialog").firstElementChild!;
+    expect(singleSheet.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(singleSheet.className).toContain("sm:pb-0");
+    const singleFooter = screen.getByTestId("cart-review-modal-footer");
+    const singleForm = document.getElementById("cart-review-modal-form")!;
+    expect(singleForm).not.toContainElement(singleFooter);
+    expect(within(singleFooter).getByRole("button", { name: "Save Details" })).toHaveAttribute(
+      "form",
+      "cart-review-modal-form"
+    );
+
+    unmount();
+    renderModal({
+      kind: "queue",
+      cartItems: [makeCartItem({ id: 101 }), makeCartItem({ id: 102, product_name: "Steak" })],
+    });
+    const queueFooter = screen.getByTestId("cart-review-modal-footer");
+    const queueForm = document.getElementById("cart-review-modal-form")!;
+    expect(queueForm).not.toContainElement(queueFooter);
+    expect(within(queueFooter).getByRole("button", { name: "Skip" })).toBeInTheDocument();
+    expect(within(queueFooter).getByRole("button", { name: "Save & Next" })).toHaveAttribute(
+      "form",
+      "cart-review-modal-form"
+    );
+  });
+
+  it("hides Due Date and sends null due_on_date when disable_due_date is true", async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/shopping/cart/101" && init?.method === "PATCH") {
+          patchBody = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ shopping: EMPTY_SHOPPING }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+      })
+    );
+
+    renderModal({
+      kind: "single",
+      cartItem: makeCartItem({
+        disable_due_date: true,
+        default_due_days_on_freeze: 180,
+        going_to_freezer: true,
+      }),
+    });
+
+    expect(screen.queryByLabelText("Due Date")).not.toBeInTheDocument();
+    expect(screen.getByText("Marks this item for freezer storage at checkout.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+    await waitFor(() => expect(patchBody).not.toBeNull());
+    expect(patchBody).toMatchObject({ due_on_date: null });
+  });
+
+  describe("variant measurement pre-fill", () => {
+    const oliveProduct = {
+      id: 42,
+      name: "Olive Oil",
+      category_id: 1,
+      category_name: "Pantry",
+      default_location_id: 1,
+      default_location_name: "Pantry",
+      default_due_days: 180,
+      calculated_due_days: null,
+      default_due_days_on_open: null,
+      default_due_days_on_freeze: null,
+      default_due_days_on_thaw: null,
+      use_average_for_due_date: false,
+      disable_due_date: false,
+      use_item_measurements: true,
+      label_print_mode: "none" as const,
+      minimum_value: null,
+      manually_added_to_shopping_list: false,
+      volume_value: null,
+      volume_unit: "ml",
+      weight_value: null,
+      weight_unit: null,
+      length_value: null,
+      length_unit: null,
+      count_value: null,
+      count_unit: null,
+      in_stock_count: 0,
+      next_due_on_date: null,
+      on_shopping_list: false,
+      low_stock: false,
+      due_soon: false,
+      overdue: false,
+    };
+
+    const oliveVariants = [
+      {
+        id: 301,
+        product_id: 42,
+        name: "Bottle 750ml",
+        volume_value: 750,
+        volume_unit: "ml",
+        weight_value: null,
+        weight_unit: null,
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+        barcodes: [],
+      },
+      {
+        id: 302,
+        product_id: 42,
+        name: "Unmeasured Refill",
+        volume_value: null,
+        volume_unit: null,
+        weight_value: null,
+        weight_unit: null,
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+        barcodes: [],
+      },
+    ];
+
+    it("pre-fills Item Measurement on variant scan/select and supports Unit price mode submission", async () => {
+      let patchBody: Record<string, unknown> | null = null;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init?: RequestInit) => {
+          if (url === "/api/products/42") {
+            return new Response(JSON.stringify({ product: oliveProduct, variants: oliveVariants }), { status: 200 });
+          }
+          if (url === "/api/scan/resolve") {
+            return new Response(
+              JSON.stringify({
+                kind: "barcode",
+                variant_id: 301,
+                variant_name: "Bottle 750ml",
+                variant: oliveVariants[0],
+                barcode: { id: 1, variant_id: 301, barcode: "076543210987", default_quantity: 1 },
+                product: oliveProduct,
+                items: [],
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/shopping/cart/101" && init?.method === "PATCH") {
+            patchBody = JSON.parse(String(init.body));
+            return new Response(JSON.stringify({ shopping: EMPTY_SHOPPING }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      renderModal({
+        kind: "single",
+        cartItem: makeCartItem({
+          product_id: 42,
+          product_name: "Olive Oil",
+          use_item_measurements: true,
+          product_volume_value: null,
+          product_volume_unit: "ml",
+          item_price_cents: null,
+        }),
+      });
+
+      const scanInput = screen.getByPlaceholderText(/Scan package barcode/i);
+      fireEvent.change(scanInput, { target: { value: "076543210987" } });
+      fireEvent.submit(screen.getByTestId("scanner-bar"));
+
+      const measVal = screen.getByLabelText("Item measurement value") as HTMLInputElement;
+      const measUnit = screen.getByLabelText("Item measurement unit") as HTMLSelectElement;
+      await waitFor(() => {
+        expect(measVal.value).toBe("750");
+        expect(measUnit.value).toBe("ml");
+      });
+
+      fireEvent.change(screen.getByLabelText("Unit price"), { target: { value: "0.02" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+      await waitFor(() => expect(patchBody).not.toBeNull());
+      expect(patchBody).toMatchObject({
+        variant_id: 301,
+        volume_value: 750,
+        volume_unit: "ml",
+        item_price_cents: 1500,
+      });
+    });
+
+    it("preserves an already-staged cart item measurement when opening Add Details for a measured variant", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url === "/api/products/42") {
+            return new Response(JSON.stringify({ product: oliveProduct, variants: oliveVariants }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      renderModal({
+        kind: "single",
+        cartItem: makeCartItem({
+          product_id: 42,
+          product_name: "Olive Oil",
+          variant_id: 301,
+          variant_name: "Bottle 750ml",
+          use_item_measurements: true,
+          product_volume_unit: "ml",
+          volume_value: 700,
+          volume_unit: "ml",
+        }),
+      });
+
+      const measVal = screen.getByLabelText("Item measurement value") as HTMLInputElement;
+      expect(measVal.value).toBe("700");
+
+      // Even after productDetail & variants finish loading, staged 700 ml must remain untouched.
+      await screen.findByLabelText("Existing variant");
+      expect(measVal.value).toBe("700");
+    });
+
+    it("pre-fills Item Measurement from loaded variant when cart item has measured variant_id and no staged measurement, and reverts on unmeasured/clear", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url === "/api/products/42") {
+            return new Response(JSON.stringify({ product: oliveProduct, variants: oliveVariants }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      renderModal({
+        kind: "single",
+        cartItem: makeCartItem({
+          product_id: 42,
+          product_name: "Olive Oil",
+          variant_id: 301,
+          variant_name: "Bottle 750ml",
+          use_item_measurements: true,
+          product_volume_unit: "ml",
+          volume_value: null,
+          volume_unit: null,
+          item_price_cents: null,
+        }),
+      });
+
+      const measVal = screen.getByLabelText("Item measurement value") as HTMLInputElement;
+      const measUnit = screen.getByLabelText("Item measurement unit") as HTMLSelectElement;
+      await waitFor(() => {
+        expect(measVal.value).toBe("750");
+        expect(measUnit.value).toBe("ml");
+      });
+
+      // Switch to unmeasured variant -> reverts to product default unit (ml, empty value).
+      const variantSelect = screen.getByLabelText("Existing variant");
+      fireEvent.change(variantSelect, { target: { value: "302" } });
+      expect(measVal.value).toBe("");
+      expect(measUnit.value).toBe("ml");
+
+      // Select measured variant again, edit manually, then switch -> preserves manual edit.
+      fireEvent.change(variantSelect, { target: { value: "301" } });
+      expect(measVal.value).toBe("750");
+      fireEvent.change(measVal, { target: { value: "725" } });
+      fireEvent.change(variantSelect, { target: { value: "" } });
+      expect(measVal.value).toBe("725");
+      expect(measUnit.value).toBe("ml");
+    });
+
+    it("leaves fixed-measurement products unaffected when selecting or scanning a measured variant", async () => {
+      const fixedProduct = { ...oliveProduct, use_item_measurements: false, volume_value: 500, volume_unit: "ml" };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url === "/api/products/42") {
+            return new Response(JSON.stringify({ product: fixedProduct, variants: oliveVariants }), { status: 200 });
+          }
+          if (url === "/api/scan/resolve") {
+            return new Response(
+              JSON.stringify({
+                kind: "barcode",
+                variant_id: 301,
+                variant_name: "Bottle 750ml",
+                variant: oliveVariants[0],
+                barcode: { id: 1, variant_id: 301, barcode: "076543210987", default_quantity: 1 },
+                product: fixedProduct,
+                items: [],
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      renderModal({
+        kind: "single",
+        cartItem: makeCartItem({
+          product_id: 42,
+          product_name: "Olive Oil",
+          use_item_measurements: false,
+          volume_value: null,
+          volume_unit: null,
+        }),
+      });
+
+      const scanInput = screen.getByPlaceholderText(/Scan package barcode/i);
+      fireEvent.change(scanInput, { target: { value: "076543210987" } });
+      fireEvent.submit(screen.getByTestId("scanner-bar"));
+
+      await waitFor(() => expect(screen.getByLabelText("Existing variant")).toHaveValue("301"));
+      expect(screen.queryByLabelText("Item measurement type")).not.toBeInTheDocument();
+      expect(screen.queryByRole("radio", { name: "Unit" })).not.toBeInTheDocument();
     });
   });
 });

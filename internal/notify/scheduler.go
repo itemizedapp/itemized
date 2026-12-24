@@ -38,17 +38,18 @@ type DigestSnapshot struct {
 // same due-soon, overdue, and shopping-list rules as the inventory summary endpoint.
 func LoadDigestSnapshot(ctx context.Context, conn *sql.DB, today time.Time) (DigestSnapshot, error) {
 	type prodRow struct {
-		id         int64
-		name       string
-		minVal     *int
-		shopQty    *int
-		manualShop bool
-		inStock    int
-		nextDue    *string
+		id             int64
+		name           string
+		minVal         *int
+		shopQty        *int
+		manualShop     bool
+		disableDueDate bool
+		inStock        int
+		nextDue        *string
 	}
 
 	rows, err := conn.QueryContext(ctx, `
-		SELECT id, name, minimum_value, manually_added_to_shopping_list, shopping_list_quantity
+		SELECT id, name, minimum_value, manually_added_to_shopping_list, shopping_list_quantity, disable_due_date
 		FROM products
 		ORDER BY name COLLATE NOCASE ASC
 	`)
@@ -62,10 +63,11 @@ func LoadDigestSnapshot(ctx context.Context, conn *sql.DB, today time.Time) (Dig
 	for rows.Next() {
 		var p prodRow
 		var minVal, shopQty sql.NullInt64
-		var manual int
-		if err := rows.Scan(&p.id, &p.name, &minVal, &manual, &shopQty); err != nil {
+		var manual, disableDue int
+		if err := rows.Scan(&p.id, &p.name, &minVal, &manual, &shopQty, &disableDue); err != nil {
 			return DigestSnapshot{}, fmt.Errorf("scan digest product: %w", err)
 		}
+		p.disableDueDate = disableDue != 0
 		if minVal.Valid {
 			v := int(minVal.Int64)
 			p.minVal = &v
@@ -130,7 +132,7 @@ func LoadDigestSnapshot(ctx context.Context, conn *sql.DB, today time.Time) (Dig
 			continue
 		}
 		p.inStock++
-		if due.Valid && due.String != "" {
+		if !p.disableDueDate && due.Valid && due.String != "" {
 			if p.nextDue == nil || due.String < *p.nextDue {
 				d := due.String
 				p.nextDue = &d

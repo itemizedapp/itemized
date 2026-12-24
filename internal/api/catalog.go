@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -19,12 +21,19 @@ import (
 )
 
 type Category struct {
-	ID            int64  `json:"id"`
-	Name          string `json:"name"`
-	ParentID      *int64 `json:"parent_id"`
-	HierarchyName string `json:"hierarchy_name,omitempty"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
+	ID                                int64  `json:"id"`
+	Name                              string `json:"name"`
+	ParentID                          *int64 `json:"parent_id"`
+	HierarchyName                     string `json:"hierarchy_name,omitempty"`
+	DefaultLocationID                 *int64 `json:"default_location_id"`
+	DefaultLocationName               string `json:"default_location_name,omitempty"`
+	EffectiveDefaultLocationID        *int64 `json:"effective_default_location_id"`
+	EffectiveDefaultLocationName      string `json:"effective_default_location_name,omitempty"`
+	DefaultLocationInherited          bool   `json:"default_location_inherited"`
+	DefaultLocationSourceCategoryID   *int64 `json:"default_location_source_category_id,omitempty"`
+	DefaultLocationSourceCategoryName string `json:"default_location_source_category_name,omitempty"`
+	CreatedAt                         string `json:"created_at"`
+	UpdatedAt                         string `json:"updated_at"`
 }
 
 type Location struct {
@@ -82,6 +91,7 @@ type Product struct {
 	DefaultDueDaysOnFreeze      *int           `json:"default_due_days_on_freeze"`
 	DefaultDueDaysOnThaw        *int           `json:"default_due_days_on_thaw"`
 	UseAverageForDueDate        bool           `json:"use_average_for_due_date"`
+	DisableDueDate              bool           `json:"disable_due_date"`
 	UseItemNames                bool           `json:"use_item_names"`
 	UseItemMeasurements         bool           `json:"use_item_measurements"`
 	LabelPrintMode              string         `json:"label_print_mode"`
@@ -97,9 +107,11 @@ type Product struct {
 	CountValue                  *float64       `json:"count_value"`
 	CountUnit                   *string        `json:"count_unit"`
 	InStockCount                int            `json:"in_stock_count"`
+	UnopenedCount               int            `json:"unopened_count"`
 	NextDueOnDate               *string        `json:"next_due_on_date"`
 	NextLocationName            string         `json:"next_location_name,omitempty"`
 	NextItemID                  *int64         `json:"-"`
+	MatchedVariantNames         []string       `json:"matched_variant_names,omitempty"`
 	MatchedItemNames            []string       `json:"matched_item_names,omitempty"`
 	OnShoppingList              bool           `json:"on_shopping_list"`
 	LowStock                    bool           `json:"low_stock"`
@@ -119,7 +131,7 @@ func (s *Server) listAllCategories(ctx context.Context) ([]Category, map[int64]C
 }
 
 func listAllCategoriesWith(ctx context.Context, q sqlQuerier) ([]Category, map[int64]Category, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, name, parent_id, created_at, updated_at FROM categories ORDER BY name COLLATE NOCASE ASC`)
+	rows, err := q.QueryContext(ctx, `SELECT id, name, parent_id, default_location_id, created_at, updated_at FROM categories ORDER BY name COLLATE NOCASE ASC`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -129,22 +141,126 @@ func listAllCategoriesWith(ctx context.Context, q sqlQuerier) ([]Category, map[i
 	byID := make(map[int64]Category)
 	for rows.Next() {
 		var c Category
-		var pid sql.NullInt64
-		if err := rows.Scan(&c.ID, &c.Name, &pid, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		var pid, defLocID sql.NullInt64
+		if err := rows.Scan(&c.ID, &c.Name, &pid, &defLocID, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, nil, err
 		}
 		if pid.Valid {
 			v := pid.Int64
 			c.ParentID = &v
 		}
+		if defLocID.Valid {
+			v := defLocID.Int64
+			c.DefaultLocationID = &v
+		}
 		list = append(list, c)
 		byID[c.ID] = c
 	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	locPaths, err := locationHierarchyMap(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	for i := range list {
 		list[i].HierarchyName = buildCategoryPath(list[i].ID, byID)
+		if list[i].DefaultLocationID != nil {
+			list[i].DefaultLocationName = locPaths[*list[i].DefaultLocationID]
+		}
 		byID[list[i].ID] = list[i]
 	}
-	return list, byID, rows.Err()
+
+	for i := range list {
+		chain := categoryAncestorChain(list[i].ID, byID)
+		for idx := len(chain) - 1; idx >= 0; idx-- {
+			anc := byID[chain[idx]]
+			if anc.DefaultLocationID != nil {
+				locID := *anc.DefaultLocationID
+				list[i].EffectiveDefaultLocationID = &locID
+				list[i].EffectiveDefaultLocationName = locPaths[locID]
+				if anc.ID != list[i].ID {
+					srcID := anc.ID
+					list[i].DefaultLocationInherited = true
+					list[i].DefaultLocationSourceCategoryID = &srcID
+					list[i].DefaultLocationSourceCategoryName = anc.Name
+				}
+				break
+			}
+		}
+		byID[list[i].ID] = list[i]
+	}
+	return list, byID, nil
+}
+
+func locationExistsWith(ctx context.Context, q sqlQuerier, id int64) (bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT 1 FROM locations WHERE id = ? LIMIT 1`, id)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return false, rows.Err()
+	}
+	return true, rows.Err()
+}
+
+func validateOptionalLocationID(ctx context.Context, q sqlQuerier, locID *int64) error {
+	if locID == nil {
+		return nil
+	}
+	if *locID <= 0 {
+		return errors.New("default_location_id must be a positive integer")
+	}
+	exists, err := locationExistsWith(ctx, q, *locID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errors.New("default_location_id does not exist")
+	}
+	return nil
+}
+
+func resolveCategoryEffectiveDefaultLocationTx(ctx context.Context, q sqlQuerier, categoryID int64) (*int64, error) {
+	_, byID, err := listAllCategoriesWith(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	c, ok := byID[categoryID]
+	if !ok {
+		return nil, nil
+	}
+	return c.EffectiveDefaultLocationID, nil
+}
+
+func resolveProductDefaultLocationTx(ctx context.Context, q sqlQuerier, categoryID int64, requestedLocID int64) (int64, error) {
+	if requestedLocID < 0 {
+		return 0, errors.New("invalid default_location_id")
+	}
+	if requestedLocID > 0 {
+		exists, err := locationExistsWith(ctx, q, requestedLocID)
+		if err != nil {
+			return 0, err
+		}
+		if !exists {
+			return 0, errors.New("default_location_id does not exist")
+		}
+		return requestedLocID, nil
+	}
+	if categoryID <= 0 {
+		return 0, errors.New("default_location_id is required")
+	}
+	effID, err := resolveCategoryEffectiveDefaultLocationTx(ctx, q, categoryID)
+	if err != nil {
+		return 0, err
+	}
+	if effID == nil {
+		return 0, errors.New("default_location_id is required")
+	}
+	return *effID, nil
 }
 
 func buildCategoryPath(id int64, byID map[int64]Category) string {
@@ -192,13 +308,14 @@ func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name     string `json:"name"`
-		ParentID *int64 `json:"parent_id"`
+		Name              string `json:"name"`
+		ParentID          *int64 `json:"parent_id"`
+		DefaultLocationID *int64 `json:"default_location_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	c, err := s.CreateCategory(r.Context(), CategoryInput{Name: req.Name, ParentID: req.ParentID})
+	c, err := s.CreateCategory(r.Context(), CategoryInput{Name: req.Name, ParentID: req.ParentID, DefaultLocationID: req.DefaultLocationID})
 	if err != nil {
 		if writeApiError(w, err) {
 			return
@@ -233,13 +350,31 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name     string `json:"name"`
-		ParentID *int64 `json:"parent_id"`
+		Name              string          `json:"name"`
+		ParentID          *int64          `json:"parent_id"`
+		DefaultLocationID json.RawMessage `json:"default_location_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	c, err := s.UpdateCategory(r.Context(), id, CategoryInput{Name: req.Name, ParentID: req.ParentID})
+	var defaultLocVal *int64
+	hasDefaultLoc := false
+	if len(req.DefaultLocationID) > 0 {
+		trimmed := bytes.TrimSpace(req.DefaultLocationID)
+		hasDefaultLoc = true
+		if !bytes.Equal(trimmed, []byte("null")) {
+			var locID int64
+			if err := json.Unmarshal(trimmed, &locID); err != nil {
+				writeError(w, http.StatusUnprocessableEntity, "default_location_id must be an integer or null")
+				return
+			}
+			defaultLocVal = &locID
+		}
+	}
+	c, err := s.UpdateCategory(r.Context(), id, CategoryInput{
+		Name: req.Name, ParentID: req.ParentID,
+		DefaultLocationID: defaultLocVal, HasDefaultLocationID: hasDefaultLoc,
+	})
 	if err != nil {
 		if writeApiError(w, err) {
 			return
@@ -512,6 +647,7 @@ type ProductInput struct {
 	DefaultDueDaysOnFreeze      *int           `json:"default_due_days_on_freeze"`
 	DefaultDueDaysOnThaw        *int           `json:"default_due_days_on_thaw"`
 	UseAverageForDueDate        bool           `json:"use_average_for_due_date"`
+	DisableDueDate              bool           `json:"disable_due_date"`
 	UseItemNames                bool           `json:"use_item_names"`
 	UseItemMeasurements         bool           `json:"use_item_measurements"`
 	LabelPrintMode              string         `json:"label_print_mode"`
@@ -566,7 +702,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	const selectProductCols = `
 			SELECT p.id, p.legacy_uuid, p.name, p.category_id, p.default_location_id,
 			       p.default_due_days, p.default_due_days_on_open, p.default_due_days_on_freeze, p.default_due_days_on_thaw,
-			       p.use_average_for_due_date, p.use_item_names, p.use_item_measurements, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
+			       p.use_average_for_due_date, p.disable_due_date, p.use_item_names, p.use_item_measurements, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
 			       p.shopping_list_quantity,
 			       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit, p.length_value, p.length_unit,
 			       p.count_value, p.count_unit,
@@ -579,6 +715,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	var keywords []string
 	fuzzyFilter := false
 
+	var variantNames map[int64][]string
 	var activeItemNames map[int64][]string
 	if q == "" {
 		rows, err = s.DB.QueryContext(ctx, selectProductCols+` ORDER BY p.name COLLATE NOCASE ASC`)
@@ -623,36 +760,89 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			ORDER BY p.name COLLATE NOCASE ASC`, "%"+q+"%")
 		}
 	} else {
-		cleanQ = domain.NormalizeSearchQuery(q)
-		if cleanQ == "" {
-			return []Product{}, nil
+		exactRows, exactErr := s.DB.QueryContext(ctx, `
+			SELECT DISTINCT v.product_id
+			FROM barcodes b
+			JOIN variants v ON v.id = b.variant_id
+			WHERE b.barcode = ?
+		`, q)
+		if exactErr != nil {
+			return nil, exactErr
 		}
-		keywords = domain.SearchKeywords(cleanQ)
-		fuzzyFilter = true
-		activeItemNames = make(map[int64][]string)
-		inRows, inErr := s.DB.QueryContext(ctx, `
-			SELECT product_id, name
-			FROM items
-			WHERE consumed_on_date IS NULL AND name IS NOT NULL AND TRIM(name) != ''
-		`)
-		if inErr != nil {
-			return nil, inErr
-		}
-		for inRows.Next() {
+		var exactMatchedIDs []any
+		for exactRows.Next() {
 			var pid int64
-			var iname string
-			if scanErr := inRows.Scan(&pid, &iname); scanErr != nil {
-				inRows.Close()
+			if scanErr := exactRows.Scan(&pid); scanErr != nil {
+				exactRows.Close()
 				return nil, scanErr
 			}
-			activeItemNames[pid] = append(activeItemNames[pid], iname)
+			exactMatchedIDs = append(exactMatchedIDs, pid)
 		}
-		if err := inRows.Err(); err != nil {
+		exactErr = exactRows.Err()
+		exactRows.Close()
+		if exactErr != nil {
+			return nil, exactErr
+		}
+		if len(exactMatchedIDs) > 0 {
+			idPlaceholders := strings.TrimRight(strings.Repeat("?,", len(exactMatchedIDs)), ",")
+			rows, err = s.DB.QueryContext(ctx, selectProductCols+`
+			WHERE p.id IN (`+idPlaceholders+`)
+			ORDER BY p.name COLLATE NOCASE ASC`, exactMatchedIDs...)
+		} else {
+			cleanQ = domain.NormalizeSearchQuery(q)
+			if cleanQ == "" {
+				return []Product{}, nil
+			}
+			keywords = domain.SearchKeywords(cleanQ)
+			fuzzyFilter = true
+			variantNames = make(map[int64][]string)
+			vnRows, vnErr := s.DB.QueryContext(ctx, `
+				SELECT product_id, name
+				FROM variants
+				WHERE name IS NOT NULL AND TRIM(name) != ''
+			`)
+			if vnErr != nil {
+				return nil, vnErr
+			}
+			for vnRows.Next() {
+				var pid int64
+				var vname string
+				if scanErr := vnRows.Scan(&pid, &vname); scanErr != nil {
+					vnRows.Close()
+					return nil, scanErr
+				}
+				variantNames[pid] = append(variantNames[pid], vname)
+			}
+			if err := vnRows.Err(); err != nil {
+				vnRows.Close()
+				return nil, err
+			}
+			vnRows.Close()
+			activeItemNames = make(map[int64][]string)
+			inRows, inErr := s.DB.QueryContext(ctx, `
+				SELECT product_id, name
+				FROM items
+				WHERE consumed_on_date IS NULL AND name IS NOT NULL AND TRIM(name) != ''
+			`)
+			if inErr != nil {
+				return nil, inErr
+			}
+			for inRows.Next() {
+				var pid int64
+				var iname string
+				if scanErr := inRows.Scan(&pid, &iname); scanErr != nil {
+					inRows.Close()
+					return nil, scanErr
+				}
+				activeItemNames[pid] = append(activeItemNames[pid], iname)
+			}
+			if err := inRows.Err(); err != nil {
+				inRows.Close()
+				return nil, err
+			}
 			inRows.Close()
-			return nil, err
+			rows, err = s.DB.QueryContext(ctx, selectProductCols+` ORDER BY p.name COLLATE NOCASE ASC`)
 		}
-		inRows.Close()
-		rows, err = s.DB.QueryContext(ctx, selectProductCols+` ORDER BY p.name COLLATE NOCASE ASC`)
 	}
 	if err != nil {
 		return nil, err
@@ -672,49 +862,55 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		}
 		if fuzzyFilter {
 			m := domain.MatchProductSearch(p.Name, cleanQ, keywords)
-			type itemNameMatch struct {
+			type childNameMatch struct {
 				name  string
 				match domain.SearchMatch
 			}
-			matchedItemsByKey := make(map[string]itemNameMatch)
-			for _, itemName := range activeItemNames[p.ID] {
-				trimmedName := strings.TrimSpace(itemName)
-				if trimmedName == "" {
-					continue
-				}
-				im := domain.MatchProductSearch(trimmedName, cleanQ, keywords)
-				if im.Matched {
-					if !m.Matched || im.Tier > m.Tier || (im.Tier == m.Tier && im.Similarity > m.Similarity) {
-						m = im
+			matchChildren := func(names []string) []string {
+				matchedByKey := make(map[string]childNameMatch)
+				for _, childName := range names {
+					trimmedName := strings.TrimSpace(childName)
+					if trimmedName == "" {
+						continue
 					}
-					key := strings.ToLower(trimmedName)
-					prev, exists := matchedItemsByKey[key]
-					if !exists || im.Tier > prev.match.Tier || (im.Tier == prev.match.Tier && im.Similarity > prev.match.Similarity) {
-						matchedItemsByKey[key] = itemNameMatch{name: trimmedName, match: im}
+					cm := domain.MatchProductChildSearch(p.Name, trimmedName, cleanQ, keywords)
+					if cm.Matched {
+						if !m.Matched || cm.Tier > m.Tier || (cm.Tier == m.Tier && cm.Similarity > m.Similarity) {
+							m = cm
+						}
+						key := strings.ToLower(trimmedName)
+						prev, exists := matchedByKey[key]
+						if !exists || cm.Tier > prev.match.Tier || (cm.Tier == prev.match.Tier && cm.Similarity > prev.match.Similarity) {
+							matchedByKey[key] = childNameMatch{name: trimmedName, match: cm}
+						}
 					}
 				}
+				if len(matchedByKey) == 0 {
+					return nil
+				}
+				matched := make([]childNameMatch, 0, len(matchedByKey))
+				for _, entry := range matchedByKey {
+					matched = append(matched, entry)
+				}
+				sort.SliceStable(matched, func(i, j int) bool {
+					if matched[i].match.Tier != matched[j].match.Tier {
+						return matched[i].match.Tier > matched[j].match.Tier
+					}
+					if matched[i].match.Similarity != matched[j].match.Similarity {
+						return matched[i].match.Similarity > matched[j].match.Similarity
+					}
+					return strings.ToLower(matched[i].name) < strings.ToLower(matched[j].name)
+				})
+				out := make([]string, len(matched))
+				for i, entry := range matched {
+					out[i] = entry.name
+				}
+				return out
 			}
+			p.MatchedVariantNames = matchChildren(variantNames[p.ID])
+			p.MatchedItemNames = matchChildren(activeItemNames[p.ID])
 			if !m.Matched {
 				continue
-			}
-			if len(matchedItemsByKey) > 0 {
-				matchedItems := make([]itemNameMatch, 0, len(matchedItemsByKey))
-				for _, entry := range matchedItemsByKey {
-					matchedItems = append(matchedItems, entry)
-				}
-				sort.SliceStable(matchedItems, func(i, j int) bool {
-					if matchedItems[i].match.Tier != matchedItems[j].match.Tier {
-						return matchedItems[i].match.Tier > matchedItems[j].match.Tier
-					}
-					if matchedItems[i].match.Similarity != matchedItems[j].match.Similarity {
-						return matchedItems[i].match.Similarity > matchedItems[j].match.Similarity
-					}
-					return strings.ToLower(matchedItems[i].name) < strings.ToLower(matchedItems[j].name)
-				})
-				p.MatchedItemNames = make([]string, len(matchedItems))
-				for i, entry := range matchedItems {
-					p.MatchedItemNames[i] = entry.name
-				}
 			}
 			if c, ok := catMap[p.CategoryID]; ok {
 				p.CategoryName = c.HierarchyName
@@ -754,21 +950,23 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 
 	// Aggregate unconsumed item stats per product (ordered so first row per product is the next-due item, tie-broken by first entered).
 	type stockStat struct {
-		count       int
-		nextDue     *string
-		nextLocName string
-		nextItemID  *int64
+		count         int
+		unopenedCount int
+		nextDue       *string
+		nextLocName   string
+		nextItemID    *int64
 	}
 	stats := make(map[int64]*stockStat)
 	statRows, err := s.DB.QueryContext(ctx, `
-		SELECT product_id, id, location_id, due_on_date
-		FROM items
-		WHERE consumed_on_date IS NULL
+		SELECT i.product_id, i.id, i.location_id, i.due_on_date, i.opened_on_date
+		FROM items i
+		JOIN products p ON p.id = i.product_id
+		WHERE i.consumed_on_date IS NULL
 		ORDER BY
-			product_id ASC,
-			CASE WHEN due_on_date IS NULL OR due_on_date = '' THEN 1 ELSE 0 END ASC,
-			due_on_date ASC,
-			id ASC
+			i.product_id ASC,
+			CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END ASC,
+			CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC,
+			i.id ASC
 	`)
 	if err != nil {
 		return nil, err
@@ -778,7 +976,8 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		var pid, itemID int64
 		var locID sql.NullInt64
 		var due sql.NullString
-		if err := statRows.Scan(&pid, &itemID, &locID, &due); err != nil {
+		var opened sql.NullString
+		if err := statRows.Scan(&pid, &itemID, &locID, &due, &opened); err != nil {
 			return nil, err
 		}
 		st, ok := stats[pid]
@@ -798,6 +997,9 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			stats[pid] = st
 		}
 		st.count++
+		if !opened.Valid || opened.String == "" {
+			st.unopenedCount++
+		}
 	}
 	if err := statRows.Err(); err != nil {
 		return nil, err
@@ -808,21 +1010,31 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		p := &products[i]
 		if st, ok := stats[p.ID]; ok {
 			p.InStockCount = st.count
-			p.NextDueOnDate = st.nextDue
+			p.UnopenedCount = st.unopenedCount
+			if !p.DisableDueDate {
+				p.NextDueOnDate = st.nextDue
+			}
 			p.NextLocationName = st.nextLocName
 			p.NextItemID = st.nextItemID
 		}
 		p.LowStock = domain.IsLowStock(p.InStockCount, p.MinimumValue)
 		p.LowStockAmount = domain.LowStockAmount(p.InStockCount, p.MinimumValue)
 		p.OnShoppingList = domain.IsOnShoppingList(p.InStockCount, p.MinimumValue, p.ManuallyAddedToShoppingList, p.ShoppingListQuantity)
-		if p.NextDueOnDate != nil {
-			if t, err := domain.ParseDate(*p.NextDueOnDate); err == nil && t != nil {
-				p.DueSoon = domain.IsDueSoon(t, today, 7)
-				p.Overdue = domain.IsOverdue(t, today)
+		if p.DisableDueDate {
+			p.NextDueOnDate = nil
+			p.DueSoon = false
+			p.Overdue = false
+			p.CalculatedDueDays = nil
+		} else {
+			if p.NextDueOnDate != nil {
+				if t, err := domain.ParseDate(*p.NextDueOnDate); err == nil && t != nil {
+					p.DueSoon = domain.IsDueSoon(t, today, 7)
+					p.Overdue = domain.IsOverdue(t, today)
+				}
 			}
-		}
-		if p.UseAverageForDueDate {
-			p.CalculatedDueDays = s.productRollingAverageDueDays(ctx, p.ID)
+			if p.UseAverageForDueDate {
+				p.CalculatedDueDays = s.productRollingAverageDueDays(ctx, p.ID)
+			}
 		}
 	}
 	if err := s.attachProductListCustomFields(ctx, products, catMap); err != nil {
@@ -840,11 +1052,11 @@ func scanProduct(r rowScanner) (Product, error) {
 	var lu, volU, wtU, lenU, cntU sql.NullString
 	var defDue, openDue, frzDue, thawDue, minVal, shopQty sql.NullInt64
 	var volV, wtV, lenV, cntV sql.NullFloat64
-	var useAvg, useItemNames, useItemMeasurements, manShop int
+	var useAvg, disableDue, useItemNames, useItemMeasurements, manShop int
 	err := r.Scan(
 		&p.ID, &lu, &p.Name, &p.CategoryID, &p.DefaultLocationID,
 		&defDue, &openDue, &frzDue, &thawDue,
-		&useAvg, &useItemNames, &useItemMeasurements, &p.LabelPrintMode, &minVal, &manShop,
+		&useAvg, &disableDue, &useItemNames, &useItemMeasurements, &p.LabelPrintMode, &minVal, &manShop,
 		&shopQty,
 		&volV, &volU, &wtV, &wtU, &lenV, &lenU,
 		&cntV, &cntU,
@@ -863,6 +1075,7 @@ func scanProduct(r rowScanner) (Product, error) {
 	p.MinimumValue = nullIntPtr(minVal)
 	p.ShoppingListQuantity = nullIntPtr(shopQty)
 	p.UseAverageForDueDate = useAvg != 0
+	p.DisableDueDate = disableDue != 0
 	p.UseItemNames = useItemNames != 0
 	p.UseItemMeasurements = useItemMeasurements != 0
 	p.ManuallyAddedToShoppingList = manShop != 0
@@ -1104,14 +1317,14 @@ func (s *Server) insertProduct(ctx context.Context, exec sqlExecer, req ProductI
 		INSERT INTO products (
 			id, name, category_id, default_location_id,
 			default_due_days, default_due_days_on_open, default_due_days_on_freeze, default_due_days_on_thaw,
-			use_average_for_due_date, use_item_names, use_item_measurements, label_print_mode, minimum_value, manually_added_to_shopping_list,
+			use_average_for_due_date, disable_due_date, use_item_names, use_item_measurements, label_print_mode, minimum_value, manually_added_to_shopping_list,
 			volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit,
 			count_value, count_unit,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, nextID, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
-		boolToInt(req.UseAverageForDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
+		boolToInt(req.UseAverageForDueDate), boolToInt(req.DisableDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
 		req.CountValue, req.CountUnit,
 		now, now)
@@ -1693,7 +1906,8 @@ func (s *Server) handleReclassifySuggest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	suggestions, err := s.LLM.ReclassifyNames(ctx, cfg, inputs, candidates, prefixes)
+	lang := s.resolveDefaultLanguage(ctx).Language
+	suggestions, err := s.LLM.ReclassifyNamesWithLanguage(ctx, cfg, inputs, candidates, prefixes, lang)
 	if err != nil {
 		log.Printf("reclassify suggest warning (provider=%s model=%s): %v", cfg.Provider, cfg.Model, err)
 		writeError(w, http.StatusBadGateway, "classification unavailable")

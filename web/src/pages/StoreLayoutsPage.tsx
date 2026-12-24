@@ -1,10 +1,11 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Trans, useTranslation } from "react-i18next";
 import { ArrowLeft, Pencil, Plus, Trash2 } from "lucide-react";
 import { apiFetch, Category, StoreLayout } from "../api";
 import { ActionMenu } from "../components/ActionMenu";
-import { ModalBackdrop } from "../components/ModalBackdrop";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { StoreLayoutEditorModal } from "../components/shopping/StoreLayoutEditorModal";
 
 const STORE_LAYOUT_STORAGE_KEY = "itemized.shoppingStoreLayoutId";
@@ -20,11 +21,12 @@ function clearStoredLayoutIfMatches(deletedId: number) {
 }
 
 export const StoreLayoutsPage: React.FC = () => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [editorTarget, setEditorTarget] = useState<null | { layout: StoreLayout | null }>(null);
   const [deleteTarget, setDeleteTarget] = useState<StoreLayout | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [pageError, setPageError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const { data: layoutsData, isLoading } = useQuery({
     queryKey: ["store-layouts"],
@@ -50,14 +52,14 @@ export const StoreLayoutsPage: React.FC = () => {
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
-    setPageError(null);
+    setDeleteError(null);
     try {
       const deletedId = deleteTarget.id;
       await apiFetch(`/api/store-layouts/${deletedId}`, { method: "DELETE" });
       setDeleteTarget(null);
       refreshStoreQueries(deletedId);
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : "Failed to delete store");
+      setDeleteError(err instanceof Error ? err.message : t("stores.deleteError"));
     } finally {
       setDeleting(false);
     }
@@ -69,17 +71,17 @@ export const StoreLayoutsPage: React.FC = () => {
         <div className="flex min-w-0 items-center gap-3">
           <Link
             to="/shopping"
-            aria-label="Back to Shopping"
+            aria-label={t("stores.backToShoppingAria")}
             className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-slate-900 dark:text-white sm:text-xl">
-              Stores
+              {t("stores.title")}
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Manage household stores for price tracking and optional Shopping aisle order.
+              {t("stores.subtitle")}
             </p>
           </div>
         </div>
@@ -90,22 +92,13 @@ export const StoreLayoutsPage: React.FC = () => {
           className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500"
         >
           <Plus className="h-4 w-4" />
-          New Store
+          {t("stores.newStore")}
         </button>
       </div>
 
-      {pageError && (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200"
-        >
-          {pageError}
-        </div>
-      )}
-
       {isLoading ? (
         <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
-          Loading stores...
+          {t("stores.loading")}
         </div>
       ) : layouts.length === 0 ? (
         <div
@@ -113,7 +106,7 @@ export const StoreLayoutsPage: React.FC = () => {
           className="rounded-2xl border border-dashed border-slate-200 px-6 py-16 text-center dark:border-slate-800"
         >
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            No stores yet. Create one to track item prices or customize your aisle order.
+            {t("stores.empty")}
           </p>
           <button
             type="button"
@@ -121,7 +114,7 @@ export const StoreLayoutsPage: React.FC = () => {
             className="mt-3 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
           >
             <Plus className="h-4 w-4" />
-            New Store
+            {t("stores.newStore")}
           </button>
         </div>
       ) : (
@@ -129,12 +122,16 @@ export const StoreLayoutsPage: React.FC = () => {
           {layouts.map((layout) => {
             const orderedCount = layout.categories.filter((c) => !c.excluded).length;
             const excludedCount = layout.categories.filter((c) => c.excluded).length;
+            const catCountLabel = t("stores.aisleCategoryCount", { count: orderedCount });
             const summary =
               layout.categories.length === 0
-                ? "Default category order"
-                : `${orderedCount} aisle ${orderedCount === 1 ? "category" : "categories"}${
-                    excludedCount > 0 ? ` · ${excludedCount} excluded` : ""
-                  }`;
+                ? t("stores.defaultCategoryOrder")
+                : excludedCount > 0
+                  ? t("stores.aisleCategorySummaryWithExcluded", {
+                      categories: catCountLabel,
+                      excluded: excludedCount,
+                    })
+                  : catCountLabel;
             return (
               <div
                 key={layout.id}
@@ -152,9 +149,9 @@ export const StoreLayoutsPage: React.FC = () => {
 
                 <div className="flex shrink-0 items-center gap-2">
                   <ActionMenu
-                    triggerAriaLabel={`Actions for ${layout.name}`}
-                    sheetTitle="Store actions"
-                    menuAriaLabel={`Actions for ${layout.name}`}
+                    triggerAriaLabel={t("stores.actionsForAria", { name: layout.name })}
+                    sheetTitle={t("stores.actionsSheetTitle")}
+                    menuAriaLabel={t("stores.actionsForAria", { name: layout.name })}
                     triggerClassName="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     groups={[
                       {
@@ -162,7 +159,7 @@ export const StoreLayoutsPage: React.FC = () => {
                         items: [
                           {
                             key: "edit",
-                            label: "Edit",
+                            label: t("common.edit"),
                             icon: Pencil,
                             onClick: () => setEditorTarget({ layout }),
                           },
@@ -173,10 +170,13 @@ export const StoreLayoutsPage: React.FC = () => {
                         items: [
                           {
                             key: "delete",
-                            label: "Delete",
+                            label: t("common.delete"),
                             icon: Trash2,
                             destructive: true,
-                            onClick: () => setDeleteTarget(layout),
+                            onClick: () => {
+                              setDeleteError(null);
+                              setDeleteTarget(layout);
+                            },
                           },
                         ],
                       },
@@ -206,42 +206,25 @@ export const StoreLayoutsPage: React.FC = () => {
       )}
 
       {deleteTarget && (
-        <ModalBackdrop
-          onClose={() => {
-            if (!deleting) setDeleteTarget(null);
+        <ConfirmModal
+          title={t("stores.deleteTitle")}
+          description={
+            <Trans
+              t={t}
+              i18nKey="stores.deleteDescription"
+              values={{ name: deleteTarget.name }}
+              components={{ strong: <strong className="text-slate-900 dark:text-white" /> }}
+            />
+          }
+          confirmLabel={t("stores.deleteConfirm")}
+          busy={deleting}
+          error={deleteError}
+          onCancel={() => {
+            setDeleteTarget(null);
+            setDeleteError(null);
           }}
-          ariaLabel="Delete Store"
-          className="flex items-end justify-center sm:items-center sm:p-4"
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
-          >
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-              Delete Store
-            </h3>
-            <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-              Delete <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong>? Historical prices stay intact, and any client using it will fall back to All Stores without changing items in your list or cart.
-            </p>
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => setDeleteTarget(null)}
-                className="rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => void handleConfirmDelete()}
-                className="rounded-xl bg-rose-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
-              >
-                {deleting ? "Deleting..." : "Delete Store"}
-              </button>
-            </div>
-          </div>
-        </ModalBackdrop>
+          onConfirm={() => void handleConfirmDelete()}
+        />
       )}
     </div>
   );

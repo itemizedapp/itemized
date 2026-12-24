@@ -83,7 +83,12 @@ The navigation sidebar SHALL provide inventory status views (`In Stock`, `Due So
 ### Requirement: Products list, sorting, and quick search
 The Products view SHALL display matching inventory list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location views) with stock counts, next-due item location, next due date, and status badges in a responsive table (desktop) / card layout (mobile with a padded checkbox tap target) with selection checkboxes, a mobile-only segmented status strip (`In Stock | Due Soon | Overdue | All`, using proportional tab widths without label truncation, matching Shopping Mode's tab height, and displaying responsive amber/rose indicator dots on narrow phones that upgrade to numeric count pills on wider mobile/tablet containers when counts `> 0`) and named removable Location/Category filter chips, bulk `Delete Product`, `Merge`, `Reclassify`, `Consume` (`amber`), `Consume All`, `Mark Spoiled`, `Add to List` (`indigo`), `Add to Cart` (`emerald`), and `Remove from List`, column/mobile sorting, filter/scroll/selection restoration across `/products/:id` drill-in, and a unified global Quick Search shared by the desktop/mobile modal and `/search`. `/?status=shopping_list` SHALL redirect to `/shopping`.
 
-The unified Quick Search presentation SHALL use modal/sheet chrome matching the application's dialogs (top-anchored with top safe-area spacing on mobile so results remain above soft keyboards, centered command-palette sizing on desktop with a keyboard hint footer), query `GET /api/products?status=all&q=...` as the user types, omit the results divider and empty-results message while the query is empty, render `"No products match this search."` when a non-empty query returns zero matches, preserve `>= 16px` mobile input font sizing, and support `ArrowDown`, `ArrowUp`, `Enter` (opening the active result), and `Escape` (closing the modal even when focus is inside the search input). Each result row SHALL display the product name, matched active custom item names (`Product · Item Name`, summarizing additional matches when more than two match), category and location context (`next_location_name` falling back to `default_location_name`), stock count pill (`N in stock`), and `Overdue`, `Due`, and `Shopping List` / `Need N` status badges matching the inventory views, without selection checkboxes or merge controls. `/search` SHALL delegate to the same shared Quick Search presentation while keeping `?q=` URL syncing, deep-linking, and scroll/back-navigation restoration across `/products/:id`.
+The unified Quick Search presentation SHALL use modal/sheet chrome matching the application's dialogs (top-anchored with top safe-area spacing on mobile so results remain above soft keyboards, centered command-palette sizing on desktop with a keyboard hint footer), query `GET /api/products?status=all&q=...` as the user types, omit the results divider and empty-results message while the query is empty, render `"No products match this search."` when a non-empty query returns zero matches, preserve `>= 16px` mobile input font sizing, reflect products, variants, named items, barcodes, and QR codes in prompt/footer copy, and support `ArrowDown`, `ArrowUp`, `Enter` (opening the active result), and `Escape` (closing the modal even when focus is inside the search input). In modal mode, the header SHALL render a compact camera toggle button and a single trailing `X` button in a fixed slot that clears the input and retains input focus (`Clear search`) whenever the input is non-empty (`query.length > 0`) and dismisses the modal (`Close Quick Search`) when the input is empty, while `Escape` and backdrop clicks continue to dismiss the modal immediately. In `/search` page mode, the header SHALL also render the camera toggle button alongside the clear button when non-empty. Each product result row SHALL display the product name, matched variant names and/or matched active custom item names (`Product · Match Name`, combining `matched_variant_names` and `matched_item_names` with variants first, case-insensitively deduplicated, and summarizing additional matches when more than two match), category and location context (`next_location_name` falling back to `default_location_name`), stock count pill (`N in stock`), and `Overdue`, `Due`, and `Shopping List` / `Need N` status badges matching the inventory views, without selection checkboxes or merge controls. `/search` SHALL delegate to the same shared Quick Search presentation while keeping `?q=` URL syncing, deep-linking, and scroll/back-navigation restoration across `/products/:id`.
+
+Quick Search SHALL support scanning itemized QR codes, bare legacy UUIDs, and retail/custom barcodes via either hardware HID scanners or an optional live camera viewfinder, while leaving the inline `Filter products...` input on Inventory list views (`/`) unchanged as a plain list filter:
+- **Itemized QR URLs**: When the trimmed query matches an itemized QR path (`/go/{i,p,l}/{token}` on any hostname or subpath prefix), Quick Search SHALL skip calling `GET /api/products`, suppress any `"No products match this search."` state, and render a highlighted, keyboard-selectable top option labeling the action for the matched kind (`item`, `product`, or `location`) together with the extracted `/go/{i,p,l}/{token}` path. Pressing `Enter` (including trailing `Enter` from an HID scanner) or activating that option SHALL navigate straight to `/go/{i,p,l}/{token}` (closing Quick Search in modal mode). Typing or pasting a QR URL SHALL NOT auto-redirect on input change so manual edits are not hijacked and navigating back to `/search?q=...` does not trigger a redirect loop.
+- **Bare legacy UUIDs**: When the trimmed query is a bare UUID and the user submits via `Enter` (e.g., HID scanner) or camera scan, Quick Search SHALL resolve it via `POST /api/scan/resolve`. If resolved to `item`, `product`, or `location`, Quick Search SHALL navigate straight to `/go/i/{item.id}`, `/go/p/{product.id}`, or `/go/l/{location.id}` (closing Quick Search in modal mode). If resolved as `unknown`, Quick Search SHALL display `"No products match this search."`.
+- **Optional live camera (always off by default)**: The Quick Search camera viewfinder SHALL always start **OFF** on all devices (both desktop and mobile), ignoring the `Scan` modal's device-local `Scanner Camera` auto-start preference. Toggling it on SHALL open a shared live barcode/QR viewfinder supporting native `BarcodeDetector` and self-hosted ZXing-WASM decoding, rear-camera default, torch toggle, lens selector, reticle/lock-on overlay, audio/haptic feedback, HTTPS-required error guidance, and leading-zero barcode debouncing. Scanning an itemized QR URL with the camera SHALL hold briefly for lock-on feedback, stop the camera, close the modal (in modal mode), and navigate straight to `/go/{i,p,l}/{token}`. Scanning a retail or custom barcode with the camera SHALL stop the camera and populate the search query with the scanned code so Quick Search displays matching product results for user selection (or `"No products match this search."` with the scanned code visible when unmatched). Toggling the camera off, closing the modal, pressing `Escape`, or unmounting Quick Search SHALL stop and release the active camera stream.
 
 #### Scenario: Mobile inventory view displays segmented status pills and active filter chips
 - **WHEN** a user opens an inventory list page (`/`) on a mobile viewport (optionally filtered by a location or category)
@@ -189,9 +194,21 @@ The unified Quick Search presentation SHALL use modal/sheet chrome matching the 
 - **THEN** each result row shows the product name, category and location context (`next_location_name` or `default_location_name`), stock count pill (`N in stock`), and applicable `Overdue`, `Due`, and `Shopping List` / `Need N` badges matching the inventory list
 - **AND** when a result includes `matched_item_names` (such as `["Chicken Tortilla Soup"]` for `"Leftovers"`), the row renders the matched custom item name(s) alongside the product name (e.g., `Leftovers · Chicken Tortilla Soup`)
 
+#### Scenario: Quick Search renders matched variant names and combines variant and item matches
+- **WHEN** Quick Search displays a product with `matched_variant_names` (such as `["Spaghetti 16 oz Box"]` for `"Pasta"`)
+- **THEN** the row renders the matched variant name(s) alongside the product name (e.g., `Pasta · Spaghetti 16 oz Box`)
+- **AND** when both `matched_variant_names` and `matched_item_names` are present, they are combined (variants first, case-insensitively deduplicated) and truncated to at most two names plus `+N more`
+- **AND** inventory list views (`ProductsPage`) continue to filter by variant name via `GET /api/products?q=...` without adding inline variant subtitles to product rows
+
 #### Scenario: Navigating Quick Search results with arrow keys, Enter, and Escape
 - **WHEN** Quick Search has one or more results and focus is in the search input
 - **THEN** pressing `ArrowDown` and `ArrowUp` cycles the active result selection, pressing `Enter` navigates to the active product, and pressing `Escape` closes the Quick Search modal
+
+#### Scenario: Quick Search modal shows a single X button that clears text before dismissing
+- **WHEN** a user opens the Quick Search modal with an empty query
+- **THEN** the header displays a compact camera toggle button and a single trailing `X` button (`Close Quick Search`) that dismisses the modal when activated
+- **AND** when the user enters any text (including whitespace), the header still displays only one `X` button (`Clear search`) in the same fixed slot alongside the camera toggle; activating it clears the query and refocuses the search input without closing the modal
+- **AND** activating the `X` button again once the input is empty dismisses the modal, while pressing `Escape` or clicking the backdrop still closes the modal immediately even when text is entered
 
 #### Scenario: Dedicated /search route delegates to the shared Quick Search UI
 - **WHEN** a user visits `/search` directly (or deep-links to `/search?q=<query>`)
@@ -217,17 +234,70 @@ The unified Quick Search presentation SHALL use modal/sheet chrome matching the 
 - **WHEN** a user views the inventory list for a product whose next-due item is in `"Fridge"` while its default location is `"Pantry"`
 - **THEN** the product entry (table row on desktop and card on mobile) displays `"Fridge"` instead of `"Pantry"`
 
+#### Scenario: Scanning or entering an itemized QR URL in Quick Search navigates directly to the label page
+- **WHEN** a user enters or scans an itemized QR URL such as `https://example.com/go/i/42`, `https://my.itemizedapp.com/go/p/12`, or `/itemized/go/l/3` into Quick Search (modal or `/search`)
+- **THEN** Quick Search does not call `GET /api/products` and displays a highlighted top action option showing the matched entity action and `/go/{i,p,l}/{token}` path instead of `"No products match this search."`
+- **AND** pressing `Enter` (such as from an HID hardware scanner) or clicking that option navigates straight to `/go/{i,p,l}/{token}` and closes the modal when in modal mode
+- **AND** navigating back to `/search?q=<qr-url>` does not trigger an automatic redirect loop
+
+#### Scenario: Scanning an itemized QR URL with the Quick Search camera navigates directly
+- **WHEN** a user enables the Quick Search camera toggle and scans an itemized QR code (`/go/{i,p,l}/{token}` on any hostname or subpath)
+- **THEN** Quick Search stops the camera after brief lock-on feedback, closes the modal when in modal mode, and navigates straight to `/go/{i,p,l}/{token}`
+
+#### Scenario: Submitting a bare legacy UUID in Quick Search resolves and navigates
+- **WHEN** a user submits a bare UUID via `Enter` (such as from an HID scanner) or camera scan in Quick Search
+- **THEN** Quick Search calls `POST /api/scan/resolve` with the UUID and, when resolved to `item`, `product`, or `location`, navigates straight to `/go/i/{item.id}`, `/go/p/{product.id}`, or `/go/l/{location.id}` (closing the modal in modal mode)
+- **AND** when `POST /api/scan/resolve` returns `kind: "unknown"`, Quick Search displays `"No products match this search."`
+
+#### Scenario: Quick Search camera starts off by default on all devices and releases on close
+- **WHEN** a user opens Quick Search (modal or `/search`) on desktop or mobile, even if the `Scan` modal's `Scanner Camera` preference is set to `Auto` or `On`
+- **THEN** the live camera viewfinder is hidden and inactive until the user activates the camera toggle button
+- **AND** toggling the camera off, closing the modal, pressing `Escape`, or leaving `/search` stops and releases the active camera stream
+
+#### Scenario: Scanning a retail or custom barcode with the Quick Search camera populates search results
+- **WHEN** a user enables the Quick Search camera toggle and scans a retail or custom barcode (such as a UPC/EAN or Code128 value)
+- **THEN** Quick Search stops the camera, populates the search input with the scanned barcode value, and queries `GET /api/products?status=all&q=...` so the user can pick from matching results (or see `"No products match this search."` with the scanned barcode still visible)
+
+#### Scenario: Inline Inventory filter remains a plain list filter
+- **WHEN** a user interacts with the `Filter products...` input on the main Inventory list view (`/`)
+- **THEN** no camera toggle or QR quick-action navigation option is rendered in that filter input
+
 ### Requirement: Product detail view and bulk item management
-The Product detail view SHALL display product metadata (default measurement when set, `~X` rolling-average due days, and human-readable `Label Mode` when a printer is configured), a header showing the wrapping product name and wrapping category subtitle (omitting location from the header), header actions (`Add to List` / `On List`, neutral secondary `Edit`, and a `[...]` `ActionMenu` with `Print Label` when a printer is configured and divider-separated rose `Delete Product`), variants and barcodes (with collapsible inline Add Barcode forms behind `+ Add barcode` and variant `Edit`/`Delete` inside each card's `ActionMenu`), a primary solid-indigo **`Add Item`** button in the `Items in Stock` header, and a list of `Item` records (5-column desktop table and compact mobile cards; Variant then Location, omitting `#id`) with a quiet neutral inline **`Consume`** button and a grouped `[...]` `ActionMenu` (`Open` when unopened, `Edit`, `Mark Spoiled` | `Print Label` when a printer is configured | destructive rose `Delete Item`). Clicking **`Add Item`** SHALL open a product-scoped purchase modal reusing the shared purchase form (without a top barcode scanner strip, pre-mapped to the current product with variant selection readily accessible, and labeling price entry as `Item Price` / `Total Price`) that submits via `POST /api/workflows/purchase` and closes immediately on save. Selecting one or more items SHALL display a sticky floating bottom bulk bar on desktop (`>= 1024px`) and replace the mobile bottom navigation dock (`< 1024px`) with **`Clear (N)`**, primary **`Consume`** (`amber`), primary **`Edit`** (`indigo`), and **`More`** (`Mark Spoiled`, `Open` when any selected item is unopened, `Reprint Labels` when a printer is configured, plus `Select all` / `Deselect all` on mobile, followed by a horizontal divider and destructive rose **`Delete Item`**). Clicking **`Edit`** on one item (via its `ActionMenu`) or on a multi-item selection (via the bulk bar) SHALL open a unified item edit modal supporting all item fields (`Variant`, `Location`, `Purchased Date`, `Opened Date`, `Due Date`, `Store`, `Item Price` in single/each mode and `Total Price` in bulk `Total` mode, and `Notes`), leaving untouched fields unchanged when editing multiple items and closing on `Escape` without navigating away from the page, while reserving `Unit Price` strictly for normalized measurement pricing in Price History.
+The Product detail view SHALL display product metadata (default measurement when set, `~X` rolling-average due days or fixed `default_due_days` omitted when `product.disable_due_date` is `true`, and human-readable `Label Mode` when a printer is configured), a header showing the wrapping product name and wrapping category subtitle (omitting location from the header), header actions (`Add to List` / `On List`, neutral secondary `Edit`, and a `[...]` `ActionMenu` with `Print Label` when a printer is configured and divider-separated rose `Delete Product`), variants and barcodes (with collapsible inline Add Barcode forms behind `+ Add barcode` and variant `Edit`/`Delete` inside each card's `ActionMenu`), a primary solid-indigo **`Add Item`** button in the `Items in Stock` header, and a list of `Item` records (5-column desktop table—or 4 data columns omitting `Due` when `product.disable_due_date` is `true`—and compact mobile cards; Variant then Location, omitting `#id`) with a quiet neutral inline **`Consume`** button and a grouped `[...]` `ActionMenu` (`Open` when unopened, `Edit`, `Mark Spoiled` | `Print Label` when a printer is configured | destructive rose `Delete Item`). Clicking **`Add Item`** SHALL open a product-scoped purchase modal reusing the shared purchase form (without a top barcode scanner strip, pre-mapped to the current product with variant selection readily accessible, hiding `Due Date` when `product.disable_due_date` is `true`, and labeling price entry as `Item Price` / `Total Price`) that submits via `POST /api/workflows/purchase` and closes immediately on save. Inside `Add Item`, when the product has `use_item_measurements = true` and the user has not manually edited `Item Measurement`, selecting an existing variant with a positive measurement (or entering a positive measurement for a new inline variant) SHALL pre-fill `Item Measurement` with that measurement, switching to an unmeasured variant or clearing variant selection SHALL revert `Item Measurement` to the product's default unit, manual edits to `Item Measurement` SHALL be preserved across subsequent variant changes, and the resulting `Item Measurement` SHALL remain editable and be persisted on submit. When `use_item_measurements = false`, selecting a measured variant SHALL NOT populate `Item Measurement` or reveal per-item measurement inputs. Selecting one or more items SHALL display a sticky floating bottom bulk bar on desktop (`>= 1024px`) and replace the mobile bottom navigation dock (`< 1024px`) with **`Clear (N)`**, primary **`Consume`** (`amber`), primary **`Edit`** (`indigo`), and **`More`** (`Mark Spoiled`, `Open` when any selected item is unopened, `Reprint Labels` when a printer is configured, plus `Select all` / `Deselect all` on mobile, followed by a horizontal divider and destructive rose **`Delete Item`**). Clicking **`Edit`** on one item (via its `ActionMenu`) or on a multi-item selection (via the bulk bar) SHALL open a unified item edit modal supporting item fields (`Variant`, `Location`, `Purchased Date`, `Opened Date`, `Due Date` omitted when `product.disable_due_date` is `true`, `Store`, `Item Price` in single/each mode and `Total Price` in bulk `Total` mode, and `Notes`), leaving untouched fields unchanged when editing multiple items and closing on `Escape` without navigating away from the page, while reserving `Unit Price` strictly for normalized measurement pricing in Price History.
 
 #### Scenario: Adding items via the product-scoped Add Item modal
 - **WHEN** a user clicks `Add Item` on `/products/:id`
-- **THEN** a modal dialog opens containing the shared purchase form pre-mapped to the current product (without a top barcode scanner strip, with its existing variant selector accessible when variants exist, default location, auto-calculated due date, and `Item Price` / `Total Price` entry)
+- **THEN** a modal dialog opens containing the shared purchase form pre-mapped to the current product (without a top barcode scanner strip, with its existing variant selector accessible when variants exist, default location, auto-calculated due date when `disable_due_date` is `false`, and `Item Price` / `Total Price` entry)
 - **AND** submitting the form sends `POST /api/workflows/purchase`, handles any returned label PDFs or print warnings, refreshes the product detail view, and closes the modal immediately
+
+#### Scenario: Selecting a measured variant in Add Item pre-fills Item Measurement
+- **WHEN** a user opens `Add Item` on `/products/:id` for a product with `use_item_measurements = true` (default unit `ml`) and selects a variant with measurement `750 ml`
+- **THEN** `Item Measurement` is immediately pre-filled with `volume`, `750`, and `ml`
+- **AND** entering a price in `Unit` mode calculates and allows submission immediately without re-typing `750`
+- **AND** the user can tweak the pre-filled measurement before saving, and the resulting measurement is sent to `POST /api/workflows/purchase`
+
+#### Scenario: Switching variants updates or reverts Item Measurement unless manually edited
+- **WHEN** a user opens `Add Item` for a product with `use_item_measurements = true` (default unit `ml`), selects Variant A (`750 ml`), then switches to Variant B (`1 l`), and then switches to an unmeasured variant or clears selection back to default
+- **THEN** `Item Measurement` updates from `750 ml` to `1 l` and then reverts to `ml` with an empty numeric value
+- **AND** if the user manually edits `Item Measurement` first (for example, changing `750` to `725`) and then switches variants, the manual edit (`725 ml`) is preserved
+
+#### Scenario: Entering inline Variant Measurement pre-fills Item Measurement
+- **WHEN** a user opens `Add Item` for a product with `use_item_measurements = true`, leaves the existing variant selector cleared, expands `Variant & Barcode Details`, and enters `500 ml` as the new variant's measurement without having manually edited `Item Measurement`
+- **THEN** `Item Measurement` is pre-filled with `500 ml`
+
+#### Scenario: Measured variant on fixed-measurement product leaves Item Measurement hidden
+- **WHEN** a user opens `Add Item` for a product with `use_item_measurements = false` and selects a variant with measurement `750 ml`
+- **THEN** `Item Measurement` is not populated and the per-item measurement inputs and `Unit` price mode remain hidden
+
+#### Scenario: Product with disabled due dates hides due-date tile and modal due-date inputs
+- **WHEN** a user views `/products/:id` for a product with `disable_due_date = true`
+- **THEN** the metadata summary card omits the `Default Due Days` tile
+- **AND** opening `Add Item` omits the `Due Date` input
+- **AND** opening the unified item edit modal for one or more items omits the `Due Date` input and lays out `Purchased Date` and `Opened Date` in a 2-column row
 
 #### Scenario: Bulk transfer of selected items
 - **WHEN** a user selects multiple unconsumed items on a Product detail page, opens `Edit` in the floating bulk bar or mobile dock, chooses a target `Location`, and saves
-- **THEN** the system sends `POST /api/items/bulk` (`action: "update"`) with the selected `location_id`, updates all selected items to the target location (applying freeze/thaw due-date rules unless `Due Date` was explicitly set), and refreshes the UI immediately without a full page reload
+- **THEN** the system sends `POST /api/items/bulk` (`action: "update"`) with the selected `location_id`, updates all selected items to the target location (applying freeze/thaw due-date rules unless `Due Date` was explicitly set or `disable_due_date` is `true`), and refreshes the UI immediately without a full page reload
 
 #### Scenario: Bulk item action controls render at uniform height
 - **WHEN** a user selects one or more unconsumed items on a Product detail page
@@ -258,7 +328,7 @@ The Product detail view SHALL display product metadata (default measurement when
 - **THEN** the header renders the full product name and category path wrapping cleanly across multiple lines without truncation ellipses, and omits location (both default location and next-due item location) from the header subtitle since each item in stock displays its own location below
 
 #### Scenario: Displaying rolling-average default due days as ~X
-- **WHEN** a user views `/products/:id` for a product with `use_average_for_due_date = true` and `calculated_due_days = 14`
+- **WHEN** a user views `/products/:id` for a product with `use_average_for_due_date = true`, `disable_due_date = false`, and `calculated_due_days = 14`
 - **THEN** the `Default Due Days` metadata tile displays `~14` (and displays `—` when no qualifying purchase history exists yet)
 
 #### Scenario: Displaying human-readable Label Mode on Product detail page
@@ -296,35 +366,93 @@ The Product create and edit form (and inline product creation in `Scan -> Purcha
 - **WHEN** a user edits a product that has an existing measurement, sets the measurement type to `None` (or clears the value when `use_item_measurements` is disabled), and saves
 - **THEN** the product's measurement fields are cleared on save
 
-### Requirement: Rolling-average due-days default and manual input lock
-When creating a new product (in the Product form or the Purchase scanner workflow), the `Calculate due date from rolling average of recent purchases` option SHALL be checked by default, and whenever that option is checked, the manual `Due Days` input SHALL be disabled so the user cannot enter a manual value.
+### Requirement: Due Date Tracking card and inline due-date controls
+The Product create and edit form (`/products/new` and `/products/:id/edit`) SHALL group all due-date controls into a single **Due Date Tracking** card with a master **Track due dates** toggle (ON by default for new products; mapping to `!disable_due_date`). When **Track due dates** is OFF, the card SHALL collapse to a single row explaining that due dates are disabled while non-destructively preserving any previously configured default mode and day overrides in form state on save. When **Track due dates** is ON, the card SHALL present a 3-way **Default on purchase** selector (`Rolling average`, `Fixed days`, `Manual`)—defaulting to `Rolling average` on new products and revealing the manual `Due Days` numeric input only when `Fixed days` is selected—alongside a collapsible **Lifecycle rules (On Open, Freeze, Thaw)** drawer that starts collapsed with a concise summary when all three overrides are empty and auto-expands when any override is set. Inline product creation in `PurchaseItemForm` SHALL provide a compact **Track due dates** toggle and 3-way mode selector (`Rolling avg`, `Fixed`, `Manual`, revealing `Due Days` when `Fixed`) that immediately hides the item `Due Date` field below it when turned OFF.
 
-#### Scenario: Creating a new product defaults rolling average to checked and disables Due Days
+#### Scenario: Creating a new product defaults Track due dates ON and Rolling average selected
 - **WHEN** a user opens `/products/new` (or creates a new product in Purchase mode)
-- **THEN** the rolling-average checkbox is checked by default and the `Due Days` input is disabled until the user unchecks the rolling-average option
+- **THEN** `Track due dates` is ON, `Rolling average` is selected by default, and the manual `Due Days` input is hidden until the user selects `Fixed days` (and on `/products/new`, `Lifecycle rules (On Open, Freeze, Thaw)` starts collapsed showing `None set`)
 
-#### Scenario: Unchecking rolling average re-enables manual Due Days entry
-- **WHEN** a user unchecks the rolling-average checkbox on the Product form
-- **THEN** the `Due Days` input becomes enabled and its entered value is saved as `default_due_days`
+#### Scenario: Selecting Fixed days reveals manual Due Days input
+- **WHEN** a user selects `Fixed days` in the **Due Date Tracking** card on the Product form and enters `14`
+- **THEN** the `Due Days` input is visible and saving submits `use_average_for_due_date: false`, `default_due_days: 14`, and `disable_due_date: false`
+
+#### Scenario: Selecting Manual clears automatic default on purchase
+- **WHEN** a user selects `Manual` in the **Due Date Tracking** card and saves
+- **THEN** saving submits `use_average_for_due_date: false`, `default_due_days: null`, and `disable_due_date: false`
+
+#### Scenario: Editing a product with lifecycle overrides auto-expands Lifecycle rules
+- **WHEN** a user opens `/products/:id/edit` for a product with `default_due_days_on_open`, `default_due_days_on_freeze`, or `default_due_days_on_thaw` set
+- **THEN** the `Lifecycle rules (On Open, Freeze, Thaw)` drawer is automatically expanded showing the saved values
+
+#### Scenario: Turning Track due dates OFF collapses card without wiping saved rules
+- **WHEN** a user edits a product that has `default_due_days = 14` and `default_due_days_on_freeze = 90`, toggles `Track due dates` OFF, and saves
+- **THEN** the card collapses to a single row while `Track due dates` is OFF
+- **AND** the save request submits `disable_due_date: true` while preserving `default_due_days: 14` and `default_due_days_on_freeze: 90` in the payload
+
+#### Scenario: Compact inline toggle hides item Due Date immediately
+- **WHEN** a user is creating a new product inline inside `PurchaseItemForm` and turns `Track due dates` OFF
+- **THEN** the inline due-mode controls and the item `Due Date` field below them are immediately hidden
 
 ### Requirement: Categories and locations management views
-The web application SHALL provide views to create, edit, nest, and delete `Category` and `Location` trees, including renaming categories and locations, changing or clearing their parent via the hierarchical drill-down selector (excluding the edited node and its descendants from valid parent choices), toggling `is_freezer` on locations, and—when at least one printer is configured—triggering a location QR label print from the Locations list or Location detail view. On `/locations` and `/categories` tree rows, primary domain actions (`Audit` on populated locations, `Fields` on categories) SHALL remain inline while `Edit`, `Print Location Label` (on `/locations` when `printers_enabled` is `true`), and divider-separated destructive rose `Delete` are grouped inside a shared `[...]` `ActionMenu`. On `/locations/:id`, the header SHALL use **`Audit`** as the single primary solid-indigo CTA and render `Edit` and (when `printers_enabled` is `true`) `Print Location Label` as quiet neutral secondary buttons. On `/shopping/stores`, each store card SHALL group `Edit` and divider-separated destructive rose `Delete` inside a shared `[...]` `ActionMenu`. On `/locations` and `/locations/:id`, the UI SHALL also surface location audit freshness without nagging about undated items:
+The web application SHALL provide views to create, edit, nest, filter, and delete `Category` and `Location` trees, including renaming categories and locations, changing or clearing their parent via the hierarchical drill-down selector (excluding the edited node and its descendants from valid parent choices), toggling `is_freezer` on locations, and—when at least one printer is configured—triggering a location QR label print from the Locations list or Location detail view.
+
+On `/categories` and `/locations`:
+- The page SHALL display a top toolbar with a live filter input (`Filter categories...` / `Filter locations...`, keeping matching nodes and their ancestor rows visible to preserve tree indentation and hierarchy context, plus an empty-filter state with a clear action) paired with a primary solid-indigo **`+ New Category`** / **`+ New Location`** button (matching `ProductsPage` and `StoreLayoutsPage`).
+- When zero categories or locations exist, the page SHALL render a dashed empty state offering both the **`+ New ...`** button and the 1-click starter taxonomy load action.
+- Creating and editing categories and locations SHALL use responsive `ModalBackdrop` dialogs (bottom sheet on mobile, centered card on desktop) with `Escape` and backdrop dismissal and inline `role="alert"` API error display. Create mode SHALL include a **`Save & Add Another`** action alongside `Cancel` and `Create` that persists the new node, retains the selected parent (and `is_freezer` state for locations), clears and refocuses the name input, and displays a brief confirmation message.
+- Every category and location tree row SHALL include a quiet inline `+` button (`Add child`) that opens the Create modal pre-selected to that node as parent (and pre-checking `Freezer` when the parent location has `is_freezer: true`, remaining editable).
+- On `/locations` rows, `Audit` (on populated locations) SHALL remain inline while `Edit`, `Print Label` (when `printers_enabled` is `true`), and divider-separated destructive rose `Delete` are grouped inside a shared `[...]` `ActionMenu`. On `/categories` rows, `Edit` and `Custom Fields` (above a hairline divider and destructive rose `Delete`) SHALL be grouped inside a shared `[...]` `ActionMenu` without an inline `Fields` button.
+- Deleting a category or location from `/categories`, `/locations`, or `/locations/:id` SHALL require confirmation via a `ModalBackdrop` dialog that surfaces API errors (such as `409 Conflict` when in use by products) inside the dialog rather than failing silently.
+
+On `/locations/:id`:
+- The header SHALL include a back link (`ArrowLeft`) to `/locations`, display the location short `name` with a parent path breadcrumb subtitle (plus freezer indicator and audit freshness status), use **`Audit`** as the single primary solid-indigo CTA, render `Edit` as a quiet neutral secondary button opening the shared Location modal, and group `Add Sub-location`, `Print Label` (when `printers_enabled` is `true`), and divider-separated destructive rose `Delete Location` (opening the delete confirmation modal and redirecting to `/locations` on success) inside a shared `[...]` `ActionMenu`.
+- Above the stored items list, the view SHALL display a **`Sub-locations`** card listing direct child locations (clickable links to `/locations/:childId`, with freezer icon and item count) and an **`+ Add Sub-location`** action that opens the Location Create modal pre-filled with this location as parent (and pre-checking `Freezer` when this location is a freezer).
+
+On `/shopping/stores`, each store card SHALL group `Edit` and divider-separated destructive rose `Delete` inside a shared `[...]` `ActionMenu`.
+
+On `/locations` and `/locations/:id`, the UI SHALL also surface location audit freshness without nagging about undated items:
 - Locations with `last_audited_at` set SHALL display when they were last audited (`Audited today` or `Audited Xd ago`); locations with `last_audited_at = null` SHALL display `Never audited` only when `item_count > 0` (omitting `Never audited` on empty container locations).
 - When `audit_interval_days > 0`, locations with `item_count > 0` whose `last_audited_at` is `null` or older than `audit_interval_days` SHALL display a subtle overdue-audit badge, and `/locations` SHALL show a compact top callout summarizing how many populated locations are due for an audit. When `audit_interval_days === 0` or zero populated locations are overdue, overdue badges and the top callout SHALL be hidden.
 - Populated locations (`item_count > 0`, or on `/locations/:id`) SHALL provide a direct **Audit** action that opens the Scanner in `Audit` mode pre-selected to that location.
 - Inventory status tabs (`In Stock`, `Due Soon`, `Overdue`, `All`) SHALL remain unchanged without adding undated/"ghost item" filters or alerts.
 
+#### Scenario: Creating a category or location via modal and Save & Add Another
+- **WHEN** a user clicks `+ New Location` on `/locations`, selects `Kitchen` as parent, enters `"Fridge"`, and clicks `Save & Add Another`
+- **THEN** the app sends `POST /api/locations` with `name: "Fridge"` and `parent_id` for `Kitchen`, refreshes the location tree and sidebar, keeps `Kitchen` selected as parent (and retains the freezer toggle state), clears and refocuses the name input, shows a confirmation message, and keeps the modal open for rapid sibling entry
+- **AND** clicking `Create` after entering another name saves it and closes the modal
+
+#### Scenario: Adding a child node in one tap from a tree row
+- **WHEN** a user clicks the inline `+` button on a location row marked `is_freezer: true` (for example, `Chest Freezer`)
+- **THEN** the Location Create modal opens with `Chest Freezer` pre-selected as `Parent` and the `Freezer` checkbox pre-checked (still editable)
+- **AND** clicking the inline `+` button on a category row opens the Category Create modal with that category pre-selected as `Parent`
+
+#### Scenario: Filtering taxonomy trees preserves ancestor context
+- **WHEN** a user enters `"cheese"` into `Filter categories...` on `/categories` containing `Food > Dairy > Cheese` and `Beverages`
+- **THEN** `Food`, `Dairy`, and `Cheese` remain visible in indented tree order (with non-matching ancestors muted) while `Beverages` is hidden
+- **AND** when no nodes match the filter query, an empty-filter state offers a clear button to restore the full tree
+
 #### Scenario: Printing a location label from the UI
-- **WHEN** `printers_enabled` is `true` and a user clicks `Print Location Label` on a Location detail view (or opens a location row's `...` menu on `/locations` and chooses `Print Label`)
+- **WHEN** `printers_enabled` is `true` and a user opens the `...` menu on `/locations/:id` (or on a location row on `/locations`) and chooses `Print Label`
 - **THEN** the application triggers a `location` label print and displays confirmation or any printer warning
 
 #### Scenario: Omitting location print buttons when no printers are configured
 - **WHEN** `printers_enabled` is `false` and a user views `/locations` or `/locations/:id`
-- **THEN** `Print Label` is omitted from location row `...` menus on `/locations` and the `Print Location Label` header button is omitted on `/locations/:id`
+- **THEN** `Print Label` is omitted from location row `...` menus on `/locations` and from the `...` menu on `/locations/:id`
 
 #### Scenario: Location detail header uses Audit as the sole primary CTA
-- **WHEN** `printers_enabled` is `true` and a user views `/locations/:id`
-- **THEN** `Audit` renders as the solid indigo primary button while `Edit` and `Print Location Label` render as quiet neutral secondary buttons
+- **WHEN** a user views `/locations/:id` for a child location with `printers_enabled: true`
+- **THEN** the header renders a back link to `/locations`, displays the short location name with its parent breadcrumb subtitle, renders `Audit` as the sole solid-indigo primary button, `Edit` as a quiet neutral secondary button opening the Location edit modal, and a `...` `ActionMenu` containing `Add Sub-location` and `Print Label` above a hairline divider and destructive rose `Delete Location`
+- **AND** deleting the location via the confirmation modal navigates back to `/locations`
+
+#### Scenario: Location detail displays Sub-locations card
+- **WHEN** a user views `/locations/:id` for `Kitchen` which has direct children `Fridge` and `Pantry`
+- **THEN** a `Sub-locations` card appears above `Items Stored Here` listing clickable links to `Fridge` and `Pantry` alongside an `+ Add Sub-location` button
+
+#### Scenario: Confirming deletion and surfacing API conflict errors
+- **WHEN** a user chooses `Delete` from a category or location `ActionMenu` (or `Delete Location` on `/locations/:id`)
+- **THEN** a `ModalBackdrop` confirmation dialog opens naming the target without sending `DELETE` yet
+- **AND** if the user confirms and the API returns an error (such as `409 Conflict` because products still reference it), the dialog remains open and displays the error message inline
 
 #### Scenario: Stores list groups Edit and Delete in shared ActionMenu
 - **WHEN** a user views `/shopping/stores` and opens a store card's `...` menu
@@ -343,25 +471,25 @@ The web application SHALL provide views to create, edit, nest, and delete `Categ
 - **THEN** the Scanner opens in `Audit` mode with `Pantry` pre-selected as the audit location
 
 #### Scenario: Editing a category inline on the Categories page
-- **WHEN** a user opens a category row's `...` menu on `/categories`, chooses `Edit`, updates its name and/or changes its parent (including selecting `Top-level` to clear the parent), and saves
-- **THEN** the application sends `PATCH /api/categories/{id}` with the updated `name` and `parent_id`, exits edit mode, and refreshes the category list, sidebar tree, and product views with the updated name and hierarchy
+- **WHEN** a user opens a category row's `...` menu on `/categories`, chooses `Edit`, updates its name and/or changes its parent (including selecting `Top-level` to clear the parent) in the edit modal, and saves
+- **THEN** the application sends `PATCH /api/categories/{id}` with the updated `name` and `parent_id`, closes the modal, and refreshes the category list, sidebar tree, and product views with the updated name and hierarchy
 
 #### Scenario: Editing a location inline on the Locations page
-- **WHEN** a user opens a location row's `...` menu on `/locations`, chooses `Edit`, updates its name, changes or clears its parent, and/or toggles the `Freezer` checkbox, and saves
-- **THEN** the application sends `PATCH /api/locations/{id}` with the updated `name`, `parent_id`, and `is_freezer`, exits edit mode, and refreshes the location list, sidebar tree, and product views (showing or hiding the freezer indicator accordingly)
+- **WHEN** a user opens a location row's `...` menu on `/locations`, chooses `Edit`, updates its name, changes or clears its parent, and/or toggles the `Freezer` checkbox in the edit modal, and saves
+- **THEN** the application sends `PATCH /api/locations/{id}` with the updated `name`, `parent_id`, and `is_freezer`, closes the modal, and refreshes the location list, sidebar tree, and product views (showing or hiding the freezer indicator accordingly)
 
 #### Scenario: Editing a location from the Location detail view
-- **WHEN** a user clicks Edit on `/locations/:id`, updates the location's name, parent, or `Freezer` flag, and saves
-- **THEN** the application sends `PATCH /api/locations/{id}` and updates the Location detail header (`hierarchy_name` and freezer status) as well as cached location and product queries
+- **WHEN** a user clicks `Edit` on `/locations/:id`, updates the location's name, parent, or `Freezer` flag in the modal, and saves
+- **THEN** the application sends `PATCH /api/locations/{id}`, closes the modal, and updates the Location detail header and cached location and product queries
 
 #### Scenario: Preventing circular parent selection in the edit parent picker
 - **WHEN** a user edits a category or location that has children or grandchildren and opens its parent selector
 - **THEN** the edited node itself and all of its descendants are excluded from the selectable parent options (both in drill-down browsing and cross-hierarchy search)
 
 #### Scenario: Canceling an edit or displaying an API validation error
-- **WHEN** a user clicks Cancel while editing a category or location
-- **THEN** edit mode closes without sending a request and the row remains unchanged
-- **AND** if saving fails with an API error, the edit form remains open and displays the error message inline
+- **WHEN** a user clicks `Cancel` (or presses `Escape` or clicks the backdrop) while editing a category or location in the modal
+- **THEN** the modal closes without sending a request and the node remains unchanged
+- **AND** if saving fails with an API error, the modal remains open and displays the error message inline
 
 ### Requirement: Keyboard shortcuts for desktop navigation
 The web application SHALL support desktop and command-palette keyboard shortcuts: `Cmd+K` / `Ctrl+K` globally (even inside inputs) to toggle Quick Search, `/` outside inputs to open Quick Search, `g i` (In Stock), `g s` (Shopping), `g d` (Due Soon), `g o` (Overdue), `g a` (All Items), `g ?` (Open User Guide), `n` (New), `Esc` (close active modal or navigate back), and `?` (shortcuts modal), listing Quick Search in the shortcuts modal.
@@ -380,7 +508,7 @@ The web application SHALL support desktop and command-palette keyboard shortcuts
 - **THEN** no navigation or `/` Quick Search shortcut is triggered
 
 ### Requirement: Authentication and settings views
-The web application SHALL provide dedicated views for first-run Admin setup, Login (displaying an OIDC sign-in button when OIDC is configured, or automatically redirecting to `/api/auth/oidc/login` without rendering the local email/password form when Force OIDC is active on an initialized instance), and Settings organized into navigable panels synced to the URL query parameter (`/settings?tab=<id>`, defaulting to `account`): a consistent, top-anchored, independently scrollable left vertical sub-navigation and independently scrollable content pane on desktop (`>= md`) collapsing to a custom styled grouped dropdown menu preserving hierarchy (closing on selection, outside click, or `Escape`) on mobile (`< md`), grouped into **Personal** panels accessible to all authenticated users (**Account & Preferences** [`account`]: email, password, appearance theme, and quick-actions preference; **Notifications** [`notifications`]: PWA push device enrollment, test notification, and daily digest preferences; **API Tokens** [`api-tokens`]: personal Bearer token creation and revocation) and **Admin** panels visible only to administrators (**General** [`general`]: `base_url`, `due_date_average_count`, `currency_code`, `timezone`, and `audit_interval_days`; **Users & SSO** [`users-sso`]: household user management and OIDC configuration including Force OIDC; **AI & Classification** [`ai`]: LLM product classification provider settings; **Label Printing** [`printing`]: printers CRUD + test print and ZPL label template editor with variable reference and reset-to-default). General, OIDC, and AI & Classification forms SHALL each save independently via partial `PATCH /api/settings` requests. In the General panel, when `base_url_source` is `"env"`, the Base URL input SHALL be read-only with a `"Managed by BASE_URL environment variable"` notice and omitted from `PATCH /api/settings`; when not env-managed, the input SHALL bind to `base_url_configured` with the effective `base_url` shown as a placeholder and SHALL include `base_url` in `PATCH /api/settings` only when edited (so saving unrelated General fields never persists a request-derived URL, and clearing the input reverts to the derived fallback). When an authenticated user clicks Logout, the web application SHALL revoke the session via `POST /api/auth/logout`, clear cached authenticated application data, reset the browser route to `/`, and immediately transition to the Login view (or trigger the Force OIDC redirect when Force OIDC is active) without requiring a manual page refresh.
+The web application SHALL provide dedicated views for first-run Admin setup, Login (displaying an OIDC sign-in button when OIDC is configured, or automatically redirecting to `/api/auth/oidc/login` without rendering the local email/password form when Force OIDC is active on an initialized instance), and Settings organized into navigable panels synced to the URL query parameter (`/settings?tab=<id>`, defaulting to `account`): a consistent, top-anchored, independently scrollable left vertical sub-navigation and independently scrollable content pane on desktop (`>= md`) collapsing to a custom styled grouped dropdown menu preserving hierarchy (closing on selection, outside click, or `Escape`) on mobile (`< md`), grouped into **Personal** panels accessible to all authenticated users (**Account & Preferences** [`account`]: email, password, appearance theme, and quick-actions preference; **Notifications** [`notifications`]: PWA push device enrollment, test notification, and daily digest preferences; **API Tokens** [`api-tokens`]: personal Bearer token creation and revocation) and **Admin** panels visible only to administrators (**General** [`general`]: `base_url`, `due_date_average_count`, `currency_code`, `timezone`, and `audit_interval_days`; **Users & SSO** [`users-sso`]: household user management and OIDC configuration including Force OIDC, configurable scopes, and opt-in Admin group role mapping; **AI & Classification** [`ai`]: LLM product classification provider settings; **Label Printing** [`printing`]: printers CRUD + test print and ZPL label template editor with variable reference and reset-to-default). General, OIDC, and AI & Classification forms SHALL each save independently via partial `PATCH /api/settings` requests. In the General panel, when `base_url_source` is `"env"`, the Base URL input SHALL be read-only with a `"Managed by BASE_URL environment variable"` notice and omitted from `PATCH /api/settings`; when not env-managed, the input SHALL bind to `base_url_configured` with the effective `base_url` shown as a placeholder and SHALL include `base_url` in `PATCH /api/settings` only when edited (so saving unrelated General fields never persists a request-derived URL, and clearing the input reverts to the derived fallback). When an authenticated user clicks Logout, the web application SHALL revoke the session via `POST /api/auth/logout`, clear cached authenticated application data, reset the browser route to `/`, and immediately transition to the Login view (or trigger the Force OIDC redirect when Force OIDC is active) without requiring a manual page refresh.
 
 When `GET /api/auth/status` reports `auth_mode: "home_assistant"`, the web application SHALL:
 - Display `user.display_name || user.username || user.email` as the signed-in user label in navigation and Settings;
@@ -408,6 +536,14 @@ When `GET /api/auth/status` reports `auth_mode: "home_assistant"`, the web appli
 #### Scenario: Admin configures OIDC options in Settings
 - **WHEN** `auth_mode` is `local` and a logged-in `admin` opens **Users & SSO** in Settings
 - **THEN** both the "Auto-provision new household members on OIDC login" and "Force OIDC login" checkboxes under OIDC settings are disabled until both Issuer URL and Client ID are populated, and saving persists `oidc_auto_provision` and `oidc_force` (alongside the other OIDC fields) via `PATCH /api/settings` without requiring or overwriting unrelated General or LLM fields
+
+#### Scenario: Admin configures OIDC scopes and Admin group mapping in Settings
+- **WHEN** `auth_mode` is `local` and a logged-in `admin` opens **Users & SSO** in Settings with Issuer URL and Client ID populated
+- **THEN** the **OIDC Scopes** input is editable (placeholder `openid profile email`), the **Assign Admin role from OIDC group** checkbox is enabled (disabled when Issuer URL/Client ID are empty or in Demo Mode), toggling it on reveals the **Groups claim** (placeholder `groups`) and **Admin group** (placeholder `itemized-admins`) inputs, and saving persists `oidc_scopes`, `oidc_groups_claim`, and `oidc_admin_group` via `PATCH /api/settings` with all labels localized across supported locales
+
+#### Scenario: Unchecking Admin group mapping clears oidc_admin_group on save
+- **WHEN** `oidc_admin_group` was previously configured and an admin unchecks **Assign Admin role from OIDC group** and saves OIDC settings
+- **THEN** the `PATCH /api/settings` payload sends `oidc_admin_group: ""` so role mapping is disabled without requiring a separate boolean setting
 
 #### Scenario: Admin saves General or AI settings independently
 - **WHEN** a logged-in `admin` edits **Base URL** or **Location Audit Interval (days)** in the **General** panel (or **LLM Provider** in **AI & Classification**) and clicks its Save button
@@ -691,7 +827,11 @@ All sortable column header buttons in the desktop Products table (`Product`, `Ca
 - **THEN** the column header label and sort icon transition to white (`dark:hover:text-white`) against the dark table background
 
 ### Requirement: Quick inline actions with undo toast on list views
-When `quick_actions_enabled` is enabled (default `true`), list views SHALL render a one-tap inline quick action on mobile cards (footer row) and in a trailing desktop action column: `Consume` on inventory lists when `in_stock_count > 0` (calling `POST /api/products/{id}/consume-next` with an Undo toast backed by `PATCH /api/items/{id}`), and **`Add to Cart`** on the unified Shopping `List` tab (staging the needed quantity into `In Cart` with `details_confirmed = false`).
+When `quick_actions_enabled` is enabled (default `true`), list views SHALL render one-tap inline quick actions on mobile cards (footer row) and in a trailing desktop action column:
+- On inventory lists: **`Open`** (`PackageOpen` icon, calling `POST /api/products/{id}/open-next`) to the left of **`Consume`** whenever `unopened_count > 0` (even when `default_due_days_on_open` is unset), omitted when `unopened_count === 0` so **`Consume`** stays vertically aligned across desktop rows; and **`Consume`** when `in_stock_count > 0` (calling `POST /api/products/{id}/consume-next`). On mobile cards, the inline quick-action group SHALL remain right-aligned even when the card footer wraps onto a second line on narrow viewports. Both buttons for a product SHALL be disabled while either inline action for that product is in flight.
+- On the unified Shopping `List` tab: **`Add to Cart`** (staging the needed quantity into `In Cart` with `details_confirmed = false`).
+
+Clicking **`Open`** on an inventory list SHALL keep the user on the list, open any returned `pdf_urls` for browser PDF printing, surface any `print_warnings` without dismissing the Undo toast, refresh inventory queries and sidebar counts, and display an 8-second Undo toast whose **`Undo`** button calls `PATCH /api/items/{id}` restoring `opened_on_date` and `due_on_date` from `previous`. Clicking **`Consume`** SHALL continue to show an 8-second Undo toast backed by `PATCH /api/items/{id}` with `{"consumed_on_date": null}`.
 
 #### Scenario: Quick consuming a product from mobile card or desktop row
 - **WHEN** a user with `quick_actions_enabled: true` clicks `Consume` on an in-stock product in an inventory list
@@ -701,9 +841,29 @@ When `quick_actions_enabled` is enabled (default `true`), list views SHALL rende
 - **WHEN** a user clicks `Undo` on the quick-consume toast
 - **THEN** the application calls `PATCH /api/items/{id}` with `{"consumed_on_date": null}`, refreshes the product list and sidebar counts, and dismisses the toast
 
+#### Scenario: Quick opening an unopened product from mobile card or desktop row
+- **WHEN** a user with `quick_actions_enabled: true` clicks `Open` on a product with `unopened_count > 0` in an inventory list (whether or not `default_due_days_on_open` is set)
+- **THEN** the browser remains on the inventory list (does not navigate to `/products/:id`), calls `POST /api/products/{id}/open-next`, refreshes the product list and sidebar counts, and displays an 8-second toast naming the opened product (and location when present) with an `Undo` button
+
+#### Scenario: Undoing a quick open restores opened_on_date and due_on_date
+- **WHEN** a user clicks `Undo` on the quick-open toast after opening an item whose previous state had `opened_on_date: null` and `due_on_date: "2026-12-30"`
+- **THEN** the application calls `PATCH /api/items/{id}` with `{"opened_on_date": null, "due_on_date": "2026-12-30"}`, refreshes the product list and sidebar counts, and dismisses the toast
+
+#### Scenario: Quick open handles returned PDF print URLs and print warnings
+- **WHEN** `POST /api/products/{id}/open-next` returns non-empty `pdf_urls` and/or `print_warnings`
+- **THEN** the UI opens each returned PDF URL for printing and displays any `print_warnings` in a dismissible error toast without dismissing the Undo toast
+
+#### Scenario: Open is hidden when all in-stock units are already opened
+- **WHEN** a product in an inventory list has `in_stock_count > 0` and `unopened_count === 0`
+- **THEN** no `Open` button is rendered for that product while `Consume` remains visible and right-aligned on desktop rows
+
+#### Scenario: Mobile card quick actions stay right-aligned when the footer wraps
+- **WHEN** a mobile product card's footer badges and quick-action buttons (`Open` and `Consume`, or `Consume` alone) wrap onto a second line on a narrow viewport
+- **THEN** the quick-action button group remains right-aligned to the card's trailing edge rather than snapping to the left edge
+
 #### Scenario: Out-of-stock products do not show quick consume
 - **WHEN** a product in an inventory list (such as `All Items`) has `in_stock_count === 0`
-- **THEN** no `Consume` button is rendered for that product
+- **THEN** neither an `Open` nor a `Consume` button is rendered for that product
 
 #### Scenario: Quick marking an item bought from the Shopping List
 - **WHEN** a user clicks **`Add to Cart`** on an item in `/shopping` (`List` tab)
@@ -711,7 +871,7 @@ When `quick_actions_enabled` is enabled (default `true`), list views SHALL rende
 
 #### Scenario: Disabling quick actions hides quick-consume buttons and column
 - **WHEN** the signed-in user has `quick_actions_enabled: false`
-- **THEN** inline `Consume` buttons are hidden across mobile product cards and the trailing action column is omitted from the desktop inventory table, while all actions remain accessible via selection checkboxes and the bulk action bar
+- **THEN** inline `Open` and `Consume` buttons are hidden across mobile product cards and the trailing action column is omitted from the desktop inventory table, while both actions remain accessible via selection checkboxes and the bulk action bar
 
 ### Requirement: Bulk Mark Spoiled action on inventory lists
 Inventory list views SHALL keep row quick-consume defaulting to `"used"` with a clean `Undo`-only toast, and SHALL provide **Mark Spoiled** inside the `ProductsBulkBar` `More` overflow menu when at least one selected product has `in_stock_count > 0`, consuming each selected product's next-due item with `{"reason": "spoiled"}` and showing the standard `Undo` toast.
@@ -725,23 +885,23 @@ Inventory list views SHALL keep row quick-consume defaulting to `"used"` with a 
 - **THEN** **Mark Spoiled** is not rendered in the `More` menu
 
 ### Requirement: Bulk Consume All action on product list views
-Product list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location product lists) SHALL provide a **Consume All** action inside the bulk action bar's `More` overflow menu on desktop (`>= 1024px`) and upward `More` sheet on mobile/tablet (`< 1024px`) whenever at least one selected product has `in_stock_count > 0`. Activating **Consume All** SHALL prompt for confirmation summarizing the selected in-stock product count and total in-stock units to consume; canceling SHALL perform no API requests and preserve the current selection. Confirming SHALL mark all unconsumed items for each selected in-stock product as consumed (regardless of active list filters) via `POST /api/products/{id}/consume-all`, leaving already-consumed items untouched, clearing the selection on full success (or retaining only failed product IDs with an error notice on partial failure), refreshing inventory and product queries, and displaying an 8-second `Undo` toast containing all consumed item IDs so the batch can be restored via `PATCH /api/items/{id}` with `{"consumed_on_date": null}`. **Consume All** SHALL be hidden when no selected products have in-stock units, and SHALL NOT be rendered on product detail item bulk bars (`/products/:id`) or non-product-list views (`/search`, `/shopping`).
+Product list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location product lists) SHALL provide a **Consume All** action inside the bulk action bar's `More` overflow menu on desktop (`>= 1024px`) and upward `More` sheet on mobile/tablet (`< 1024px`) whenever at least one selected product has `in_stock_count > 0`. Activating **Consume All** SHALL open the shared `ConfirmModal` with `variant="primary"` (indigo styling) and busy label `Consuming...` summarizing the selected in-stock product count and total in-stock units to consume (instead of a native browser dialog); canceling SHALL perform no API requests and preserve the current selection. Confirming SHALL mark all unconsumed items for each selected in-stock product as consumed (regardless of active list filters) via `POST /api/products/{id}/consume-all`, leaving already-consumed items untouched, clearing the selection on full success (or retaining only failed product IDs with an error notice on partial failure), refreshing inventory and product queries, and displaying an 8-second `Undo` toast containing all consumed item IDs so the batch can be restored via `PATCH /api/items/{id}` with `{"consumed_on_date": null}`. **Consume All** SHALL be hidden when no selected products have in-stock units, and SHALL NOT be rendered on product detail item bulk bars (`/products/:id`) or non-product-list views (`/search`, `/shopping`).
 
 #### Scenario: Consuming all items for a selected product from the desktop More menu with Undo
-- **WHEN** a user selects a product with 3 in-stock items on an inventory product list view, opens `More` in the floating bulk bar, clicks `Consume All`, and confirms the prompt showing the selected product and 3 units
+- **WHEN** a user selects a product with 3 in-stock items on an inventory product list view, opens `More` in the floating bulk bar, clicks `Consume All`, and confirms in the primary `ConfirmModal` showing the selected product and 3 units
 - **THEN** the application calls `POST /api/products/{id}/consume-all`, clears the selection, refreshes the product list and sidebar counts, and displays a toast (`Consumed all 3 <product name>`) with an `Undo` action
 - **AND** clicking `Undo` sends `PATCH /api/items/{id}` with `{"consumed_on_date": null}` for all 3 consumed items and restores them to active stock
 
 #### Scenario: Canceling Consume All confirmation leaves stock and selection unchanged
-- **WHEN** a user selects one or more in-stock products, clicks `Consume All` in the desktop `More` menu or mobile `More` sheet, and cancels the confirmation prompt
+- **WHEN** a user selects one or more in-stock products, clicks `Consume All` in the desktop `More` menu or mobile `More` sheet, and cancels the `ConfirmModal` (via Cancel, backdrop click, or `Escape`)
 - **THEN** zero `POST /api/products/{id}/consume-all` requests are sent, stock counts remain unchanged, and the current selection remains intact
 
 #### Scenario: Consuming all items across multiple products from the mobile bottom dock More sheet
-- **WHEN** a user selects both an in-stock product and an out-of-stock product on `All Items` in a mobile viewport (`< 1024px`), opens `More` on the bottom bulk dock, taps `Consume All`, and confirms the prompt
+- **WHEN** a user selects both an in-stock product and an out-of-stock product on `All Items` in a mobile viewport (`< 1024px`), opens `More` on the bottom bulk dock, taps `Consume All`, and confirms in `ConfirmModal`
 - **THEN** the application calls `POST /api/products/{id}/consume-all` only for the selected product(s) with `in_stock_count > 0`, leaves out-of-stock products untouched, clears the selection on full success, and displays a batch `Undo` toast covering every consumed item ID
 
 #### Scenario: Partial failure when consuming all items retains failed product IDs
-- **WHEN** a user selects two in-stock products, clicks `Consume All`, confirms the prompt, and one product's `POST /api/products/{id}/consume-all` request succeeds while the other fails
+- **WHEN** a user selects two in-stock products, clicks `Consume All`, confirms in `ConfirmModal`, and one product's `POST /api/products/{id}/consume-all` request succeeds while the other fails
 - **THEN** the failed product ID remains selected, an error message is shown, inventory queries refresh, and the `Undo` toast remains available for the succeeded product's consumed items
 
 #### Scenario: Consume All is hidden when no selected products are in stock
@@ -752,29 +912,49 @@ Product list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered
 - **WHEN** a user selects one or more in-stock items on `/products/:id` and opens `More` in the item bulk bar or mobile sheet
 - **THEN** `Consume All` is not rendered
 
+### Requirement: Bulk Open action on product list views
+Product list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location product lists) SHALL provide an **`Open`** action (`PackageOpen` icon) at the top of the Stock group inside `ProductsBulkBar`'s `More` overflow menu (desktop popover and mobile upward sheet) whenever at least one selected product has `unopened_count > 0`. Activating **`Open`** SHALL call `POST /api/products/{id}/open-next` for each selected product with `unopened_count > 0` (skipping products with `unopened_count === 0`), open any returned `pdf_urls` for printing, surface any `print_warnings`, clear the selection on full success (or retain only failed product IDs and show a dismissible floating bottom error toast on partial failure), refresh inventory and product queries, and display an 8-second batch `Undo` toast that restores each opened item's previous `opened_on_date` and `due_on_date` via `PATCH /api/items/{id}`. **`Open`** SHALL be hidden in the `More` menu and mobile sheet when no selected products have `unopened_count > 0`, and SHALL remain accessible on product lists even when `quick_actions_enabled` is `false`.
+
+#### Scenario: Bulk opening multiple selected products with batch Undo
+- **WHEN** a user selects two products with `unopened_count > 0` and one already-opened or out-of-stock product (`unopened_count === 0`), opens `More`, and selects `Open`
+- **THEN** the UI calls `POST /api/products/{id}/open-next` only for the two products with `unopened_count > 0`, clears the selection on success, refreshes inventory queries, and displays an 8-second Undo toast covering both opened items
+- **AND** clicking `Undo` sends `PATCH /api/items/{id}` with each item's previous `opened_on_date` and `due_on_date`
+
+#### Scenario: Partial failure when bulk opening retains failed product IDs
+- **WHEN** a user selects two products with `unopened_count > 0`, activates `Open` in `More`, and one `POST /api/products/{id}/open-next` request succeeds while the other fails
+- **THEN** the failed product ID remains selected, a dismissible floating bottom error toast (`role="alert"`) displays the failure count, inventory queries refresh, and the Undo toast remains available for the succeeded item
+
+#### Scenario: Bulk Open is hidden when no selected products have unopened stock
+- **WHEN** a user selects only products with `unopened_count === 0` (all opened or out of stock) and opens `More`
+- **THEN** `Open` is not rendered in the `More` menu or mobile sheet
+
 ### Requirement: Consistent bulk action bar and overflow menu system
-The web application SHALL provide a shared, reusable `ActionMenu` overflow component used consistently across both bulk action bars (`ProductsBulkBar`, `ItemsBulkBar` via `BulkActionBar`) and single-entity header/row/card overflow menus (Product Detail header, items, and variants; Locations and Categories tree rows; Stores cards). On desktop (`>= 1024px`), `ActionMenu` SHALL render a `w-48` adaptive popover (rendered outside scroll-container clipping bounds such as `overflow-x-auto` tables) that opens upward or downward based on available space inside `#main-content` (constraining height with internal scrolling on very short viewports) and closes on `Escape` or outside click. On mobile/tablet (`< 1024px`), `ActionMenu` SHALL render an upward bottom sheet with a clear title header and close button, dismissing on backdrop click or `Escape`.
+The web application SHALL provide a shared, reusable `ActionMenu` overflow component used consistently across both bulk action bars (`ProductsBulkBar`, `ItemsBulkBar` via `BulkActionBar`) and single-entity header/row/card overflow menus (Product Detail header, items, and variants; Location detail header; Locations and Categories tree rows; Stores cards). On desktop (`>= 1024px`), `ActionMenu` SHALL render a `w-48` adaptive popover (rendered outside scroll-container clipping bounds such as `overflow-x-auto` tables) that opens upward or downward based on available space inside `#main-content` (constraining height with internal scrolling on very short viewports) and closes on `Escape` or outside click. On mobile/tablet (`< 1024px`), `ActionMenu` SHALL render an upward bottom sheet with a clear title header and close button, dismissing on backdrop click or `Escape`.
 
 Product list bulk actions (`ProductsBulkBar`) and product detail bulk item actions (`ItemsBulkBar`) SHALL share a unified bulk action bar shell: a sticky floating bar with uniform `h-8` controls and the shared `w-48` adaptive `More` popover on desktop (`>= 1024px`) that opens upward (`bottom-full`) when sufficient space exists above the trigger inside `#main-content`, flips downward (`top-full`) when space above is insufficient and more space exists below (preventing clipping by the top header on short lists), plus a 4-slot bottom dock takeover (`Clear (N)`, primary tiles, `More`) with an upward `More` action sheet (`Select all` / `Deselect all` plus grouped overflow actions) on mobile/tablet (`< 1024px`).
 
 Overflow menus (both desktop popovers and mobile sheets) SHALL separate logical action domains with plain horizontal hairline dividers (without section header text), rendering dividers only between non-empty visible groups:
-- On product lists bulk bar: Stock (`Consume All`, `Mark Spoiled`) | Shopping (`Add to Cart`, `Add to List`, `Remove from List`) | Catalog (`Merge`, `Reclassify`) | Destructive (`Delete Product`).
+- On product lists bulk bar: Stock (`Open`, `Consume All`, `Mark Spoiled`) | Shopping (`Add to Cart`, `Add to List`, `Remove from List`) | Catalog (`Merge`, `Reclassify`) | Destructive (`Delete Product`).
 - On product detail bulk bar: Stock (`Open`, `Mark Spoiled`) | Labels (`Reprint Labels`) | Destructive (`Delete Item`).
 - On product detail single item: Stock (`Open`, `Edit`, `Mark Spoiled`) | Labels (`Print Label`) | Destructive (`Delete Item`).
 - On product detail header: Labels (`Print Label`) | Destructive (`Delete Product`).
 - On product detail variant cards: Manage (`Edit Variant`) | Destructive (`Delete Variant`).
-- On Locations and Categories rows: Manage (`Edit`), Labels (`Print Label` on Locations when enabled) | Destructive (`Delete`).
+- On Location detail header: Manage (`Add Sub-location`), Labels (`Print Label` when enabled) | Destructive (`Delete Location`).
+- On Categories rows: Manage (`Edit`, `Custom Fields`) | Destructive (`Delete`).
+- On Locations rows: Manage (`Edit`), Labels (`Print Label` when enabled) | Destructive (`Delete`).
 - On Stores cards: Manage (`Edit`) | Destructive (`Delete`).
 
 All non-destructive overflow icons SHALL use muted neutral slate styling (`text-slate-500 dark:text-slate-400`), reserving saturated semantic color for primary bar/dock buttons and rose styling exclusively for destructive `Delete` actions.
+
+`Open` in product list overflow menus SHALL use the `PackageOpen` icon with muted neutral slate styling and SHALL be displayed only when at least one selected product has `unopened_count > 0`.
 
 `Consume All` in product list overflow menus SHALL use the `PackageMinus` icon and SHALL be displayed only when at least one selected product has `in_stock_count > 1` (hiding it when every selected product has `in_stock_count <= 1`, since primary `Consume` already depletes single-unit selections).
 
 Mobile upward sheet headers SHALL display entity-accurate copy (`"Actions for N selected product(s)"` on product lists; `"Actions for N selected item(s)"` on product detail; and contextual titles on single-entity menus), product list bulk actions SHALL use `"Add to List"` consistently across the primary bar and `More` overflow, and bulk operation errors on `ProductsPage` SHALL render in a dismissible floating bottom error toast matching `quickConsumeError` and `ProductDetailPage` rather than an inline top-of-page banner.
 
 #### Scenario: Grouped overflow dividers render only between non-empty domain groups
-- **WHEN** a user selects two or more in-stock products (with at least one having `in_stock_count > 1`, an LLM configured, and shopping actions available) and opens `More` on the product list bulk bar
-- **THEN** the `More` menu renders plain horizontal dividers separating the Stock group (`Consume All`, `Mark Spoiled`), Shopping group (`Add to List` / `Add to Cart` / `Remove from List`), Catalog group (`Merge`, `Reclassify`), and Destructive group (`Delete Product`) without section header labels
+- **WHEN** a user selects two or more in-stock products (with at least one having `unopened_count > 0` and `in_stock_count > 1`, an LLM configured, and shopping actions available) and opens `More` on the product list bulk bar
+- **THEN** the `More` menu renders plain horizontal dividers separating the Stock group (`Open`, `Consume All`, `Mark Spoiled`), Shopping group (`Add to List` / `Add to Cart` / `Remove from List`), Catalog group (`Merge`, `Reclassify`), and Destructive group (`Delete Product`) without section header labels
 - **AND** when an optional group has zero visible actions (for example, 1 product selected without LLM configured), no empty, leading, or duplicate dividers are rendered
 
 #### Scenario: Neutral overflow icon styling reserves color for primary controls and destructive Delete
@@ -784,7 +964,7 @@ Mobile upward sheet headers SHALL display entity-accurate copy (`"Actions for N 
 #### Scenario: Consume All is hidden when all selected products have at most 1 unit in stock
 - **WHEN** a user selects one product with `in_stock_count: 1`, or multiple products that each have `in_stock_count: 1`, on an inventory product list and opens `More`
 - **THEN** `Consume All` is not rendered in the `More` menu or mobile sheet while `Mark Spoiled` remains visible
-- **AND** when at least one selected product has `in_stock_count > 1`, `Consume All` renders at the top of the Stock group with a `PackageMinus` icon
+- **AND** when at least one selected product has `in_stock_count > 1`, `Consume All` renders in the Stock group with a `PackageMinus` icon
 
 #### Scenario: Entity-accurate mobile sheet header and consistent Add to List label
 - **WHEN** a user selects 2 products on an inventory list in a mobile viewport (`< 1024px`) and opens `More`
@@ -804,7 +984,7 @@ Mobile upward sheet headers SHALL display entity-accurate copy (`"Actions for N 
 - **THEN** the menu closes cleanly without navigating away or triggering any menu action
 
 ### Requirement: Quick actions preference toggle in Account settings
-The Settings page (for all roles) SHALL provide a `Quick Actions` preference styled cohesively with `Appearance`—bold heading, concise description explaining one-tap list actions (`Consume` and `Add to Cart`) while noting label-printing power users, and an `Enabled | Disabled` segmented `radiogroup` initialized from `user.quick_actions_enabled`. Changing it SHALL persist via `PATCH /api/auth/account` (or update locally in demo mode) and immediately reflect on list views.
+The Settings page (for all roles) SHALL provide a `Quick Actions` preference styled cohesively with `Appearance`—bold heading, concise description explaining one-tap list actions (`Open`, `Consume`, and `Add to Cart`) while noting label-printing power users, and an `Enabled | Disabled` segmented `radiogroup` initialized from `user.quick_actions_enabled`. Changing it SHALL persist via `PATCH /api/auth/account` (or update locally in demo mode) and immediately reflect on list views.
 
 #### Scenario: User disables quick actions in Settings
 - **WHEN** an authenticated user selects `Disabled` in the `Quick Actions` segmented control in Settings
@@ -925,19 +1105,34 @@ The panel SHALL also provide a **Test Connection** button (disabled in Demo Mode
 - **THEN** preset buttons, inputs, **Test Connection**, and **Save AI Settings** are disabled and the existing read-only status notice is shown
 
 ### Requirement: Category custom field management UI on Categories page
-Users SHALL be able to view inherited fields and add, edit, reorder, and delete direct custom fields (name with default placeholder `"Field name (e.g. Serial Number)"`, `product` or `item` scope, `Text`/`Number`/`Yes/No`/`Image` type labels backed by `text`/`number`/`boolean`/`image`, `required` flag defaulting to off, and `sensitive` flag) for any category on `/categories`.
+Users SHALL be able to open a `ModalBackdrop` dialog via `Custom Fields` inside any category row's `...` `ActionMenu` on `/categories` to view inherited fields (read-only, non-draggable) and add, edit, reorder, and delete direct custom fields (name with default placeholder `"Field name (e.g. Serial Number)"`, `product` or `item` scope, `Text`/`Number`/`Yes/No`/`Image` type labels backed by `text`/`number`/`boolean`/`image`, `required` flag defaulting to off, and `sensitive` flag). Direct fields SHALL support both left-side drag-and-drop reordering and Up/Down buttons (with dragging disabled while a row is open for inline edit), calling `PUT /api/categories/{id}/fields/reorder` with optimistic reordering and rollback plus an inline error alert on failure.
 
 #### Scenario: Adding a custom field from the Categories page
-- **WHEN** a user opens custom fields management for a category on `/categories`, adds `"Serial Number"` with scope `Item`, type `Text`, and `Sensitive` checked (leaving `Required` unchecked or checking it), and saves
-- **THEN** the UI sends `POST /api/categories/{id}/fields`, displays the new field under that category (with `Yes/No` shown for boolean types, `Image` shown for image types, and a `Required` badge when enabled), and renders inherited parent fields read-only
+- **WHEN** a user opens a category row's `...` `ActionMenu` on `/categories`, selects `Custom Fields`, enters `"Serial Number"` with scope `Item`, type `Text`, and `Sensitive` checked (leaving `Required` unchecked or checking it) inside the custom fields modal, and saves
+- **THEN** the UI sends `POST /api/categories/{id}/fields`, displays the new field under that category inside the modal (with `Yes/No` shown for boolean types, `Image` shown for image types, and a `Required` badge when enabled), and renders inherited parent fields read-only
+- **AND** closing the modal via `Done`, the close button, backdrop click, or `Escape` returns cleanly to the category tree
 
 #### Scenario: Adding an image custom field from the Categories page
-- **WHEN** a user adds `"Cooking Instructions"` with scope `Product` and type `Image` on `/categories`
+- **WHEN** a user opens the custom fields modal on `/categories` and adds `"Cooking Instructions"` with scope `Product` and type `Image`
 - **THEN** the UI sends `POST /api/categories/{id}/fields` with `field_type: "image"` and displays `Image` as the field type label
 
+#### Scenario: Reordering direct custom fields via drag-and-drop uses atomic bulk reorder
+- **WHEN** a user drags a direct custom field across multiple positions in the custom fields modal (or clicks Up/Down)
+- **THEN** the UI optimistically updates the direct field order, sends `PUT /api/categories/{id}/fields/reorder` with the full reordered direct `field_ids`, and keeps inherited fields read-only and non-draggable above direct fields
+
+#### Scenario: Failed custom field reorder rolls back optimistically updated order
+- **WHEN** `PUT /api/categories/{id}/fields/reorder` responds with an error (such as HTTP 422 after a concurrent change)
+- **THEN** the UI restores the previous field order, displays an inline `role="alert"` error message, and refetches the category fields
+
+#### Scenario: Dragging is disabled while editing a custom field inline
+- **WHEN** a user clicks Edit on a direct custom field row inside the custom fields modal
+- **THEN** drag handles are disabled across direct fields until the inline edit is saved or cancelled
+
 #### Scenario: Deleting a category custom field requires confirmation
-- **WHEN** a user clicks delete on a custom field on `/categories` and confirms
-- **THEN** the UI sends `DELETE /api/categories/{id}/fields/{fieldId}` and removes the field from the category view
+- **WHEN** a user clicks delete on a custom field inside the custom fields modal on `/categories`
+- **THEN** a destructive `ConfirmModal` opens above the custom fields modal explaining that all stored values for the field will also be deleted
+- **AND** canceling or pressing `Escape` closes only the confirmation modal while leaving the custom fields modal open and the field untouched
+- **AND** confirming sends `DELETE /api/categories/{id}/fields/{fieldId}`, removes the field from the category view on success, or displays an inline `role="alert"` error inside the confirmation modal on failure
 
 ### Requirement: Editing product-scoped and item-scoped custom fields across inventory views
 Product create/edit/detail views and the Variant modal SHALL render `product`-scoped custom fields (with Variant inputs showing inherited Product values as placeholders—or an inherited thumbnail indicator for `image` fields—and allowing clear-to-inherit), while Add Item, Item Edit, Purchase, and Product detail item rows SHALL render `item`-scoped custom fields. When Purchase, Add Item, or Cart Review is creating a new Product or attaching a new Variant (`variantId == null`), the form SHALL also expose `product`-scoped custom fields inside the New Product section and/or Variant & Barcode Details section (showing inherited Product defaults as placeholders when attaching a new Variant to an existing Product). Required fields SHALL display a required indicator, hide clear controls when no inherited fallback exists, and enforce validation matching Product, Variant (inheritable from Product), and Item rules.
@@ -1019,3 +1214,168 @@ When an authenticated administrator views the app shell, Demo Mode is inactive, 
 #### Scenario: Dismissed sidebar badge remains visible in Settings
 - **WHEN** an admin has dismissed `"1.18.0"` in the sidebar and opens **Settings → Admin → General**
 - **THEN** the **Updates & Version** card still displays that `"1.18.0"` is available with a link to its release notes
+
+### Requirement: Pointer-driven drag-and-drop reordering for sortable entity lists
+Manually sortable entity lists SHALL support zero-dependency Pointer Events vertical drag-and-drop via a dedicated left-side drag handle (`touch-action: none`) alongside existing Up/Down buttons. Dragging SHALL activate only after a small vertical movement threshold, show a dimmed source row and indigo insertion line at the target boundary, auto-scroll the nearest scrollable container near its top/bottom edges, and abort cleanly on `Escape` or `pointercancel`.
+
+#### Scenario: Dragging a row by its grip handle reorders it on mouse or touch
+- **WHEN** a user presses the left-side drag handle on a sortable row, moves vertically past the activation threshold across other rows, and releases
+- **THEN** the row moves directly to the indicated insertion position in a single reorder operation without affecting normal vertical scrolling when touching outside the handle
+
+#### Scenario: Pressing Escape or triggering pointercancel aborts a drag
+- **WHEN** a user starts dragging a row and presses `Escape` or the browser fires `pointercancel`
+- **THEN** the drag terminates cleanly, visual drag indicators clear, and the original item order remains unchanged
+
+#### Scenario: Existing Up/Down controls remain available alongside drag handles
+- **WHEN** a user renders any manually sortable list
+- **THEN** each sortable row exposes both the left-side drag handle and the existing accessible Up/Down buttons for single-step and keyboard reordering
+
+### Requirement: Shared custom confirmation modal for destructive and bulk actions
+The web application SHALL render all user confirmation prompts for destructive and bulk actions using a single shared `ConfirmModal` component built on `ModalBackdrop`, and SHALL NOT invoke native browser `window.confirm()`, `window.alert()`, or `window.prompt()` dialogs anywhere in the web client.
+
+`ConfirmModal` SHALL:
+- Display a mobile bottom-sheet layout (`rounded-t-2xl` with safe-area bottom padding) on narrow viewports and a centered dialog card on `sm+` viewports, with full light and dark mode styling.
+- Support `variant="destructive"` (rose primary action button, default) for delete actions and `variant="primary"` (indigo primary action button) for non-delete confirmation actions such as bulk `Consume All`.
+- Disable Cancel, Confirm, backdrop click dismissal, and `Escape` dismissal while an async action is `busy`, displaying a contextual busy label (e.g., `Deleting...`, `Consuming...`, or `Working...`).
+- Render an inline `role="alert"` error banner inside the dialog when an `error` message is provided, keeping single-target delete dialogs open so the user can retry or cancel.
+- Support nested invocation above another open modal (such as Category Custom Fields) so clicking the inner backdrop or pressing `Escape` closes only the confirmation modal without dismissing the underlying dialog.
+
+#### Scenario: Confirming bulk product deletion uses the shared destructive ConfirmModal
+- **WHEN** a user selects one or more products in an inventory list view, opens `More` in the bulk action bar or mobile sheet, and clicks `Delete Product`
+- **THEN** a destructive `ConfirmModal` dialog opens with the selected product count, warning that the product(s) and their items will be deleted
+- **AND** canceling or pressing `Escape` closes the dialog without sending `DELETE` requests and preserves the selection
+- **AND** confirming keeps the dialog in a busy state (`Deleting...`) while `DELETE /api/products/{id}` requests execute, then closes the dialog, clears succeeded IDs (retaining only failed IDs with an error notice on partial failure), and refreshes inventory queries
+
+#### Scenario: Deleting a Store or taxonomy entity uses the unified ConfirmModal
+- **WHEN** a user triggers `Delete` on a Category, Location, Location Detail, or Store
+- **THEN** the shared `ConfirmModal` opens with `Escape` and backdrop dismissal enabled while idle
+- **AND** if the `DELETE` request fails, the modal remains open displaying an inline `role="alert"` error message so the user can retry or cancel
+
+#### Scenario: Nested confirmation modal scopes Escape and backdrop clicks
+- **WHEN** a user opens `Custom Fields` for a category and clicks delete on a direct custom field
+- **THEN** `ConfirmModal` renders cleanly above the Custom Fields dialog without nesting inside its backdrop element
+- **AND** pressing `Escape` or clicking Cancel closes only the delete confirmation modal, keeping the Custom Fields dialog open
+
+#### Scenario: Dismissal is blocked while a confirmation action is in flight
+- **WHEN** a user confirms an action in `ConfirmModal` and the request is still pending (`busy` is `true`)
+- **THEN** the Cancel button, Confirm button, backdrop click handler, and `Escape` key do not dismiss the dialog until the request settles
+
+### Requirement: Device-local scanner camera preference in Account settings
+The **Account & Preferences** panel (for all roles, Demo Mode, and `auth_mode: "home_assistant"`) SHALL provide a `Scanner Camera` `radiogroup` (`Auto | On | Off`) noting it applies to **this device only**: `Auto` (on for mobile, off for desktop), `On` (always on), `Off` (always off), with manual `Camera` toggle usable. Changes SHALL persist in `localStorage` (`itemized.scannerCameraDefault`, `"auto" | "on" | "off"`, default `"auto"`) without calling `/api/auth/account`.
+
+#### Scenario: Selecting Off persists locally without an API request
+- **WHEN** an authenticated user selects `Off` in the `Scanner Camera` segmented control under **Settings → Account & Preferences**
+- **THEN** the preference is saved in browser `localStorage` as `"off"` without calling `PATCH /api/auth/account`, a confirmation notice is shown, and subsequent scanner opens on that browser do not auto-start the camera
+
+#### Scenario: Selecting On persists locally without an API request
+- **WHEN** an authenticated user selects `On` in the `Scanner Camera` segmented control under **Settings → Account & Preferences**
+- **THEN** the preference is saved in browser `localStorage` as `"on"` without calling `PATCH /api/auth/account`, a confirmation notice is shown, and subsequent scanner opens on that browser auto-start the camera even on desktop
+
+#### Scenario: Preference persists across page reloads and falls back safely when empty or invalid
+- **WHEN** a user reloads the browser after selecting `On` or `Off`
+- **THEN** `Scanner Camera` remains set to the previously chosen value
+- **AND** when `localStorage` is empty, unavailable, or contains an unrecognized value, `Scanner Camera` defaults to `Auto` without errors
+
+#### Scenario: Scanner Camera preference remains editable in Demo Mode and Home Assistant mode
+- **WHEN** a user opens **Settings → Account & Preferences** while `demoMode` is active or `auth_mode` is `"home_assistant"`
+- **THEN** the `Scanner Camera` segmented control is enabled and updates browser `localStorage` normally
+
+### Requirement: Sticky modal action footer for purchase and item-entry modals
+`AddItemModal` and `CartReviewModal` (which share `PurchaseItemForm` with the `Scan` modal) SHALL render their primary submit and queue footer actions (`Add Item` / `Add N Items`, `Save`, or `Skip` + `Save & Next`) in a pinned modal footer outside the scrollable modal body so users can confirm without scrolling on mobile, tablet, and compact desktop viewports.
+
+#### Scenario: AddItemModal pins its submit action outside the scrollable body
+- **WHEN** a user opens `AddItemModal` for a product
+- **THEN** the `Add Item` / `Add N Items` submit button renders inside a pinned modal footer below the scrollable form body and submits the form when clicked
+
+#### Scenario: CartReviewModal pins single-item and queue actions outside the scrollable body
+- **WHEN** a user opens `CartReviewModal` in single-item mode or `Review 1 of N` queue mode
+- **THEN** the primary submit button (or `Skip` + `Save & Next` button row in queue mode) renders inside a pinned modal footer below the scrollable form body and submits or advances the queue when clicked
+
+### Requirement: Category default location configuration and product-creation prefill
+The web application SHALL allow users to assign, inherit, or clear an optional default location on each category in the Category create/edit modal, display direct default locations subtly on `/categories`, and automatically pre-fill locations from the selected category's `effective_default_location_id` across new-product creation flows without overwriting manual user selections.
+
+On `/categories`:
+- Rows for categories with a *direct* `default_location_id` set SHALL display a subtle label showing that category's direct `default_location_name`. Rows that only inherit a default location (or have none) SHALL NOT repeat the inherited location label.
+- The Category modal (`CategoryModal`) SHALL include an optional `Default Location` hierarchical selector (`allowEmpty`) whose empty option dynamically reflects live inheritance from the currently selected `Parent` (e.g., `Inherit from Groceries (Kitchen > Pantry)` when an ancestor has an effective default location, or `None` when none applies).
+- Changing `Default Location` to the empty option SHALL persist `default_location_id: null` (inheriting from parent or leaving unset). In create mode, `Save & Add Another` SHALL retain the selected `Parent` and reset `Default Location` to empty (inherit) so subsequent siblings inherit cleanly unless overridden.
+
+Across new-product creation flows:
+- **`/products/new` (`ProductFormPage`, new product only)**: Initializing or changing `Category` SHALL auto-select the category's `effective_default_location_id` while the user has not manually chosen a location. Editing an existing product (`/products/:id/edit`) SHALL preserve the product's stored `default_location_id` and SHALL NOT overwrite it when changing category.
+- **Scanner Purchase workflow (`ScannerDrawer`, when creating a new product in either immediate or cart mode)**: Selecting a category manually OR receiving an LLM-classified `category_id` SHALL auto-fill `newProdLocId`, `purchaseLocId`, and `goingToFreezer` (matching the location's `is_freezer` flag) when the category has an `effective_default_location_id` and the user has not manually chosen a location during that scan session.
+- **Shopping List quick-add (`ShoppingPage`, Create & Add to List)**: Selecting a category with an `effective_default_location_id` SHALL auto-fill `newProdLocId` unless the user has manually selected a location for that draft.
+
+#### Scenario: Category modal shows live inherited empty label as parent changes
+- **WHEN** a user opens `New Category` (or edits a category) where `Groceries` has default location `Kitchen > Pantry` and selects `Groceries` as `Parent`
+- **THEN** the `Default Location` selector's empty option displays `Inherit from Groceries (Kitchen > Pantry)`
+- **AND** switching `Parent` to a top-level category with no effective default updates the empty option to `None`
+
+#### Scenario: Categories list displays subtle location label only for direct defaults
+- **WHEN** `Groceries` sets direct default `Kitchen > Pantry` and child `Baking Essentials` leaves `default_location_id: null` (inheriting `Kitchen > Pantry`)
+- **THEN** `/categories` shows the subtle `Kitchen > Pantry` indicator on the `Groceries` row and omits it on the `Baking Essentials` row
+
+#### Scenario: New product form auto-fills location from category until user manually overrides
+- **WHEN** a user opens `/products/new`, selects `Dairy & Eggs` (effective default `Kitchen > Refrigerator`), then switches to `Frozen Foods` (effective default `Kitchen > Freezer`)
+- **THEN** `Default Location` updates to `Kitchen > Refrigerator` and then to `Kitchen > Freezer`
+- **AND** if the user manually selects `Garage > Chest Freezer` and then changes category to `Produce`, `Default Location` remains `Garage > Chest Freezer`
+
+#### Scenario: Editing an existing product does not overwrite its location on category change
+- **WHEN** a user opens `/products/:id/edit` for a product stored in `Garage > Storage` and changes its category to `Dairy & Eggs` (effective default `Kitchen > Refrigerator`)
+- **THEN** `Default Location` remains `Garage > Storage`
+
+#### Scenario: Scanner Purchase auto-fills location and freezer toggle after LLM classification
+- **WHEN** a user scans an unknown barcode in Purchase mode and LLM classification assigns `Frozen Foods` (whose effective default is `Kitchen > Freezer` with `is_freezer: true`) before the user manually chooses a location
+- **THEN** the purchase location, new product default location, and `Going to freezer` toggle are automatically populated from `Kitchen > Freezer`
+- **AND** if the user manually picks a different location before a late LLM response arrives, the user's chosen location is preserved
+
+#### Scenario: Shopping List quick-add pre-fills default location from category
+- **WHEN** a user opens the quick-add bar on `/shopping`, enters a new product name, and picks `Produce` (effective default `Kitchen > Refrigerator`) without manually editing the location
+- **THEN** the quick-add `Default location` field is automatically set to `Kitchen > Refrigerator` and `Create & Add to List` becomes enabled
+
+### Requirement: Mobile bottom-sheet modals respect safe-area bottom insets
+All responsive mobile bottom-sheet modals rendered inside `ModalBackdrop` SHALL use a shared `ModalSheet` shell that reserves `env(safe-area-inset-bottom)` padding on `< sm` viewports and resets extra safe-area padding on `sm+` centered dialogs. `ContextualHelpDrawer` SHALL reserve `env(safe-area-inset-bottom)` padding when docked at the bottom on `< lg` viewports and reset it on `lg+`.
+
+#### Scenario: Sticky-footer purchase and scan modals clear the bottom safe area on mobile
+- **WHEN** a user opens `ScannerDrawer` (either with an active sticky action footer such as `Confirm & Add` or in an idle footer-less state), `AddItemModal`, or `CartReviewModal`
+- **THEN** the sheet shell applies `pb-[env(safe-area-inset-bottom)] sm:pb-0` so footer controls and idle body content clear the iOS home indicator on `< sm` viewports while keeping standard bottom padding on `sm+` centered dialogs
+
+#### Scenario: Remaining bottom-sheet modals share consistent safe-area clearance and dialog semantics
+- **WHEN** a user opens `ItemEditModal`, `VariantModal`, `ReceiptMatchModal`, `StoreLayoutEditorModal`, `BarcodeScanModal`, `CategoryModal`, `LocationModal`, `CategoryCustomFieldsModal`, or the `ShoppingPage` "Review items before finishing" / "Set Location" modals
+- **THEN** each sheet shell applies mobile bottom safe-area inset padding (`pb-[env(safe-area-inset-bottom)] sm:pb-0`, or `pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5` on compact `p-5` sheets) and resets cleanly on `sm+`
+- **AND** `StoreLayoutEditorModal` uses `rounded-t-2xl sm:rounded-2xl`, `max-h-[92dvh]`, and exposes only a single `role="dialog"` element
+
+#### Scenario: Contextual help drawer clears the bottom safe area while docked on narrow viewports
+- **WHEN** a user opens `ContextualHelpDrawer`
+- **THEN** the drawer applies `pb-[env(safe-area-inset-bottom)] lg:pb-0` so its bottom footer clears the iOS home indicator on `< lg` viewports without adding bottom padding on `lg+` right-rail viewports
+
+### Requirement: Language selector in Account Preferences
+**Settings -> Account** SHALL include a **Language** selector with `Default (<resolved>)` and Tier 1 languages labeled in native autonyms (`English`, `Deutsch`, `Français`, `Español`, `Nederlands`). Changes SHALL apply immediately, cache in `localStorage["itemized_language"]`, and persist via `PATCH /api/auth/account` outside Demo Mode (reverting on API failure).
+
+#### Scenario: Authenticated user changes UI language
+- **WHEN** an authenticated user selects `Deutsch` in **Settings -> Account**
+- **THEN** the UI immediately renders in German, `localStorage["itemized_language"]` is set to `"de"`, and `PATCH /api/auth/account` is called with `{"language": "de"}`
+
+#### Scenario: User resets to Default
+- **WHEN** a user with `language: "de"` selects the `Default (...)` option in **Settings -> Account**
+- **THEN** `PATCH /api/auth/account` is called with `{"language": ""}`, `localStorage["itemized_language"]` is cleared or updated to reflect auto/default, and the UI resolves via the instance default and browser fallback chain
+
+### Requirement: Default Language selector in Admin General Settings
+**Settings -> Admin -> General** SHALL include a **Household Language** selector with `Auto (Browser language)` (`""`) and Tier 1 autonyms. It SHALL be disabled when `default_language_source` is `"env"` (`"Managed by DEFAULT_LANGUAGE environment variable"`) or `"demo"` / Demo Mode without env override (localized notice pointing to Account Preferences). Otherwise saving SHALL persist via `PATCH /api/settings` (`default_language`) and refresh caches.
+
+#### Scenario: Admin configures instance default language
+- **WHEN** `default_language_source` is neither `"env"` nor `"demo"` (and `demo_mode` is false) and an admin selects `Français` under **Household Language** and saves General Settings
+- **THEN** `PATCH /api/settings` sends `{"default_language": "fr"}` and users with no personal language preference resolve to French
+
+#### Scenario: Env-managed default language locks the selector
+- **WHEN** `DEFAULT_LANGUAGE=nl` or `DEFAULT_LANGUAGE=auto` is set and an admin views **Settings -> Admin -> General**
+- **THEN** the **Household Language** selector displays `Nederlands` (or `Auto (Browser language)` for `auto`), is disabled/read-only, and displays `"Managed by DEFAULT_LANGUAGE environment variable"`
+
+#### Scenario: Demo mode locks the household language selector
+- **WHEN** `demo_mode` is `true` with `default_language_source: "demo"` and a visitor views **Settings -> Admin -> General**
+- **THEN** the **Household Language** selector displays `Auto (Browser language)`, is disabled/read-only, omits `default_language` when saving other General Settings, and displays a localized notice directing visitors to Account Preferences for local language preview
+
+### Requirement: Localized React UI chrome and accessible labels
+All user-visible React UI text—navigation links, headers, page content, modals, buttons, status badges, flash/error banners, unit labels, empty states, form labels, placeholders, tooltips, and `aria-label` attributes—SHALL be sourced from the translation catalogs rather than hardcoded English literals, with English loaded synchronously by default so existing unit tests and initial renders remain stable.
+
+#### Scenario: Pre-auth and authenticated chrome render in active locale
+- **WHEN** the active locale is Spanish (`es`)
+- **THEN** the Login/Setup screens, sidebar/mobile navigation, page headings, buttons, modals, and accessible labels render from the Spanish catalog

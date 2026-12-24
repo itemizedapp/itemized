@@ -105,3 +105,39 @@ func TestTrigramSimilarityOrdering(t *testing.T) {
 		t.Fatalf("expected identical word set in different order to have similarity 1.0, got %.3f", reordered)
 	}
 }
+
+func TestMatchProductChildSearch(t *testing.T) {
+	tests := []struct {
+		name      string
+		product   string
+		child     string
+		query     string
+		wantMatch bool
+		wantTier  int
+	}{
+		{"standalone child keyword", "Pasta", "Spaghetti 16 oz Box", "spaghetti", true, MatchTierPrefix},
+		{"standalone child typo", "Pasta", "Spaghetti 16 oz Box", "spagheti", true, MatchTierFuzzy},
+		{"cross-field product and variant", "Pasta", "Penne 16 oz Box", "pasta penne", true, MatchTierPrefix},
+		{"cross-field reordered variant and product", "Pasta", "Penne 16 oz Box", "penne pasta", true, MatchTierWholeWord},
+		{"cross-field partial across product and variant", "Sparkling Water", "Lime 12-Pack", "lime water", true, MatchTierWholeWord},
+		{"cross-field typo on variant", "Pasta", "Penne 16 oz Box", "pasta pene", true, MatchTierFuzzy},
+		{"cross-field product and active item", "Leftovers", "Chicken Tortilla Soup", "leftovers soup", true, MatchTierWholeWord},
+		{"rejects single-keyword product-only query", "Pasta", "Penne 16 oz Box", "pasta", false, MatchTierNone},
+		{"rejects multi-word product-only query", "Sparkling Water", "Lime 12-Pack", "sparkling water", false, MatchTierNone},
+		{"rejects product with unmatched token", "Pasta", "Penne 16 oz Box", "pasta xyzzy", false, MatchTierNone},
+		{"rejects variant with unmatched token", "Pasta", "Penne 16 oz Box", "penne xyzzy", false, MatchTierNone},
+		{"rejects cross-field with extra unmatched tokens", "Pasta", "Penne 16 oz Box", "pasta penne laundry detergent", false, MatchTierNone},
+		{"rejects empty query", "Pasta", "Penne 16 oz Box", ",,,", false, MatchTierNone},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			clean := NormalizeSearchQuery(tc.query)
+			kws := SearchKeywords(clean)
+			res := MatchProductChildSearch(tc.product, tc.child, clean, kws)
+			if res.Matched != tc.wantMatch || res.Tier != tc.wantTier {
+				t.Fatalf("MatchProductChildSearch(%q, %q, %q) = %+v, want matched=%v tier=%d", tc.product, tc.child, tc.query, res, tc.wantMatch, tc.wantTier)
+			}
+		})
+	}
+}

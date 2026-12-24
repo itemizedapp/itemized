@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Eye, EyeOff, Trash2, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Trash2, X } from "lucide-react";
 import { apiFetch, Category, StoreLayout, StoreLayoutCategoryRule } from "../../api";
+import { arrayMove, usePointerSortable } from "../../hooks/usePointerSortable";
 import { buildHierarchyTree, flattenHierarchyTree } from "../HierarchySelect";
-import { ModalBackdrop } from "../ModalBackdrop";
+import { ModalSheet } from "../ModalBackdrop";
 
 interface StoreLayoutEditorModalProps {
   layout: StoreLayout | null;
@@ -28,6 +30,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
   onSaved,
   onDeleted,
 }) => {
+  const { t } = useTranslation();
   const [name, setName] = useState(layout?.name || "");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -110,13 +113,13 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
   const moveRow = (index: number, delta: -1 | 1) => {
     const nextIdx = index + delta;
     if (nextIdx < 0 || nextIdx >= rows.length) return;
-    setRows((prev) => {
-      const copy = [...prev];
-      const [item] = copy.splice(index, 1);
-      copy.splice(nextIdx, 0, item);
-      return copy;
-    });
+    setRows((prev) => arrayMove(prev, index, nextIdx));
   };
+
+  const sortable = usePointerSortable({
+    itemCount: rows.length,
+    onReorder: (from, to) => setRows((prev) => arrayMove(prev, from, to)),
+  });
 
   const toggleExcluded = (categoryId: number) => {
     setRows((prev) =>
@@ -128,7 +131,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setError("Store name is required.");
+      setError(t("stores.editor.storeNameRequired"));
       return;
     }
     setSaving(true);
@@ -153,7 +156,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
           });
       onSaved(res.store_layout);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to save store.");
+      setError(err instanceof Error ? err.message : t("stores.editor.saveError"));
     } finally {
       setSaving(false);
     }
@@ -167,37 +170,34 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
       await apiFetch(`/api/store-layouts/${layout.id}`, { method: "DELETE" });
       onDeleted?.(layout.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to delete store.");
+      setError(err instanceof Error ? err.message : t("stores.editor.deleteError"));
     } finally {
       setDeleting(false);
     }
   };
 
+  const title = layout ? t("stores.editor.editTitle") : t("stores.editor.newTitle");
+
   return (
-    <ModalBackdrop
+    <ModalSheet
       onClose={onClose}
-      ariaLabel={layout ? "Edit Store" : "New Store"}
-      className="flex items-end justify-center sm:items-center sm:p-4"
+      ariaLabel={title}
+      maxWidthClassName="max-w-xl"
+      surface="slate-900"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={layout ? "Edit Store" : "New Store"}
-        className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
-      >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              {layout ? "Edit Store" : "New Store"}
+              {title}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Shared with all household members. Optionally order categories to match store aisles or hide categories you buy elsewhere.
+              {t("stores.editor.subtitle")}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t("common.close")}
             className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -214,14 +214,14 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
 
             <div>
               <label htmlFor="store-layout-name" className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Store Name
+                {t("stores.editor.storeNameLabel")}
               </label>
               <input
                 id="store-layout-name"
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., Trader Joe's, Costco, Weekly Groceries"
+                placeholder={t("stores.editor.storeNamePlaceholder")}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 autoFocus
               />
@@ -230,40 +230,58 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Category Order &amp; Exclusions (Optional)
+                  {t("stores.editor.categoryOrderLabel")}
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Excluding a parent hides its subcategories
+                  {t("stores.editor.excludingParentHint")}
                 </span>
               </div>
 
               {rows.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                  No categories exist yet. Categories you create later will appear automatically at the bottom.
+                  {t("stores.editor.noCategories")}
                 </div>
               ) : (
                 <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
                   {rows.map((row, idx) => {
                     const inheritedExcl = parentExcludedSet.has(row.categoryId);
                     const effectivelyExcluded = row.excluded || inheritedExcl;
+                    const indicator = sortable.getRowIndicator(idx);
+                    const isDragged = sortable.activeIndex === idx;
+                    const indicatorClass =
+                      indicator === "before"
+                        ? "shadow-[inset_0_2px_0_0_#6366f1]"
+                        : indicator === "after"
+                        ? "shadow-[inset_0_-2px_0_0_#6366f1]"
+                        : "";
                     return (
                       <div
                         key={row.categoryId}
-                        className={`flex items-center justify-between gap-2 px-3 py-2 text-sm ${
+                        ref={sortable.setItemRef(idx)}
+                        data-testid={`store-layout-category-row-${row.categoryId}`}
+                        className={`flex items-center justify-between gap-2 px-3 py-2 text-sm transition-opacity ${
                           effectivelyExcluded
                             ? "bg-slate-50 text-slate-400 dark:bg-slate-950/60 dark:text-slate-500"
                             : "bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-200"
-                        }`}
+                        } ${isDragged ? "opacity-50 ring-1 ring-inset ring-indigo-500/40" : ""} ${indicatorClass}`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className={`truncate font-medium ${effectivelyExcluded ? "line-through" : ""}`}>
-                            {row.hierarchyName}
-                          </div>
-                          {inheritedExcl && !row.excluded && (
-                            <div className="text-[11px] text-slate-400 dark:text-slate-500">
-                              Hidden by parent category
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <button
+                            {...sortable.getHandleProps(idx, t("stores.editor.dragToReorder", { name: row.hierarchyName }))}
+                            className="shrink-0 cursor-grab select-none rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing disabled:cursor-default disabled:opacity-30 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+                          >
+                            <GripVertical className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                          <div className="min-w-0 flex-1">
+                            <div className={`truncate font-medium ${effectivelyExcluded ? "line-through" : ""}`}>
+                              {row.hierarchyName}
                             </div>
-                          )}
+                            {inheritedExcl && !row.excluded && (
+                              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                                {t("stores.editor.hiddenByParent")}
+                              </div>
+                            )}
+                          </div>
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1">
@@ -271,7 +289,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
                             type="button"
                             onClick={() => moveRow(idx, -1)}
                             disabled={idx === 0}
-                            aria-label={`Move ${row.hierarchyName} up`}
+                            aria-label={t("stores.editor.moveUpAria", { name: row.hierarchyName })}
                             className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
                           >
                             <ArrowUp className="h-4 w-4" />
@@ -280,7 +298,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
                             type="button"
                             onClick={() => moveRow(idx, 1)}
                             disabled={idx === rows.length - 1}
-                            aria-label={`Move ${row.hierarchyName} down`}
+                            aria-label={t("stores.editor.moveDownAria", { name: row.hierarchyName })}
                             className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
                           >
                             <ArrowDown className="h-4 w-4" />
@@ -288,8 +306,16 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
                           <button
                             type="button"
                             onClick={() => toggleExcluded(row.categoryId)}
-                            aria-label={row.excluded ? `Include ${row.hierarchyName}` : `Exclude ${row.hierarchyName}`}
-                            title={row.excluded ? "Excluded — click to include" : "Included — click to exclude"}
+                            aria-label={
+                              row.excluded
+                                ? t("stores.editor.includeAria", { name: row.hierarchyName })
+                                : t("stores.editor.excludeAria", { name: row.hierarchyName })
+                            }
+                            title={
+                              row.excluded
+                                ? t("stores.editor.excludedTitle")
+                                : t("stores.editor.includedTitle")
+                            }
                             className={`rounded-lg px-2 py-1 text-xs font-medium transition ${
                               row.excluded
                                 ? "bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-200"
@@ -298,11 +324,11 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
                           >
                             {row.excluded ? (
                               <span className="inline-flex items-center gap-1">
-                                <EyeOff className="h-3.5 w-3.5" /> Excluded
+                                <EyeOff className="h-3.5 w-3.5" /> {t("stores.editor.excluded")}
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1">
-                                <Eye className="h-3.5 w-3.5" /> Shown
+                                <Eye className="h-3.5 w-3.5" /> {t("stores.editor.shown")}
                               </span>
                             )}
                           </button>
@@ -322,11 +348,11 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
                   type="button"
                   onClick={handleDelete}
                   disabled={deleting}
-                  title="Delete store"
+                  title={t("stores.editor.deleteTitle")}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-40 dark:border-rose-500/30 dark:text-rose-300 dark:hover:bg-rose-500/10"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  {deleting ? "Deleting..." : "Delete"}
+                  {deleting ? t("stores.editor.deleting") : t("common.delete")}
                 </button>
               )}
             </div>
@@ -336,19 +362,22 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
                 onClick={onClose}
                 className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="submit"
                 disabled={saving}
                 className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
               >
-                {saving ? "Saving..." : layout ? "Save Store" : "Create Store"}
+                {saving
+                  ? t("common.saving")
+                  : layout
+                    ? t("stores.editor.saveStore")
+                    : t("stores.editor.createStore")}
               </button>
             </div>
           </div>
         </form>
-      </div>
-    </ModalBackdrop>
+    </ModalSheet>
   );
 };

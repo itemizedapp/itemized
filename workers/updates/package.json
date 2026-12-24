@@ -9,9 +9,10 @@
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20250214.0",
+    "@cloudflare/workers-types": "^5.20261217.1",
     "typescript": "^5.7.3",
-    "vitest": "^3.0.7",
-    "wrangler": "^3.109.2"
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
   }
 }

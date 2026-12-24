@@ -1,6 +1,12 @@
 import React, { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { OptionalNumberInput } from "./NumberInput";
+import {
+  formatCanonicalNumericStringForLocale,
+  formatDecimalNumber,
+  parseDecimalString,
+} from "../utils/numberFormat";
 
 export type MeasurementType = "" | "volume" | "weight" | "length" | "count";
 
@@ -51,6 +57,25 @@ export function measurementFromEntity(entity: HasMeasurement): MeasurementDraft 
   return { ...EMPTY_MEASUREMENT };
 }
 
+export function hasPositiveMeasurement(draft: MeasurementDraft | null | undefined): boolean {
+  if (!draft || !draft.type || !draft.unit) return false;
+  const parsed = parseDecimalString(draft.value);
+  return parsed !== null && Number.isFinite(parsed) && parsed > 0;
+}
+
+export function resolveItemMeasurementDraft(
+  product: HasMeasurement | null | undefined,
+  variant?: HasMeasurement | null
+): MeasurementDraft {
+  if (variant) {
+    const variantDraft = measurementFromEntity(variant);
+    if (hasPositiveMeasurement(variantDraft)) {
+      return variantDraft;
+    }
+  }
+  return product ? measurementFromEntity(product) : { ...EMPTY_MEASUREMENT };
+}
+
 export function measurementFromLLM(
   value?: number | null,
   unitType?: string | null,
@@ -76,8 +101,7 @@ export function measurementToPayload(
 ) {
   const allowUnitOnly =
     typeof options === "boolean" ? options : Boolean(options?.allowUnitOnly);
-  const num = draft.value.trim() !== "" ? Number(draft.value) : null;
-  const validNum = num != null && !Number.isNaN(num) ? num : null;
+  const validNum = parseDecimalString(draft.value);
   const includeUnit = Boolean(draft.type && draft.unit) && (validNum != null || allowUnitOnly);
   const includeValue = includeUnit && validNum != null;
   return {
@@ -106,15 +130,32 @@ export function measurementToVariantWorkflowPayload(draft: MeasurementDraft) {
   };
 }
 
-export function formatMeasurement(entity: HasMeasurement | MeasurementDraft): string | null {
+export function formatMeasurement(
+  entity: HasMeasurement | MeasurementDraft,
+  locale?: string
+): string | null {
   if ("type" in entity) {
-    if (!entity.type || entity.value.trim() === "" || !entity.unit) return null;
-    return `${entity.value.trim()} ${entity.unit}`;
+    const trimmed = entity.value.trim();
+    if (!entity.type || trimmed === "" || !entity.unit) return null;
+    const parsed = parseDecimalString(trimmed);
+    const formatted =
+      parsed !== null
+        ? formatDecimalNumber(parsed, { locale, maximumFractionDigits: 4 })
+        : formatCanonicalNumericStringForLocale(trimmed, locale);
+    return `${formatted} ${entity.unit}`;
   }
-  if (entity.volume_value != null && entity.volume_unit) return `${entity.volume_value} ${entity.volume_unit}`;
-  if (entity.weight_value != null && entity.weight_unit) return `${entity.weight_value} ${entity.weight_unit}`;
-  if (entity.length_value != null && entity.length_unit) return `${entity.length_value} ${entity.length_unit}`;
-  if (entity.count_value != null && entity.count_unit) return `${entity.count_value} ${entity.count_unit}`;
+  if (entity.volume_value != null && entity.volume_unit) {
+    return `${formatDecimalNumber(entity.volume_value, { locale, maximumFractionDigits: 4 })} ${entity.volume_unit}`;
+  }
+  if (entity.weight_value != null && entity.weight_unit) {
+    return `${formatDecimalNumber(entity.weight_value, { locale, maximumFractionDigits: 4 })} ${entity.weight_unit}`;
+  }
+  if (entity.length_value != null && entity.length_unit) {
+    return `${formatDecimalNumber(entity.length_value, { locale, maximumFractionDigits: 4 })} ${entity.length_unit}`;
+  }
+  if (entity.count_value != null && entity.count_unit) {
+    return `${formatDecimalNumber(entity.count_value, { locale, maximumFractionDigits: 4 })} ${entity.count_unit}`;
+  }
   return null;
 }
 
@@ -130,16 +171,19 @@ interface MeasurementFieldsProps {
 export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
   value,
   onChange,
-  label = "Measurement (Optional)",
-  ariaPrefix = "Measurement",
+  label,
+  ariaPrefix,
   defaultOpen = false,
   allowUnitOnly = false,
 }) => {
+  const { t } = useTranslation();
+  const resolvedLabel = label ?? t("measurement.labelOptional");
+  const resolvedAriaPrefix = ariaPrefix ?? t("measurement.ariaPrefix");
   const [open, setOpen] = useState(defaultOpen);
   const summary = allowUnitOnly
     ? value.type && value.unit
       ? value.value.trim() !== ""
-        ? `${value.value.trim()} ${value.unit}`
+        ? formatMeasurement(value)
         : value.unit
       : null
     : formatMeasurement(value);
@@ -154,7 +198,7 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
       >
         <span className="flex items-center gap-1.5">
           {open ? <ChevronDown className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" /> : <ChevronRight className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />}
-          <span>{label}</span>
+          <span>{resolvedLabel}</span>
         </span>
         {summary && (
           <span className="rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-normal text-indigo-800 dark:bg-slate-800 dark:text-indigo-300">
@@ -166,7 +210,7 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
       {open && (
         <div className={`mt-2.5 grid gap-2 ${allowUnitOnly ? "grid-cols-2" : "grid-cols-3"}`}>
           <select
-            aria-label={`${ariaPrefix} type`}
+            aria-label={t("measurement.typeAria", { prefix: resolvedAriaPrefix })}
             value={value.type}
             onChange={(e) => {
               const nextType = e.target.value as MeasurementType;
@@ -180,11 +224,11 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
             }}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
           >
-            <option value="">None</option>
-            <option value="volume">Volume</option>
-            <option value="weight">Weight</option>
-            <option value="length">Length</option>
-            <option value="count">Count</option>
+            <option value="">{t("common.none")}</option>
+            <option value="volume">{t("measurement.types.volume")}</option>
+            <option value="weight">{t("measurement.types.weight")}</option>
+            <option value="length">{t("measurement.types.length")}</option>
+            <option value="count">{t("measurement.types.count")}</option>
           </select>
 
           {!allowUnitOnly && (
@@ -193,20 +237,20 @@ export const MeasurementFields: React.FC<MeasurementFieldsProps> = ({
               disabled={!value.type}
               value={value.value}
               onChange={(val) => onChange({ ...value, value: val })}
-              placeholder="Value"
-              aria-label={`${ariaPrefix} value`}
+              placeholder={t("measurement.valuePlaceholder")}
+              aria-label={t("measurement.valueAria", { prefix: resolvedAriaPrefix })}
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           )}
 
           <select
             disabled={!value.type}
-            aria-label={`${ariaPrefix} unit`}
+            aria-label={t("measurement.unitAria", { prefix: resolvedAriaPrefix })}
             value={value.unit}
             onChange={(e) => onChange({ ...value, unit: e.target.value })}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
           >
-            <option value="">{allowUnitOnly ? "Default Unit" : "Unit"}</option>
+            <option value="">{allowUnitOnly ? t("measurement.defaultUnit") : t("measurement.unit")}</option>
             {value.type &&
               MEASUREMENT_UNITS[value.type].map((u) => (
                 <option key={u} value={u}>

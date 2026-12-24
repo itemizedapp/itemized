@@ -7,11 +7,15 @@ Provides a shared, multi-device synced Shopping Mode that combines store-layout-
 ## Requirements
 
 ### Requirement: Dedicated Store Layouts management page
-The web application SHALL provide a dedicated **`Store Layouts`** management screen at `/shopping/stores` (accessible via the gear button on the Shopping `List` tab toolbar, with a back link to `/shopping` and the mobile bottom dock hidden), displaying all saved Store Layouts with aisle and excluded-category counts, **`+ New Store`**, per-layout **`Edit`** (opening `StoreLayoutEditorModal`), and per-layout **`Delete`** (confirming before calling `DELETE /api/store-layouts/{id}` and resetting any active selection on `/shopping` to `All Stores`).
+The web application SHALL provide a dedicated **`Store Layouts`** management screen at `/shopping/stores` (accessible via the gear button on the Shopping `List` tab toolbar, with a back link to `/shopping` and the mobile bottom dock hidden), displaying all saved Store Layouts with aisle and excluded-category counts, **`+ New Store`**, per-layout **`Edit`** (opening `StoreLayoutEditorModal`), and per-layout **`Delete`** (confirming before calling `DELETE /api/store-layouts/{id}` and resetting any active selection on `/shopping` to `All Stores`). Inside `StoreLayoutEditorModal`, category rows SHALL support drag-and-drop reordering via a left-side drag handle (with a drop-target insertion line and modal edge auto-scrolling) alongside the existing Up/Down buttons, updating local row order before persisting on save.
 
 #### Scenario: Viewing, creating, editing, and deleting Store Layouts on /shopping/stores
 - **WHEN** a user opens `/shopping/stores` from the gear control on `/shopping`
 - **THEN** existing Store Layouts render with their category/exclusion summary, creating or editing a layout via `StoreLayoutEditorModal` persists via the store-layouts API and updates the list immediately, deleting a layout prompts for confirmation and removes it, and the mobile bottom dock is omitted on `/shopping/stores`
+
+#### Scenario: Dragging categories to reorder aisles in StoreLayoutEditorModal
+- **WHEN** a user drags a category row by its left-side drag handle to a new position inside `StoreLayoutEditorModal` and clicks **Save Store** (or **Create Store**)
+- **THEN** the category moves to the target position in the list (auto-scrolling the modal when dragged near the top or bottom edge) and saving persists the new `sort_order` sequence in one store-layout API request while keeping existing Up/Down buttons functional
 
 ### Requirement: Unified Shopping workspace with Store Layout view organizer
 The system SHALL provide a single `/shopping` workspace organized into three independent, household-shared tabs (**`List`**, **`In Cart`**, **`Put Away`**) using `h-9` segmented tab buttons matching Inventory's mobile status pill height without requiring shopping sessions or trip creation. On the **`List`** tab only (placed directly below the workspace tabs, and hidden on `In Cart` and `Put Away`), a single-row `@container` toolbar matching Inventory's `min-h-[38px] rounded-xl` toolbar SHALL pair the Store selector (`All Stores` default zero-setup view plus saved Store Layouts, persisted via URL/`localStorage`), a gear control (`Manage Store Layouts` linking to `/shopping/stores`, collapsing to icon-only on narrow `< 540px` viewports), and the primary solid-indigo **`+ Add to List`** button (`Plus` icon, collapsing to icon-only on narrow `< 540px` viewports) without a duplicate desktop `Scan to Cart` button on `List`. On `List`, users SHALL be able to add products via inline **`+ Add to List`**, stage remaining needed units with defaults (`details_confirmed = false`) via an outlined secondary **`Quick +N`** button (where `N = max(1, needed_quantity - in_cart_quantity)`) calling `POST /api/shopping/cart`, open the upfront **`Add to Cart`** modal (`details_confirmed = true`) via the primary solid-indigo **`Add to Cart`** button on the right, temporarily hide items via an icon-only `Hide for now` button (`EyeOff`) aligned in every card's top-right header (without a separate `Trash2` remove icon) with undo in a collapsible `Hidden for now` section, or adjust each item's `needed_quantity` directly on the card via a cohesive `Need` stepper (`- [qty] +` matching `In Cart`'s `Ready` card stepper). `List` cards SHALL display read-only status/reason badges on the bottom-left—an amber `Min need N` badge (when `min_needed_quantity > 0`, with a tooltip showing `minimum_value` and `in_stock_count`) or a neutral `Manually added` badge (when `min_needed_quantity = 0`) alongside any `X in cart` badge—and place the `Need` stepper in the bottom-right action cluster immediately before `Quick +N` (when uncaptured) and `Add to Cart`, matching the right-aligned quantity stepper placement on `In Cart` `Ready` cards. On narrow mobile viewports (`< sm`), the bottom section SHALL stack into two wrap-safe rows—badges on the left paired with the right-aligned `Need` stepper on the upper row, and `Quick +N` / `Add to Cart` right-aligned on the lower row—so controls never overflow card bounds, while collapsing into a single horizontal bottom row on `sm+` viewports. Users SHALL be able to increase `needed_quantity` on any `List` card (including captured cards) and decrease it down to the low-stock replenishment floor (`max(0, minimum_value - in_stock_count)`), with `-` disabled at a positive floor and stepping a manual-only item (`floor = 0`) from `1` to `0` removing it from the list (clearing its manual flag, `shopping_list_quantity`, and staged `In Cart` entries). Once an item's cart quantity meets its `needed_quantity`, `List` SHALL keep it visible crossed off (`line-through`, muted emerald styling), keep the `Need` stepper visible and adjustable on the right so bumping `needed_quantity` above `in_cart_quantity` un-crosses the card and restores `Quick +N`, omit the `Quick +N` button while captured, and demote `Add to Cart` to secondary outlined styling. Across all three tabs, cards SHALL use consistent two-tier `rounded-2xl` bottom-aligned layouts, toolbar action buttons (`Add to List`, `Clear Cart`, `Reprint Labels`, and desktop workflow actions) SHALL share cohesive `min-h-[38px] rounded-xl` sizing/placement, status/error notifications SHALL use app-consistent floating bottom toasts, and empty states SHALL use dashed transparent placeholders (`border-dashed`, no card background) with **`Scan Item to Cart`** as the leftmost button on `List` and `In Cart`.
@@ -193,20 +197,26 @@ The web application SHALL expose one **`Shopping`** sidebar/drawer link (`/shopp
 - **AND** when `In Cart` contains 1 `Needs Details` entry (`quantity = 2`) and 2 `Ready` entries (`quantity = 3` and `1`), the mobile bottom dock `In Cart` icon badge displays `3` matching the top `In Cart` split tab header (`1` | `2`) rather than summing unit quantities to `6`
 
 ### Requirement: Upfront going-to-freezer flag and pre-populated default due date
-Each `shopping_cart_items` entry SHALL include a `going_to_freezer` boolean defaulting to `default_location.is_freezer` and overridable by the user. Opening Purchase or Cart Enrichment SHALL pre-populate `Due Date` with the computed default due date; when `going_to_freezer` is `true` and `default_due_days_on_freeze` is set, the effective due date SHALL use `default_due_days_on_freeze`.
+Each `shopping_cart_items` entry SHALL include a `going_to_freezer` boolean defaulting to `default_location.is_freezer` and overridable by the user. Opening Purchase or Cart Enrichment for a product with `disable_due_date = false` SHALL pre-populate `Due Date` with the computed default due date; when `going_to_freezer` is `true` and `default_due_days_on_freeze` is set, the effective due date SHALL use `default_due_days_on_freeze`. When `disable_due_date` is `true` on the product, Cart Enrichment SHALL hide the `Due Date` input, retain `Going to freezer` for placement with helper text that does not reference freeze due days, and cart commit and put-away SHALL leave `due_on_date` unset and skip freeze/thaw due-date recalculation.
 
 #### Scenario: Purchase form pre-populates computed default due date
-- **WHEN** a user scans, selects, or enriches a product with `default_due_days = 14` (or a positive rolling average) and `going_to_freezer = false`
+- **WHEN** a user scans, selects, or enriches a product with `disable_due_date = false`, `default_due_days = 14` (or a positive rolling average), and `going_to_freezer = false`
 - **THEN** the Due Date input in the Purchase or Cart Enrichment form is pre-populated to 14 days from the purchase date so the calendar picker opens near the expected expiration date
 
 #### Scenario: Going-to-freezer overrides manually entered non-freezer due date
-- **WHEN** a product has `default_due_days_on_freeze = 365`, the user enters a due date 10 days from purchase, and sets `going_to_freezer = true`
+- **WHEN** a product has `disable_due_date = false`, `default_due_days_on_freeze = 365`, the user enters a due date 10 days from purchase, and sets `going_to_freezer = true`
 - **THEN** the effective due date stored and printed on commit is 365 days from the purchase date rather than 10 days
 
 #### Scenario: Freezer-default product defaults going_to_freezer to true and can be unchecked
-- **WHEN** a product's default location has `is_freezer = true`
+- **WHEN** a product's default location has `is_freezer = true` and `disable_due_date = false`
 - **THEN** the Purchase / Enrichment form defaults `going_to_freezer` to `true`
 - **AND** unchecking `going_to_freezer` computes the effective due date using the non-freezer entered or default due date instead of `default_due_days_on_freeze`
+
+#### Scenario: Disabled due dates hide Due Date in Cart Enrichment and skip commit/put-away calculation
+- **WHEN** a user enriches, commits, and puts away a cart item whose product has `disable_due_date = true`
+- **THEN** the Cart Enrichment form hides the `Due Date` input and keeps `Going to freezer` with placement-only helper text (without mentioning freeze due days)
+- **AND** committing the cart creates items with `effective_due_on_date: null` and `due_on_date: null` (even when `going_to_freezer` is `true` and `default_due_days_on_freeze` is saved)
+- **AND** moving the item between freezer and non-freezer locations during put-away does not compute or assign a due date
 
 ### Requirement: Atomic checkout commit and deferred batch label printing
 `POST /api/shopping/cart/commit` SHALL atomically create all `items` rows (at each product's `default_location_id`), append them to `shopping_put_away_items`, clear `manually_added_to_shopping_list`, `shopping_list_quantity`, and `shopping_dismissals`, delete committed `shopping_cart_items`, batch-print labels detached from client disconnect, and broadcast on `/api/shopping/events`. Empty/concurrent commits SHALL return HTTP 409.
@@ -270,23 +280,31 @@ The system SHALL persist an optional `shopping_list_quantity` on products and ex
 - **AND** calling `DELETE /api/shopping-list/{id}` or toggling off via `POST /api/products/{id}/toggle-shopping-list` clears `shopping_list_quantity = NULL` alongside `manually_added_to_shopping_list = false`
 
 ### Requirement: Mobile auto-started live camera in Shopping Mode scanners
-Matching `Scan / Action`, opening `Scan to Cart` (`Purchase` -> `Add to Cart`) from `/shopping` or opening `Put Away` **`Set Location`** SHALL auto-start the live camera on mobile/coarse-pointer devices and keep it hidden by default on desktop. Opening the enrichment/details modal from **`Add Details`** or **`Add to Cart`** SHALL provide the integrated barcode scanner with its camera collapsed by default until toggled on.
+Matching `Scan`, `Scan to Cart` (`Purchase` -> `Add to Cart`) and `Put Away` **`Set Location`** SHALL honor `Scanner Camera`: `Auto` (on for mobile, off for desktop), `On` (always on, still toggleable off), and `Off` (always off with input focused and manual `Camera` usable). **`Add Details`** / **`Add to Cart`** enrichment modals SHALL keep their scanner camera collapsed by default.
 
 #### Scenario: Scan / Add Item auto-starts live camera on mobile devices
-- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` on a mobile viewport or coarse-pointer touch device
+- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` on a mobile viewport or coarse-pointer touch device with the device-local `Scanner Camera` preference set to `Auto`
 - **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off or type to search
 
 #### Scenario: Scan / Add Item keeps camera hidden by default on desktop
-- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` on a non-mobile desktop viewport
+- **WHEN** a user opens **Scan to Cart** (or **Scan Item to Cart**) on `/shopping` on a non-mobile desktop viewport with the device-local `Scanner Camera` preference set to `Auto`
 - **THEN** the live camera viewfinder remains hidden by default until the user clicks the Camera button
 
 #### Scenario: Scan Location auto-starts live camera on mobile devices
-- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` (from the mobile bottom dock or desktop action bar) on a mobile viewport or coarse-pointer touch device
+- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` (from the mobile bottom dock or desktop action bar) on a mobile viewport or coarse-pointer touch device with the device-local `Scanner Camera` preference set to `Auto`
 - **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off, enter a QR code manually, or pick a destination from the hierarchy selector
 
 #### Scenario: Scan Location keeps camera hidden by default on desktop
-- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` on a non-mobile desktop viewport
+- **WHEN** a user checks one or more items and opens **Set Location** in `Put Away` on a non-mobile desktop viewport with the device-local `Scanner Camera` preference set to `Auto`
 - **THEN** the live camera viewfinder remains hidden by default until the user clicks the Camera button
+
+#### Scenario: Shopping Mode scanners respect device-local Scanner Camera On on desktop
+- **WHEN** a user sets the device-local `Scanner Camera` preference to `On` and opens **Scan to Cart** or `Put Away` **Set Location** on a non-mobile desktop viewport
+- **THEN** the live camera viewfinder is enabled by default without requiring an extra tap on the Camera button, and the user can still toggle the camera off
+
+#### Scenario: Shopping Mode scanners respect device-local Scanner Camera Off on mobile
+- **WHEN** a user sets the device-local `Scanner Camera` preference to `Off` and opens **Scan to Cart** or `Put Away` **Set Location** on a mobile viewport or coarse-pointer touch device
+- **THEN** the live camera viewfinder remains hidden by default, the scanner input receives focus automatically, and the manual `Camera` button remains available
 
 ### Requirement: Consistent modal presentation for Shopping Mode scanners
 `Scan & Action`, Cart Enrichment / Edit (single and `Review 1 of N`), and **`Set Location`** SHALL share the same cohesive `max-w-2xl` bottom-docked mobile / centered desktop sheet chrome, bordered header typography, close button sizing, inline error presentation, and unified form layout.
@@ -318,7 +336,7 @@ When Demo Mode resets the database, the system SHALL clear `shopping_put_away_it
 - **THEN** the custom Store, dismissals, cart items, and put-away items are removed and only the freshly seeded sample Store data remains
 
 ### Requirement: Optional store and unit price staging in Shopping Mode
-Each `shopping_cart_items` entry SHALL support optional `store_id`, `item_price_cents` (persisting the per-item price), and optional single per-item measurement (`volume_value`/`volume_unit`, `weight_value`/`weight_unit`, `length_value`/`length_unit`, `count_value`/`count_unit`). Selecting a Store in the `/shopping` store bar SHALL pre-fill `store_id` on `Quick +N` and `Add to Cart` actions, while `All Stores` leaves it unset. `Add to Cart`, `Add Details`, and `Edit` forms SHALL label per-item entry as **`Item Price`** (`Each`) and multi-quantity entry as **`Total Price`** (`Total`), provide **`Unit`** (`Unit Price`) alongside them when `use_item_measurements` is enabled (or when editing a cart entry with a measurement, defaulting new variable-measurement cart additions to `Unit` with the unit pre-filled from the product's default unit and opening existing priced entries in `Each`), support selecting or quick-creating a Store, editing or clearing price using arithmetic expressions, dividing `Total Price` by `quantity` when `Total` is selected, and multiplying `Unit` price by the entered measurement when `Unit` is selected, while `In Cart` and `Put Away` cards SHALL display recorded store, item price, and per-item measurement metadata.
+Each `shopping_cart_items` entry SHALL support optional `store_id`, `item_price_cents` (persisting the per-item price), and optional single per-item measurement (`volume_value`/`volume_unit`, `weight_value`/`weight_unit`, `length_value`/`length_unit`, `count_value`/`count_unit`). Selecting a Store in the `/shopping` store bar SHALL pre-fill `store_id` on `Quick +N` and `Add to Cart` actions, while `All Stores` leaves it unset. `Add to Cart`, `Add Details`, and `Edit` forms SHALL label per-item entry as **`Item Price`** (`Each`) and multi-quantity entry as **`Total Price`** (`Total`), provide **`Unit`** (`Unit Price`) alongside them when `use_item_measurements` is enabled (or when editing a cart entry with a measurement, defaulting new variable-measurement cart additions to `Unit` with the unit pre-filled from the product's default unit and opening existing priced entries in `Each`), support selecting or quick-creating a Store, editing or clearing price using arithmetic expressions, dividing `Total Price` by `quantity` when `Total` is selected, and multiplying `Unit` price by the entered measurement when `Unit` is selected, while `In Cart` and `Put Away` cards SHALL display recorded store, item price, and per-item measurement metadata. Inside `CartReviewModal` (`Add to Cart`, `Add Details`, `Edit`), when `use_item_measurements` is `true` and the cart entry has no staged item measurement and the user has not manually edited `Item Measurement`, selecting or scanning a measured variant, opening a cart entry that already references a measured `variant_id`, or entering/classifying a positive inline variant measurement SHALL pre-fill `Item Measurement` with that measurement (reverting to the product's default unit when switching to an unmeasured variant or clearing selection). Already-staged item measurements on existing cart entries and manual edits to `Item Measurement` SHALL be preserved, and products with `use_item_measurements = false` SHALL NOT have `Item Measurement` populated from variants.
 
 #### Scenario: Quick +N inherits active store from Shopping bar
 - **WHEN** `"Trader Joe's"` (`id = 3`) is selected in the `/shopping` store bar and a user clicks **`Quick +1`** on a `List` item
@@ -331,6 +349,23 @@ Each `shopping_cart_items` entry SHALL support optional `store_id`, `item_price_
 #### Scenario: Staging a variable-measurement cart item using Unit price mode
 - **WHEN** a user adds or enriches a `use_item_measurements = true` product (`default weight_unit = "lb"`) in `Add to Cart` or `Add Details`, enters `1.44` in the pre-filled `lb` measurement field, enters `"1.99"` in `Unit` mode, and saves
 - **THEN** `POST /api/shopping/cart` (or `PATCH /api/shopping/cart/{cartItemId}`) persists `weight_value = 1.44`, `weight_unit = "lb"`, and `item_price_cents = 287`, and the `In Cart` (and post-commit `Put Away`) card displays `1.44 lb` alongside `$2.87`
+
+#### Scenario: Selecting or scanning a measured variant in CartReviewModal pre-fills Item Measurement
+- **WHEN** a user adds or enriches a `use_item_measurements = true` product (default unit `ml`) in `Add to Cart` or `Add Details` and selects or scans a variant with measurement `750 ml` (with no staged item measurement)
+- **THEN** `Item Measurement` is immediately pre-filled with `750 ml` and supports entering a price in `Unit` mode without re-typing `750`
+
+#### Scenario: Opening Add Details or Edit preserves an already-staged item measurement
+- **WHEN** a user opens `Add Details` or `Edit` for a cart entry that references a `750 ml` variant and already has a staged item measurement of `700 ml`
+- **THEN** `Item Measurement` keeps `700 ml` and is not overwritten by the variant's `750 ml` measurement
+
+#### Scenario: Opening Add Details for a cart entry with a measured variant and no staged measurement pre-fills from variant
+- **WHEN** a user opens `Add Details` for a `use_item_measurements = true` cart entry that has `variant_id` pointing to a `750 ml` variant and no staged item measurement
+- **THEN** `Item Measurement` is pre-filled with `750 ml` once variant details are loaded
+
+#### Scenario: Switching to unmeasured variant reverts to product default unit and fixed-measurement products are unaffected
+- **WHEN** a user in `CartReviewModal` for a `use_item_measurements = true` product (default unit `ml`) switches from a `750 ml` variant to an unmeasured variant or clears selection without manually editing `Item Measurement`
+- **THEN** `Item Measurement` reverts to `ml` with an empty numeric value
+- **AND** when `use_item_measurements = false`, selecting or scanning a measured variant does not populate `Item Measurement` or reveal per-item measurement inputs
 
 #### Scenario: Staging multi-pack cart item using Total price mode
 - **WHEN** a user sets `quantity = 3` in `Add to Cart` or `Add Details`, toggles price mode from `Each` to `Total` (updating the field label to `Total Price`), enters `"9.99"`, and saves

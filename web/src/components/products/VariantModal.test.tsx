@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { VariantModal } from "./VariantModal";
+import { SCANNER_CAMERA_DEFAULT_STORAGE_KEY } from "../../utils/scannerPreferences";
 
 function renderVariantModal(
   props: Partial<React.ComponentProps<typeof VariantModal>> = {}
@@ -30,6 +31,7 @@ function renderVariantModal(
 describe("VariantModal", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
   it("enables 1D camera by default on mobile, auto-pauses on capture, runs UPC+LLM lookup, and submits multiple barcodes atomically", async () => {
@@ -235,6 +237,8 @@ describe("VariantModal", () => {
     });
 
     const modal = screen.getByTestId("variant-modal");
+    expect(modal.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(modal.className).toContain("sm:pb-0");
     expect(within(modal).queryByLabelText("Barcode or search input")).not.toBeInTheDocument();
     expect(within(modal).queryByLabelText("Primary barcode")).not.toBeInTheDocument();
 
@@ -405,5 +409,47 @@ describe("VariantModal count measurement", () => {
     fireEvent.change(screen.getByLabelText("Variant name"), { target: { value: "Bag" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Variant" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  });
+
+  it("honors device-local Scanner Camera Off on mobile and On on desktop in Add Variant", () => {
+    const stubMatchMedia = (isMobile: boolean) => {
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => ({
+          matches: isMobile && (query.includes("max-width: 767px") || query.includes("pointer: coarse")),
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }))
+      );
+    };
+
+    // Off on mobile keeps camera hidden, focuses scanner input, keeps manual toggle working, and doesn't force camera on row scan click
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "off");
+    stubMatchMedia(true);
+    const { unmount } = renderVariantModal();
+
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Barcode or search input")).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("button", { name: "Scan barcode 1" }));
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Start camera" }));
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+
+    // On on desktop auto-starts camera by default and remains toggleable off
+    unmount();
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "on");
+    stubMatchMedia(false);
+    renderVariantModal();
+
+    expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop camera" }));
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
   });
 });

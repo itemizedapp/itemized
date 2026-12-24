@@ -7,26 +7,121 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
-## [1.18.0] - 2026-12-23
+## [1.21.0] - 2026-12-23
 
-1.18.0 adds an **MCP server for AI assistants**, exposing your inventory at `/mcp` with 35 tools for reading and editing products, variants, barcodes, categories, locations, and stock items. Connect Claude Desktop, Vibe, or other MCP-compatible clients using Personal API Tokens and ask natural-language questions about stock, expiration dates, and shopping lists. The server's instructions and tool descriptions explain the inventory data model so AI clients record items correctly, and item validation is stricter across REST and MCP. No manual migration steps or new required environment variables.
+1.21.0 upgrades search and inventory workflows. Quick Search now matches product variant names and accepts scanned label QR codes, retail barcodes, and optional camera input, while inventory lists gain a one-tap **Quick Open** action for the next unopened unit. Administrators can configure custom OIDC scopes and map an OIDC group claim to the Admin role, standalone instances check for updates immediately after upgrading, and Quick Search now has a single clear/dismiss button.
+
+### Upgrade notes
+
+- Adds optional `OIDC_SCOPES`, `OIDC_GROUPS_CLAIM`, and `OIDC_ADMIN_GROUP` environment variables (also configurable under Settings → Users & SSO); disabled by default so existing OIDC setups require no changes.
+- **No manual migration steps or new database schema changes.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; OIDC settings (including the new options) remain disabled in Home Assistant mode, and no wrapper action is required.
+
+### Added
+
+- **OIDC scopes and Admin group role mapping.** Configure custom OIDC scopes and optionally assign the Admin role from an OIDC group claim (with UserInfo fallback and last-admin protection) under Settings → Users & SSO.
+- **Quick Open action on inventory lists.** Open the next unopened unit of a product in one tap alongside Consume—or across multiple selected products via the bulk More menu—with Undo support and automatic due-date label reprints.
+- **QR code and camera scanning in Quick Search.** Scan itemized label QR codes (`/go/{i,p,l}/{id}`), legacy UUIDs, or retail/custom barcodes directly into Quick Search using a hardware scanner or the new optional camera toggle (off by default on all devices) to jump straight to label quick-action pages or browse matching products.
+- **Variant-name product search.** Search now matches product variant names—including multi-word product + variant and product + custom item queries—and surfaces matched variant names inline in Quick Search results.
+
+### Changed
+
+- **Immediate post-upgrade update checks and faster stats refresh.** Standalone instances now perform their startup update check after upgrades or rollbacks (respecting the 60-second startup delay) instead of waiting up to 24 hours, align post-restart check schedules to the remaining 24-hour window, and refresh public `/stats` edge caches every 5 minutes.
+
+### Fixed
+
+- **Single clear/dismiss button in Quick Search modal.** Typing in Quick Search now shows a single `X` button that clears the query first and dismisses the modal on a second click, eliminating the duplicate adjacent `X` buttons.
+- **Pre-fill variant measurement on variable-measurement products.** Selecting or scanning a measured variant when adding items to stock or the shopping cart now pre-fills the item measurement field (while remaining editable), fixing unit-price entry without re-typing measurements.
+
+## [1.20.2] - 2026-12-22
+
+1.20.2 adds controls for keeping a shared instance's **Household Language** aligned with browser auto-detection. Demo Mode now locks **Household Language** so visitors cannot change the shared language for others while retaining per-browser preview under **Account → Language**, and operators can set `DEFAULT_LANGUAGE=auto` to lock the setting to **Auto (Browser language)**. Existing configurations require no changes and there are no database migrations.
+
+### Upgrade notes
+
+- `DEFAULT_LANGUAGE` now accepts `auto` (case-insensitive) in addition to `en`, `de`, `fr`, `es`, and `nl`; existing configurations require no changes.
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+
+### Changed
+
+- **Locked Household Language in Demo Mode and added `DEFAULT_LANGUAGE=auto`.** Demo Mode now locks **Household Language** to browser auto-detection so visitors cannot change the shared language for others (while keeping per-browser preview under **Account → Language**), and operators can now set `DEFAULT_LANGUAGE=auto` to lock **Household Language** to **Auto (Browser language)** via environment variable.
+
+## [1.20.1] - 2026-12-22
+
+1.20.1 improves non-English and locale-aware shopping workflows. Barcode lookups, LLM product naming, bulk reclassification, and receipt parsing now follow your **Household Language**, including European comma decimals and common German, French, Spanish, and Dutch unit abbreviations. Price, measurement, math expression, and numeric custom field inputs accept both `.` and `,` decimal separators and display values using your active UI language. There are no database migrations or new required configuration.
 
 ### Upgrade notes
 
 - **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
 
 ### Added
 
-- **MCP server for AI assistants.** Connect Claude Desktop, Vibe, and other MCP-compatible clients to your itemized inventory at `/mcp` using Personal API Tokens. Ask natural-language questions about stock, expiration dates, and shopping lists.
-- **Full CRUD over MCP.** The MCP server now exposes 35 tools: create, update, and delete tools for products, variants, barcodes, categories, locations, and stock items, plus `consume_next_item`/`consume_all_items` for product-level consumption and `get_category`/`get_location` reads. Update tools change only the fields provided, and an explicit `null` clears a nullable field. All mutating tools are disabled in demo mode (stricter than the REST API). `purchase_item` now enforces required item custom fields and accepts optional `custom_fields`.
+- **Household-language OpenFoodFacts lookup, LLM naming, and receipt parsing.** Relabels the Instance Configuration setting to **Household Language** (keeping `DEFAULT_LANGUAGE` and `default_language`). Barcode lookups now prefer localized OpenFoodFacts product titles (`product_name_<lang>` / `generic_name_<lang>`), LLM classification and bulk reclassification follow **Household Language** (preserving existing catalog or input language when set to **Auto**), and receipt matching supports European comma decimals (such as `10,99` and `1,44 kg`) and common German, French, Spanish, and Dutch unit abbreviations.
+- **Locale-aware decimal entry and measurement formatting.** Accept both `.` and `,` decimal separators in price, measurement, math expression, and numeric custom field inputs, and format editable numeric drafts, price placeholders, and measurements using your active UI language's decimal separator.
 
-### Changed
+## [1.20.0] - 2026-12-22
 
-- **Clearer MCP guidance.** The MCP server instructions and tool descriptions now explain the inventory data model: an item is one unit (8 loose lemons are `quantity: 8`, not `count_value: 8`), `count_unit` accepts only `ct`, `count_value` means pieces per item, `purchase_item` vs `create_items` is clarified, freeze days are not applied on item creation, shopping list clearing behaviour is documented, and destructive tool descriptions warn about what they delete.
+1.20.0 adds UI internationalization for English, German, French, Spanish, and Dutch, with per-user language selection, an instance-wide default language, and locale-aware number, currency, date, and time formatting. It includes an automatic additive SQLite migration and an optional `DEFAULT_LANGUAGE` environment variable; existing deployments require no manual changes. If you'd like to see it in another language, please open a GitHub issue to request the language and I'll get it implemented in one of our next releases.
+
+### Upgrade notes
+
+- Runs automatic additive SQLite migration `024_user_language.sql` (`users.language TEXT NOT NULL DEFAULT ''`); existing users default to inheriting the instance or browser language, so no manual migration steps are required.
+- Adds optional authoritative `DEFAULT_LANGUAGE` environment variable (supported values: `en`, `de`, `fr`, `es`, `nl`); when set, it overrides the Default Language setting saved in the Admin UI.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+
+### Added
+
+- **UI internationalization (Tier 1 languages).** Choose English (`en`), German (`de`), French (`fr`), Spanish (`es`), or Dutch (`nl`) per user under **Settings → Account & Preferences** with locale-aware number, currency, date, and time formatting; administrators can configure the instance default under **Settings → General**, falling back to browser language and then English. Native-speaker wording fixes and new-language requests are welcome via GitHub Issues.
+
+## [1.19.1] - 2026-12-22
+
+1.19.1 is a mobile UI patch that keeps modal bottom-sheet footers and controls clear of the iOS home indicator across the app's shared sheets and the Contextual Help drawer. There are no database migrations or new required configuration.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
 
 ### Fixed
 
-- **Stricter item checks.** Creating or editing an item now rejects dates that are not `YYYY-MM-DD` and variants that belong to another product, and a used-up item can no longer be opened or moved (REST and MCP).
+- **iOS safe-area bottom insets for mobile bottom sheets.** Add `env(safe-area-inset-bottom)` clearance via a shared `ModalSheet` container across mobile bottom-sheet modals (including Scan, Add Item, Cart Review, Item Edit, Variant, Receipt Match, Store Editor, Barcode Scan, Shopping modals, and Taxonomy modals) and the mobile Contextual Help drawer so sticky footer actions and bottom controls stay clear of the iOS home indicator.
+
+## [1.19.0] - 2026-12-22
+
+1.19.0 makes inventory organization more flexible: categories can now define default storage locations that inherit down subcategories and auto-fill new products across the app, and any product can opt out of due-date tracking without losing its saved rules. It also adds a hardware barcode scanner workflow with a device-local scanner camera preference, focus handling for USB/Bluetooth scanners, and sticky confirmation footers across scan and cart flows. Two additive SQLite migrations run automatically on upgrade.
+
+### Upgrade notes
+
+- Runs automatic SQLite migration `024_category_default_location.sql` to add nullable `default_location_id` to `categories`; existing categories and products require no manual changes.
+- Adds SQLite migration `025_disable_due_date.sql` (`products.disable_due_date INTEGER NOT NULL DEFAULT 0`); existing products keep due-date tracking enabled with no manual steps required.
+- **No new or changed environment variables.** **No Home Assistant App impact.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+
+### Added
+
+- **Category default locations with inheritance.** Set an optional default storage location on any category (inherited down child categories, with live inheritance preview in the Category modal and subtle direct-only labels on `/categories`). New product creation auto-fills the location in the Product form, Scanner Purchase workflow (including after AI classification and syncing the freezer toggle), and Shopping List quick-add without overwriting manual choices, and API product creation falls back to the category's effective default when `default_location_id` is omitted. Starter taxonomy and demo mode now seed sensible category defaults out of the box.
+- **Disable due dates per product and reorganized Due Date Tracking.** Turn off **Track due dates** for non-perishable products (like paper goods or cleaning supplies) using the new grouped **Due Date Tracking** card (`Rolling average` / `Fixed days` / `Manual` plus collapsible lifecycle overrides) to hide due-date inputs, table columns, label dates, and expiration digests non-destructively while keeping saved rules intact.
+- **Hardware barcode scanner workflow.** Add a device-local **Scanner Camera** preference (**Auto**, **On**, or **Off**) in **Settings → Account & Preferences**, automatically return focus to the scanner input after submitting or switching modes when the camera is off, and pin confirmation actions in a sticky modal footer across **Scan**, **Add Item**, and **Cart Review**.
+
+## [1.18.0] - 2026-12-21
+
+1.18.0 is a UI polish release focused on faster editing and a more consistent experience across desktop and mobile. You can now drag-and-drop to reorder category custom fields, Store Layout categories, and Label Designer cells, Categories and Locations pages share the app's toolbar filters, modal dialogs, and action menus, and all custom confirmation prompts now use a unified dark-mode-friendly modal. Mobile item cards on product detail also match inventory lists. There are no database migrations or new required configuration.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action required.
+
+### Added
+
+- **Drag-and-drop sorting.** Reorder Store Layout categories, Category Custom Fields, and Label Designer cell elements by dragging their grip handles on desktop or mobile alongside the existing up/down buttons, backed by an atomic `PUT /api/categories/{id}/fields/reorder` endpoint.
+
+### Changed
+
+- **Consistent mobile item cards on product detail.** Moved mobile `Items in Stock` selection checkboxes to the top-right to match inventory lists and Put Away cards, expanded purchase and note sections to full card width, and moved labeled `Due` / `Overdue` and `Opened` badges into the card footer (omitting the due badge when unset).
+- **Aligned Categories and Locations pages with the rest of the app.** Categories, Locations, and Location Detail now use toolbar filtering (preserving parent rows for hierarchy context), modal dialogs for creating, editing, and managing category custom fields, confirmation dialogs that surface in-use delete errors, and 1-tap `+` add-child buttons with a **Save & Add Another** flow; Location Detail also adds back navigation, a **Sub-locations** card, and a shared actions menu.
+- **Unified custom confirmation modals.** Replaced remaining native browser confirmation dialogs across inventory, product detail, and category custom fields—and aligned Store Layouts—onto a single shared `ConfirmModal` with dark mode, mobile bottom-sheet layout, `Escape` dismissal, busy states, and inline error feedback (with indigo primary styling for bulk Consume All).
 
 ## [1.17.1] - 2026-12-19
 
@@ -622,7 +717,13 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.18.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.21.0...HEAD
+[1.21.0]: https://github.com/itemizedapp/itemized/compare/v1.20.2...v1.21.0
+[1.20.2]: https://github.com/itemizedapp/itemized/compare/v1.20.1...v1.20.2
+[1.20.1]: https://github.com/itemizedapp/itemized/compare/v1.20.0...v1.20.1
+[1.20.0]: https://github.com/itemizedapp/itemized/compare/v1.19.1...v1.20.0
+[1.19.1]: https://github.com/itemizedapp/itemized/compare/v1.19.0...v1.19.1
+[1.19.0]: https://github.com/itemizedapp/itemized/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/itemizedapp/itemized/compare/v1.17.1...v1.18.0
 [1.17.1]: https://github.com/itemizedapp/itemized/compare/v1.17.0...v1.17.1
 [1.17.0]: https://github.com/itemizedapp/itemized/compare/v1.16.0...v1.17.0

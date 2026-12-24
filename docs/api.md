@@ -100,6 +100,12 @@ Content-Type: application/json
 
 ### Categories
 
+Categories support an optional nullable `default_location_id` referencing `locations(id)` (`ON DELETE SET NULL`). Unset (`null`) values inherit from the nearest ancestor category that defines a default location. Updating a category's default location affects only future product-creation suggestions/fallbacks and never modifies existing products.
+
+- `POST /api/categories` accepts optional `default_location_id` (validated against `locations`; unknown or non-positive values return HTTP `422`).
+- `PATCH /api/categories/{id}` handles `default_location_id` with presence awareness: omitting the key preserves the current value, explicit `null` clears it (resuming inheritance), and a non-null integer is validated against `locations` (HTTP `422` otherwise).
+- Every `Category` object returns direct fields (`default_location_id`, `default_location_name`) and resolved inheritance fields (`effective_default_location_id`, `effective_default_location_name`, `default_location_inherited`, `default_location_source_category_id`, `default_location_source_category_name`).
+
 ```http run
 POST /api/categories
 Content-Type: application/json
@@ -117,6 +123,7 @@ Categories can define inherited custom fields scoped to `product` (with optional
 
 - `GET /api/categories/{id}/fields` returns inherited (root-to-leaf) and direct definitions in `fields`.
 - `POST /api/categories/{id}/fields` creates a direct definition (HTTP `201`).
+- `PUT /api/categories/{id}/fields/reorder` atomically reorders a category's direct definitions in one transaction (interactive sessions only; Personal API Tokens receive HTTP `403`). Accepts `{"field_ids": [...]}` matching the exact set of direct field IDs without duplicates (returning HTTP `422` on mismatch or HTTP `404` if the category does not exist) and returns HTTP `200` with the updated resolved `fields`.
 - `PATCH /api/categories/{id}/fields/{fieldId}` updates `name`, `required`, `sensitive`, or `sort_order` (attempts to change `scope`, `field_type`, or `key` return HTTP `422`).
 - `DELETE /api/categories/{id}/fields/{fieldId}` deletes the definition and cascades all stored values.
 
@@ -185,7 +192,9 @@ Every `Location` object (`GET /api/locations`, `GET /api/locations/{id}`, and cr
 
 ### Products, variants, and barcodes
 
-Products support optional boolean flags `use_item_names` and `use_item_measurements` (both default `false`). `use_item_names` indicates that individual units of that product (such as `Leftovers`) prompt for an optional per-item `name` when added. `GET /api/products?q=...` matches non-barcode text queries against active unconsumed items' `name` values in addition to product names while keeping each product's `name` unchanged. `use_item_measurements` enables per-item measurements; when enabled, a product may store a unit-only default measurement (`unit` set with `value: null`) in addition to a valued measurement or no measurement, and the default unit is used to pre-fill per-item measurement entry and anchor normalized unit prices. When `use_item_measurements` is toggled from `false` to `true` on an existing product with a fixed measurement (for example `1 lb`), `PATCH /api/products/{id}` atomically preserves the product unit, clears the product value to `null`, and backfills the prior measurement onto existing items of that product that have no item measurement and no positive variant measurement.
+When creating a new product via `POST /api/products`, `POST /api/workflows/purchase` (`new_product`), `POST /api/shopping/cart` (`new_product`), or `POST /api/shopping-list` (creating by `name`), `default_location_id` may be omitted (or `0`/`null`) when the chosen `category_id` has an `effective_default_location_id`. An explicit `default_location_id` always takes precedence; if neither the request nor the category ancestry supplies a location, the server returns HTTP `422`.
+
+Products support optional boolean flags `use_item_names`, `use_item_measurements`, and `disable_due_date` (all default `false`). `disable_due_date` opts a product out of due-date tracking non-destructively: stored due-day defaults (`default_due_days`, `default_due_days_on_open`, `default_due_days_on_freeze`, `default_due_days_on_thaw`, `use_average_for_due_date`) and any existing `items.due_on_date` values remain preserved in SQLite so toggling it back to `false` restores them, while `true` the API suppresses `next_due_on_date`, `due_soon`, `overdue`, and `calculated_due_days` across catalog, resolve, summary, and shopping responses (using FIFO entry order for `next_item_id` / `next_location_name`), skips auto-calculation and due-date-change label reprints on purchase/open/transfer/cart commit/put-away, emits `due_on_date: null` and excludes the product from `due_after`/`due_before` filters on `GET /api/items`, omits due dates on printed item labels, and excludes the product from expiration push digests. `use_item_names` indicates that individual units of that product (such as `Leftovers`) prompt for an optional per-item `name` when added. `GET /api/products?q=...` matches non-barcode text queries against active unconsumed items' `name` values in addition to product names while keeping each product's `name` unchanged. `use_item_measurements` enables per-item measurements; when enabled, a product may store a unit-only default measurement (`unit` set with `value: null`) in addition to a valued measurement or no measurement, and the default unit is used to pre-fill per-item measurement entry and anchor normalized unit prices. When `use_item_measurements` is toggled from `false` to `true` on an existing product with a fixed measurement (for example `1 lb`), `PATCH /api/products/{id}` atomically preserves the product unit, clears the product value to `null`, and backfills the prior measurement onto existing items of that product that have no item measurement and no positive variant measurement.
 
 Products and variants accept an optional single package measurement: `volume_value`/`volume_unit`, `weight_value`/`weight_unit`, `length_value`/`length_unit`, or `count_value`/`count_unit` (count accepts only the unit `"ct"`). Provide both a positive value and a valid unit for at most one dimension; incomplete pairs, non-positive values, and multiple simultaneous dimensions return HTTP `422`. Unit-only measurements (`unit` with `value: null`) are accepted on products only when `use_item_measurements` is `true`. Purchase (`POST /api/workflows/purchase`) and shopping cart (`POST /api/shopping/cart`, `PATCH /api/shopping/cart/{cartItemId}`) payloads accept the variant equivalent, including `variant_count_value` and `variant_count_unit`. Items, purchases, and cart entries also accept per-item measurements (`volume_value`/`volume_unit`, `weight_value`/`weight_unit`, `length_value`/`length_unit`, `count_value`/`count_unit`) requiring a positive value and valid unit in at most one dimension; purchase `quantity > 1` replicates that measurement to every created item, and cart checkout commits each entry's measurement onto every created item.
 
@@ -360,6 +369,15 @@ Content-Type: application/json
 # expect-keys: item, previous
 ```
 
+`POST /api/products/{id}/open-next` opens the soonest-due unopened, unconsumed item (`consumed_on_date IS NULL` and `opened_on_date` unset) for the specified product using the same FEFO order (FIFO by lowest `id` when `disable_due_date` is `true` or due dates are unset). It sets `opened_on_date` to today's UTC date, recalculates `due_on_date` from `default_due_days_on_open` when applicable, triggers due-date-change label reprints, and returns HTTP `200` with `item`, `previous`, `print_warnings`, and `pdf_urls` (or HTTP `400` for an invalid ID, HTTP `401` when unauthenticated outside demo mode, HTTP `404` when the product does not exist, and HTTP `409` when no unopened in-stock items remain). Product objects returned by `GET /api/products` and `GET /api/products/{id}` include `unopened_count` alongside `in_stock_count`.
+
+```http run
+POST /api/products/{{product_id}}/open-next
+
+# expect-status: 200
+# expect-keys: item, previous, print_warnings, pdf_urls
+```
+
 `POST /api/products/{id}/consume-all` atomically marks every unconsumed item (`consumed_on_date IS NULL`) for the specified product as consumed while leaving already-consumed items untouched. It returns HTTP `200` with `items` (in FEFO order) and `consumed_count`, HTTP `404` when the product does not exist, HTTP `409` when no unconsumed items remain, and HTTP `422` for an unsupported `reason`.
 
 ```http run
@@ -392,7 +410,7 @@ Items are ordered unchecked first, then by case-insensitive name, then by produc
 | --- | --- |
 | `GET /api/shopping-list` | Returns the pending-aware `items` array. |
 | `PUT /api/shopping-list/{id}` | Requires boolean `checked`. `true` creates a pending row using the supplied quantity or `max(base_need, 1)` and the supplied date or today in UTC; repeating the request updates only supplied fields and never inflates quantity. `false` deletes pending state without changing the manual flag. Quantity is 1–500 and dates are exact `YYYY-MM-DD`; empty `purchased_on_date` values are rejected with `422`. |
-| `POST /api/shopping-list` | Accepts exactly one of `product_id` or a trimmed `name`, plus an optional `quantity` (1–500) that persists `shopping_list_quantity`. Existing IDs and case-insensitive exact name matches are pinned and return `200` with `created: false`; an existing name match ignores creation fields. A new name requires positive, existing `category_id` and `default_location_id`, creates a per-item-label manual product with an optional `minimum_value`, and returns `201` with `created: true`. |
+| `POST /api/shopping-list` | Accepts exactly one of `product_id` or a trimmed `name`, plus an optional `quantity` (1–500) that persists `shopping_list_quantity`. Existing IDs and case-insensitive exact name matches are pinned and return `200` with `created: false`; an existing name match ignores creation fields. A new name requires a positive, existing `category_id` (and `default_location_id` unless the category tree supplies an `effective_default_location_id`), creates a per-item-label manual product with an optional `minimum_value`, and returns `201` with `created: true`. |
 | `DELETE /api/shopping-list/{id}` | Atomically clears the manual flag, `shopping_list_quantity`, and pending row and is idempotent. Returns `still_on_list` recomputed afterward with `reason` `"low_stock"` or `null`, so a low-stock product can survive removal. |
 | `POST /api/shopping-list/{id}/put-away` | Non-idempotent: creates real inventory items from pending state, then decrements or deletes it and clears the manual flag and `shopping_list_quantity`. Quantity defaults to all pending units and must be 1 through the authoritative pending quantity. Location defaults to the product location, purchase date to the pending date or today UTC, due date to the normal product calculation, and label mode to the product mode. Empty `due_on_date` means omitted. Returns `items`, `print_warnings`, `pdf_urls`, and `remaining_pending_quantity`. A product with no pending row returns `409 {"error":"no pending quantity to put away"}` without creating items. |
 
@@ -501,8 +519,10 @@ GET /api/label-templates
 GET /api/settings
 
 # expect-status: 200
-# expect-keys: base_url, due_date_average_count, currency_code, audit_interval_days, timezone, timezone_configured, app_version, update_check_enabled, update_check_source
+# expect-keys: base_url, due_date_average_count, currency_code, default_language, default_language_source, default_language_configured, audit_interval_days, timezone, timezone_configured, app_version, update_check_enabled, update_check_source
 ```
+
+`default_language`, `default_language_source` (`"env"`, `"demo"`, `"db"`, or `"auto"`), and `default_language_configured` control the instance default UI language across the Tier 1 locale set (`en`, `de`, `fr`, `es`, `nl`). `PATCH /api/settings` accepts `default_language` (normalizing BCP-47 tags such as `de-DE` to `de`, or `""` for auto/browser detection), returns HTTP `422` for unsupported values, returns HTTP `409` if attempting to change it to a value that conflicts with an authoritative `DEFAULT_LANGUAGE` environment variable (including `DEFAULT_LANGUAGE=auto`), and returns HTTP `403` if attempting to change it in Demo Mode when unlocked by env. `GET /api/auth/status` includes the effective `default_language` (`""` when auto) so Login and Setup screens localize before sign-in. Individual users can override the default via `PATCH /api/auth/account` with `{"language": "es"}` (or `""` to reset to inherit, omitting the field to leave it unchanged, HTTP `422` for unsupported values; allowed in both local and Home Assistant modes), and every `User` payload includes `language`.
 
 `update_check_enabled` and `update_check_source` (`"managed"`, `"env"`, `"db"`, or `"default"`) control the privacy-respecting update check alongside `app_version`, `update_latest_version`, `update_release_url`, and `update_checked_at`. `PATCH /api/settings` accepts boolean `update_check_enabled` and returns HTTP `409` if attempting to change it while locked by `DISABLE_UPDATE_CHECK=true` (`"env"`) or operator/demo mode (`"managed"`). Administrators can trigger an immediate check via `POST /api/settings/update-check` (returning HTTP `200` with updated settings, HTTP `409` when disabled/locked, or HTTP `502` if the update server is unreachable). `GET /api/auth/status` includes `update_available` (`latest_version`, `release_url`) exclusively for authenticated administrators outside Demo Mode when a newer stable release is cached and checks are enabled.
 
@@ -515,6 +535,8 @@ In Demo Mode, `llm_provider`, `llm_model`, and `llm_receipt_model` reflect the o
 Administrators can also verify draft or saved AI settings without persisting them via `POST /api/settings/llm/test` (`llm_provider`, `llm_model`, `llm_receipt_model`, `llm_base_url`, and optional `llm_api_key`, reusing a stored key only when both provider and base URL match the saved configuration). The endpoint rejects Demo Mode and operator-managed configurations with HTTP `403`, invalid providers or empty models with HTTP `422`, and otherwise returns HTTP `200` with `ok`, `classification` (`tested`, `ok`, optional sanitized `error`), and `receipt` (`tested`, `ok`, optional sanitized `error`).
 
 ### Onboarding
+
+`POST /api/onboarding/starter-taxonomy` seeds curated locations before categories when both are requested, and assigns sensible default locations (for example, `Groceries` → `Kitchen > Pantry`, `Dairy & Eggs` / `Produce` → `Kitchen > Refrigerator`, `Frozen Foods` → `Kitchen > Freezer`, `Beauty & Personal Care` / `Medical Supplies` → `Bathroom > Cabinet`, `Cleaning Supplies` → `Laundry`) only to **newly created** starter categories whose target location exists. Re-running is idempotent and never overwrites customized or cleared `default_location_id` values on existing categories.
 
 ```http run
 POST /api/onboarding/starter-taxonomy

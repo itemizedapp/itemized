@@ -98,51 +98,51 @@ func Seed(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		return err
 	}
 
-	// 4. Categories (hierarchical)
-	insertCategory := func(name string, parentID *int64) (int64, error) {
+	// 4. Categories (hierarchical, with curated default locations)
+	insertCategory := func(name string, parentID *int64, defaultLocID *int64) (int64, error) {
 		res, err := tx.ExecContext(ctx, `
-			INSERT INTO categories (name, parent_id, created_at, updated_at)
-			VALUES (?, ?, ?, ?)
-		`, name, parentID, nowStr, nowStr)
+			INSERT INTO categories (name, parent_id, default_location_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?)
+		`, name, parentID, defaultLocID, nowStr, nowStr)
 		if err != nil {
 			return 0, fmt.Errorf("seed category %q: %w", name, err)
 		}
 		return res.LastInsertId()
 	}
 
-	foodID, err := insertCategory("Food", nil)
+	foodID, err := insertCategory("Food", nil, &pantryID)
 	if err != nil {
 		return err
 	}
-	pantryCatID, err := insertCategory("Pantry Staples", &foodID)
+	pantryCatID, err := insertCategory("Pantry Staples", &foodID, nil)
 	if err != nil {
 		return err
 	}
-	dairyCatID, err := insertCategory("Dairy & Eggs", &foodID)
+	dairyCatID, err := insertCategory("Dairy & Eggs", &foodID, &fridgeID)
 	if err != nil {
 		return err
 	}
-	produceCatID, err := insertCategory("Produce", &foodID)
+	produceCatID, err := insertCategory("Produce", &foodID, &crisperID)
 	if err != nil {
 		return err
 	}
-	frozenCatID, err := insertCategory("Frozen", &foodID)
+	frozenCatID, err := insertCategory("Frozen", &foodID, &freezerID)
 	if err != nil {
 		return err
 	}
-	beveragesCatID, err := insertCategory("Beverages", nil)
+	beveragesCatID, err := insertCategory("Beverages", nil, &pantryID)
 	if err != nil {
 		return err
 	}
-	householdCatID, err := insertCategory("Household", nil)
+	householdCatID, err := insertCategory("Household", nil, nil)
 	if err != nil {
 		return err
 	}
-	cleaningCatID, err := insertCategory("Cleaning", &householdCatID)
+	cleaningCatID, err := insertCategory("Cleaning", &householdCatID, &storageShelfID)
 	if err != nil {
 		return err
 	}
-	paperCatID, err := insertCategory("Paper Goods", &householdCatID)
+	paperCatID, err := insertCategory("Paper Goods", &householdCatID, &storageShelfID)
 	if err != nil {
 		return err
 	}

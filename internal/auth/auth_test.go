@@ -170,13 +170,13 @@ func TestHomeAssistantUserProvisioningAndSync(t *testing.T) {
 	}
 
 	// HA-managed accounts cannot change email or password via UpdateAccount.
-	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "other@example.com", "", "", "", nil); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "other@example.com", "", "", "", nil, nil); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("email change error = %v, want ErrForbidden", err)
 	}
-	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "newpassword123", "", nil); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "newpassword123", "", nil, nil); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("password change error = %v, want ErrForbidden", err)
 	}
-	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "", "dark", nil); err != nil {
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "", "dark", nil, nil); err != nil {
 		t.Fatalf("theme change should be allowed: %v", err)
 	}
 }
@@ -283,6 +283,151 @@ func TestOIDCUserLinkingAndAutoProvision(t *testing.T) {
 	}
 }
 
+func TestOIDCRoleSyncAndLastAdminGuard(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	svc := NewService(conn)
+	ctx := context.Background()
+
+	// Empty DB with SyncRole=true and Role=member MUST NOT auto-promote first user.
+	firstRes, err := svc.FindOrLinkOIDCUserWithOptions(ctx, "https://idp.local", "sub-first", "first@example.com", OIDCUserOptions{
+		AutoProvision: true,
+		SyncRole:      true,
+		Role:          RoleMember,
+	})
+	if err != nil {
+		t.Fatalf("provision first user: %v", err)
+	}
+	if firstRes.User.Role != RoleMember || firstRes.RoleDemotionSkipped {
+		t.Fatalf("expected first user to be member without skipped demotion, got %+v", firstRes)
+	}
+
+	// Promote first user on next OIDC login.
+	promoted, err := svc.FindOrLinkOIDCUserWithOptions(ctx, "https://idp.local", "sub-first", "first@example.com", OIDCUserOptions{
+		SyncRole: true,
+		Role:     RoleAdmin,
+	})
+	if err != nil {
+		t.Fatalf("promote first user: %v", err)
+	}
+	if promoted.User.Role != RoleAdmin || promoted.RoleDemotionSkipped {
+		t.Fatalf("expected promoted admin, got %+v", promoted)
+	}
+
+	// Unchanged role performs no updated_at write.
+	sentinelTime := "2020-01-01T00:00:00Z"
+	if _, err := conn.ExecContext(ctx, `UPDATE users SET updated_at = ? WHERE id = ?`, sentinelTime, promoted.User.ID); err != nil {
+		t.Fatalf("seed updated_at: %v", err)
+	}
+	unchanged, err := svc.FindOrLinkOIDCUserWithOptions(ctx, "https://idp.local", "sub-first", "first@example.com", OIDCUserOptions{
+		SyncRole: true,
+		Role:     RoleAdmin,
+	})
+	if err != nil {
+		t.Fatalf("unchanged role login: %v", err)
+	}
+	if unchanged.User.UpdatedAt != sentinelTime {
+		t.Fatalf("expected unchanged role to skip DB write, updated_at=%q want %q", unchanged.User.UpdatedAt, sentinelTime)
+	}
+
+	// Last remaining admin MUST NOT be demoted.
+	protected, err := svc.FindOrLinkOIDCUserWithOptions(ctx, "https://idp.local", "sub-first", "first@example.com", OIDCUserOptions{
+		SyncRole: true,
+		Role:     RoleMember,
+	})
+	if err != nil {
+		t.Fatalf("last admin login: %v", err)
+	}
+	if protected.User.Role != RoleAdmin || !protected.RoleDemotionSkipped {
+		t.Fatalf("expected last admin retained with RoleDemotionSkipped=true, got %+v", protected)
+	}
+
+	// Pre-created local member linked by email gets promoted on first OIDC login.
+	localMember, err := svc.CreateUser(ctx, "second@example.com", "password123", RoleMember)
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	linkedPromoted, err := svc.FindOrLinkOIDCUserWithOptions(ctx, "https://idp.local", "sub-second", "second@example.com", OIDCUserOptions{
+		SyncRole: true,
+		Role:     RoleAdmin,
+	})
+	if err != nil {
+		t.Fatalf("email link promote: %v", err)
+	}
+	if linkedPromoted.User.ID != localMember.ID || linkedPromoted.User.Role != RoleAdmin {
+		t.Fatalf("expected email-linked user promoted to admin, got %+v", linkedPromoted.User)
+	}
+
+	// With two admins, demoting the first admin succeeds.
+	demoted, err := svc.FindOrLinkOIDCUserWithOptions(ctx, "https://idp.local", "sub-first", "first@example.com", OIDCUserOptions{
+		SyncRole: true,
+		Role:     RoleMember,
+	})
+	if err != nil {
+		t.Fatalf("demote first admin: %v", err)
+	}
+	if demoted.User.Role != RoleMember || demoted.RoleDemotionSkipped {
+		t.Fatalf("expected demoted member, got %+v", demoted)
+	}
+
+	// Existing local admin linked by email when they are the ONLY admin is protected from demotion.
+	emailProtected, err := svc.FindOrLinkOIDCUserWithOptions(ctx, "https://idp.local", "sub-third", "third@example.com", OIDCUserOptions{
+		AutoProvision: true,
+		SyncRole:      true,
+		Role:          RoleMember,
+	})
+	if err != nil || emailProtected.User.Role != RoleMember {
+		t.Fatalf("provision third member: %+v err=%v", emailProtected, err)
+	}
+	onlyAdmin, err := svc.CreateUser(ctx, "fourth@example.com", "password123", RoleAdmin)
+	if err != nil {
+		t.Fatalf("CreateUser fourth: %v", err)
+	}
+	// Demote second so onlyAdmin is the sole admin.
+	if _, err := svc.UpdateUserRole(ctx, localMember.ID, RoleMember); err != nil {
+		t.Fatalf("demote second: %v", err)
+	}
+	linkedProtected, err := svc.FindOrLinkOIDCUserWithOptions(ctx, "https://idp.local", "sub-fourth", "fourth@example.com", OIDCUserOptions{
+		SyncRole: true,
+		Role:     RoleMember,
+	})
+	if err != nil {
+		t.Fatalf("email link last admin: %v", err)
+	}
+	if linkedProtected.User.ID != onlyAdmin.ID || linkedProtected.User.Role != RoleAdmin || !linkedProtected.RoleDemotionSkipped {
+		t.Fatalf("expected email-linked last admin retained, got %+v", linkedProtected)
+	}
+
+	// Invalid role rejected when SyncRole is true.
+	if _, err := svc.FindOrLinkOIDCUserWithOptions(ctx, "https://idp.local", "sub-first", "first@example.com", OIDCUserOptions{
+		SyncRole: true,
+		Role:     "superadmin",
+	}); !errors.Is(err, ErrInvalidRole) {
+		t.Fatalf("expected ErrInvalidRole, got %v", err)
+	}
+}
+
+func TestOIDCEmptyDBAutoPromotesWhenSyncDisabled(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	svc := NewService(conn)
+	u, err := svc.FindOrLinkOIDCUser(context.Background(), "https://idp.local", "sub-1", "first@example.com", true)
+	if err != nil {
+		t.Fatalf("FindOrLinkOIDCUser: %v", err)
+	}
+	if u.Role != RoleAdmin {
+		t.Fatalf("expected first user auto-promoted to admin when sync disabled, got %q", u.Role)
+	}
+}
+
 func TestSessionRevocationOnPasswordResetAndChange(t *testing.T) {
 	conn, err := db.Open(":memory:")
 	if err != nil {
@@ -309,7 +454,7 @@ func TestSessionRevocationOnPasswordResetAndChange(t *testing.T) {
 	}
 
 	// Changing own password keeps current session (sess1) and revokes other sessions (tok2).
-	if _, err := svc.UpdateAccount(ctx, u.ID, sess1.ID, "", "password123", "newpassword456", "", nil); err != nil {
+	if _, err := svc.UpdateAccount(ctx, u.ID, sess1.ID, "", "password123", "newpassword456", "", nil, nil); err != nil {
 		t.Fatalf("UpdateAccount password change: %v", err)
 	}
 	if _, _, err := svc.ValidateToken(ctx, tok1); err != nil {
@@ -433,7 +578,7 @@ func TestUserThemePreference(t *testing.T) {
 	}
 
 	// Update theme to light without changing email or password.
-	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", ThemeLight, nil)
+	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", ThemeLight, nil, nil)
 	if err != nil {
 		t.Fatalf("UpdateAccount theme=light: %v", err)
 	}
@@ -456,7 +601,7 @@ func TestUserThemePreference(t *testing.T) {
 	}
 
 	// Invalid theme is rejected without changing stored value.
-	if _, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "sepia", nil); err != ErrInvalidTheme {
+	if _, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "sepia", nil, nil); err != ErrInvalidTheme {
 		t.Fatalf("expected ErrInvalidTheme, got %v", err)
 	}
 	reloaded, err := svc.GetUser(ctx, u.ID)
@@ -493,7 +638,7 @@ func TestUserQuickActionsPreference(t *testing.T) {
 
 	// Toggle off independently of email/password/theme.
 	disabled := false
-	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &disabled)
+	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &disabled, nil)
 	if err != nil {
 		t.Fatalf("UpdateAccount quick_actions_enabled=false: %v", err)
 	}
@@ -521,9 +666,85 @@ func TestUserQuickActionsPreference(t *testing.T) {
 
 	// Toggle back on.
 	enabled := true
-	updated, err = svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &enabled)
+	updated, err = svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &enabled, nil)
 	if err != nil || !updated.QuickActionsEnabled {
 		t.Fatalf("UpdateAccount quick_actions_enabled=true failed: user=%+v err=%v", updated, err)
+	}
+}
+
+func TestUserLanguagePreference(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	svc := NewService(conn)
+	ctx := context.Background()
+
+	u, err := svc.SetupAdmin(ctx, "admin@example.com", "password123")
+	if err != nil {
+		t.Fatalf("SetupAdmin: %v", err)
+	}
+	if u.Language != "" {
+		t.Fatalf("expected default language=\"\", got %q", u.Language)
+	}
+
+	// Set BCP-47 tag -> normalized primary subtag.
+	esMX := "es-MX"
+	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &esMX)
+	if err != nil || updated.Language != "es" {
+		t.Fatalf("UpdateAccount language=es-MX: user=%+v err=%v", updated, err)
+	}
+
+	// Omitting language (nil) leaves preference untouched.
+	updated, err = svc.UpdateAccount(ctx, u.ID, 0, "", "", "", ThemeDark, nil, nil)
+	if err != nil || updated.Language != "es" || updated.Theme != ThemeDark {
+		t.Fatalf("UpdateAccount nil language changed preference: user=%+v err=%v", updated, err)
+	}
+
+	// Reject unsupported language without modifying stored value.
+	bad := "xx"
+	if _, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &bad); !errors.Is(err, ErrInvalidLanguage) {
+		t.Fatalf("expected ErrInvalidLanguage, got %v", err)
+	}
+
+	// Persists across ValidateToken, Authenticate, PAT auth, GetUser, and ListUsers.
+	tok, _, err := svc.CreateSession(ctx, u.ID, SessionKindBearer, "test", "127.0.0.1", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if fromTok, _, err := svc.ValidateToken(ctx, tok); err != nil || fromTok.Language != "es" {
+		t.Fatalf("ValidateToken language=%v err=%v", fromTok, err)
+	}
+	rawPAT, _, err := svc.CreateAPIToken(ctx, u.ID, "cli", nil)
+	if err != nil {
+		t.Fatalf("CreateAPIToken: %v", err)
+	}
+	if fromPAT, _, err := svc.ValidateToken(ctx, rawPAT); err != nil || fromPAT.Language != "es" {
+		t.Fatalf("ValidateToken(PAT) language=%v err=%v", fromPAT, err)
+	}
+	if fromAuth, err := svc.Authenticate(ctx, "admin@example.com", "password123"); err != nil || fromAuth.Language != "es" {
+		t.Fatalf("Authenticate language=%v err=%v", fromAuth, err)
+	}
+	if users, err := svc.ListUsers(ctx); err != nil || len(users) != 1 || users[0].Language != "es" {
+		t.Fatalf("ListUsers language=%+v err=%v", users, err)
+	}
+
+	// HA-managed user can update language.
+	haUser, err := svc.UpsertHomeAssistantUser(ctx, "ha-sub-1", "hauser", "HA User", "")
+	if err != nil {
+		t.Fatalf("UpsertHomeAssistantUser: %v", err)
+	}
+	nl := "nl"
+	if haUpdated, err := svc.UpdateAccount(ctx, haUser.ID, 0, "", "", "", "", nil, &nl); err != nil || haUpdated.Language != "nl" {
+		t.Fatalf("HA UpdateAccount language=nl: user=%+v err=%v", haUpdated, err)
+	}
+
+	// Resetting to empty string clears back to inherit default.
+	empty := ""
+	if reset, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &empty); err != nil || reset.Language != "" {
+		t.Fatalf("UpdateAccount reset language=\"\": user=%+v err=%v", reset, err)
 	}
 }
 

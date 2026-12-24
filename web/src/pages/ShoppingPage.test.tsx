@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { Layout, MobileDockContext, ScannerControlContext } from "../components/Layout";
 import { ShoppingPage } from "./ShoppingPage";
+import { SCANNER_CAMERA_DEFAULT_STORAGE_KEY } from "../utils/scannerPreferences";
 import { StoreLayoutsPage } from "./StoreLayoutsPage";
 import { ShoppingState, StoreLayout } from "../api";
 import { resetLastInventoryUrl, setLastInventoryUrl } from "../scrollRestore";
@@ -396,6 +397,9 @@ describe("ShoppingPage unified workspace", () => {
     fireEvent.click(within(dock).getByRole("button", { name: "Finish & Print" }));
 
     expect(await screen.findByText(/1 item still needs details/i)).toBeInTheDocument();
+    const finishSheet = screen.getByRole("dialog", { name: "Review items before finishing" }).firstElementChild!;
+    expect(finishSheet.className).toContain("pb-[calc(1.25rem+env(safe-area-inset-bottom))]");
+    expect(finishSheet.className).toContain("sm:pb-5");
     expect(commitCalled).toBe(0);
 
     // Choose Use defaults & Print anyway -> commits and transitions to Put Away tab
@@ -496,6 +500,8 @@ describe("ShoppingPage unified workspace", () => {
     fireEvent.click(within(dock).getByRole("button", { name: "Set Location" }));
 
     const locDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    expect(locDialog.firstElementChild!.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(locDialog.firstElementChild!.className).toContain("sm:pb-0");
     fireEvent.click(within(locDialog).getByRole("button", { name: "Put away location" }));
     fireEvent.click(await screen.findByText("Chest Freezer"));
     fireEvent.click(within(locDialog).getByRole("button", { name: "Move 1 Item" }));
@@ -1021,6 +1027,8 @@ describe("ShoppingPage unified workspace", () => {
     // Move only child #1 via Set Location
     fireEvent.click(setLocDockBtn);
     const locDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    expect(locDialog.firstElementChild!.className).toContain("pb-[env(safe-area-inset-bottom)]");
+    expect(locDialog.firstElementChild!.className).toContain("sm:pb-0");
     fireEvent.click(within(locDialog).getByRole("button", { name: "Put away location" }));
     fireEvent.click(await screen.findByText("Chest Freezer"));
     fireEvent.click(within(locDialog).getByRole("button", { name: "Move 1 Item" }));
@@ -2312,5 +2320,157 @@ describe("ShoppingPage unified workspace", () => {
         location_id: 11,
       })
     );
+  });
+
+  it("honors device-local Scanner Camera Off on mobile and On on desktop in Put Away Set Location", async () => {
+    const stubMatchMedia = (isMobile: boolean) => {
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => ({
+          matches: isMobile && (query.includes("max-width: 767px") || query.includes("pointer: coarse")),
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }))
+      );
+    };
+
+    const putAwayState = makeShoppingState({
+      groups: [],
+      cart_items: [],
+      put_away_items: [
+        {
+          item_id: 801,
+          product_id: 1,
+          product_name: "Whole Milk",
+          variant_id: null,
+          variant_name: "Default",
+          location_id: 10,
+          location_name: "Fridge",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2026-12-10",
+          going_to_freezer: false,
+          notes: null,
+        },
+      ],
+      counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 1 },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/shopping")) {
+          return new Response(JSON.stringify({ shopping: putAwayState }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ locations: [], categories: [], store_layouts: [] }), { status: 200 });
+      })
+    );
+
+    // Off on mobile: camera hidden, scanner input focused, manual toggle usable
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "off");
+    stubMatchMedia(true);
+    const { unmount } = renderShopping("/shopping?tab=put-away");
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Whole Milk" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Set Location" })[0]);
+    const mobileDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    expect(within(mobileDialog).getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+    expect(within(mobileDialog).getByLabelText("Barcode or search input")).toHaveFocus();
+    fireEvent.click(within(mobileDialog).getByRole("button", { name: "Start camera" }));
+    expect(within(mobileDialog).getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+
+    // On on desktop: camera starts enabled by default
+    unmount();
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "on");
+    stubMatchMedia(false);
+    renderShopping("/shopping?tab=put-away");
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Whole Milk" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Set Location" })[0]);
+    const desktopDialog = await screen.findByRole("dialog", { name: "Set Location" });
+    expect(within(desktopDialog).getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+  });
+
+  it("pre-fills quick-add default location from category and respects manual override", async () => {
+    const categories = [
+      {
+        id: 1,
+        name: "Produce",
+        parent_id: null,
+        hierarchy_name: "Produce",
+        default_location_id: 11,
+        default_location_name: "Refrigerator",
+        effective_default_location_id: 11,
+        effective_default_location_name: "Refrigerator",
+        default_location_inherited: false,
+      },
+      {
+        id: 2,
+        name: "Pantry",
+        parent_id: null,
+        hierarchy_name: "Pantry",
+        default_location_id: 10,
+        default_location_name: "Kitchen Pantry",
+        effective_default_location_id: 10,
+        effective_default_location_name: "Kitchen Pantry",
+        default_location_inherited: false,
+      },
+    ];
+    const locations = [
+      { id: 10, name: "Kitchen Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Kitchen Pantry" },
+      { id: 11, name: "Refrigerator", parent_id: null, is_freezer: false, hierarchy_name: "Refrigerator" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/shopping")) {
+          return new Response(
+            JSON.stringify({
+              shopping: makeShoppingState({
+                groups: [],
+                cart_items: [],
+                put_away_items: [],
+                counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 0 },
+              }),
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ products: [], store_layouts: [] }), { status: 200 });
+      })
+    );
+
+    renderShopping("/shopping");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add to List" }))[0]);
+    fireEvent.change(screen.getByLabelText("Add to list product name"), {
+      target: { value: "Strawberries" },
+    });
+
+    const createBtn = await screen.findByRole("button", { name: "Create & Add to List" });
+    expect(createBtn).toBeDisabled();
+
+    // Selecting Produce auto-fills Refrigerator and enables submit.
+    fireEvent.click(screen.getByRole("button", { name: "New product category" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Produce" }));
+    expect(screen.getByRole("button", { name: "New product location" })).toHaveTextContent("Refrigerator");
+    expect(createBtn).not.toBeDisabled();
+
+    // Manually override location to Kitchen Pantry -> switching category keeps override.
+    fireEvent.click(screen.getByRole("button", { name: "New product location" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Kitchen Pantry" }));
+    fireEvent.click(screen.getByRole("button", { name: "New product category" }));
+    fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Produce" }));
+    expect(screen.getByRole("button", { name: "New product location" })).toHaveTextContent("Kitchen Pantry");
   });
 });
