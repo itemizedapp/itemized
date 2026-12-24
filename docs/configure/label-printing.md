@@ -31,13 +31,30 @@ Itemized renders printer-agnostic QR labels directly on the server and supports 
 
 Make sure your **Base URL** in **Settings → General** is set to your HTTPS address so printed QR codes encode the right URL.
 
+## Choosing a default label mode and printer
+
+Under **Settings → Label Printing → Label Printing Defaults** (Admin only):
+
+- **Default Label Print Mode** controls what **newly created products** start with (`One label per item`, `Single product label`, or `No label`). Existing products keep their saved mode.
+- **Household Default Printer** (shown when two or more enabled printers exist) chooses which printer receives print jobs for members who have not set a personal preference.
+
+When two or more printers are available, each user can override the household default under **Settings → Account → Default Printer**.
+
+Every print job routes to **one** printer using this order:
+
+1. Your personal default printer (if set and enabled)
+2. The household default printer (if set and enabled)
+3. The first enabled printer
+
+Settings **Test Print** always targets the specific printer you click.
+
 ## Choosing a product label mode
 
 Each product has a **Label Mode** controlling what prints automatically during **Purchase** (and when opening/freezing/thawing changes an item's due date):
 
 - **No automatic label** (`none`)
 - **One label per item** (`per_item`) — unique `/go/i/:id` QR per physical unit
-- **One product label** (`per_product`) — reusable `/go/p/:id` QR for the product
+- **Single product label** (`single`) — reusable `/go/p/:id` QR for the product
 
 You can also reprint item, product, or location labels anytime from their detail pages.
 

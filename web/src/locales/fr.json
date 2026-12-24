@@ -96,7 +96,13 @@
       "scannerCamera": "Caméra du scanner",
       "scannerCameraDescription": "Cet appareil uniquement. Choisissez Auto (activée sur mobile, désactivée sur ordinateur), Oui (toujours activée) ou Non (désactivée pour les scanners Bluetooth/USB). Le bouton Caméra reste disponible.",
       "scannerCameraAriaLabel": "Caméra du scanner",
-      "scannerCameraSaved": "Préférence de caméra du scanner enregistrée pour cet appareil."
+      "scannerCameraSaved": "Préférence de caméra du scanner enregistrée pour cet appareil.",
+      "defaultPrinter": "Imprimante par défaut",
+      "defaultPrinterDescription": "Choisissez l'imprimante utilisée pour vos étiquettes lorsque plusieurs imprimantes sont configurées.",
+      "defaultPrinterHouseholdDefault": "Par défaut du foyer ({{printer}})",
+      "defaultPrinterSaved": "Imprimante par défaut enregistrée.",
+      "defaultPrinterDemoNotice": "Imprimante par défaut mise à jour localement pour cette session.",
+      "defaultPrinterSaveError": "Échec de l'enregistrement de l'imprimante par défaut"
     },
     "general": {
       "defaultLanguage": "Langue du foyer",
@@ -368,6 +374,17 @@
       "testFailed": "Échec de l'impression de test",
       "testPrint": "Test",
       "deletePrinterAriaLabel": "Supprimer {{name}}",
+      "defaultsTitle": "Paramètres d'impression par défaut",
+      "defaultsDescription": "Définissez le mode d'étiquette par défaut du foyer pour les nouveaux produits et l'imprimante par défaut lorsque plusieurs imprimantes sont configurées.",
+      "defaultLabelModeLabel": "Mode d'étiquette par défaut",
+      "defaultLabelModeDescription": "Appliqué uniquement aux nouveaux produits. Les produits existants conservent leur mode enregistré.",
+      "defaultLabelModeSaved": "Mode d'étiquette par défaut enregistré.",
+      "defaultLabelModeSaveError": "Échec de l'enregistrement du mode d'étiquette par défaut",
+      "defaultPrinterLabel": "Imprimante par défaut du foyer",
+      "defaultPrinterDescription": "Utilisée pour les membres n'ayant pas choisi d'imprimante personnelle dans les paramètres du compte.",
+      "defaultPrinterSaved": "Imprimante par défaut du foyer enregistrée.",
+      "defaultPrinterSaveError": "Échec de l'enregistrement de l'imprimante par défaut du foyer",
+      "defaultBadge": "Par défaut",
       "designerTitle": "Éditeur d'étiquettes",
       "entityTypes": {
         "item": "article",

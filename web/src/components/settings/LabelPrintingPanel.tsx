@@ -20,6 +20,8 @@ import {
 import {
   AnchorPosition,
   apiFetch,
+  AppSettings,
+  LabelPrintMode,
   LabelTemplate,
   LabelTemplateField,
   LabelTemplateSpec,
@@ -200,7 +202,12 @@ const AlignPicker: React.FC<{
 
 type AddChoice = "qr" | LabelTemplateField["field"];
 
-export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
+interface LabelPrintingPanelProps extends SettingsFeedbackProps {
+  settings?: AppSettings;
+}
+
+export const LabelPrintingPanel: React.FC<LabelPrintingPanelProps> = ({
+  settings,
   onFlash,
   onError,
 }) => {
@@ -226,6 +233,80 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
   const availableDriverOptions = networkPrintersEnabled
     ? DRIVER_OPTIONS
     : DRIVER_OPTIONS.filter((opt) => opt.value === "browser_pdf");
+  const enabledAllowedPrinters = useMemo(
+    () =>
+      printers.filter(
+        (pr) => pr.enabled && (networkPrintersEnabled || pr.driver === "browser_pdf")
+      ),
+    [printers, networkPrintersEnabled]
+  );
+  const effectiveDefaultPrinterId = useMemo(() => {
+    if (
+      settings?.default_printer_id != null &&
+      enabledAllowedPrinters.some((pr) => pr.id === settings.default_printer_id)
+    ) {
+      return settings.default_printer_id;
+    }
+    return enabledAllowedPrinters[0]?.id ?? null;
+  }, [settings?.default_printer_id, enabledAllowedPrinters]);
+
+  const [defaultLabelMode, setDefaultLabelMode] = useState<LabelPrintMode>(
+    settings?.default_label_print_mode ?? "per_item"
+  );
+  const [savingDefaultMode, setSavingDefaultMode] = useState(false);
+  const [savingDefaultPrinter, setSavingDefaultPrinter] = useState(false);
+
+  useEffect(() => {
+    setDefaultLabelMode(settings?.default_label_print_mode ?? "per_item");
+  }, [settings?.default_label_print_mode]);
+
+  const handleDefaultLabelModeChange = async (next: LabelPrintMode) => {
+    if (next === defaultLabelMode || savingDefaultMode) return;
+    const previous = defaultLabelMode;
+    setDefaultLabelMode(next);
+    setSavingDefaultMode(true);
+    try {
+      await apiFetch("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ default_label_print_mode: next }),
+      });
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+      void qc.invalidateQueries({ queryKey: ["auth-status"] });
+      onFlash(t("settings.printing.defaultLabelModeSaved"));
+    } catch (err) {
+      setDefaultLabelMode(previous);
+      onError(
+        err instanceof Error
+          ? err.message
+          : t("settings.printing.defaultLabelModeSaveError")
+      );
+    } finally {
+      setSavingDefaultMode(false);
+    }
+  };
+
+  const handleHouseholdDefaultPrinterChange = async (raw: string) => {
+    const nextId = Number(raw);
+    if (!Number.isInteger(nextId) || nextId <= 0 || savingDefaultPrinter) return;
+    setSavingDefaultPrinter(true);
+    try {
+      await apiFetch("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ default_printer_id: nextId }),
+      });
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+      void qc.invalidateQueries({ queryKey: ["auth-status"] });
+      onFlash(t("settings.printing.defaultPrinterSaved"));
+    } catch (err) {
+      onError(
+        err instanceof Error
+          ? err.message
+          : t("settings.printing.defaultPrinterSaveError")
+      );
+    } finally {
+      setSavingDefaultPrinter(false);
+    }
+  };
 
   // Add/Edit printer form state
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -496,6 +577,77 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
   return (
     <div className="min-w-0 space-y-6">
       <section className={`${CARD_CLASS} min-w-0 overflow-x-hidden`}>
+        <div>
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+            {t("settings.printing.defaultsTitle")}
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {t("settings.printing.defaultsDescription")}
+          </p>
+        </div>
+
+        <div className="space-y-4">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <label
+                htmlFor="default-label-print-mode"
+                className="block text-sm font-medium text-slate-900 dark:text-white"
+              >
+                {t("settings.printing.defaultLabelModeLabel")}
+              </label>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                {t("settings.printing.defaultLabelModeDescription")}
+              </p>
+            </div>
+            <select
+              id="default-label-print-mode"
+              aria-label={t("settings.printing.defaultLabelModeLabel")}
+              disabled={savingDefaultMode}
+              value={defaultLabelMode}
+              onChange={(e) =>
+                void handleDefaultLabelModeChange(e.target.value as LabelPrintMode)
+              }
+              className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 sm:w-auto disabled:cursor-not-allowed disabled:opacity-50`}
+            >
+              <option value="per_item">{t("productForm.labelModes.per_item")}</option>
+              <option value="single">{t("productForm.labelModes.single")}</option>
+              <option value="none">{t("productForm.labelModes.none")}</option>
+            </select>
+          </div>
+
+          {enabledAllowedPrinters.length >= 2 && (
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <div className="min-w-0">
+                <label
+                  htmlFor="household-default-printer"
+                  className="block text-sm font-medium text-slate-900 dark:text-white"
+                >
+                  {t("settings.printing.defaultPrinterLabel")}
+                </label>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {t("settings.printing.defaultPrinterDescription")}
+                </p>
+              </div>
+              <select
+                id="household-default-printer"
+                aria-label={t("settings.printing.defaultPrinterLabel")}
+                disabled={savingDefaultPrinter}
+                value={effectiveDefaultPrinterId != null ? String(effectiveDefaultPrinterId) : ""}
+                onChange={(e) => void handleHouseholdDefaultPrinterChange(e.target.value)}
+                className={`${INLINE_INPUT_CLASS} w-full max-w-full min-w-0 sm:w-auto disabled:cursor-not-allowed disabled:opacity-50`}
+              >
+                {enabledAllowedPrinters.map((pr) => (
+                  <option key={pr.id} value={String(pr.id)}>
+                    {pr.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className={`${CARD_CLASS} min-w-0 overflow-x-hidden`}>
         <div className="flex items-center gap-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("settings.printing.title")}</h2>
           <button
@@ -560,6 +712,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               }
               resetPrinterForm();
               void qc.invalidateQueries({ queryKey: ["printers"] });
+              void qc.invalidateQueries({ queryKey: ["settings"] });
               void qc.invalidateQueries({ queryKey: ["auth-status"] });
             } catch (err) {
               onError(err instanceof Error ? err.message : t("settings.printing.printerSaveError"));
@@ -745,11 +898,16 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
           {printers.map((pr) => (
             <div key={pr.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
               <div className="min-w-0">
-                <div className="break-words font-medium text-slate-900 dark:text-white">
-                  {pr.name}{" "}
+                <div className="flex flex-wrap items-center gap-1.5 break-words font-medium text-slate-900 dark:text-white">
+                  <span>{pr.name}</span>
                   <span className="text-xs font-normal text-slate-600 dark:text-slate-400">
                     ({driverLabel(pr.driver)})
                   </span>
+                  {enabledAllowedPrinters.length >= 2 && pr.id === effectiveDefaultPrinterId && (
+                    <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-300">
+                      {t("settings.printing.defaultBadge")}
+                    </span>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-400">
                   <span className="break-all font-mono">{pr.driver === "browser_pdf" ? t("settings.printing.clientSidePdf") : pr.endpoint}</span>
@@ -814,6 +972,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   onClick={async () => {
                     await apiFetch(`/api/printers/${pr.id}`, { method: "DELETE" });
                     void qc.invalidateQueries({ queryKey: ["printers"] });
+                    void qc.invalidateQueries({ queryKey: ["settings"] });
                     void qc.invalidateQueries({ queryKey: ["auth-status"] });
                   }}
                   className="rounded p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700 dark:text-slate-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"

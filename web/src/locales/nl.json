@@ -96,7 +96,13 @@
       "scannerCamera": "Scannercamera",
       "scannerCameraDescription": "Alleen voor dit apparaat. Kies Auto (mobiel aan, desktop uit), Aan (altijd aan) of Uit (altijd uit voor Bluetooth/USB-scanners). De cameraknop blijft beschikbaar.",
       "scannerCameraAriaLabel": "Scannercamera",
-      "scannerCameraSaved": "Voorkeur voor scannercamera opgeslagen voor dit apparaat."
+      "scannerCameraSaved": "Voorkeur voor scannercamera opgeslagen voor dit apparaat.",
+      "defaultPrinter": "Standaardprinter",
+      "defaultPrinterDescription": "Kies welke printer je labels afdrukt wanneer meerdere printers zijn ingesteld.",
+      "defaultPrinterHouseholdDefault": "Standaard voor huishouden ({{printer}})",
+      "defaultPrinterSaved": "Standaardprinter opgeslagen.",
+      "defaultPrinterDemoNotice": "Standaardprinter lokaal bijgewerkt voor deze sessie.",
+      "defaultPrinterSaveError": "Opslaan van standaardprinter mislukt"
     },
     "general": {
       "defaultLanguage": "Huishoudtaal",
@@ -368,6 +374,17 @@
       "testFailed": "Testprint mislukt",
       "testPrint": "Testprint",
       "deletePrinterAriaLabel": "{{name}} verwijderen",
+      "defaultsTitle": "Standaardinstellingen voor labelprinten",
+      "defaultsDescription": "Stel de standaard labelmodus in voor nieuwe producten en de standaardprinter wanneer meerdere printers zijn ingesteld.",
+      "defaultLabelModeLabel": "Standaard labelmodus",
+      "defaultLabelModeDescription": "Alleen van toepassing op nieuwe producten. Bestaande producten behouden hun opgeslagen modus.",
+      "defaultLabelModeSaved": "Standaard labelmodus opgeslagen.",
+      "defaultLabelModeSaveError": "Opslaan van standaard labelmodus mislukt",
+      "defaultPrinterLabel": "Standaardprinter van huishouden",
+      "defaultPrinterDescription": "Gebruikt voor leden die geen persoonlijke standaardprinter hebben gekozen in Accountinstellingen.",
+      "defaultPrinterSaved": "Standaardprinter van huishouden opgeslagen.",
+      "defaultPrinterSaveError": "Opslaan van standaardprinter van huishouden mislukt",
+      "defaultBadge": "Standaard",
       "designerTitle": "Labelontwerper",
       "entityTypes": {
         "item": "artikel",

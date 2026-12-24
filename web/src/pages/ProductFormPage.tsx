@@ -3,7 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { ApiError, apiFetch, Category, fetchCategoryFields, invalidateInventoryQueries, Location, Product, ProductDetailResponse, usePrintersEnabled } from "../api";
+import { ApiError, apiFetch, Category, fetchCategoryFields, invalidateInventoryQueries, LabelPrintMode, Location, Product, ProductDetailResponse, useDefaultLabelPrintMode, usePrintersEnabled } from "../api";
 import {
   CustomFieldDraftMap,
   CustomFieldInputs,
@@ -29,6 +29,7 @@ export const ProductFormPage: React.FC = () => {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
+  const defaultLabelPrintMode = useDefaultLabelPrintMode();
 
   const { data: catData } = useQuery({
     queryKey: ["categories"],
@@ -57,7 +58,8 @@ export const ProductFormPage: React.FC = () => {
   const [useItemNames, setUseItemNames] = useState(false);
   const [useItemMeasurements, setUseItemMeasurements] = useState(false);
   const [minVal, setMinVal] = useState("");
-  const [printMode, setPrintMode] = useState<"per_item" | "single" | "none">("per_item");
+  const [printMode, setPrintMode] = useState<LabelPrintMode>(() => defaultLabelPrintMode);
+  const printModeManuallyEditedRef = useRef(false);
   const [measurement, setMeasurement] = useState<MeasurementDraft>(EMPTY_MEASUREMENT);
   const [cfDraft, setCfDraft] = useState<CustomFieldDraftMap>({});
   const [cfDirtyKeys, setCfDirtyKeys] = useState<Set<string>>(() => new Set());
@@ -136,6 +138,12 @@ export const ProductFormPage: React.FC = () => {
       setMeasurement(measurementFromEntity(p));
     }
   }, [existing]);
+
+  useEffect(() => {
+    if (!isEdit && !printModeManuallyEditedRef.current) {
+      setPrintMode(defaultLabelPrintMode);
+    }
+  }, [isEdit, defaultLabelPrintMode]);
 
   useEffect(() => {
     const p = existing?.product;
@@ -542,7 +550,7 @@ export const ProductFormPage: React.FC = () => {
         {printersEnabled && (
           <label className="block text-xs text-slate-600 dark:text-slate-400">
             {t("productForm.labelPrintMode")}
-            <select value={printMode} onChange={(e) => setPrintMode(e.target.value as "per_item" | "single" | "none")} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white">
+            <select value={printMode} onChange={(e) => { printModeManuallyEditedRef.current = true; setPrintMode(e.target.value as LabelPrintMode); }} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white">
               <option value="per_item">{t("productForm.labelModes.per_item")}</option>
               <option value="single">{t("productForm.labelModes.single")}</option>
               <option value="none">{t("productForm.labelModes.none")}</option>

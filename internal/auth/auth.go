@@ -59,6 +59,7 @@ type User struct {
 	Theme               string  `json:"theme"`
 	QuickActionsEnabled bool    `json:"quick_actions_enabled"`
 	Language            string  `json:"language"`
+	DefaultPrinterID    *int64  `json:"default_printer_id"`
 	DisplayName         *string `json:"display_name,omitempty"`
 	Username            *string `json:"username,omitempty"`
 	OIDCIssuer          *string `json:"oidc_issuer,omitempty"`
@@ -228,7 +229,7 @@ func (s *Service) CreateUser(ctx context.Context, email, password, role string) 
 
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, email, role, theme, quick_actions_enabled, language, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, role, theme, quick_actions_enabled, language, default_printer_id, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users
 		ORDER BY id ASC
 	`)
@@ -241,11 +242,16 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var quickActions int
+		var defaultPrinterID sql.NullInt64
 		var dn, un, iss, sub sql.NullString
-		if err := rows.Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &defaultPrinterID, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
 		u.QuickActionsEnabled = quickActions != 0
+		if defaultPrinterID.Valid {
+			v := defaultPrinterID.Int64
+			u.DefaultPrinterID = &v
+		}
 		if dn.Valid {
 			u.DisplayName = &dn.String
 		}
@@ -266,11 +272,12 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 func (s *Service) GetUser(ctx context.Context, id int64) (*User, error) {
 	var u User
 	var quickActions int
+	var defaultPrinterID sql.NullInt64
 	var dn, un, iss, sub sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, email, role, theme, quick_actions_enabled, language, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, role, theme, quick_actions_enabled, language, default_printer_id, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users WHERE id = ?
-	`, id).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
+	`, id).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &defaultPrinterID, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -278,6 +285,10 @@ func (s *Service) GetUser(ctx context.Context, id int64) (*User, error) {
 		return nil, err
 	}
 	u.QuickActionsEnabled = quickActions != 0
+	if defaultPrinterID.Valid {
+		v := defaultPrinterID.Int64
+		u.DefaultPrinterID = &v
+	}
 	if dn.Valid {
 		u.DisplayName = &dn.String
 	}
@@ -296,11 +307,12 @@ func (s *Service) GetUser(ctx context.Context, id int64) (*User, error) {
 func (s *Service) GetUserByEmail(ctx context.Context, email string) (*User, error) {
 	var u User
 	var quickActions int
+	var defaultPrinterID sql.NullInt64
 	var dn, un, iss, sub sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, email, role, theme, quick_actions_enabled, language, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, role, theme, quick_actions_enabled, language, default_printer_id, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users WHERE email = ?
-	`, normalizeEmail(email)).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
+	`, normalizeEmail(email)).Scan(&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &defaultPrinterID, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -308,6 +320,10 @@ func (s *Service) GetUserByEmail(ctx context.Context, email string) (*User, erro
 		return nil, err
 	}
 	u.QuickActionsEnabled = quickActions != 0
+	if defaultPrinterID.Valid {
+		v := defaultPrinterID.Int64
+		u.DefaultPrinterID = &v
+	}
 	if dn.Valid {
 		u.DisplayName = &dn.String
 	}
@@ -400,7 +416,7 @@ func (s *Service) DeleteUser(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID int64, email, currentPassword, newPassword, theme string, quickActionsEnabled *bool, language *string) (*User, error) {
+func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID int64, email, currentPassword, newPassword, theme string, quickActionsEnabled *bool, language *string, defaultPrinterIDSet bool, defaultPrinterID *int64) (*User, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -409,7 +425,8 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID in
 
 	var existingEmail, existingHash, existingTheme, existingLanguage string
 	var existingQuickActions int
-	err = tx.QueryRowContext(ctx, `SELECT email, password_hash, theme, quick_actions_enabled, language FROM users WHERE id = ?`, userID).Scan(&existingEmail, &existingHash, &existingTheme, &existingQuickActions, &existingLanguage)
+	var existingDefaultPrinterID sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT email, password_hash, theme, quick_actions_enabled, language, default_printer_id FROM users WHERE id = ?`, userID).Scan(&existingEmail, &existingHash, &existingTheme, &existingQuickActions, &existingLanguage, &existingDefaultPrinterID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -465,6 +482,15 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID in
 		}
 	}
 
+	nextDefaultPrinterID := existingDefaultPrinterID
+	if defaultPrinterIDSet {
+		if defaultPrinterID == nil {
+			nextDefaultPrinterID = sql.NullInt64{Valid: false}
+		} else {
+			nextDefaultPrinterID = sql.NullInt64{Int64: *defaultPrinterID, Valid: true}
+		}
+	}
+
 	nextHash := existingHash
 	if newPassword != "" {
 		if !CheckPassword(existingHash, currentPassword) {
@@ -479,8 +505,8 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID in
 
 	now := db.NowUTC()
 	_, err = tx.ExecContext(ctx, `
-		UPDATE users SET email = ?, password_hash = ?, theme = ?, quick_actions_enabled = ?, language = ?, updated_at = ? WHERE id = ?
-	`, nextEmail, nextHash, nextTheme, nextQuickActions, nextLanguage, now, userID)
+		UPDATE users SET email = ?, password_hash = ?, theme = ?, quick_actions_enabled = ?, language = ?, default_printer_id = ?, updated_at = ? WHERE id = ?
+	`, nextEmail, nextHash, nextTheme, nextQuickActions, nextLanguage, nextDefaultPrinterID, now, userID)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return nil, ErrDuplicateEmail
@@ -651,11 +677,12 @@ func (s *Service) Authenticate(ctx context.Context, email, password string) (*Us
 	var u User
 	var hash string
 	var quickActions int
+	var defaultPrinterID sql.NullInt64
 	var dn, un, iss, sub sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, email, password_hash, role, theme, quick_actions_enabled, language, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, email, password_hash, role, theme, quick_actions_enabled, language, default_printer_id, display_name, username, oidc_issuer, oidc_subject, created_at, updated_at
 		FROM users WHERE email = ?
-	`, email).Scan(&u.ID, &u.Email, &hash, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
+	`, email).Scan(&u.ID, &u.Email, &hash, &u.Role, &u.Theme, &quickActions, &u.Language, &defaultPrinterID, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrInvalidCredentials
 	}
@@ -666,6 +693,10 @@ func (s *Service) Authenticate(ctx context.Context, email, password string) (*Us
 		return nil, ErrInvalidCredentials
 	}
 	u.QuickActionsEnabled = quickActions != 0
+	if defaultPrinterID.Valid {
+		v := defaultPrinterID.Int64
+		u.DefaultPrinterID = &v
+	}
 	if dn.Valid {
 		u.DisplayName = &dn.String
 	}
@@ -728,17 +759,18 @@ func (s *Service) ValidateToken(ctx context.Context, rawToken string) (*User, *S
 	var u User
 	var sess Session
 	var quickActions int
+	var defaultPrinterID sql.NullInt64
 	var dn, un, iss, sub, ua, ip sql.NullString
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			s.id, s.user_id, s.kind, s.user_agent, s.ip_address, s.expires_at, s.created_at,
-			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.language, u.display_name, u.username, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
+			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.language, u.default_printer_id, u.display_name, u.username, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ?
 	`, HashToken(rawToken)).Scan(
 		&sess.ID, &sess.UserID, &sess.Kind, &ua, &ip, &sess.ExpiresAt, &sess.CreatedAt,
-		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
+		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &defaultPrinterID, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrUnauthorized
@@ -747,6 +779,10 @@ func (s *Service) ValidateToken(ctx context.Context, rawToken string) (*User, *S
 		return nil, nil, err
 	}
 	u.QuickActionsEnabled = quickActions != 0
+	if defaultPrinterID.Valid {
+		v := defaultPrinterID.Int64
+		u.DefaultPrinterID = &v
+	}
 
 	exp, err := time.Parse(time.RFC3339, sess.ExpiresAt)
 	if err != nil || time.Now().UTC().After(exp) {

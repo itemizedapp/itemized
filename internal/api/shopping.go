@@ -1256,7 +1256,7 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 			}
 			req.NewProduct.DefaultLocationID = resolvedLocID
 		}
-		if err := req.NewProduct.validate(); err != nil {
+		if err := req.NewProduct.validateWithDefault(s.defaultLabelPrintMode(r.Context())); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}

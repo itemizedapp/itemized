@@ -436,6 +436,7 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 	}
 
 	ctx := r.Context()
+	defaultPrintMode := s.defaultLabelPrintMode(ctx)
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		writeInternalError(w, "shopping list add begin tx", err)
@@ -503,10 +504,10 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 				CategoryID:                  req.CategoryID,
 				DefaultLocationID:           resolvedLocID,
 				MinimumValue:                req.MinimumValue,
-				LabelPrintMode:              "per_item",
+				LabelPrintMode:              defaultPrintMode,
 				ManuallyAddedToShoppingList: true,
 			}
-			if err := product.validate(); err != nil {
+			if err := product.validateWithDefault(defaultPrintMode); err != nil {
 				writeError(w, http.StatusUnprocessableEntity, err.Error())
 				return
 			}

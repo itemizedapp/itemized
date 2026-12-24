@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -713,6 +714,111 @@ func (s *Server) llmConfig(ctx context.Context) llm.Config {
 	}
 }
 
+func isValidLabelPrintMode(mode string) bool {
+	return mode == "per_item" || mode == "single" || mode == "none"
+}
+
+func (s *Server) defaultLabelPrintMode(ctx context.Context) string {
+	raw := strings.TrimSpace(s.getSetting(ctx, "default_label_print_mode", "", "per_item"))
+	if isValidLabelPrintMode(raw) {
+		return raw
+	}
+	return "per_item"
+}
+
+func (s *Server) configuredDefaultPrinterID(ctx context.Context) *int64 {
+	raw := strings.TrimSpace(s.getSetting(ctx, "default_printer_id", "", ""))
+	if raw == "" {
+		return nil
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return nil
+	}
+	return &id
+}
+
+func (s *Server) resolvedHouseholdDefaultPrinterID(ctx context.Context) *int64 {
+	configured := s.configuredDefaultPrinterID(ctx)
+	if configured == nil {
+		return nil
+	}
+	allowed, err := s.listAllowedEnabledPrinters(ctx)
+	if err != nil {
+		return nil
+	}
+	for _, pr := range allowed {
+		if pr.ID == *configured {
+			v := pr.ID
+			return &v
+		}
+	}
+	return nil
+}
+
+type availablePrinter struct {
+	ID            int64   `json:"id"`
+	Name          string  `json:"name"`
+	Driver        string  `json:"driver"`
+	LabelWidthMM  float64 `json:"label_width_mm"`
+	LabelHeightMM float64 `json:"label_height_mm"`
+}
+
+func (s *Server) availablePrintersForStatus(ctx context.Context) []availablePrinter {
+	allowed, err := s.listAllowedEnabledPrinters(ctx)
+	if err != nil {
+		return []availablePrinter{}
+	}
+	out := make([]availablePrinter, 0, len(allowed))
+	for _, pr := range allowed {
+		out = append(out, availablePrinter{
+			ID:            pr.ID,
+			Name:          pr.Name,
+			Driver:        pr.Driver,
+			LabelWidthMM:  pr.LabelWidthMM,
+			LabelHeightMM: pr.LabelHeightMM,
+		})
+	}
+	return out
+}
+
+func (s *Server) validateDefaultPrinterSelection(ctx context.Context, printerID int64) (int, string) {
+	if printerID <= 0 {
+		return http.StatusUnprocessableEntity, "invalid default_printer_id"
+	}
+	p, err := s.getPrinterByID(ctx, printerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return http.StatusUnprocessableEntity, "printer not found"
+	}
+	if err != nil {
+		return http.StatusInternalServerError, "failed to load printer"
+	}
+	if s.DisableNetworkPrinters && p.Driver != printer.DriverBrowserPDF {
+		return http.StatusForbidden, "network printers are disabled"
+	}
+	if !p.Enabled {
+		return http.StatusUnprocessableEntity, "printer is disabled"
+	}
+	return 0, ""
+}
+
+func parseStrictPositiveInt64(raw json.RawMessage) (int64, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return 0, false
+	}
+	for _, b := range trimmed {
+		if b < '0' || b > '9' {
+			return 0, false
+		}
+	}
+	id, err := strconv.ParseInt(string(trimmed), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
 func (s *Server) hasPrinters(ctx context.Context) (bool, error) {
 	q := `SELECT COUNT(1) FROM printers WHERE enabled = 1`
 	if s.DisableNetworkPrinters {
@@ -752,6 +858,9 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			"receipt_scan_enabled":     llmCfg.ReceiptEnabled(),
 			"printers_enabled":         printersEnabled,
 			"network_printers_enabled": !s.DisableNetworkPrinters,
+			"default_label_print_mode": s.defaultLabelPrintMode(r.Context()),
+			"default_printer_id":       s.resolvedHouseholdDefaultPrinterID(r.Context()),
+			"available_printers":       s.availablePrintersForStatus(r.Context()),
 			"currency_code":            s.currencyCode(r.Context()),
 			"default_language":         s.resolveDefaultLanguage(r.Context()).Language,
 			"audit_interval_days":      s.auditIntervalDays(r.Context()),
@@ -799,6 +908,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"receipt_scan_enabled":     s.llmConfig(r.Context()).ReceiptEnabled(),
 		"printers_enabled":         printersEnabled,
 		"network_printers_enabled": !s.DisableNetworkPrinters,
+		"default_label_print_mode": s.defaultLabelPrintMode(r.Context()),
 		"currency_code":            s.currencyCode(r.Context()),
 		"default_language":         s.resolveDefaultLanguage(r.Context()).Language,
 		"audit_interval_days":      s.auditIntervalDays(r.Context()),
@@ -807,6 +917,10 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"media_uploads_enabled":    s.MediaStore != nil,
 		"media_max_file_size":      s.mediaMaxFileSize(),
 		"user":                     currentUser,
+	}
+	if currentUser != nil {
+		resp["default_printer_id"] = s.resolvedHouseholdDefaultPrinterID(r.Context())
+		resp["available_printers"] = s.availablePrintersForStatus(r.Context())
 	}
 	if s.isHomeAssistantMode() && s.HAAppSlug != "" {
 		resp["ha_app_slug"] = s.HAAppSlug
@@ -1017,22 +1131,49 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Email               string `json:"email"`
-		CurrentPassword     string `json:"current_password"`
-		NewPassword         string `json:"new_password"`
-		Theme               string  `json:"theme"`
-		QuickActionsEnabled *bool   `json:"quick_actions_enabled"`
-		Language            *string `json:"language"`
+		Email               string          `json:"email"`
+		CurrentPassword     string          `json:"current_password"`
+		NewPassword         string          `json:"new_password"`
+		Theme               string          `json:"theme"`
+		QuickActionsEnabled *bool           `json:"quick_actions_enabled"`
+		Language            *string         `json:"language"`
+		DefaultPrinterID    json.RawMessage `json:"default_printer_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
+	}
+	defaultPrinterIDSet := false
+	var defaultPrinterIDVal *int64
+	if len(req.DefaultPrinterID) > 0 {
+		trimmed := bytes.TrimSpace(req.DefaultPrinterID)
+		if len(trimmed) > 0 {
+			defaultPrinterIDSet = true
+			if bytes.Equal(trimmed, []byte("null")) {
+				defaultPrinterIDVal = nil
+			} else {
+				id, ok := parseStrictPositiveInt64(trimmed)
+				if !ok {
+					writeError(w, http.StatusUnprocessableEntity, "invalid default_printer_id")
+					return
+				}
+				if status, msg := s.validateDefaultPrinterSelection(r.Context(), id); status != 0 {
+					if status == http.StatusInternalServerError {
+						writeInternalError(w, "validate default printer", errors.New(msg))
+					} else {
+						writeError(w, status, msg)
+					}
+					return
+				}
+				defaultPrinterIDVal = &id
+			}
+		}
 	}
 	u := auth.UserFromContext(r.Context())
 	var sessID int64
 	if sess := auth.SessionFromContext(r.Context()); sess != nil {
 		sessID = sess.ID
 	}
-	updated, err := s.Auth.UpdateAccount(r.Context(), u.ID, sessID, req.Email, req.CurrentPassword, req.NewPassword, req.Theme, req.QuickActionsEnabled, req.Language)
+	updated, err := s.Auth.UpdateAccount(r.Context(), u.ID, sessID, req.Email, req.CurrentPassword, req.NewPassword, req.Theme, req.QuickActionsEnabled, req.Language, defaultPrinterIDSet, defaultPrinterIDVal)
 	if errors.Is(err, auth.ErrForbidden) {
 		writeError(w, http.StatusForbidden, "email and password are managed by Home Assistant")
 		return
@@ -1248,6 +1389,8 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"default_language":            langRes.Language,
 		"default_language_source":     langRes.Source,
 		"default_language_configured": langRes.Configured,
+		"default_label_print_mode":    s.defaultLabelPrintMode(ctx),
+		"default_printer_id":          s.resolvedHouseholdDefaultPrinterID(ctx),
 		"audit_interval_days":         s.auditIntervalDays(ctx),
 		"app_version":            updateRes.AppVersion,
 		"update_check_enabled":   updateRes.Enabled,
@@ -1390,9 +1533,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"base_url":               true,
 		"timezone":               true,
 		"due_date_average_count": true,
-		"currency_code":          true,
-		"default_language":       !s.DemoMode,
-		"audit_interval_days":    true,
+		"currency_code":            true,
+		"default_language":         !s.DemoMode,
+		"default_label_print_mode": true,
+		"default_printer_id":       true,
+		"audit_interval_days":      true,
 		"update_check_enabled":   !s.DemoMode && s.UpdateChecker != nil,
 		"oidc_issuer":            !s.DemoMode,
 		"oidc_client_id":         !s.DemoMode,
@@ -1421,6 +1566,48 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req["currency_code"] = normCur
+	}
+
+	if rawMode, hasMode := req["default_label_print_mode"]; hasMode {
+		modeStr, ok := rawMode.(string)
+		if !ok {
+			writeError(w, http.StatusUnprocessableEntity, "invalid default_label_print_mode")
+			return
+		}
+		modeStr = strings.TrimSpace(modeStr)
+		if !isValidLabelPrintMode(modeStr) {
+			writeError(w, http.StatusUnprocessableEntity, "default_label_print_mode must be one of per_item, single, or none")
+			return
+		}
+		req["default_label_print_mode"] = modeStr
+	}
+
+	clearDefaultPrinter := false
+	if rawPrinter, hasPrinter := req["default_printer_id"]; hasPrinter {
+		if rawPrinter == nil {
+			clearDefaultPrinter = true
+			delete(req, "default_printer_id")
+		} else {
+			num, ok := rawPrinter.(float64)
+			if !ok {
+				writeError(w, http.StatusUnprocessableEntity, "invalid default_printer_id")
+				return
+			}
+			id := int64(num)
+			if float64(id) != num || id <= 0 {
+				writeError(w, http.StatusUnprocessableEntity, "invalid default_printer_id")
+				return
+			}
+			if status, msg := s.validateDefaultPrinterSelection(r.Context(), id); status != 0 {
+				if status == http.StatusInternalServerError {
+					writeInternalError(w, "validate default printer", errors.New(msg))
+				} else {
+					writeError(w, status, msg)
+				}
+				return
+			}
+			req["default_printer_id"] = strconv.FormatInt(id, 10)
+		}
 	}
 
 	if raw, has := req["audit_interval_days"]; has {
@@ -1486,6 +1673,12 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tzChanged := false
+	if clearDefaultPrinter {
+		if err := s.deleteSetting(r.Context(), "default_printer_id"); err != nil {
+			writeInternalError(w, "clear default printer setting", err)
+			return
+		}
+	}
 	for k, v := range req {
 		if !allowed[k] || v == nil {
 			continue

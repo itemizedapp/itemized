@@ -96,7 +96,13 @@
       "scannerCamera": "Scanner-Kamera",
       "scannerCameraDescription": "Nur dieses Gerät. Wähle Auto (mobil ein, Desktop aus), Ein (immer aktiv) oder Aus (immer aus für Bluetooth-/USB-Scanner). Der Kamera-Button bleibt verfügbar.",
       "scannerCameraAriaLabel": "Scanner-Kamera",
-      "scannerCameraSaved": "Scanner-Kamera-Einstellung für dieses Gerät gespeichert."
+      "scannerCameraSaved": "Scanner-Kamera-Einstellung für dieses Gerät gespeichert.",
+      "defaultPrinter": "Standarddrucker",
+      "defaultPrinterDescription": "Wähle den Drucker für deine Etikettendrucke, wenn mehrere Drucker eingerichtet sind.",
+      "defaultPrinterHouseholdDefault": "Haushaltsstandard ({{printer}})",
+      "defaultPrinterSaved": "Standarddrucker gespeichert.",
+      "defaultPrinterDemoNotice": "Standarddrucker lokal für diese Sitzung aktualisiert.",
+      "defaultPrinterSaveError": "Standarddrucker konnte nicht gespeichert werden"
     },
     "general": {
       "defaultLanguage": "Haushaltssprache",
@@ -368,6 +374,17 @@
       "testFailed": "Testdruck fehlgeschlagen",
       "testPrint": "Testdruck",
       "deletePrinterAriaLabel": "{{name}} löschen",
+      "defaultsTitle": "Standardeinstellungen für den Etikettendruck",
+      "defaultsDescription": "Lege den Haushaltsstandard für den Etikettenmodus neuer Produkte und den Standarddrucker bei mehreren Druckern fest.",
+      "defaultLabelModeLabel": "Standard-Etikettenmodus",
+      "defaultLabelModeDescription": "Gilt nur für neu erstellte Produkte. Bestehende Produkte behalten ihren gespeicherten Modus.",
+      "defaultLabelModeSaved": "Standard-Etikettenmodus gespeichert.",
+      "defaultLabelModeSaveError": "Standard-Etikettenmodus konnte nicht gespeichert werden",
+      "defaultPrinterLabel": "Standarddrucker des Haushalts",
+      "defaultPrinterDescription": "Wird für Mitglieder verwendet, die keinen eigenen Standarddrucker in den Kontoeinstellungen gewählt haben.",
+      "defaultPrinterSaved": "Standarddrucker des Haushalts gespeichert.",
+      "defaultPrinterSaveError": "Standarddrucker des Haushalts konnte nicht gespeichert werden",
+      "defaultBadge": "Standard",
       "designerTitle": "Etiketten-Designer",
       "entityTypes": {
         "item": "Artikel",

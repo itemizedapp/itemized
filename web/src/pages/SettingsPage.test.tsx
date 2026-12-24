@@ -1011,7 +1011,7 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
 
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(await screen.findByText("Theme updated locally for this browser.")).toBeInTheDocument();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/auth/account", expect.anything());
   });
 
   it("toggles quick actions preference via PATCH /api/auth/account and supports demo mode locally", async () => {
@@ -1049,7 +1049,7 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Disabled" }));
     expect(await screen.findByText("Quick actions preference updated locally for this session.")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Disabled" })).toHaveAttribute("aria-checked", "true");
-    expect(demoFetch).not.toHaveBeenCalled();
+    expect(demoFetch).not.toHaveBeenCalledWith("/api/auth/account", expect.anything());
   });
 
   it("creates, reveals once, lists, and revokes Personal API Tokens and disables controls in demo mode", async () => {
@@ -1337,14 +1337,20 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=printing" });
 
     // Configured printer list shows media type only for brother_ql_tcp and tspl_tcp
-    const brotherRow = (await screen.findByText("Brother QL")).closest("div.py-2\\.5") as HTMLElement;
+    const findPrinterRow = (name: string) =>
+      screen
+        .getAllByText(name)
+        .map((el) => el.closest("div.py-2\\.5"))
+        .find(Boolean) as HTMLElement;
+    await waitFor(() => expect(findPrinterRow("Brother QL")).toBeTruthy());
+    const brotherRow = findPrinterRow("Brother QL");
     expect(within(brotherRow).getByText("Continuous")).toBeInTheDocument();
 
-    const tsplRow = screen.getByText("Rollo TSPL").closest("div.py-2\\.5") as HTMLElement;
+    const tsplRow = findPrinterRow("Rollo TSPL");
     expect(within(tsplRow).getByText("Die-Cut")).toBeInTheDocument();
 
     for (const name of ["Zebra Raw", "CUPS PDF", "Zebra ZSB", "Local PDF"]) {
-      const row = screen.getByText(name).closest("div.py-2\\.5") as HTMLElement;
+      const row = findPrinterRow(name);
       expect(within(row).queryByText("Die-Cut")).not.toBeInTheDocument();
       expect(within(row).queryByText("Continuous")).not.toBeInTheDocument();
     }
@@ -1462,11 +1468,17 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=printing" });
 
     // Summary shows non-zero rotation and omits 0°.
-    const brotherRow = (await screen.findByText("Brother Roll")).closest("div.py-2\\.5") as HTMLElement;
+    const findPrinterRow = (name: string) =>
+      screen
+        .getAllByText(name)
+        .map((el) => el.closest("div.py-2\\.5"))
+        .find(Boolean) as HTMLElement;
+    await waitFor(() => expect(findPrinterRow("Brother Roll")).toBeTruthy());
+    const brotherRow = findPrinterRow("Brother Roll");
     expect(within(brotherRow).getByText("90°")).toBeInTheDocument();
-    const cupsRow = screen.getByText("CUPS QL600").closest("div.py-2\\.5") as HTMLElement;
+    const cupsRow = findPrinterRow("CUPS QL600");
     expect(within(cupsRow).getByText("270°")).toBeInTheDocument();
-    const unrotatedRow = screen.getByText("Unrotated PDF").closest("div.py-2\\.5") as HTMLElement;
+    const unrotatedRow = findPrinterRow("Unrotated PDF");
     expect(within(unrotatedRow).queryByText("0°")).not.toBeInTheDocument();
 
     // Rotation selector is rendered across drivers and label sizes (including IPP auto-detect).
@@ -2159,5 +2171,287 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save General Settings" }));
     await waitFor(() => expect(lastPatchBody).not.toBeNull());
     expect(lastPatchBody).not.toHaveProperty("default_language");
+  });
+});
+
+describe("Label Printing Defaults and Account Default Printer", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+  });
+
+  const PRINTER_A: PrinterRecord = {
+    id: 1,
+    name: "Kitchen QL",
+    description: null,
+    driver: "brother_ql_tcp",
+    endpoint: "192.168.1.50:9100",
+    printer_model: null,
+    enabled: true,
+    label_width_mm: 62,
+    label_height_mm: 29,
+    dpi: 300,
+    media_type: "die_cut",
+    rotation: 0,
+    auto_detect_media: false,
+  };
+
+  const PRINTER_B: PrinterRecord = {
+    id: 2,
+    name: "Office PDF",
+    description: null,
+    driver: "browser_pdf",
+    endpoint: "",
+    printer_model: null,
+    enabled: true,
+    label_width_mm: 57.15,
+    label_height_mm: 31.75,
+    dpi: 300,
+    media_type: "die_cut",
+    rotation: 0,
+    auto_detect_media: false,
+  };
+
+  it("hides household default printer and Default badge with a single printer while keeping Default Label Print Mode", async () => {
+    let settingsPayload: Record<string, unknown> = {
+      base_url: "https://itemized.example.com",
+      base_url_source: "db",
+      base_url_configured: "",
+      timezone: "UTC",
+      timezone_configured: "",
+      due_date_average_count: 3,
+      default_label_print_mode: "per_item",
+      default_printer_id: null,
+      oidc_issuer: "",
+      oidc_client_id: "",
+      oidc_has_secret: false,
+      oidc_auto_provision: false,
+      oidc_force: false,
+      llm_provider: "",
+      llm_model: "",
+      llm_receipt_model: "",
+      llm_base_url: "",
+      llm_has_api_key: false,
+    };
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/settings" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        settingsPayload = { ...settingsPayload, ...body };
+        return new Response(JSON.stringify(settingsPayload), { status: 200 });
+      }
+      if (url === "/api/settings") {
+        return new Response(JSON.stringify(settingsPayload), { status: 200 });
+      }
+      if (url === "/api/printers") {
+        return new Response(
+          JSON.stringify({ printers: [PRINTER_A], network_printers_enabled: true }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/label-templates") {
+        return new Response(JSON.stringify({ templates: [] }), { status: 200 });
+      }
+      if (url === "/api/auth/status") {
+        return new Response(
+          JSON.stringify({
+            initialized: true,
+            oidc_enabled: false,
+            oidc_force: false,
+            printers_enabled: true,
+            default_label_print_mode: settingsPayload.default_label_print_mode,
+            default_printer_id: null,
+            available_printers: [{ id: 1, name: "Kitchen QL", driver: "brother_ql_tcp", label_width_mm: 62, label_height_mm: 29 }],
+            user: ADMIN_USER,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=printing" });
+
+    const modeSelect = await screen.findByLabelText("Default Label Print Mode");
+    expect(modeSelect).toHaveValue("per_item");
+    expect(screen.queryByLabelText("Household Default Printer")).not.toBeInTheDocument();
+    expect(screen.queryByText("Default")).not.toBeInTheDocument();
+
+    fireEvent.change(modeSelect, { target: { value: "none" } });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/settings",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ default_label_print_mode: "none" }),
+        })
+      )
+    );
+    expect(await screen.findByText("Default label print mode saved.")).toBeInTheDocument();
+  });
+
+  it("shows Household Default Printer and moves Default badge when 2+ printers exist", async () => {
+    let settingsPayload: Record<string, unknown> = {
+      base_url: "https://itemized.example.com",
+      base_url_source: "db",
+      base_url_configured: "",
+      timezone: "UTC",
+      timezone_configured: "",
+      due_date_average_count: 3,
+      default_label_print_mode: "single",
+      default_printer_id: 1,
+      oidc_issuer: "",
+      oidc_client_id: "",
+      oidc_has_secret: false,
+      oidc_auto_provision: false,
+      oidc_force: false,
+      llm_provider: "",
+      llm_model: "",
+      llm_receipt_model: "",
+      llm_base_url: "",
+      llm_has_api_key: false,
+    };
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/settings" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        settingsPayload = { ...settingsPayload, ...body };
+        return new Response(JSON.stringify(settingsPayload), { status: 200 });
+      }
+      if (url === "/api/settings") {
+        return new Response(JSON.stringify(settingsPayload), { status: 200 });
+      }
+      if (url === "/api/printers") {
+        return new Response(
+          JSON.stringify({ printers: [PRINTER_A, PRINTER_B], network_printers_enabled: true }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/label-templates") {
+        return new Response(JSON.stringify({ templates: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=printing" });
+
+    const printerSelect = await screen.findByLabelText("Household Default Printer");
+    await waitFor(() => expect(printerSelect).toHaveValue("1"));
+    expect(await screen.findByText("Default")).toBeInTheDocument();
+
+    fireEvent.change(printerSelect, { target: { value: "2" } });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/settings",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ default_printer_id: 2 }),
+        })
+      )
+    );
+    expect(await screen.findByText("Household default printer saved.")).toBeInTheDocument();
+
+    // Deleting a printer invalidates settings and auth-status queries.
+    const deleteBtn = screen.getByRole("button", { name: "Delete Office PDF" });
+    fireEvent.click(deleteBtn);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/printers/2", expect.objectContaining({ method: "DELETE" }))
+    );
+  });
+
+  it("manages per-user Default Printer in Account Preferences with error revert, demo mode, and single-printer hiding", async () => {
+    const availablePrinters = [
+      { id: 1, name: "Kitchen QL", driver: "brother_ql_tcp", label_width_mm: 62, label_height_mm: 29 },
+      { id: 2, name: "Office PDF", driver: "browser_pdf", label_width_mm: 57.15, label_height_mm: 31.75 },
+    ];
+    let failPatch = false;
+    let statusPrinters = availablePrinters;
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/status") {
+        return new Response(
+          JSON.stringify({
+            initialized: true,
+            oidc_enabled: false,
+            oidc_force: false,
+            printers_enabled: true,
+            default_label_print_mode: "per_item",
+            default_printer_id: 1,
+            available_printers: statusPrinters,
+            user: MEMBER_USER,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/auth/account" && init?.method === "PATCH") {
+        if (failPatch) {
+          return new Response(JSON.stringify({ error: "printer unavailable" }), { status: 422 });
+        }
+        const body = JSON.parse(String(init.body)) as { default_printer_id: number | null };
+        return new Response(
+          JSON.stringify({ user: { ...MEMBER_USER, default_printer_id: body.default_printer_id } }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Multi-printer member saves and clears preference, and reverts on API error.
+    const { unmount } = renderSettings(MEMBER_USER, { initialEntry: "/settings" });
+    const select = await screen.findByRole("combobox", { name: "Default Printer" });
+    expect(select).toHaveValue("");
+    expect(within(select).getByRole("option", { name: "Household default (Kitchen QL)" })).toBeInTheDocument();
+
+    fireEvent.change(select, { target: { value: "2" } });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/auth/account",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ default_printer_id: 2 }),
+        })
+      )
+    );
+    expect(await screen.findByText("Default printer saved.")).toBeInTheDocument();
+    expect(select).toHaveValue("2");
+
+    // Failed update reverts selector back to 2.
+    failPatch = true;
+    fireEvent.change(select, { target: { value: "" } });
+    expect(await screen.findByText("printer unavailable")).toBeInTheDocument();
+    expect(select).toHaveValue("2");
+
+    // Successful clear sends null.
+    failPatch = false;
+    fireEvent.change(select, { target: { value: "" } });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/auth/account",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ default_printer_id: null }),
+        })
+      )
+    );
+    expect(select).toHaveValue("");
+
+    // Demo mode updates locally without calling PATCH /api/auth/account.
+    unmount();
+    fetchMock.mockClear();
+    const { unmount: unmountDemo } = renderSettings(MEMBER_USER, { demoMode: true, initialEntry: "/settings" });
+    const demoSelect = await screen.findByRole("combobox", { name: "Default Printer" });
+    fireEvent.change(demoSelect, { target: { value: "2" } });
+    expect(await screen.findByText("Default printer updated locally for this session.")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/auth/account", expect.anything());
+
+    // Single printer hides Account Default Printer selector.
+    unmountDemo();
+    statusPrinters = [availablePrinters[0]];
+    renderSettings(MEMBER_USER, { initialEntry: "/settings" });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/auth/status", expect.any(Object)));
+    expect(screen.queryByRole("combobox", { name: "Default Printer" })).not.toBeInTheDocument();
   });
 });

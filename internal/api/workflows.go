@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"itemized/internal/auth"
 	"itemized/internal/db"
 	"itemized/internal/domain"
 	"itemized/internal/llm"
@@ -296,7 +297,7 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 			}
 			req.NewProduct.DefaultLocationID = resolvedLocID
 		}
-		if err := req.NewProduct.validate(); err != nil {
+		if err := req.NewProduct.validateWithDefault(s.defaultLabelPrintMode(r.Context())); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
@@ -1164,6 +1165,52 @@ func (s *Server) printToActivePrinters(ctx context.Context, entityType string, p
 	}})
 }
 
+func (s *Server) listAllowedEnabledPrinters(ctx context.Context) ([]PrinterRecord, error) {
+	printers, err := s.listPrinters(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	if !s.DisableNetworkPrinters {
+		return printers, nil
+	}
+	allowed := make([]PrinterRecord, 0, len(printers))
+	for _, pr := range printers {
+		if pr.Driver == printer.DriverBrowserPDF {
+			allowed = append(allowed, pr)
+		}
+	}
+	return allowed, nil
+}
+
+// resolveTargetPrinter selects the single enabled, policy-allowed printer for
+// a non-test print job: authenticated user default -> household default ->
+// first enabled, allowed printer (by ascending ID).
+func (s *Server) resolveTargetPrinter(ctx context.Context) *PrinterRecord {
+	allowed, err := s.listAllowedEnabledPrinters(ctx)
+	if err != nil {
+		log.Printf("label print: failed to list active printers: %v", err)
+		return nil
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	if u := auth.UserFromContext(ctx); u != nil && u.DefaultPrinterID != nil {
+		for i := range allowed {
+			if allowed[i].ID == *u.DefaultPrinterID {
+				return &allowed[i]
+			}
+		}
+	}
+	if hhID := s.configuredDefaultPrinterID(ctx); hhID != nil {
+		for i := range allowed {
+			if allowed[i].ID == *hhID {
+				return &allowed[i]
+			}
+		}
+	}
+	return &allowed[0]
+}
+
 func (s *Server) printBatchToActivePrinters(ctx context.Context, jobs []printer.PrintJob) []string {
 	if len(jobs) == 0 {
 		return nil
@@ -1171,12 +1218,12 @@ func (s *Server) printBatchToActivePrinters(ctx context.Context, jobs []printer.
 	if s.DemoMode {
 		return []string{"label printing is disabled in demo mode"}
 	}
-	printers, err := s.listPrinters(ctx, true)
-	if err != nil {
-		log.Printf("label print: failed to list active printers: %v", err)
+	target := s.resolveTargetPrinter(ctx)
+	if target == nil {
 		return nil
 	}
-	if len(printers) == 0 {
+	// Skip client-side browser_pdf printers during server-side printing / auto-prints.
+	if target.Driver == printer.DriverBrowserPDF {
 		return nil
 	}
 
@@ -1197,24 +1244,13 @@ func (s *Server) printBatchToActivePrinters(ctx context.Context, jobs []printer.
 	}
 
 	var warnings []string
-	for _, pr := range printers {
-		// Skip client-side browser_pdf printers during server-side printing / auto-prints.
-		if pr.Driver == printer.DriverBrowserPDF {
-			continue
-		}
-		// When network printers are disabled, never dial legacy non-browser
-		// printer rows.
-		if s.DisableNetworkPrinters {
-			continue
-		}
-		errs := s.Printer.PrintBatch(ctx, pr.toConfig(), resolved)
-		for _, printErr := range errs {
-			log.Printf("label print failed on printer %d (%s, driver=%s): %v", pr.ID, pr.Name, pr.Driver, printErr)
-			warnings = append(warnings, fmt.Sprintf("%s: %v", pr.Name, printErr))
-		}
-		if len(errs) > 0 && len(resolved) > 1 {
-			log.Printf("label print batch summary for printer %d (%s, driver=%s): %d/%d labels failed", pr.ID, pr.Name, pr.Driver, len(errs), len(resolved))
-		}
+	errs := s.Printer.PrintBatch(ctx, target.toConfig(), resolved)
+	for _, printErr := range errs {
+		log.Printf("label print failed on printer %d (%s, driver=%s): %v", target.ID, target.Name, target.Driver, printErr)
+		warnings = append(warnings, fmt.Sprintf("%s: %v", target.Name, printErr))
+	}
+	if len(errs) > 0 && len(resolved) > 1 {
+		log.Printf("label print batch summary for printer %d (%s, driver=%s): %d/%d labels failed", target.ID, target.Name, target.Driver, len(errs), len(resolved))
 	}
 	return warnings
 }
@@ -1227,8 +1263,8 @@ func (s *Server) browserBatchPDFURLs(ctx context.Context, entityType string, ent
 	if s.DemoMode || len(entityIDs) == 0 {
 		return nil
 	}
-	printers, err := s.listPrinters(ctx, true)
-	if err != nil {
+	target := s.resolveTargetPrinter(ctx)
+	if target == nil || target.Driver != printer.DriverBrowserPDF {
 		return nil
 	}
 	var idParts []string
@@ -1236,17 +1272,10 @@ func (s *Server) browserBatchPDFURLs(ctx context.Context, entityType string, ent
 		idParts = append(idParts, strconv.FormatInt(id, 10))
 	}
 	csvIDs := strings.Join(idParts, ",")
-	var urls []string
-	for _, pr := range printers {
-		if pr.Driver == printer.DriverBrowserPDF {
-			if len(entityIDs) == 1 {
-				urls = append(urls, fmt.Sprintf("/api/labels/%s/%d/pdf?printer_id=%d", entityType, entityIDs[0], pr.ID))
-			} else {
-				urls = append(urls, fmt.Sprintf("/api/labels/batch/pdf?entity_type=%s&ids=%s&printer_id=%d", entityType, csvIDs, pr.ID))
-			}
-		}
+	if len(entityIDs) == 1 {
+		return []string{fmt.Sprintf("/api/labels/%s/%d/pdf?printer_id=%d", entityType, entityIDs[0], target.ID)}
 	}
-	return urls
+	return []string{fmt.Sprintf("/api/labels/batch/pdf?entity_type=%s&ids=%s&printer_id=%d", entityType, csvIDs, target.ID)}
 }
 
 type batchLabelEntry struct {
@@ -1258,8 +1287,8 @@ func (s *Server) browserMixedBatchPDFURLs(ctx context.Context, entries []batchLa
 	if s.DemoMode || len(entries) == 0 {
 		return nil
 	}
-	printers, err := s.listPrinters(ctx, true)
-	if err != nil {
+	target := s.resolveTargetPrinter(ctx)
+	if target == nil || target.Driver != printer.DriverBrowserPDF {
 		return nil
 	}
 	parts := make([]string, 0, len(entries))
@@ -1267,17 +1296,10 @@ func (s *Server) browserMixedBatchPDFURLs(ctx context.Context, entries []batchLa
 		parts = append(parts, fmt.Sprintf("%s:%d", e.EntityType, e.ID))
 	}
 	csvEntries := strings.Join(parts, ",")
-	var urls []string
-	for _, pr := range printers {
-		if pr.Driver == printer.DriverBrowserPDF {
-			if len(entries) == 1 {
-				urls = append(urls, fmt.Sprintf("/api/labels/%s/%d/pdf?printer_id=%d", entries[0].EntityType, entries[0].ID, pr.ID))
-			} else {
-				urls = append(urls, fmt.Sprintf("/api/labels/batch/pdf?entries=%s&printer_id=%d", csvEntries, pr.ID))
-			}
-		}
+	if len(entries) == 1 {
+		return []string{fmt.Sprintf("/api/labels/%s/%d/pdf?printer_id=%d", entries[0].EntityType, entries[0].ID, target.ID)}
 	}
-	return urls
+	return []string{fmt.Sprintf("/api/labels/batch/pdf?entries=%s&printer_id=%d", csvEntries, target.ID)}
 }
 
 func (s *Server) purchasePDFURLs(ctx context.Context, p *Product, items []Item, mode string) []string {
@@ -1602,6 +1624,9 @@ func (s *Server) handleDeletePrinter(w http.ResponseWriter, r *http.Request) {
 	if n, _ := res.RowsAffected(); n == 0 {
 		writeError(w, http.StatusNotFound, "printer not found")
 		return
+	}
+	if s.getSetting(r.Context(), "default_printer_id", "", "") == strconv.FormatInt(id, 10) {
+		_ = s.deleteSetting(r.Context(), "default_printer_id")
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -1961,6 +1986,10 @@ func (s *Server) resolvePDFMedia(ctx context.Context, r *http.Request) printer.M
 					return m
 				}
 			}
+		}
+	} else if target := s.resolveTargetPrinter(ctx); target != nil && target.Driver == printer.DriverBrowserPDF {
+		if m, err := target.toConfig().MediaSpec(); err == nil {
+			return m
 		}
 	} else if printers, err := s.listPrinters(ctx, true); err == nil {
 		for _, p := range printers {

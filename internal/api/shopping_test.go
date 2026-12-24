@@ -299,6 +299,11 @@ func TestShoppingFullLifecycleAutoMergeCommitPrintAndPutAway(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create browser_pdf printer: %d %s", rec.Code, rec.Body.String())
 	}
+	var browserResp struct {
+		Printer PrinterRecord `json:"printer"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &browserResp)
+	browserPrinterID := browserResp.Printer.ID
 
 	// Seed category and locations (Fridge, Chest Freezer).
 	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Meat"}, adminToken)
@@ -479,14 +484,17 @@ func TestShoppingFullLifecycleAutoMergeCommitPrintAndPutAway(t *testing.T) {
 		t.Fatalf("expected empty cart/dismissals and 4 put_away items, got cart=%d dismissed=%d put_away=%d",
 			len(commitResp.Shopping.CartItems), len(commitResp.Shopping.DismissedItems), len(commitResp.Shopping.PutAwayItems))
 	}
-	// 2 per_item labels for chicken + 1 single product label for peas = 3 network jobs, 1 consolidated batch PDF URL.
+	// 2 per_item labels for chicken + 1 single product label for peas = 3 network jobs on resolved LAN printer (no pdf_urls broadcast).
 	if len(drv.jobs) != 3 {
 		t.Fatalf("expected 3 print jobs on commit, got %d", len(drv.jobs))
 	}
-	if len(commitResp.PDFURLs) != 1 || !strings.Contains(commitResp.PDFURLs[0], "entries=") {
-		t.Fatalf("expected 1 consolidated mixed batch pdf_url, got %+v", commitResp.PDFURLs)
+	if len(commitResp.PDFURLs) != 0 {
+		t.Fatalf("expected no pdf_urls when resolved printer is LAN, got %+v", commitResp.PDFURLs)
 	}
-	pdfRec := doReq(t, h, http.MethodGet, commitResp.PDFURLs[0], nil, adminToken)
+	// Verify consolidated mixed batch PDF endpoint directly with browser_pdf printer_id.
+	batchEntries := fmt.Sprintf("item:%d,product:%d", commitResp.CommittedItems[0].ID, peasID)
+	batchURL := fmt.Sprintf("/api/labels/batch/pdf?entries=%s&printer_id=%d", batchEntries, browserPrinterID)
+	pdfRec := doReq(t, h, http.MethodGet, batchURL, nil, adminToken)
 	if pdfRec.Code != http.StatusOK || !strings.HasPrefix(pdfRec.Body.String(), "%PDF-") {
 		t.Fatalf("expected valid PDF from batch URL, got %d", pdfRec.Code)
 	}
@@ -1134,7 +1142,6 @@ func TestShoppingPutAwayOrderSelectiveDoneAndFreezerReconciliation(t *testing.T)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create browser_pdf printer: %d %s", rec.Code, rec.Body.String())
 	}
-
 	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Produce"}, adminToken)
 	var catOut struct{ Category struct{ ID int64 } }
 	_ = json.Unmarshal(rec.Body.Bytes(), &catOut)
@@ -1266,8 +1273,8 @@ func TestShoppingPutAwayOrderSelectiveDoneAndFreezerReconciliation(t *testing.T)
 	if z1After.DueOnDate != nil {
 		t.Fatalf("expected zucchini1 due_on_date cleared to nil after non-freezer transfer, got %v", *z1After.DueOnDate)
 	}
-	if len(drv.jobs) != jobsBefore+1 || len(transferResp.PDFURLs) != 1 {
-		t.Fatalf("expected 1 reprint job and 1 pdf_url for zucchini1, got jobs=%d pdfs=%v", len(drv.jobs)-jobsBefore, transferResp.PDFURLs)
+	if len(drv.jobs) != jobsBefore+1 || len(transferResp.PDFURLs) != 0 {
+		t.Fatalf("expected 1 LAN reprint job and no pdf_urls for zucchini1, got jobs=%d pdfs=%v", len(drv.jobs)-jobsBefore, transferResp.PDFURLs)
 	}
 
 	// Case A2 + B: Selective Default Location (POST /api/shopping/put-away/done with item_ids)
@@ -1299,8 +1306,8 @@ func TestShoppingPutAwayOrderSelectiveDoneAndFreezerReconciliation(t *testing.T)
 	if applesAfter.DueOnDate == nil || *applesAfter.DueOnDate != expected7 {
 		t.Fatalf("expected apples due_on_date restored to %s on Default Location, got %v", expected7, applesAfter.DueOnDate)
 	}
-	if len(drv.jobs) != jobsBefore+2 || len(doneResp.PDFURLs) != 1 {
-		t.Fatalf("expected 2 reprint jobs and 1 batch pdf_url, got jobs=%d pdfs=%v", len(drv.jobs)-jobsBefore, doneResp.PDFURLs)
+	if len(drv.jobs) != jobsBefore+2 || len(doneResp.PDFURLs) != 0 {
+		t.Fatalf("expected 2 LAN reprint jobs and no pdf_urls, got jobs=%d pdfs=%v", len(drv.jobs)-jobsBefore, doneResp.PDFURLs)
 	}
 
 	// Case C: Empty-body Done clears remaining Mango (wasFreezer=false -> freezer default, applies +120d and reprints 1)
@@ -1322,8 +1329,8 @@ func TestShoppingPutAwayOrderSelectiveDoneAndFreezerReconciliation(t *testing.T)
 	if berriesAfter.DueOnDate == nil || *berriesAfter.DueOnDate != expected60 {
 		t.Fatalf("expected berries due_on_date unchanged at %s on Done, got %v", expected60, berriesAfter.DueOnDate)
 	}
-	if len(drv.jobs) != jobsBefore+1 || len(doneResp.PDFURLs) != 1 {
-		t.Fatalf("expected exactly 1 reprint (mango only, not berries), got jobs=%d pdfs=%v", len(drv.jobs)-jobsBefore, doneResp.PDFURLs)
+	if len(drv.jobs) != jobsBefore+1 || len(doneResp.PDFURLs) != 0 {
+		t.Fatalf("expected exactly 1 LAN reprint (mango only, not berries) and no pdf_urls, got jobs=%d pdfs=%v", len(drv.jobs)-jobsBefore, doneResp.PDFURLs)
 	}
 }
 

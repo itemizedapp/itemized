@@ -170,13 +170,13 @@ func TestHomeAssistantUserProvisioningAndSync(t *testing.T) {
 	}
 
 	// HA-managed accounts cannot change email or password via UpdateAccount.
-	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "other@example.com", "", "", "", nil, nil); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "other@example.com", "", "", "", nil, nil, false, nil); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("email change error = %v, want ErrForbidden", err)
 	}
-	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "newpassword123", "", nil, nil); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "newpassword123", "", nil, nil, false, nil); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("password change error = %v, want ErrForbidden", err)
 	}
-	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "", "dark", nil, nil); err != nil {
+	if _, err := svc.UpdateAccount(ctx, admin.ID, 0, "", "", "", "dark", nil, nil, false, nil); err != nil {
 		t.Fatalf("theme change should be allowed: %v", err)
 	}
 }
@@ -454,7 +454,7 @@ func TestSessionRevocationOnPasswordResetAndChange(t *testing.T) {
 	}
 
 	// Changing own password keeps current session (sess1) and revokes other sessions (tok2).
-	if _, err := svc.UpdateAccount(ctx, u.ID, sess1.ID, "", "password123", "newpassword456", "", nil, nil); err != nil {
+	if _, err := svc.UpdateAccount(ctx, u.ID, sess1.ID, "", "password123", "newpassword456", "", nil, nil, false, nil); err != nil {
 		t.Fatalf("UpdateAccount password change: %v", err)
 	}
 	if _, _, err := svc.ValidateToken(ctx, tok1); err != nil {
@@ -578,7 +578,7 @@ func TestUserThemePreference(t *testing.T) {
 	}
 
 	// Update theme to light without changing email or password.
-	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", ThemeLight, nil, nil)
+	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", ThemeLight, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("UpdateAccount theme=light: %v", err)
 	}
@@ -601,7 +601,7 @@ func TestUserThemePreference(t *testing.T) {
 	}
 
 	// Invalid theme is rejected without changing stored value.
-	if _, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "sepia", nil, nil); err != ErrInvalidTheme {
+	if _, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "sepia", nil, nil, false, nil); err != ErrInvalidTheme {
 		t.Fatalf("expected ErrInvalidTheme, got %v", err)
 	}
 	reloaded, err := svc.GetUser(ctx, u.ID)
@@ -638,7 +638,7 @@ func TestUserQuickActionsPreference(t *testing.T) {
 
 	// Toggle off independently of email/password/theme.
 	disabled := false
-	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &disabled, nil)
+	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &disabled, nil, false, nil)
 	if err != nil {
 		t.Fatalf("UpdateAccount quick_actions_enabled=false: %v", err)
 	}
@@ -666,7 +666,7 @@ func TestUserQuickActionsPreference(t *testing.T) {
 
 	// Toggle back on.
 	enabled := true
-	updated, err = svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &enabled, nil)
+	updated, err = svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", &enabled, nil, false, nil)
 	if err != nil || !updated.QuickActionsEnabled {
 		t.Fatalf("UpdateAccount quick_actions_enabled=true failed: user=%+v err=%v", updated, err)
 	}
@@ -692,20 +692,20 @@ func TestUserLanguagePreference(t *testing.T) {
 
 	// Set BCP-47 tag -> normalized primary subtag.
 	esMX := "es-MX"
-	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &esMX)
+	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &esMX, false, nil)
 	if err != nil || updated.Language != "es" {
 		t.Fatalf("UpdateAccount language=es-MX: user=%+v err=%v", updated, err)
 	}
 
 	// Omitting language (nil) leaves preference untouched.
-	updated, err = svc.UpdateAccount(ctx, u.ID, 0, "", "", "", ThemeDark, nil, nil)
+	updated, err = svc.UpdateAccount(ctx, u.ID, 0, "", "", "", ThemeDark, nil, nil, false, nil)
 	if err != nil || updated.Language != "es" || updated.Theme != ThemeDark {
 		t.Fatalf("UpdateAccount nil language changed preference: user=%+v err=%v", updated, err)
 	}
 
 	// Reject unsupported language without modifying stored value.
 	bad := "xx"
-	if _, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &bad); !errors.Is(err, ErrInvalidLanguage) {
+	if _, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &bad, false, nil); !errors.Is(err, ErrInvalidLanguage) {
 		t.Fatalf("expected ErrInvalidLanguage, got %v", err)
 	}
 
@@ -737,14 +737,95 @@ func TestUserLanguagePreference(t *testing.T) {
 		t.Fatalf("UpsertHomeAssistantUser: %v", err)
 	}
 	nl := "nl"
-	if haUpdated, err := svc.UpdateAccount(ctx, haUser.ID, 0, "", "", "", "", nil, &nl); err != nil || haUpdated.Language != "nl" {
+	if haUpdated, err := svc.UpdateAccount(ctx, haUser.ID, 0, "", "", "", "", nil, &nl, false, nil); err != nil || haUpdated.Language != "nl" {
 		t.Fatalf("HA UpdateAccount language=nl: user=%+v err=%v", haUpdated, err)
 	}
 
 	// Resetting to empty string clears back to inherit default.
 	empty := ""
-	if reset, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &empty); err != nil || reset.Language != "" {
+	if reset, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, &empty, false, nil); err != nil || reset.Language != "" {
 		t.Fatalf("UpdateAccount reset language=\"\": user=%+v err=%v", reset, err)
+	}
+}
+
+func TestUserDefaultPrinterPreference(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	svc := NewService(conn)
+	ctx := context.Background()
+
+	now := db.NowUTC()
+	res, err := conn.Exec(`
+		INSERT INTO printers (name, driver, endpoint, enabled, created_at, updated_at)
+		VALUES ('Pantry', 'browser_pdf', '', 1, ?, ?)
+	`, now, now)
+	if err != nil {
+		t.Fatalf("insert printer: %v", err)
+	}
+	printerID, _ := res.LastInsertId()
+
+	u, err := svc.SetupAdmin(ctx, "admin@example.com", "password123")
+	if err != nil {
+		t.Fatalf("SetupAdmin: %v", err)
+	}
+	if u.DefaultPrinterID != nil {
+		t.Fatalf("expected nil DefaultPrinterID by default, got %v", *u.DefaultPrinterID)
+	}
+
+	// Set default printer.
+	updated, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, nil, true, &printerID)
+	if err != nil || updated.DefaultPrinterID == nil || *updated.DefaultPrinterID != printerID {
+		t.Fatalf("set DefaultPrinterID: user=%+v err=%v", updated, err)
+	}
+
+	// Omitted (set=false) preserves existing preference when updating theme.
+	updated, err = svc.UpdateAccount(ctx, u.ID, 0, "", "", "", ThemeDark, nil, nil, false, nil)
+	if err != nil || updated.DefaultPrinterID == nil || *updated.DefaultPrinterID != printerID {
+		t.Fatalf("omitted DefaultPrinterID changed: user=%+v err=%v", updated, err)
+	}
+
+	// Persists across ValidateToken, PAT auth, Authenticate, GetUser, GetUserByEmail, and ListUsers.
+	tok, _, err := svc.CreateSession(ctx, u.ID, SessionKindBearer, "test", "127.0.0.1", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if fromTok, _, err := svc.ValidateToken(ctx, tok); err != nil || fromTok.DefaultPrinterID == nil || *fromTok.DefaultPrinterID != printerID {
+		t.Fatalf("ValidateToken DefaultPrinterID=%+v err=%v", fromTok, err)
+	}
+	rawPAT, _, err := svc.CreateAPIToken(ctx, u.ID, "cli", nil)
+	if err != nil {
+		t.Fatalf("CreateAPIToken: %v", err)
+	}
+	if fromPAT, _, err := svc.ValidateToken(ctx, rawPAT); err != nil || fromPAT.DefaultPrinterID == nil || *fromPAT.DefaultPrinterID != printerID {
+		t.Fatalf("ValidateToken(PAT) DefaultPrinterID=%+v err=%v", fromPAT, err)
+	}
+	if fromAuth, err := svc.Authenticate(ctx, "admin@example.com", "password123"); err != nil || fromAuth.DefaultPrinterID == nil || *fromAuth.DefaultPrinterID != printerID {
+		t.Fatalf("Authenticate DefaultPrinterID=%+v err=%v", fromAuth, err)
+	}
+	if fromEmail, err := svc.GetUserByEmail(ctx, "admin@example.com"); err != nil || fromEmail.DefaultPrinterID == nil || *fromEmail.DefaultPrinterID != printerID {
+		t.Fatalf("GetUserByEmail DefaultPrinterID=%+v err=%v", fromEmail, err)
+	}
+	if users, err := svc.ListUsers(ctx); err != nil || len(users) != 1 || users[0].DefaultPrinterID == nil || *users[0].DefaultPrinterID != printerID {
+		t.Fatalf("ListUsers DefaultPrinterID=%+v err=%v", users, err)
+	}
+
+	// HA-managed user can update default printer.
+	haUser, err := svc.UpsertHomeAssistantUser(ctx, "ha-sub-printer", "hauser", "HA User", "")
+	if err != nil {
+		t.Fatalf("UpsertHomeAssistantUser: %v", err)
+	}
+	if haUpdated, err := svc.UpdateAccount(ctx, haUser.ID, 0, "", "", "", "", nil, nil, true, &printerID); err != nil || haUpdated.DefaultPrinterID == nil || *haUpdated.DefaultPrinterID != printerID {
+		t.Fatalf("HA UpdateAccount DefaultPrinterID: user=%+v err=%v", haUpdated, err)
+	}
+
+	// Explicitly clearing (set=true, nil) resets to NULL.
+	cleared, err := svc.UpdateAccount(ctx, u.ID, 0, "", "", "", "", nil, nil, true, nil)
+	if err != nil || cleared.DefaultPrinterID != nil {
+		t.Fatalf("clear DefaultPrinterID: user=%+v err=%v", cleared, err)
 	}
 }
 

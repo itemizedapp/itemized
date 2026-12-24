@@ -161,7 +161,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = fal
       )}
 
       {isAdmin && activeTab === "printing" && (
-        <LabelPrintingPanel demoMode={demoMode} onFlash={flash} onError={reportError} />
+        <LabelPrintingPanel settings={settings} demoMode={demoMode} onFlash={flash} onError={reportError} />
       )}
     </SectionNavLayout>
   );

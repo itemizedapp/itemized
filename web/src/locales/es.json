@@ -96,7 +96,13 @@
       "scannerCamera": "Cámara del escáner",
       "scannerCameraDescription": "Solo para este dispositivo. Elige Auto (activada en móvil, desactivada en escritorio), Sí (siempre activa) o No (desactivada para lectores Bluetooth/USB). El botón Cámara sigue disponible.",
       "scannerCameraAriaLabel": "Cámara del escáner",
-      "scannerCameraSaved": "Preferencia de cámara del escáner guardada en este dispositivo."
+      "scannerCameraSaved": "Preferencia de cámara del escáner guardada en este dispositivo.",
+      "defaultPrinter": "Impresora predeterminada",
+      "defaultPrinterDescription": "Elige qué impresora recibe tus impresiones de etiquetas cuando hay varias impresoras configuradas.",
+      "defaultPrinterHouseholdDefault": "Predeterminada del hogar ({{printer}})",
+      "defaultPrinterSaved": "Impresora predeterminada guardada.",
+      "defaultPrinterDemoNotice": "Impresora predeterminada actualizada localmente para esta sesión.",
+      "defaultPrinterSaveError": "Error al guardar la impresora predeterminada"
     },
     "general": {
       "defaultLanguage": "Idioma del hogar",
@@ -368,6 +374,17 @@
       "testFailed": "Falló la impresión de prueba",
       "testPrint": "Imprimir prueba",
       "deletePrinterAriaLabel": "Eliminar {{name}}",
+      "defaultsTitle": "Valores predeterminados de impresión",
+      "defaultsDescription": "Configura el modo de etiqueta predeterminado del hogar para nuevos productos y la impresora predeterminada cuando haya varias configuradas.",
+      "defaultLabelModeLabel": "Modo de etiqueta predeterminado",
+      "defaultLabelModeDescription": "Se aplica solo a productos nuevos. Los productos existentes conservan su modo guardado.",
+      "defaultLabelModeSaved": "Modo de etiqueta predeterminado guardado.",
+      "defaultLabelModeSaveError": "Error al guardar el modo de etiqueta predeterminado",
+      "defaultPrinterLabel": "Impresora predeterminada del hogar",
+      "defaultPrinterDescription": "Se usa para los miembros que no han elegido una impresora personal en los ajustes de la cuenta.",
+      "defaultPrinterSaved": "Impresora predeterminada del hogar guardada.",
+      "defaultPrinterSaveError": "Error al guardar la impresora predeterminada del hogar",
+      "defaultBadge": "Predeterminada",
       "designerTitle": "Diseñador de etiquetas",
       "entityTypes": {
         "item": "artículo",

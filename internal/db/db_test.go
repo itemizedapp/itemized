@@ -1857,3 +1857,54 @@ func TestMigration026PrinterRotation(t *testing.T) {
 		t.Fatalf("expected migrated rotation=0, got %d", rot)
 	}
 }
+
+func TestMigration027UserDefaultPrinter(t *testing.T) {
+	now := NowUTC()
+
+	conn, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open fresh DB: %v", err)
+	}
+	defer conn.Close()
+
+	res, err := conn.Exec(`
+		INSERT INTO users (email, password_hash, role, created_at, updated_at)
+		VALUES ('u@example.com', 'hash', 'member', ?, ?)
+	`, now, now)
+	if err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	userID, _ := res.LastInsertId()
+
+	var defaultPrinter sql.NullInt64
+	if err := conn.QueryRow(`SELECT default_printer_id FROM users WHERE id = ?`, userID).Scan(&defaultPrinter); err != nil {
+		t.Fatalf("select default_printer_id: %v", err)
+	}
+	if defaultPrinter.Valid {
+		t.Fatalf("expected NULL default_printer_id by default, got %d", defaultPrinter.Int64)
+	}
+
+	res, err = conn.Exec(`
+		INSERT INTO printers (name, driver, endpoint, created_at, updated_at)
+		VALUES ('Kitchen', 'browser_pdf', '', ?, ?)
+	`, now, now)
+	if err != nil {
+		t.Fatalf("insert printer: %v", err)
+	}
+	printerID, _ := res.LastInsertId()
+
+	if _, err := conn.Exec(`UPDATE users SET default_printer_id = ? WHERE id = ?`, printerID, userID); err != nil {
+		t.Fatalf("set user default_printer_id: %v", err)
+	}
+
+	// Deleting the referenced printer clears users.default_printer_id via ON DELETE SET NULL.
+	if _, err := conn.Exec(`DELETE FROM printers WHERE id = ?`, printerID); err != nil {
+		t.Fatalf("delete printer: %v", err)
+	}
+	if err := conn.QueryRow(`SELECT default_printer_id FROM users WHERE id = ?`, userID).Scan(&defaultPrinter); err != nil {
+		t.Fatalf("re-select default_printer_id: %v", err)
+	}
+	if defaultPrinter.Valid {
+		t.Fatalf("expected NULL default_printer_id after printer deletion, got %d", defaultPrinter.Int64)
+	}
+}

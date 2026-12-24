@@ -5435,5 +5435,155 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       expect(screen.queryByLabelText("Item measurement type")).not.toBeInTheDocument();
     });
   });
+
+  describe("Household default label print mode", () => {
+    it("resets Label Mode to default_label_print_mode on Create new product instead while preserving existing product mode", async () => {
+      const matchedProduct = {
+        id: 42,
+        name: "Mustard, Dijon",
+        category_id: 1,
+        category_name: "Condiments",
+        default_location_id: 1,
+        default_location_name: "Fridge",
+        use_average_for_due_date: false,
+        label_print_mode: "per_item",
+        manually_added_to_shopping_list: false,
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url === "/api/auth/status") {
+            return new Response(
+              JSON.stringify({
+                initialized: true,
+                oidc_enabled: false,
+                oidc_force: false,
+                printers_enabled: true,
+                default_label_print_mode: "none",
+                user: null,
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/scan/resolve") {
+            return new Response(JSON.stringify({ kind: "unknown", barcode: "041303001127" }), { status: 200 });
+          }
+          if (url === "/api/upc/lookup") {
+            return new Response(
+              JSON.stringify({
+                found: true,
+                result: { title: "Dijon Mustard", description: "Mustard", measurement: "12 oz" },
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/upc/classify") {
+            return new Response(
+              JSON.stringify({
+                classification: { product_name: "Mustard, Dijon", category_id: 1, matched_product_id: 42 },
+                matched_product: matchedProduct,
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/products/42") {
+            return new Response(JSON.stringify({ product: matchedProduct, variants: [] }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ products: [], categories: [], locations: [], store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer
+            open={true}
+            initialMode="purchase"
+            onClose={() => {}}
+            categories={[{ id: 1, name: "Condiments", parent_id: null, hierarchy_name: "Condiments" }]}
+            locations={[{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }]}
+          />
+        </QueryClientProvider>
+      );
+
+      const input = screen.getByLabelText("Barcode or search input");
+      fireEvent.change(input, { target: { value: "041303001127" } });
+      fireEvent.submit(input.closest("form")!);
+
+      // Existing LLM-matched product retains its own stored mode (per_item).
+      await waitFor(() => expect(screen.getByTestId("llm-matched-product-banner")).toBeInTheDocument());
+      expect(screen.getByLabelText("Label Mode")).toHaveValue("per_item");
+
+      // Switching to Create new product instead resets Label Mode to household default (none).
+      fireEvent.click(screen.getByRole("button", { name: "Create new product instead" }));
+      expect(screen.getByLabelText("Label Mode")).toHaveValue("none");
+    });
+
+    it("submits household default_label_print_mode when printers_enabled is false and Label Mode is hidden", async () => {
+      let purchaseBody: Record<string, unknown> | null = null;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init?: RequestInit) => {
+          if (url === "/api/auth/status") {
+            return new Response(
+              JSON.stringify({
+                initialized: true,
+                oidc_enabled: false,
+                oidc_force: false,
+                printers_enabled: false,
+                default_label_print_mode: "single",
+                user: null,
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/scan/resolve") {
+            return new Response(JSON.stringify({ kind: "unknown", barcode: "000012345678" }), { status: 200 });
+          }
+          if (url === "/api/upc/lookup") {
+            return new Response(JSON.stringify({ found: false }), { status: 200 });
+          }
+          if (url === "/api/workflows/purchase") {
+            purchaseBody = JSON.parse(String(init?.body || "{}")) as Record<string, unknown>;
+            return new Response(JSON.stringify({ product: { id: 10, name: "New Item" }, items: [{ id: 1 }] }), { status: 201 });
+          }
+          return new Response(JSON.stringify({ products: [], categories: [], locations: [], store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer
+            open={true}
+            initialMode="purchase"
+            onClose={() => {}}
+            categories={[{ id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry" }]}
+            locations={[{ id: 1, name: "Shelf", parent_id: null, is_freezer: false, hierarchy_name: "Shelf" }]}
+          />
+        </QueryClientProvider>
+      );
+
+      const input = screen.getByLabelText("Barcode or search input");
+      fireEvent.change(input, { target: { value: "000012345678" } });
+      fireEvent.submit(input.closest("form")!);
+
+      await screen.findByText("Create Product & Add Items");
+      expect(screen.queryByLabelText("Label Mode")).not.toBeInTheDocument();
+
+      fireEvent.change(screen.getByPlaceholderText("Product name"), { target: { value: "Crackers, Sea Salt" } });
+      fireEvent.click(screen.getByRole("button", { name: "New product category" }));
+      fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Pantry" }));
+      fireEvent.click(screen.getByRole("button", { name: "Purchase location" }));
+      fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Shelf" }));
+      fireEvent.click(screen.getByRole("button", { name: /Confirm & Add/i }));
+
+      await waitFor(() => expect(purchaseBody).not.toBeNull());
+      expect(purchaseBody).toMatchObject({
+        label_print_mode: "single",
+        new_product: { label_print_mode: "single" },
+      });
+    });
+  });
 });
 

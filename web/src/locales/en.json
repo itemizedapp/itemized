@@ -96,7 +96,13 @@
       "scannerCamera": "Scanner Camera",
       "scannerCameraDescription": "This device only. Choose Auto (mobile on, desktop off), On (always on), or Off (always off for Bluetooth/USB hardware scanners). The Camera button remains available.",
       "scannerCameraAriaLabel": "Scanner camera",
-      "scannerCameraSaved": "Scanner camera preference saved for this device."
+      "scannerCameraSaved": "Scanner camera preference saved for this device.",
+      "defaultPrinter": "Default Printer",
+      "defaultPrinterDescription": "Choose which printer receives your label prints when multiple printers are configured.",
+      "defaultPrinterHouseholdDefault": "Household default ({{printer}})",
+      "defaultPrinterSaved": "Default printer saved.",
+      "defaultPrinterDemoNotice": "Default printer updated locally for this session.",
+      "defaultPrinterSaveError": "Failed to save default printer"
     },
     "general": {
       "defaultLanguage": "Household Language",
@@ -368,6 +374,17 @@
       "testFailed": "Test print failed",
       "testPrint": "Test Print",
       "deletePrinterAriaLabel": "Delete {{name}}",
+      "defaultsTitle": "Label Printing Defaults",
+      "defaultsDescription": "Set the household default label mode for newly created products and the default printer when multiple printers are configured.",
+      "defaultLabelModeLabel": "Default Label Print Mode",
+      "defaultLabelModeDescription": "Applied only to newly created products. Existing products keep their saved label mode.",
+      "defaultLabelModeSaved": "Default label print mode saved.",
+      "defaultLabelModeSaveError": "Failed to save default label print mode",
+      "defaultPrinterLabel": "Household Default Printer",
+      "defaultPrinterDescription": "Used for household members who have not chosen a personal default printer in Account settings.",
+      "defaultPrinterSaved": "Household default printer saved.",
+      "defaultPrinterSaveError": "Failed to save household default printer",
+      "defaultBadge": "Default",
       "designerTitle": "Label Designer",
       "entityTypes": {
         "item": "item",

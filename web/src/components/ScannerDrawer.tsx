@@ -8,6 +8,7 @@ import {
   fetchCategoryFields,
   invalidateInventoryQueries,
   Item,
+  LabelPrintMode,
   Location,
   openPDFForPrint,
   PrintLabelResponse,
@@ -16,6 +17,7 @@ import {
   ShoppingState,
   StoreLayout,
   useCurrencyCode,
+  useDefaultLabelPrintMode,
   usePrintersEnabled,
   Variant,
 } from "../api";
@@ -198,6 +200,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const { t } = useTranslation();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
+  const defaultLabelPrintMode = useDefaultLabelPrintMode();
+  const defaultLabelPrintModeRef = useRef<LabelPrintMode>(defaultLabelPrintMode);
+  defaultLabelPrintModeRef.current = defaultLabelPrintMode;
+  const printModeManuallyEditedRef = useRef(false);
   const currencyCode = useCurrencyCode();
   const { openHelpForScreen } = useHelp();
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -281,7 +287,12 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [purchaseCustomFields, setPurchaseCustomFields] = useState<CustomFieldDraftMap>({});
   const [newProdCustomFields, setNewProdCustomFields] = useState<CustomFieldDraftMap>({});
   const [variantCustomFields, setVariantCustomFields] = useState<CustomFieldDraftMap>({});
-  const [purchasePrintMode, setPurchasePrintMode] = useState<"none" | "single" | "per_item">("per_item");
+  const [purchasePrintMode, setPurchasePrintMode] = useState<LabelPrintMode>(() => defaultLabelPrintMode);
+  useEffect(() => {
+    if (!purchaseProduct && !printModeManuallyEditedRef.current) {
+      setPurchasePrintMode(defaultLabelPrintMode);
+    }
+  }, [purchaseProduct, defaultLabelPrintMode]);
   const [submittingPurchase, setSubmittingPurchase] = useState(false);
   const [purchaseSearchHits, setPurchaseSearchHits] = useState<Product[]>([]);
   const [purchaseExistingQuery, setPurchaseExistingQuery] = useState("");
@@ -635,7 +646,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setSecondBarcodeQty(1);
     setVariantId(null);
     setShowVariantSection(false);
-    setPurchasePrintMode("per_item");
+    printModeManuallyEditedRef.current = false;
+    setPurchasePrintMode(defaultLabelPrintModeRef.current);
     setPurchaseSearchHits([]);
     setPurchaseExistingQuery("");
     setLlmMatchedProduct(null);
@@ -841,6 +853,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             p.default_due_days_on_freeze ?? null
           )
     );
+    printModeManuallyEditedRef.current = false;
     setPurchasePrintMode(p.label_print_mode);
     setPurchaseQty(Math.max(baseQty, unreviewedQty));
     if (!opts?.preserveScannedBarcode) {
@@ -948,7 +961,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setSecondBarcode("");
       setSecondBarcodeQty(1);
       setPurchaseQty(1);
-      setPurchasePrintMode("per_item");
+      printModeManuallyEditedRef.current = false;
+      setPurchasePrintMode(defaultLabelPrintModeRef.current);
       setShowVariantSection(true);
       setVariantId(null);
       setNewProdCatId(0);
@@ -1085,7 +1099,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setPurchaseCustomFields({});
     setNewProdCustomFields({});
     setVariantCustomFields({});
-    setPurchasePrintMode("per_item");
+    printModeManuallyEditedRef.current = false;
+    setPurchasePrintMode(defaultLabelPrintModeRef.current);
     setShowVariantSection(false);
     setNewProdName("");
     setNewProdCatId(0);
@@ -2130,6 +2145,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                       setPurchaseLocId(0);
                       setNewProdLocId(0);
                       setCreatingNew(true);
+                      printModeManuallyEditedRef.current = false;
+                      setPurchasePrintMode(defaultLabelPrintModeRef.current);
                       if (newProdCatId) applyCategoryDefaultLocation(newProdCatId);
                     }}
                     className="rounded-md border border-emerald-200 dark:border-emerald-400/40 bg-emerald-100 dark:bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-900 dark:text-emerald-100 hover:bg-emerald-100 dark:hover:bg-emerald-500/30"
@@ -2309,7 +2326,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   }}
                   disableDueDate={Boolean(purchaseProduct?.disable_due_date)}
                   labelPrintMode={purchasePrintMode}
-                  onLabelPrintModeChange={setPurchasePrintMode}
+                  onLabelPrintModeChange={(next) => {
+                    printModeManuallyEditedRef.current = true;
+                    setPurchasePrintMode(next);
+                  }}
                   goingToFreezer={goingToFreezer}
                   onGoingToFreezerChange={setGoingToFreezer}
                   defaultDueDaysOnFreeze={purchaseProduct?.default_due_days_on_freeze}

@@ -791,6 +791,10 @@ type productInput struct {
 }
 
 func (p *productInput) validate() error {
+	return p.validateWithDefault("per_item")
+}
+
+func (p *productInput) validateWithDefault(defaultPrintMode string) error {
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
 		return errors.New("name is required")
@@ -802,9 +806,13 @@ func (p *productInput) validate() error {
 		return errors.New("default_location_id is required")
 	}
 	if p.LabelPrintMode == "" {
-		p.LabelPrintMode = "per_item"
+		if isValidLabelPrintMode(defaultPrintMode) {
+			p.LabelPrintMode = defaultPrintMode
+		} else {
+			p.LabelPrintMode = "per_item"
+		}
 	}
-	if p.LabelPrintMode != "none" && p.LabelPrintMode != "single" && p.LabelPrintMode != "per_item" {
+	if !isValidLabelPrintMode(p.LabelPrintMode) {
 		return errors.New("invalid label_print_mode")
 	}
 	return domain.ValidateProductMeasurement(domain.Measurement{
@@ -1552,7 +1560,7 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		req.DefaultLocationID = resolvedLocID
 	}
-	if err := req.validate(); err != nil {
+	if err := req.validateWithDefault(s.defaultLabelPrintMode(r.Context())); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}

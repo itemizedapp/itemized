@@ -735,12 +735,17 @@ func TestShoppingListPutAwayLabelModes(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create browser_pdf printer failed: %d %s", rec.Code, rec.Body.String())
 	}
+	var pdfPrinterResp struct {
+		Printer PrinterRecord `json:"printer"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &pdfPrinterResp)
 
 	product := e.createProduct(t, map[string]any{
 		"name": "Label Mode Put Away", "label_print_mode": "per_item",
 	})
 	e.seedPending(t, product.ID, 2, "2026-11-20")
 
+	// With the LAN printer resolved first (no defaults), only LAN prints and pdf_urls is empty.
 	rec = doReq(t, e.h, http.MethodPost, "/api/shopping-list/"+itoa(product.ID)+"/put-away", map[string]any{
 		"quantity": 1, "label_print_mode": "single",
 	}, e.tok)
@@ -754,10 +759,17 @@ func TestShoppingListPutAwayLabelModes(t *testing.T) {
 	if len(fake.jobs) != 1 {
 		t.Fatalf("expected one product label for single mode, got %d jobs", len(fake.jobs))
 	}
-	if len(singleResp.PDFURLs) != 1 || !strings.Contains(singleResp.PDFURLs[0], "/api/labels/product/") {
-		t.Fatalf("expected product PDF URL for single mode, got %+v", singleResp.PDFURLs)
+	if len(singleResp.PDFURLs) != 0 {
+		t.Fatalf("expected no pdf_urls when resolved printer is LAN, got %+v", singleResp.PDFURLs)
 	}
 
+	// Switch household default to browser_pdf: per_item returns item PDF URL and sends zero LAN jobs.
+	rec = doReq(t, e.h, http.MethodPatch, "/api/settings", map[string]any{
+		"default_printer_id": pdfPrinterResp.Printer.ID,
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set browser_pdf default failed: %d %s", rec.Code, rec.Body.String())
+	}
 	rec = doReq(t, e.h, http.MethodPost, "/api/shopping-list/"+itoa(product.ID)+"/put-away", map[string]any{
 		"quantity": 1, "label_print_mode": "per_item",
 	}, e.tok)
@@ -768,11 +780,35 @@ func TestShoppingListPutAwayLabelModes(t *testing.T) {
 		PDFURLs []string `json:"pdf_urls"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &perItemResp)
-	if len(fake.jobs) != 2 {
-		t.Fatalf("expected an item label for per_item mode, got %d jobs", len(fake.jobs))
+	if len(fake.jobs) != 1 {
+		t.Fatalf("expected zero additional LAN jobs when resolved printer is browser_pdf, got %d jobs", len(fake.jobs))
 	}
 	if len(perItemResp.PDFURLs) != 1 || !strings.Contains(perItemResp.PDFURLs[0], "/api/labels/item/") {
 		t.Fatalf("expected item PDF URL for per_item mode, got %+v", perItemResp.PDFURLs)
+	}
+
+	// Also verify single-mode PDF URL when browser_pdf is resolved.
+	singleProd := e.createProduct(t, map[string]any{
+		"name": "Single PDF Put Away", "label_print_mode": "single",
+	})
+	e.seedPending(t, singleProd.ID, 1, "2026-11-20")
+	rec = doReq(t, e.h, http.MethodPost, "/api/shopping-list/"+itoa(singleProd.ID)+"/put-away", map[string]any{
+		"quantity": 1, "label_print_mode": "single",
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("single pdf put-away expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &singleResp)
+	if len(singleResp.PDFURLs) != 1 || !strings.Contains(singleResp.PDFURLs[0], "/api/labels/product/") {
+		t.Fatalf("expected product PDF URL for single mode, got %+v", singleResp.PDFURLs)
+	}
+
+	// Reset household default back to LAN for the printer-failure warning check.
+	rec = doReq(t, e.h, http.MethodPatch, "/api/settings", map[string]any{
+		"default_printer_id": nil,
+	}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear default printer failed: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// Printer failures are post-commit warnings, not rollbacks.
