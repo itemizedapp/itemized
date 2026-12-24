@@ -885,59 +885,89 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			ORDER BY p.name COLLATE NOCASE ASC`, "%"+q+"%")
 		}
 	} else {
-		cleanQ = domain.NormalizeSearchQuery(q)
-		if cleanQ == "" {
-			return []Product{}, nil
+		exactRows, exactErr := s.DB.QueryContext(ctx, `
+			SELECT DISTINCT v.product_id
+			FROM barcodes b
+			JOIN variants v ON v.id = b.variant_id
+			WHERE b.barcode = ?
+		`, q)
+		if exactErr != nil {
+			return nil, exactErr
 		}
-		keywords = domain.SearchKeywords(cleanQ)
-		fuzzyFilter = true
-		variantNames = make(map[int64][]string)
-		vnRows, vnErr := s.DB.QueryContext(ctx, `
-			SELECT product_id, name
-			FROM variants
-			WHERE name IS NOT NULL AND TRIM(name) != ''
-		`)
-		if vnErr != nil {
-			return nil, vnErr
-		}
-		for vnRows.Next() {
+		var exactMatchedIDs []any
+		for exactRows.Next() {
 			var pid int64
-			var vname string
-			if scanErr := vnRows.Scan(&pid, &vname); scanErr != nil {
+			if scanErr := exactRows.Scan(&pid); scanErr != nil {
+				exactRows.Close()
+				return nil, scanErr
+			}
+			exactMatchedIDs = append(exactMatchedIDs, pid)
+		}
+		exactErr = exactRows.Err()
+		exactRows.Close()
+		if exactErr != nil {
+			return nil, exactErr
+		}
+		if len(exactMatchedIDs) > 0 {
+			idPlaceholders := strings.TrimRight(strings.Repeat("?,", len(exactMatchedIDs)), ",")
+			rows, err = s.DB.QueryContext(ctx, selectProductCols+`
+			WHERE p.id IN (`+idPlaceholders+`)
+			ORDER BY p.name COLLATE NOCASE ASC`, exactMatchedIDs...)
+		} else {
+			cleanQ = domain.NormalizeSearchQuery(q)
+			if cleanQ == "" {
+				return []Product{}, nil
+			}
+			keywords = domain.SearchKeywords(cleanQ)
+			fuzzyFilter = true
+			variantNames = make(map[int64][]string)
+			vnRows, vnErr := s.DB.QueryContext(ctx, `
+				SELECT product_id, name
+				FROM variants
+				WHERE name IS NOT NULL AND TRIM(name) != ''
+			`)
+			if vnErr != nil {
+				return nil, vnErr
+			}
+			for vnRows.Next() {
+				var pid int64
+				var vname string
+				if scanErr := vnRows.Scan(&pid, &vname); scanErr != nil {
+					vnRows.Close()
+					return nil, scanErr
+				}
+				variantNames[pid] = append(variantNames[pid], vname)
+			}
+			if err := vnRows.Err(); err != nil {
 				vnRows.Close()
-				return nil, scanErr
+				return nil, err
 			}
-			variantNames[pid] = append(variantNames[pid], vname)
-		}
-		if err := vnRows.Err(); err != nil {
 			vnRows.Close()
-			return nil, err
-		}
-		vnRows.Close()
-		activeItemNames = make(map[int64][]string)
-		inRows, inErr := s.DB.QueryContext(ctx, `
-			SELECT product_id, name
-			FROM items
-			WHERE consumed_on_date IS NULL AND name IS NOT NULL AND TRIM(name) != ''
-		`)
-		if inErr != nil {
-			return nil, inErr
-		}
-		for inRows.Next() {
-			var pid int64
-			var iname string
-			if scanErr := inRows.Scan(&pid, &iname); scanErr != nil {
-				inRows.Close()
-				return nil, scanErr
+			activeItemNames = make(map[int64][]string)
+			inRows, inErr := s.DB.QueryContext(ctx, `
+				SELECT product_id, name
+				FROM items
+				WHERE consumed_on_date IS NULL AND name IS NOT NULL AND TRIM(name) != ''
+			`)
+			if inErr != nil {
+				return nil, inErr
 			}
-			activeItemNames[pid] = append(activeItemNames[pid], iname)
-		}
-		if err := inRows.Err(); err != nil {
+			for inRows.Next() {
+				var pid int64
+				var iname string
+				if scanErr := inRows.Scan(&pid, &iname); scanErr != nil {
+					inRows.Close()
+					return nil, scanErr
+				}
+				activeItemNames[pid] = append(activeItemNames[pid], iname)
+			}
+			if err := inRows.Err(); err != nil {
+				inRows.Close()
+				return nil, err
+			}
 			inRows.Close()
-			return nil, err
+			rows, err = s.DB.QueryContext(ctx, selectProductCols+` ORDER BY p.name COLLATE NOCASE ASC`)
 		}
-		inRows.Close()
-		rows, err = s.DB.QueryContext(ctx, selectProductCols+` ORDER BY p.name COLLATE NOCASE ASC`)
 	}
 	if err != nil {
 		return nil, err

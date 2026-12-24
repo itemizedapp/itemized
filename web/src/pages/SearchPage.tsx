@@ -43,6 +43,9 @@ export const SearchPage: React.FC = () => {
             state: { from: currentSearchUrl },
           });
         }}
+        onNavigate={(path) => {
+          navigate(path);
+        }}
       />
     </div>
   );

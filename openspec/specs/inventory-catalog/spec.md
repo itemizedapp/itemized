@@ -289,7 +289,7 @@ The system SHALL compute stock counts from unconsumed items (`consumed_on_date I
 - **THEN** products with `on_shopping_list = true` appear before products with `on_shopping_list = false`, with shopping-list products ordered by `low_stock_amount` descending (higher shortage first, manually added with no shortage after) and remaining ties broken by `name` ascending (case-insensitive)
 
 ### Requirement: Fuzzy product search
-The system SHALL support case-insensitive fuzzy and multi-word search on `GET /api/products?q=...`. Text queries SHALL strip punctuation, match via trigram similarity (`>= 0.3`), per-word typo similarity (`>= 0.4` for 3+ char tokens), or all-keyword substrings in any order, return empty if punctuation-only, and sort by tier (exact → prefix → whole-word → substring → fuzzy), similarity desc, then name asc (unless an explicit non-name `sort` of `category`, `location`, `stock`, `due_date`, or `shopping_list` is requested). Numeric 8–14 digit queries SHALL check barcodes first.
+The system SHALL support case-insensitive fuzzy and multi-word search on `GET /api/products?q=...`. Text queries SHALL strip punctuation, match via trigram similarity (`>= 0.3`), per-word typo similarity (`>= 0.4` for 3+ char tokens), or all-keyword substrings in any order, return empty if punctuation-only, and sort by tier (exact → prefix → whole-word → substring → fuzzy), similarity desc, then name asc (unless an explicit non-name `sort` of `category`, `location`, `stock`, `due_date`, or `shopping_list` is requested). Numeric 8–14 digit queries SHALL check barcodes first (including leading-zero-normalized UPC/EAN equivalents). For any non-empty query outside the 8–14 digit numeric path, the system SHALL also check for an exact trimmed match in `barcodes.barcode` before fuzzy text matching so non-8–14-digit or alphanumeric custom barcodes (such as Code128, Code39, or 6–7 digit codes) return their associated product(s) consistently with `POST /api/scan/resolve`, omitting `matched_variant_names` and `matched_item_names` when matched by barcode.
 
 #### Scenario: Partial substring product search
 - **WHEN** a user searches for a partial product name (e.g., `"cash"` for `"Nuts, Cashews, Whole"`)
@@ -322,6 +322,11 @@ The system SHALL support case-insensitive fuzzy and multi-word search on `GET /a
 #### Scenario: Barcode query matches associated product
 - **WHEN** a product has a variant with barcode `"012345678905"` and a user searches `GET /api/products?q=0012345678905` (13-digit EAN-13 with leading zero) or `q=012345678905`
 - **THEN** the system returns that product
+
+#### Scenario: Exact custom non-8-to-14-digit barcode matches associated product
+- **WHEN** a product has a variant with a custom barcode such as `"SKU-ABC-123"` or `"123456"` and a user requests `GET /api/products?status=all&q=SKU-ABC-123` or `GET /api/products?status=all&q=123456`
+- **THEN** the system returns that product with `matched_variant_names` and `matched_item_names` omitted
+- **AND** when no `barcodes.barcode` matches the trimmed query exactly, the system proceeds with normal fuzzy product, variant, and active item name search
 
 ### Requirement: Instance settings
 The system SHALL persist instance-wide configuration in `Setting` records, including `base_url`, `due_date_average_count`, `currency_code` (default `"USD"`), `audit_interval_days` (default `90`, `0..3650`), optional LLM settings, and optional OIDC settings. Updating settings (`PATCH /api/settings`) SHALL be restricted to administrators, and `audit_interval_days` SHALL be exposed in `GET /api/settings` and `GET /api/auth/status`.

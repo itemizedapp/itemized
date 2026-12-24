@@ -663,7 +663,14 @@
     "searchPlaceholder": "Produkte suchen...",
     "clearSearch": "Suche leeren",
     "closeQuickSearch": "Schnellsuche schließen",
-    "emptyPrompt": "Suche nach Produkt, Variante, eigenem Artikelnamen oder Barcode...",
+    "startCamera": "Mit Kamera scannen",
+    "stopCamera": "Kamera stoppen",
+    "openItemQr": "Artikel-Schnellaktion öffnen",
+    "openProductQr": "Produkt-Schnellaktion öffnen",
+    "openLocationQr": "Lagerort-Schnellaktion öffnen",
+    "resolveUuid": "Gescannte ID nachschlagen",
+    "resolvingId": "Schlägt gescannte ID nach...",
+    "emptyPrompt": "Suche nach Produkt, Variante, eigenem Artikelnamen, Barcode oder QR-Code...",
     "searching": "Sucht...",
     "resultsAriaLabel": "Suchergebnisse",
     "inStockCount": "{{count}} vorrätig",
@@ -677,7 +684,7 @@
     "title": "Schnellsuche",
     "hintNavigate": "Navigieren",
     "hintOpen": "Öffnen",
-    "footerScope": "Produkte, Varianten & benannte Artikel"
+    "footerScope": "Produkte, Varianten, Artikel, Barcodes & QR-Codes"
   },
   "actionMenu": {
     "closeActions": "Aktionen schließen"

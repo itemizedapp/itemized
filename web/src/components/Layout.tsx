@@ -773,6 +773,10 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
           setSearchOpen(false);
           navigate(`/products/${p.id}`);
         }}
+        onNavigate={(path) => {
+          setSearchOpen(false);
+          navigate(path);
+        }}
       />
 
       {/* Keyboard Shortcuts Help Modal */}

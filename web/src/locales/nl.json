@@ -663,7 +663,14 @@
     "searchPlaceholder": "Producten zoeken...",
     "clearSearch": "Zoekopdracht wissen",
     "closeQuickSearch": "Snel zoeken sluiten",
-    "emptyPrompt": "Zoek op product, variant, aangepaste artikelnaam of barcode...",
+    "startCamera": "Scannen met camera",
+    "stopCamera": "Camera stoppen",
+    "openItemQr": "Snelle actie voor artikel openen",
+    "openProductQr": "Snelle actie voor product openen",
+    "openLocationQr": "Snelle actie voor locatie openen",
+    "resolveUuid": "Gescande ID opzoeken",
+    "resolvingId": "Gescande ID opzoeken...",
+    "emptyPrompt": "Zoek op product, variant, artikelnaam, barcode of QR-code...",
     "searching": "Zoeken...",
     "resultsAriaLabel": "Zoekresultaten",
     "inStockCount": "{{count}} op voorraad",
@@ -677,7 +684,7 @@
     "title": "Snel zoeken",
     "hintNavigate": "Navigeren",
     "hintOpen": "Openen",
-    "footerScope": "Producten, varianten & benoemde artikelen"
+    "footerScope": "Producten, varianten, artikelen, barcodes & QR-codes"
   },
   "actionMenu": {
     "closeActions": "Acties sluiten"

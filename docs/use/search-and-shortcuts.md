@@ -22,6 +22,7 @@ Itemized matches product names, variant names, and active custom item names—in
 - **Mobile**: Tap the search icon in the top header on any screen to open global cross-status Quick Search without leaving the current page or crowding the bottom **Scan** dock.
 - **Inline list filter and `/search`**: Use the **Filter products...** input at the top of any inventory list to narrow the current view, or deep-link directly to `/search?q=...` (navigating back from a product detail page restores your query, results, and scroll position automatically).
 - **Rich results**: Matches show each product's category, location, stock count, due-date and shopping-list badges, and any matching variant or active custom item names (for example, `Pasta · Spaghetti 16 oz Box` or `Leftovers · Chicken Tortilla Soup`).
+- **Scanning barcodes and QR codes**: Quick Search accepts hardware scanner reads and includes an optional camera toggle (off by default on all devices) in the search header. Scanning an itemized label QR code (`/go/{i,p,l}/{id}`) or legacy UUID navigates straight to that label's quick-action page; scanning a retail or custom barcode populates the search bar so you can choose from matching results.
 
 ## Keyboard shortcuts
 

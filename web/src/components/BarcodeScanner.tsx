@@ -162,60 +162,56 @@ function normalizeScanDebounceKey(code: string): string {
   return code;
 }
 
-interface ScanFeedbackState {
+export interface ScanFeedbackState {
   id: number;
   overlay: ScanOverlayGeometry | null;
   source: ScanSource;
 }
 
-export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScannerProps>(({
-  onScan,
-  onScanCapture,
-  onInputChange,
-  placeholder,
+export interface BarcodeCameraViewfinderProps {
+  active?: boolean;
+  decodeLocked?: boolean;
+  allowQrCodes?: boolean;
+  onScan?: (value: string) => void;
+  onRawDecode?: (value: string, overlay: ScanOverlayGeometry | null) => void;
+  scanFeedback?: ScanFeedbackState | null;
+  className?: string;
+}
+
+export const BarcodeCameraViewfinder: React.FC<BarcodeCameraViewfinderProps> = ({
   active = true,
-  defaultCameraEnabled = false,
-  cameraEnabled: controlledCameraEnabled,
-  onCameraEnabledChange,
   decodeLocked = false,
   allowQrCodes = true,
-}, ref) => {
+  onScan,
+  onRawDecode,
+  scanFeedback: controlledScanFeedback,
+  className,
+}) => {
   const { t } = useTranslation();
-  const resolvedPlaceholder = placeholder ?? t("scanner.inputPlaceholder");
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  useImperativeHandle(
-    ref,
-    () => ({
-      focusInput: () => {
-        inputRef.current?.focus();
-      },
-    }),
-    []
-  );
   const streamRef = useRef<MediaStream | null>(null);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
-  const onScanCaptureRef = useRef(onScanCapture);
-  onScanCaptureRef.current = onScanCapture;
+  const onRawDecodeRef = useRef(onRawDecode);
+  onRawDecodeRef.current = onRawDecode;
   const decodeLockedRef = useRef(decodeLocked);
   decodeLockedRef.current = decodeLocked;
   const allowQrCodesRef = useRef(allowQrCodes);
   allowQrCodesRef.current = allowQrCodes;
-  const feedbackTimerRef = useRef<number | null>(null);
-  const feedbackSeqRef = useRef(0);
 
-  const [uncontrolledCameraEnabled, setUncontrolledCameraEnabled] = useState(defaultCameraEnabled);
-  const cameraEnabled = controlledCameraEnabled ?? uncontrolledCameraEnabled;
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const activeDeviceIdRef = useRef<string | null>(null);
   const [torchOn, setTorchOn] = useState(false);
   const [torchSupported, setTorchSupported] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [manualInput, setManualInput] = useState("");
-  const [scanFeedback, setScanFeedback] = useState<ScanFeedbackState | null>(null);
+  const [internalScanFeedback, setInternalScanFeedback] = useState<ScanFeedbackState | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+  const feedbackSeqRef = useRef(0);
   const lastCodeRef = useRef<{ code: string; at: number }>({ code: "", at: 0 });
+
+  const scanFeedback =
+    onRawDecode !== undefined ? (controlledScanFeedback ?? null) : internalScanFeedback;
 
   useEffect(() => {
     return () => {
@@ -228,7 +224,7 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!cameraEnabled || !video) return;
+    if (!active || !video) return;
     try {
       if (decodeLocked) {
         video.pause?.();
@@ -241,21 +237,13 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
     } catch {
       // Ignore playback errors in headless environments
     }
-  }, [decodeLocked, cameraEnabled]);
+  }, [decodeLocked, active]);
 
-  const triggerScanFeedback = (overlay: ScanOverlayGeometry | null, source: ScanSource) => {
-    if (feedbackTimerRef.current !== null) {
-      window.clearTimeout(feedbackTimerRef.current);
+  const handleDecode = (raw: string, overlay: ScanOverlayGeometry | null) => {
+    if (onRawDecodeRef.current) {
+      onRawDecodeRef.current(raw, overlay);
+      return;
     }
-    feedbackSeqRef.current += 1;
-    setScanFeedback({ id: feedbackSeqRef.current, overlay, source });
-    feedbackTimerRef.current = window.setTimeout(() => {
-      setScanFeedback(null);
-      feedbackTimerRef.current = null;
-    }, SCAN_FEEDBACK_DURATION_MS);
-  };
-
-  const emitScan = (raw: string, source: ScanSource, overlay: ScanOverlayGeometry | null) => {
     const code = raw.trim();
     if (!code) return;
     const now = Date.now();
@@ -266,13 +254,20 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
     lastCodeRef.current = { code: debounceKey, at: now };
     playScanChime();
     triggerHaptic();
-    triggerScanFeedback(overlay, source);
-    onScanCaptureRef.current?.({ code, source });
-    onScanRef.current(code);
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackSeqRef.current += 1;
+    setInternalScanFeedback({ id: feedbackSeqRef.current, overlay, source: "camera" });
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setInternalScanFeedback(null);
+      feedbackTimerRef.current = null;
+    }, SCAN_FEEDBACK_DURATION_MS);
+    onScanRef.current?.(code);
   };
 
   useEffect(() => {
-    if (!active || !cameraEnabled) return;
+    if (!active) return;
     let cancelled = false;
     let frameId: number | null = null;
     let wasmTimerId: number | null = null;
@@ -384,7 +379,7 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
                             { width: videoEl.clientWidth, height: videoEl.clientHeight }
                           )
                         : null;
-                      emitScan(hit.rawValue, "camera", overlay);
+                      handleDecode(hit.rawValue, overlay);
                     }
                   } catch {
                     // Ignore transient frame errors
@@ -448,7 +443,7 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
                     { width, height },
                     { width: el.clientWidth, height: el.clientHeight }
                   );
-                  emitScan(results[0].text, "camera", overlay);
+                  handleDecode(results[0].text, overlay);
                 }
               }
             } catch {
@@ -485,15 +480,7 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
       }
       setTorchOn(false);
     };
-  }, [active, cameraEnabled, selectedDeviceId]);
-
-  const toggleCamera = () => {
-    const next = !cameraEnabled;
-    if (controlledCameraEnabled === undefined) {
-      setUncontrolledCameraEnabled(next);
-    }
-    onCameraEnabledChange?.(next);
-  };
+  }, [active, selectedDeviceId]);
 
   const switchCamera = () => {
     if (devices.length <= 1) return;
@@ -519,6 +506,257 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
     }
   };
 
+  const spatialOverlay = scanFeedback?.overlay ?? null;
+  const reticleFallbackActive = Boolean(scanFeedback && !spatialOverlay);
+
+  return (
+    <div className={className ?? "relative overflow-hidden rounded-xl border border-slate-800 bg-black"}>
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        className="h-52 w-full object-cover"
+      />
+
+      {/* Subtle idle corner reticle + center-reticle fallback */}
+      <div
+        data-testid="scan-reticle"
+        data-reticle-active={reticleFallbackActive ? "true" : "false"}
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity duration-150 ${
+          spatialOverlay ? "opacity-25" : "opacity-100"
+        }`}
+      >
+        <div
+          className={`relative h-24 w-48 sm:w-56 ${
+            reticleFallbackActive ? "scan-reticle-snap" : ""
+          }`}
+        >
+          <span
+            className={`absolute left-0 top-0 h-4 w-4 rounded-tl-md border-l-2 border-t-2 transition-colors duration-150 ${
+              reticleFallbackActive
+                ? "border-emerald-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                : "border-white/45 drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]"
+            }`}
+          />
+          <span
+            className={`absolute right-0 top-0 h-4 w-4 rounded-tr-md border-r-2 border-t-2 transition-colors duration-150 ${
+              reticleFallbackActive
+                ? "border-emerald-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                : "border-white/45 drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]"
+            }`}
+          />
+          <span
+            className={`absolute bottom-0 left-0 h-4 w-4 rounded-bl-md border-b-2 border-l-2 transition-colors duration-150 ${
+              reticleFallbackActive
+                ? "border-emerald-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                : "border-white/45 drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]"
+            }`}
+          />
+          <span
+            className={`absolute bottom-0 right-0 h-4 w-4 rounded-br-md border-b-2 border-r-2 transition-colors duration-150 ${
+              reticleFallbackActive
+                ? "border-emerald-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                : "border-white/45 drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]"
+            }`}
+          />
+        </div>
+      </div>
+
+      {scanFeedback && spatialOverlay && (
+        <div
+          key={scanFeedback.id}
+          data-testid="scan-lockon-overlay"
+          data-lockon-mode="spatial"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10"
+        >
+          <svg
+            viewBox={`0 0 ${spatialOverlay.viewWidth} ${spatialOverlay.viewHeight}`}
+            className="h-full w-full overflow-visible"
+          >
+            <defs>
+              <filter
+                id={`scan-lockon-shadow-${scanFeedback.id}`}
+                x="-20%"
+                y="-20%"
+                width="140%"
+                height="140%"
+              >
+                <feDropShadow
+                  dx="0"
+                  dy="1"
+                  stdDeviation="2"
+                  floodColor="#000000"
+                  floodOpacity="0.8"
+                />
+              </filter>
+            </defs>
+            <polygon
+              points={spatialOverlay.corners
+                .map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+                .join(" ")}
+              className="scan-lockon-fill fill-emerald-400"
+            />
+            <g
+              className="scan-lockon-brackets"
+              filter={`url(#scan-lockon-shadow-${scanFeedback.id})`}
+            >
+              {buildCornerBracketPaths(spatialOverlay.corners).map((d, idx) => (
+                <path
+                  key={idx}
+                  d={d}
+                  fill="none"
+                  stroke="#34d399"
+                  strokeWidth={3.25}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              ))}
+            </g>
+          </svg>
+          <div
+            data-testid="scan-lockon-check"
+            className="scan-lockon-badge absolute flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg ring-2 ring-white/90"
+            style={{
+              left: `${spatialOverlay.badgePoint.x}px`,
+              top: `${spatialOverlay.badgePoint.y}px`,
+            }}
+          >
+            <Check className="h-3.5 w-3.5 stroke-[3]" />
+          </div>
+        </div>
+      )}
+
+      {scanFeedback && !spatialOverlay && (
+        <div
+          key={scanFeedback.id}
+          data-testid="scan-lockon-overlay"
+          data-lockon-mode="reticle"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10"
+        >
+          <div
+            data-testid="scan-lockon-check"
+            className="scan-lockon-badge absolute left-1/2 top-1/2 flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg ring-2 ring-white/90"
+          >
+            <Check className="h-4 w-4 stroke-[3]" />
+          </div>
+        </div>
+      )}
+
+      <div className="absolute right-2 top-2 z-20 flex gap-2">
+        {torchSupported && (
+          <button
+            type="button"
+            onClick={toggleTorch}
+            aria-label={t("scanner.toggleTorch")}
+            className="rounded-full bg-slate-900/80 p-2 text-slate-100 hover:bg-slate-800"
+          >
+            {torchOn ? <Flashlight className="h-4 w-4 text-amber-400" /> : <FlashlightOff className="h-4 w-4" />}
+          </button>
+        )}
+        {devices.length > 1 && (
+          <button
+            type="button"
+            onClick={switchCamera}
+            aria-label={t("scanner.switchCamera")}
+            className="rounded-full bg-slate-900/80 p-2 text-slate-100 hover:bg-slate-800"
+          >
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+      {cameraError && (
+        <div className="bg-rose-950/90 px-3 py-2 text-xs text-rose-200">{cameraError}</div>
+      )}
+    </div>
+  );
+};
+
+export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScannerProps>(({
+  onScan,
+  onScanCapture,
+  onInputChange,
+  placeholder,
+  active = true,
+  defaultCameraEnabled = false,
+  cameraEnabled: controlledCameraEnabled,
+  onCameraEnabledChange,
+  decodeLocked = false,
+  allowQrCodes = true,
+}, ref) => {
+  const { t } = useTranslation();
+  const resolvedPlaceholder = placeholder ?? t("scanner.inputPlaceholder");
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusInput: () => {
+        inputRef.current?.focus();
+      },
+    }),
+    []
+  );
+  const onScanRef = useRef(onScan);
+  onScanRef.current = onScan;
+  const onScanCaptureRef = useRef(onScanCapture);
+  onScanCaptureRef.current = onScanCapture;
+  const feedbackTimerRef = useRef<number | null>(null);
+  const feedbackSeqRef = useRef(0);
+
+  const [uncontrolledCameraEnabled, setUncontrolledCameraEnabled] = useState(defaultCameraEnabled);
+  const cameraEnabled = controlledCameraEnabled ?? uncontrolledCameraEnabled;
+  const [manualInput, setManualInput] = useState("");
+  const [scanFeedback, setScanFeedback] = useState<ScanFeedbackState | null>(null);
+  const lastCodeRef = useRef<{ code: string; at: number }>({ code: "", at: 0 });
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+        feedbackTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const triggerScanFeedback = (overlay: ScanOverlayGeometry | null, source: ScanSource) => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackSeqRef.current += 1;
+    setScanFeedback({ id: feedbackSeqRef.current, overlay, source });
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setScanFeedback(null);
+      feedbackTimerRef.current = null;
+    }, SCAN_FEEDBACK_DURATION_MS);
+  };
+
+  const emitScan = (raw: string, source: ScanSource, overlay: ScanOverlayGeometry | null) => {
+    const code = raw.trim();
+    if (!code) return;
+    const now = Date.now();
+    const debounceKey = normalizeScanDebounceKey(code);
+    if (lastCodeRef.current.code === debounceKey && now - lastCodeRef.current.at < 1500) {
+      return;
+    }
+    lastCodeRef.current = { code: debounceKey, at: now };
+    playScanChime();
+    triggerHaptic();
+    triggerScanFeedback(overlay, source);
+    onScanCaptureRef.current?.({ code, source });
+    onScanRef.current(code);
+  };
+
+  const toggleCamera = () => {
+    const next = !cameraEnabled;
+    if (controlledCameraEnabled === undefined) {
+      setUncontrolledCameraEnabled(next);
+    }
+    onCameraEnabledChange?.(next);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualInput.trim()) return;
@@ -527,8 +765,6 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
     onInputChange?.("");
   };
 
-  const spatialOverlay = scanFeedback?.overlay ?? null;
-  const reticleFallbackActive = Boolean(scanFeedback && !spatialOverlay);
   const inputHighlightActive = Boolean(scanFeedback && !cameraEnabled);
 
   return (
@@ -592,168 +828,13 @@ export const BarcodeScanner = React.forwardRef<BarcodeScannerHandle, BarcodeScan
       </form>
 
       {cameraEnabled && (
-        <div className="relative overflow-hidden rounded-xl border border-slate-800 bg-black">
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            className="h-52 w-full object-cover"
-          />
-
-          {/* Subtle idle corner reticle + center-reticle fallback */}
-          <div
-            data-testid="scan-reticle"
-            data-reticle-active={reticleFallbackActive ? "true" : "false"}
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity duration-150 ${
-              spatialOverlay ? "opacity-25" : "opacity-100"
-            }`}
-          >
-            <div
-              className={`relative h-24 w-48 sm:w-56 ${
-                reticleFallbackActive ? "scan-reticle-snap" : ""
-              }`}
-            >
-              <span
-                className={`absolute left-0 top-0 h-4 w-4 rounded-tl-md border-l-2 border-t-2 transition-colors duration-150 ${
-                  reticleFallbackActive
-                    ? "border-emerald-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
-                    : "border-white/45 drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]"
-                }`}
-              />
-              <span
-                className={`absolute right-0 top-0 h-4 w-4 rounded-tr-md border-r-2 border-t-2 transition-colors duration-150 ${
-                  reticleFallbackActive
-                    ? "border-emerald-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
-                    : "border-white/45 drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]"
-                }`}
-              />
-              <span
-                className={`absolute bottom-0 left-0 h-4 w-4 rounded-bl-md border-b-2 border-l-2 transition-colors duration-150 ${
-                  reticleFallbackActive
-                    ? "border-emerald-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
-                    : "border-white/45 drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]"
-                }`}
-              />
-              <span
-                className={`absolute bottom-0 right-0 h-4 w-4 rounded-br-md border-b-2 border-r-2 transition-colors duration-150 ${
-                  reticleFallbackActive
-                    ? "border-emerald-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
-                    : "border-white/45 drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]"
-                }`}
-              />
-            </div>
-          </div>
-
-          {scanFeedback && spatialOverlay && (
-            <div
-              key={scanFeedback.id}
-              data-testid="scan-lockon-overlay"
-              data-lockon-mode="spatial"
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-10"
-            >
-              <svg
-                viewBox={`0 0 ${spatialOverlay.viewWidth} ${spatialOverlay.viewHeight}`}
-                className="h-full w-full overflow-visible"
-              >
-                <defs>
-                  <filter
-                    id={`scan-lockon-shadow-${scanFeedback.id}`}
-                    x="-20%"
-                    y="-20%"
-                    width="140%"
-                    height="140%"
-                  >
-                    <feDropShadow
-                      dx="0"
-                      dy="1"
-                      stdDeviation="2"
-                      floodColor="#000000"
-                      floodOpacity="0.8"
-                    />
-                  </filter>
-                </defs>
-                <polygon
-                  points={spatialOverlay.corners
-                    .map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`)
-                    .join(" ")}
-                  className="scan-lockon-fill fill-emerald-400"
-                />
-                <g
-                  className="scan-lockon-brackets"
-                  filter={`url(#scan-lockon-shadow-${scanFeedback.id})`}
-                >
-                  {buildCornerBracketPaths(spatialOverlay.corners).map((d, idx) => (
-                    <path
-                      key={idx}
-                      d={d}
-                      fill="none"
-                      stroke="#34d399"
-                      strokeWidth={3.25}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  ))}
-                </g>
-              </svg>
-              <div
-                data-testid="scan-lockon-check"
-                className="scan-lockon-badge absolute flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg ring-2 ring-white/90"
-                style={{
-                  left: `${spatialOverlay.badgePoint.x}px`,
-                  top: `${spatialOverlay.badgePoint.y}px`,
-                }}
-              >
-                <Check className="h-3.5 w-3.5 stroke-[3]" />
-              </div>
-            </div>
-          )}
-
-          {scanFeedback && !spatialOverlay && (
-            <div
-              key={scanFeedback.id}
-              data-testid="scan-lockon-overlay"
-              data-lockon-mode="reticle"
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-10"
-            >
-              <div
-                data-testid="scan-lockon-check"
-                className="scan-lockon-badge absolute left-1/2 top-1/2 flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg ring-2 ring-white/90"
-              >
-                <Check className="h-4 w-4 stroke-[3]" />
-              </div>
-            </div>
-          )}
-
-          <div className="absolute right-2 top-2 z-20 flex gap-2">
-            {torchSupported && (
-              <button
-                type="button"
-                onClick={toggleTorch}
-                aria-label={t("scanner.toggleTorch")}
-                className="rounded-full bg-slate-900/80 p-2 text-slate-100 hover:bg-slate-800"
-              >
-                {torchOn ? <Flashlight className="h-4 w-4 text-amber-400" /> : <FlashlightOff className="h-4 w-4" />}
-              </button>
-            )}
-            {devices.length > 1 && (
-              <button
-                type="button"
-                onClick={switchCamera}
-                aria-label={t("scanner.switchCamera")}
-                className="rounded-full bg-slate-900/80 p-2 text-slate-100 hover:bg-slate-800"
-              >
-                <RefreshCw className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-          {cameraError && (
-            <div className="bg-rose-950/90 px-3 py-2 text-xs text-rose-200">{cameraError}</div>
-          )}
-        </div>
+        <BarcodeCameraViewfinder
+          active={active && cameraEnabled}
+          decodeLocked={decodeLocked}
+          allowQrCodes={allowQrCodes}
+          scanFeedback={scanFeedback}
+          onRawDecode={(raw, overlay) => emitScan(raw, "camera", overlay)}
+        />
       )}
     </div>
   );

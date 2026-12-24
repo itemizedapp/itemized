@@ -277,4 +277,43 @@ describe("SearchPage", () => {
     expect(options).toHaveLength(1);
     expect(options[0]).toHaveTextContent("Pasta · Spaghetti 16 oz Box");
   });
+
+  it("shows direct QR action on /search?q=<qr-url> without auto-redirect loop and navigates on click or Enter", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ products: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qrUrl = "https://my.itemizedapp.com/go/i/42";
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={[`/search?q=${encodeURIComponent(qrUrl)}`]}>
+          <LocationAndBackControls />
+          <Routes>
+            <Route path="/search" element={<SearchPage />} />
+            <Route path="/go/:kind/:id" element={<div>QR Action Target</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // Does not auto-redirect on mount/reload and skips /api/products
+    expect(screen.getByTestId("current-url").textContent).toBe(`/search?q=${encodeURIComponent(qrUrl)}`);
+    expect(screen.queryByText("QR Action Target")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const option = screen.getByRole("option");
+    expect(option).toHaveTextContent("Open item quick action");
+    expect(option).toHaveTextContent("/go/i/42");
+
+    fireEvent.click(option);
+    await waitFor(() => expect(screen.getByTestId("current-url").textContent).toBe("/go/i/42"));
+    expect(screen.getByText("QR Action Target")).toBeInTheDocument();
+
+    // Navigating back stays on /search?q=... without looping back to /go/i/42
+    fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("current-url").textContent).toBe(`/search?q=${encodeURIComponent(qrUrl)}`)
+    );
+    expect(screen.queryByText("QR Action Target")).not.toBeInTheDocument();
+  });
 });

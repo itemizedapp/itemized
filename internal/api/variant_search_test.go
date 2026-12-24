@@ -189,3 +189,86 @@ func TestVariantSearch(t *testing.T) {
 		t.Fatalf("expected /api/resolve to stay product-name-only, got %+v", resolveResp.Candidates)
 	}
 }
+
+func TestExactCustomBarcodeSearch(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	srv := NewServer(conn, nil)
+	h := srv.Handler()
+
+	rec := doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{
+		"email": "admin@home.local", "password": "password123",
+	}, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "admin@home.local", "password": "password123", "mode": "bearer",
+	}, "")
+	var loginResp struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
+	tok := loginResp.Token
+
+	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, tok)
+	var catResp struct{ Category Category }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Kitchen"}, tok)
+	var locResp struct{ Location Location }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locResp)
+
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name": "Coffee Beans", "category_id": catResp.Category.ID,
+		"default_location_id": locResp.Location.ID, "label_print_mode": "none",
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create product: %d %s", rec.Code, rec.Body.String())
+	}
+	var prodResp struct{ Product Product }
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodResp)
+	coffee := prodResp.Product
+
+	rec = doReq(t, h, http.MethodPost, "/api/products/"+itoa(coffee.ID)+"/variants", map[string]any{
+		"name": "Whole Bean 1 lb",
+		"barcodes": []map[string]any{
+			{"barcode": "SKU-ABC-123", "default_quantity": 1},
+			{"barcode": "123456", "default_quantity": 1},
+		},
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create variant: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Exact custom alphanumeric and short numeric barcodes match without child-match metadata.
+	for _, code := range []string{"SKU-ABC-123", "123456"} {
+		rec = doReq(t, h, http.MethodGet, "/api/products?status=all&q="+code, nil, tok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("search %q: %d %s", code, rec.Code, rec.Body.String())
+		}
+		body := rec.Body.String()
+		if strings.Contains(body, "matched_variant_names") || strings.Contains(body, "matched_item_names") {
+			t.Fatalf("expected barcode query %q to omit matched_*_names, got %s", code, body)
+		}
+		var resp struct{ Products []Product }
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if len(resp.Products) != 1 || resp.Products[0].ID != coffee.ID {
+			t.Fatalf("expected Coffee Beans for barcode %q, got %+v", code, resp.Products)
+		}
+	}
+
+	// Unmatched non-8-14-digit queries still fall through to fuzzy search.
+	rec = doReq(t, h, http.MethodGet, "/api/products?status=all&q=cofee", nil, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("fuzzy search: %d %s", rec.Code, rec.Body.String())
+	}
+	var fuzzyResp struct{ Products []Product }
+	_ = json.Unmarshal(rec.Body.Bytes(), &fuzzyResp)
+	if len(fuzzyResp.Products) != 1 || fuzzyResp.Products[0].ID != coffee.ID {
+		t.Fatalf("expected Coffee Beans for fuzzy query, got %+v", fuzzyResp.Products)
+	}
+}

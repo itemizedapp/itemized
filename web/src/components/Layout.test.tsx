@@ -1008,6 +1008,15 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
 
     expect(screen.queryByRole("dialog", { name: "Quick Search" })).not.toBeInTheDocument();
     expect(screen.getByTestId("current-url").textContent).toBe("/products/8");
+
+    // Scanning an itemized QR URL in Quick Search closes the modal and navigates straight to /go/{i,p,l}/{token}
+    fireEvent.keyDown(window, { key: "/" });
+    const qrInput = screen.getByPlaceholderText("Search products...");
+    fireEvent.change(qrInput, { target: { value: "https://itemized.local/go/i/42" } });
+    fireEvent.keyDown(qrInput, { key: "Enter" });
+
+    expect(screen.queryByRole("dialog", { name: "Quick Search" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("current-url").textContent).toBe("/go/i/42");
   });
 
   it("shows admin-only sidebar update indicator with per-version localStorage dismissal", async () => {

@@ -1,7 +1,23 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+const { prepareZXingModuleMock, readBarcodesMock } = vi.hoisted(() => ({
+  prepareZXingModuleMock: vi.fn(),
+  readBarcodesMock: vi.fn(),
+}));
+
+vi.mock("zxing-wasm/reader", () => ({
+  prepareZXingModule: prepareZXingModuleMock,
+  readBarcodes: readBarcodesMock,
+}));
+
+vi.mock("zxing-wasm/reader/zxing_reader.wasm?url", () => ({
+  default: "/assets/zxing_reader-test.wasm",
+}));
+
 import { QuickSearchContent, QuickSearchModal } from "./QuickSearch";
+import { SCANNER_CAMERA_DEFAULT_STORAGE_KEY } from "../utils/scannerPreferences";
 import { Product } from "../api";
 
 function makeProduct(overrides: Partial<Product>): Product {
@@ -42,6 +58,16 @@ function makeProduct(overrides: Partial<Product>): Product {
 describe("QuickSearch", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
+    prepareZXingModuleMock.mockReset();
+    prepareZXingModuleMock.mockResolvedValue({});
+    readBarcodesMock.mockReset();
+    readBarcodesMock.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
   });
 
   it("renders rich metadata, status badges, matched item names with truncation, iOS-safe input, and no bulk/merge controls", async () => {
@@ -277,15 +303,16 @@ describe("QuickSearch", () => {
 
     const input = screen.getByPlaceholderText("Search products...") as HTMLInputElement;
 
-    // Empty modal renders only Close Quick Search
-    expect(screen.getAllByRole("button")).toHaveLength(1);
+    // Empty modal renders the camera toggle and a single trailing Close Quick Search button
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Scan with camera" })).toBeInTheDocument();
     const initialBtn = screen.getByRole("button", { name: "Close Quick Search" });
     expect(initialBtn).toHaveAttribute("title", "Close Quick Search");
     expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
 
-    // Non-empty text shows only Clear search in the same fixed slot
+    // Non-empty text keeps the camera toggle and only Clear search in the fixed X slot
     fireEvent.change(input, { target: { value: "milk" } });
-    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getAllByRole("button")).toHaveLength(2);
     const clearBtn = screen.getByRole("button", { name: "Clear search" });
     expect(clearBtn).toHaveAttribute("title", "Clear search");
     expect(screen.queryByRole("button", { name: "Close Quick Search" })).not.toBeInTheDocument();
@@ -303,10 +330,10 @@ describe("QuickSearch", () => {
     fireEvent.click(closeBtn);
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    // Whitespace-only input also renders only Clear search and clears first
+    // Whitespace-only input also renders only Clear search (plus camera toggle) and clears first
     onClose.mockClear();
     fireEvent.change(input, { target: { value: "   " } });
-    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getAllByRole("button")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Close Quick Search" })).not.toBeInTheDocument();
     const whitespaceClearBtn = screen.getByRole("button", { name: "Clear search" });
     expect(whitespaceClearBtn).toHaveAttribute("title", "Clear search");
@@ -321,5 +348,249 @@ describe("QuickSearch", () => {
     fireEvent.change(input, { target: { value: "milk" } });
     fireEvent.keyDown(input, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("detects itemized QR URLs without calling /api/products and navigates on Enter or click", () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ products: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onNavigate = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <QuickSearchModal
+          open={true}
+          onClose={vi.fn()}
+          onSelectProduct={vi.fn()}
+          onNavigate={onNavigate}
+        />
+      </QueryClientProvider>
+    );
+
+    const input = screen.getByPlaceholderText("Search products...");
+    fireEvent.change(input, { target: { value: "https://my.itemizedapp.com/go/i/42" } });
+
+    // Does not auto-redirect on input change and skips /api/products
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByText("No products match this search.")).not.toBeInTheDocument();
+
+    const option = screen.getByRole("option");
+    expect(option).toHaveTextContent("Open item quick action");
+    expect(option).toHaveTextContent("/go/i/42");
+    expect(option).toHaveAttribute("aria-selected", "true");
+
+    // Clicking the option navigates straight to the extracted /go path
+    fireEvent.click(option);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith("/go/i/42");
+
+    // Enter navigates for product and subpath location QR URLs as well
+    fireEvent.change(input, { target: { value: "https://other.example/itemized/go/l/3" } });
+    const locOption = screen.getByRole("option");
+    expect(locOption).toHaveTextContent("Open location quick action");
+    expect(locOption).toHaveTextContent("/go/l/3");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onNavigate).toHaveBeenCalledWith("/go/l/3");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("resolves bare legacy UUIDs via /api/scan/resolve on Enter and shows no-matches when unknown", async () => {
+    const knownUuid = "11111111-2222-3333-4444-555555555555";
+    const unknownUuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/scan/resolve") {
+        const body = JSON.parse(String(init?.body || "{}")) as { input?: string };
+        if (body.input === knownUuid) {
+          return new Response(
+            JSON.stringify({ kind: "product", product: makeProduct({ id: 77, name: "Oats" }), items: [] }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ kind: "unknown", input: body.input }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ products: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onNavigate = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <QuickSearchModal
+          open={true}
+          onClose={vi.fn()}
+          onSelectProduct={vi.fn()}
+          onNavigate={onNavigate}
+        />
+      </QueryClientProvider>
+    );
+
+    const input = screen.getByPlaceholderText("Search products...");
+    fireEvent.change(input, { target: { value: knownUuid } });
+    expect(screen.getByRole("option")).toHaveTextContent("Look up scanned ID");
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith("/go/p/77"));
+
+    fireEvent.change(input, { target: { value: unknownUuid } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("No products match this search.")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("/api/products"),
+      expect.anything()
+    );
+  });
+
+  it("keeps camera OFF by default even when Scanner Camera is On, scans QR and barcodes, and cleans up stream/timer on Escape", async () => {
+    window.localStorage.setItem(SCANNER_CAMERA_DEFAULT_STORAGE_KEY, "on");
+
+    const stopTrack = vi.fn();
+    const mockStream = {
+      getTracks: () => [{ stop: stopTrack }],
+      getVideoTracks: () => [{ stop: stopTrack, getSettings: () => ({}), getCapabilities: () => ({}) }],
+    };
+    const getUserMedia = vi.fn(async () => mockStream);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia,
+        enumerateDevices: vi.fn(async () => []),
+      },
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, "play", {
+      configurable: true,
+      value: vi.fn(async () => {}),
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, "pause", {
+      configurable: true,
+      value: vi.fn(),
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, "readyState", {
+      configurable: true,
+      get: () => 2,
+    });
+
+    let detectedValues: Array<{ rawValue: string; format: string }> = [];
+    class FakeBarcodeDetector {
+      static async getSupportedFormats() {
+        return ["qr_code", "upc_a", "code_128"];
+      }
+      async detect() {
+        const next = detectedValues;
+        detectedValues = [];
+        return next;
+      }
+    }
+    (window as unknown as { BarcodeDetector: unknown }).BarcodeDetector = FakeBarcodeDetector;
+
+    let rafCb: FrameRequestCallback | null = null;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafCb = cb;
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.startsWith("/api/products?status=all&q=012345678905")) {
+        return new Response(
+          JSON.stringify({ products: [makeProduct({ id: 55, name: "Whole Milk" })] }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ products: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onNavigate = vi.fn();
+    const onClose = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <QuickSearchModal
+          open={true}
+          onClose={onClose}
+          onSelectProduct={vi.fn()}
+          onNavigate={onNavigate}
+        />
+      </QueryClientProvider>
+    );
+
+    // Camera starts OFF even though localStorage Scanner Camera is "on"
+    expect(getUserMedia).not.toHaveBeenCalled();
+    const camBtn = screen.getByRole("button", { name: "Scan with camera" });
+    expect(camBtn).toHaveAttribute("aria-pressed", "false");
+
+    // 1. Scanning a retail barcode stops the camera and populates the search query with results
+    fireEvent.click(camBtn);
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(rafCb).not.toBeNull());
+
+    detectedValues = [{ rawValue: "012345678905", format: "upc_a" }];
+    await act(async () => {
+      await (rafCb as FrameRequestCallback)(0);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 260));
+    });
+
+    await waitFor(() =>
+      expect((screen.getByPlaceholderText("Search products...") as HTMLInputElement).value).toBe(
+        "012345678905"
+      )
+    );
+    expect(screen.getByRole("button", { name: "Scan with camera" })).toHaveAttribute("aria-pressed", "false");
+    expect(stopTrack).toHaveBeenCalled();
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+
+    // 2. Scanning an itemized QR code navigates directly after the lock-on hold
+    rafCb = null;
+    fireEvent.click(screen.getByRole("button", { name: "Scan with camera" }));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(rafCb).not.toBeNull());
+
+    detectedValues = [{ rawValue: "https://itemized.local/go/i/9", format: "qr_code" }];
+    await act(async () => {
+      await (rafCb as FrameRequestCallback)(0);
+    });
+    expect(onNavigate).not.toHaveBeenCalled();
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith("/go/i/9"), { timeout: 1000 });
+
+    // 3. Pressing Escape during a pending QR lock-on hold stops the stream and cancels navigation
+    onNavigate.mockClear();
+    onClose.mockClear();
+    stopTrack.mockClear();
+    rafCb = null;
+    fireEvent.click(screen.getByRole("button", { name: "Scan with camera" }));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(rafCb).not.toBeNull());
+
+    detectedValues = [{ rawValue: "https://itemized.local/go/p/88", format: "qr_code" }];
+    await act(async () => {
+      await (rafCb as FrameRequestCallback)(0);
+    });
+    fireEvent.keyDown(screen.getByPlaceholderText("Search products..."), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <QuickSearchModal
+          open={false}
+          onClose={onClose}
+          onSelectProduct={vi.fn()}
+          onNavigate={onNavigate}
+        />
+      </QueryClientProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 260));
+    });
+    expect(stopTrack).toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
   });
 });

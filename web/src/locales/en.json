@@ -663,7 +663,14 @@
     "searchPlaceholder": "Search products...",
     "clearSearch": "Clear search",
     "closeQuickSearch": "Close Quick Search",
-    "emptyPrompt": "Search by product, variant, custom item name, or barcode...",
+    "startCamera": "Scan with camera",
+    "stopCamera": "Stop camera",
+    "openItemQr": "Open item quick action",
+    "openProductQr": "Open product quick action",
+    "openLocationQr": "Open location quick action",
+    "resolveUuid": "Look up scanned ID",
+    "resolvingId": "Looking up scanned ID...",
+    "emptyPrompt": "Search by product, variant, custom item name, barcode, or QR code...",
     "searching": "Searching...",
     "resultsAriaLabel": "Search results",
     "inStockCount": "{{count}} in stock",
@@ -677,7 +684,7 @@
     "title": "Quick Search",
     "hintNavigate": "Navigate",
     "hintOpen": "Open",
-    "footerScope": "Products, variants & named items"
+    "footerScope": "Products, variants, named items, barcodes & QR codes"
   },
   "actionMenu": {
     "closeActions": "Close actions"
