@@ -354,6 +354,8 @@
       "printerDpiAriaLabel": "Drucker-DPI",
       "dpiOption": "{{dpi}} DPI",
       "mediaTypeAriaLabel": "Medientyp",
+      "rotationAriaLabel": "Etikettendrehung",
+      "rotationOption": "{{degrees}}°",
       "mediaDieCut": "Einzeletikett",
       "mediaContinuous": "Endlosrolle",
       "savePrinter": "Drucker speichern",
@@ -373,6 +375,7 @@
         "location": "Lagerort"
       },
       "livePreview": "Live-Vorschau ({{width}} × {{height}} mm @ {{dpi}} DPI)",
+      "livePreviewRotated": "Live-Vorschau ({{width}} × {{height}} mm @ {{dpi}} DPI · {{rotation}}°)",
       "previewLabelSizeAriaLabel": "Etikettengröße für Vorschau",
       "configuredPrintersGroup": "Eingerichtete Drucker",
       "sizePresetsGroup": "Größenvorlagen",

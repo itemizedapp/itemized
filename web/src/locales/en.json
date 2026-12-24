@@ -354,6 +354,8 @@
       "printerDpiAriaLabel": "Printer DPI",
       "dpiOption": "{{dpi}} DPI",
       "mediaTypeAriaLabel": "Media type",
+      "rotationAriaLabel": "Label rotation",
+      "rotationOption": "{{degrees}}°",
       "mediaDieCut": "Die-Cut",
       "mediaContinuous": "Continuous",
       "savePrinter": "Save Printer",
@@ -373,6 +375,7 @@
         "location": "location"
       },
       "livePreview": "Live Preview ({{width}} × {{height}} mm @ {{dpi}} DPI)",
+      "livePreviewRotated": "Live Preview ({{width}} × {{height}} mm @ {{dpi}} DPI · {{rotation}}°)",
       "previewLabelSizeAriaLabel": "Preview label size",
       "configuredPrintersGroup": "Configured Printers",
       "sizePresetsGroup": "Size Presets",

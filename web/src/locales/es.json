@@ -354,6 +354,8 @@
       "printerDpiAriaLabel": "DPI de impresora",
       "dpiOption": "{{dpi}} DPI",
       "mediaTypeAriaLabel": "Tipo de rollo",
+      "rotationAriaLabel": "Rotación de etiqueta",
+      "rotationOption": "{{degrees}}°",
       "mediaDieCut": "Troquelada",
       "mediaContinuous": "Continua",
       "savePrinter": "Guardar impresora",
@@ -373,6 +375,7 @@
         "location": "ubicación"
       },
       "livePreview": "Vista previa ({{width}} × {{height}} mm @ {{dpi}} DPI)",
+      "livePreviewRotated": "Vista previa ({{width}} × {{height}} mm @ {{dpi}} DPI · {{rotation}}°)",
       "previewLabelSizeAriaLabel": "Tamaño de etiqueta de vista previa",
       "configuredPrintersGroup": "Impresoras configuradas",
       "sizePresetsGroup": "Tamaños predefinidos",

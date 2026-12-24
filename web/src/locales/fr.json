@@ -354,6 +354,8 @@
       "printerDpiAriaLabel": "Résolution DPI",
       "dpiOption": "{{dpi}} DPI",
       "mediaTypeAriaLabel": "Type de support",
+      "rotationAriaLabel": "Rotation de l'étiquette",
+      "rotationOption": "{{degrees}}°",
       "mediaDieCut": "Prédécoupé",
       "mediaContinuous": "Continu",
       "savePrinter": "Enregistrer",
@@ -373,6 +375,7 @@
         "location": "emplacement"
       },
       "livePreview": "Aperçu en direct ({{width}} × {{height}} mm à {{dpi}} DPI)",
+      "livePreviewRotated": "Aperçu en direct ({{width}} × {{height}} mm à {{dpi}} DPI · {{rotation}}°)",
       "previewLabelSizeAriaLabel": "Taille d'aperçu de l'étiquette",
       "configuredPrintersGroup": "Imprimantes configurées",
       "sizePresetsGroup": "Formats prédéfinis",

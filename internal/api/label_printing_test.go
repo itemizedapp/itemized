@@ -638,3 +638,157 @@ func TestBatchPrintLogsErrorsAndContinuesRemainingLabels(t *testing.T) {
 		t.Fatalf("expected server-side log of print failure and batch summary, got: %q", logged)
 	}
 }
+
+func TestPrinterRotationAPI(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	srv := NewServer(conn, fstest.MapFS{
+		"index.html": {Data: []byte("<!doctype html><html><body>spa</body></html>")},
+	})
+	h := srv.Handler()
+
+	doReq(t, h, http.MethodPost, "/api/auth/setup", map[string]any{"email": "admin@home.local", "password": "password123"}, "")
+	rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]any{"email": "admin@home.local", "password": "password123", "mode": "bearer"}, "")
+	var login struct{ Token string `json:"token"` }
+	_ = json.Unmarshal(rec.Body.Bytes(), &login)
+	tok := login.Token
+
+	// 1. Default rotation is 0 when omitted.
+	rec = doReq(t, h, http.MethodPost, "/api/printers", map[string]any{
+		"name": "Default PDF", "driver": "browser_pdf",
+		"label_width_mm": 62, "label_height_mm": 100, "dpi": 300,
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create default printer: %d %s", rec.Code, rec.Body.String())
+	}
+	var createdDef struct{ Printer PrinterRecord }
+	_ = json.Unmarshal(rec.Body.Bytes(), &createdDef)
+	if createdDef.Printer.Rotation != 0 {
+		t.Fatalf("expected default rotation 0, got %d", createdDef.Printer.Rotation)
+	}
+
+	// 2. Create printer with rotation 90.
+	rec = doReq(t, h, http.MethodPost, "/api/printers", map[string]any{
+		"name": "Rotated QL", "driver": "browser_pdf",
+		"label_width_mm": 62, "label_height_mm": 100, "dpi": 300, "rotation": 90,
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create rotated printer: %d %s", rec.Code, rec.Body.String())
+	}
+	var createdRot struct{ Printer PrinterRecord }
+	_ = json.Unmarshal(rec.Body.Bytes(), &createdRot)
+	if createdRot.Printer.Rotation != 90 {
+		t.Fatalf("expected rotation 90, got %d", createdRot.Printer.Rotation)
+	}
+	rotID := createdRot.Printer.ID
+
+	// 3. List printers returns rotation.
+	rec = doReq(t, h, http.MethodGet, "/api/printers", nil, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list printers: %d", rec.Code)
+	}
+	var listResp struct{ Printers []PrinterRecord }
+	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
+	found := false
+	for _, p := range listResp.Printers {
+		if p.ID == rotID {
+			found = true
+			if p.Rotation != 90 {
+				t.Fatalf("list returned rotation %d, want 90", p.Rotation)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("rotated printer not in list")
+	}
+
+	// 4. PATCH updates rotation to 270, and omitting rotation preserves 270.
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/printers/%d", rotID), map[string]any{
+		"name": "Rotated QL", "driver": "browser_pdf", "rotation": 270,
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch rotation to 270: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/printers/%d", rotID), map[string]any{
+		"name": "Rotated QL Renamed", "driver": "browser_pdf",
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch omitting rotation: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodGet, "/api/printers", nil, tok)
+	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
+	for _, p := range listResp.Printers {
+		if p.ID == rotID && p.Rotation != 270 {
+			t.Fatalf("expected rotation 270 preserved when omitted, got %d", p.Rotation)
+		}
+	}
+
+	// 5. Invalid rotation rejected with 422 on POST, PATCH, and preview.
+	for _, bad := range []int{45, -90} {
+		rec = doReq(t, h, http.MethodPost, "/api/printers", map[string]any{
+			"name": "Bad", "driver": "browser_pdf", "rotation": bad,
+		}, tok)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("POST invalid rotation %d: got %d, want 422", bad, rec.Code)
+		}
+		rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/printers/%d", rotID), map[string]any{
+			"name": "Bad", "driver": "browser_pdf", "rotation": bad,
+		}, tok)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("PATCH invalid rotation %d: got %d, want 422", bad, rec.Code)
+		}
+		rec = doReq(t, h, http.MethodPost, "/api/label-templates/preview", map[string]any{
+			"entity_type": "item", "width_mm": 62, "height_mm": 100, "dpi": 300, "rotation": bad,
+		}, tok)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("preview invalid rotation %d: got %d, want 422", bad, rec.Code)
+		}
+	}
+
+	// 6. Preview with rotation 90 returns PNG with physical 732x1181 dimensions.
+	rec = doReq(t, h, http.MethodPost, "/api/label-templates/preview", map[string]any{
+		"entity_type": "item", "width_mm": 62, "height_mm": 100, "dpi": 300, "rotation": 90,
+	}, tok)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("rotated preview: %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	img, err := png.Decode(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode preview PNG: %v", err)
+	}
+	if img.Bounds().Dx() != 732 || img.Bounds().Dy() != 1181 {
+		t.Fatalf("preview PNG dimensions = %dx%d, want 732x1181", img.Bounds().Dx(), img.Bounds().Dy())
+	}
+
+	// 7. Test print PDF and item label PDF preserve physical MediaBox (62x100mm).
+	wantMediaBox := fmt.Sprintf("/MediaBox [0 0 %.4f %.4f]", 62.0*72.0/25.4, 100.0*72.0/25.4)
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/printers/%d/test?format=pdf", rotID), nil, tok)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), wantMediaBox) {
+		t.Fatalf("test print PDF missing expected MediaBox %q: code=%d", wantMediaBox, rec.Code)
+	}
+
+	rec = doReq(t, h, http.MethodPost, "/api/categories", map[string]any{"name": "Pantry"}, tok)
+	var catResp struct{ Category Category }
+	_ = json.Unmarshal(rec.Body.Bytes(), &catResp)
+	rec = doReq(t, h, http.MethodPost, "/api/locations", map[string]any{"name": "Shelf"}, tok)
+	var locResp struct{ Location Location }
+	_ = json.Unmarshal(rec.Body.Bytes(), &locResp)
+	rec = doReq(t, h, http.MethodPost, "/api/workflows/purchase", map[string]any{
+		"new_product": map[string]any{
+			"name": "Rice", "category_id": catResp.Category.ID,
+			"default_location_id": locResp.Location.ID, "label_print_mode": "per_item",
+		},
+		"variant_name": "2 lb", "quantity": 1,
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("purchase failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/labels/item/1/pdf?printer_id=%d", rotID), nil, tok)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), wantMediaBox) {
+		t.Fatalf("item PDF missing expected MediaBox %q: code=%d", wantMediaBox, rec.Code)
+	}
+}

@@ -461,6 +461,8 @@ export type PrinterDriver =
 
 export type PrinterMediaType = "die_cut" | "continuous";
 
+export type PrinterRotation = 0 | 90 | 180 | 270;
+
 export interface PrinterRecord {
   id: number;
   name: string;
@@ -473,6 +475,7 @@ export interface PrinterRecord {
   label_height_mm?: number;
   dpi?: number;
   media_type?: PrinterMediaType;
+  rotation?: PrinterRotation;
   auto_detect_media?: boolean;
 }
 

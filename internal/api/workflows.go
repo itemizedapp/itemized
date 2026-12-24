@@ -1064,6 +1064,7 @@ type PrinterRecord struct {
 	LabelHeightMM   float64 `json:"label_height_mm"`
 	DPI             int     `json:"dpi"`
 	MediaType       string  `json:"media_type"`
+	Rotation        int     `json:"rotation"`
 	AutoDetectMedia bool    `json:"auto_detect_media"`
 	CreatedAt       string  `json:"created_at"`
 	UpdatedAt       string  `json:"updated_at"`
@@ -1080,13 +1081,14 @@ func (p PrinterRecord) toConfig() printer.PrinterConfig {
 		LabelHeightMM:   p.LabelHeightMM,
 		DPI:             p.DPI,
 		MediaType:       p.MediaType,
+		Rotation:        p.Rotation,
 		AutoDetectMedia: p.AutoDetectMedia,
 	}
 }
 
 func (s *Server) listPrinters(ctx context.Context, enabledOnly bool) ([]PrinterRecord, error) {
 	q := `SELECT id, name, description, driver, endpoint, printer_model, enabled,
-	             label_width_mm, label_height_mm, dpi, media_type, auto_detect_media,
+	             label_width_mm, label_height_mm, dpi, media_type, rotation, auto_detect_media,
 	             created_at, updated_at
 	      FROM printers`
 	if enabledOnly {
@@ -1106,7 +1108,7 @@ func (s *Server) listPrinters(ctx context.Context, enabledOnly bool) ([]PrinterR
 		var en, autoDet int
 		if err := rows.Scan(
 			&p.ID, &p.Name, &desc, &p.Driver, &p.Endpoint, &model, &en,
-			&p.LabelWidthMM, &p.LabelHeightMM, &p.DPI, &p.MediaType, &autoDet,
+			&p.LabelWidthMM, &p.LabelHeightMM, &p.DPI, &p.MediaType, &p.Rotation, &autoDet,
 			&p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -1129,12 +1131,12 @@ func (s *Server) getPrinterByID(ctx context.Context, id int64) (*PrinterRecord, 
 	var en, autoDet int
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT id, name, description, driver, endpoint, printer_model, enabled,
-		       label_width_mm, label_height_mm, dpi, media_type, auto_detect_media,
+		       label_width_mm, label_height_mm, dpi, media_type, rotation, auto_detect_media,
 		       created_at, updated_at
 		FROM printers WHERE id = ?
 	`, id).Scan(
 		&p.ID, &p.Name, &desc, &p.Driver, &p.Endpoint, &model, &en,
-		&p.LabelWidthMM, &p.LabelHeightMM, &p.DPI, &p.MediaType, &autoDet,
+		&p.LabelWidthMM, &p.LabelHeightMM, &p.DPI, &p.MediaType, &p.Rotation, &autoDet,
 		&p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
@@ -1347,6 +1349,7 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 		LabelHeightMM   *float64 `json:"label_height_mm"`
 		DPI             *int     `json:"dpi"`
 		MediaType       string   `json:"media_type"`
+		Rotation        *int     `json:"rotation"`
 		AutoDetectMedia *bool    `json:"auto_detect_media"`
 	}
 	if !decodeJSON(w, r, &req) {
@@ -1396,6 +1399,7 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 		HeightMM:  printer.DefaultLabelHeightMM,
 		DPI:       printer.DefaultDPI(req.Driver),
 		MediaType: printer.MediaTypeDieCut,
+		Rotation:  0,
 	}
 	if req.LabelWidthMM != nil {
 		media.WidthMM = *req.LabelWidthMM
@@ -1408,6 +1412,9 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.MediaType) != "" {
 		media.MediaType = strings.TrimSpace(req.MediaType)
+	}
+	if req.Rotation != nil {
+		media.Rotation = *req.Rotation
 	}
 	if err := printer.ValidateMediaSpec(media); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -1430,11 +1437,11 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 	res, err := s.DB.ExecContext(r.Context(), `
 		INSERT INTO printers (
 			name, description, driver, endpoint, printer_model, enabled,
-			label_width_mm, label_height_mm, dpi, media_type, auto_detect_media,
+			label_width_mm, label_height_mm, dpi, media_type, rotation, auto_detect_media,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, req.Name, req.Description, req.Driver, req.Endpoint, req.PrinterModel, boolToInt(enabled),
-		media.WidthMM, media.HeightMM, media.DPI, media.MediaType, boolToInt(autoDetect),
+		media.WidthMM, media.HeightMM, media.DPI, media.MediaType, media.Rotation, boolToInt(autoDetect),
 		now, now)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to create printer")
@@ -1446,7 +1453,7 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 			ID: id, Name: req.Name, Description: req.Description, Driver: req.Driver,
 			Endpoint: req.Endpoint, PrinterModel: req.PrinterModel, Enabled: enabled,
 			LabelWidthMM: media.WidthMM, LabelHeightMM: media.HeightMM, DPI: media.DPI,
-			MediaType: media.MediaType, AutoDetectMedia: autoDetect,
+			MediaType: media.MediaType, Rotation: media.Rotation, AutoDetectMedia: autoDetect,
 			CreatedAt: now, UpdatedAt: now,
 		},
 	})
@@ -1479,6 +1486,7 @@ func (s *Server) handleUpdatePrinter(w http.ResponseWriter, r *http.Request) {
 		LabelHeightMM   *float64 `json:"label_height_mm"`
 		DPI             *int     `json:"dpi"`
 		MediaType       string   `json:"media_type"`
+		Rotation        *int     `json:"rotation"`
 		AutoDetectMedia *bool    `json:"auto_detect_media"`
 	}
 	if !decodeJSON(w, r, &req) {
@@ -1525,6 +1533,7 @@ func (s *Server) handleUpdatePrinter(w http.ResponseWriter, r *http.Request) {
 		HeightMM:  existing.LabelHeightMM,
 		DPI:       existing.DPI,
 		MediaType: existing.MediaType,
+		Rotation:  existing.Rotation,
 	}
 	if req.LabelWidthMM != nil {
 		media.WidthMM = *req.LabelWidthMM
@@ -1537,6 +1546,9 @@ func (s *Server) handleUpdatePrinter(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.MediaType) != "" {
 		media.MediaType = strings.TrimSpace(req.MediaType)
+	}
+	if req.Rotation != nil {
+		media.Rotation = *req.Rotation
 	}
 	if err := printer.ValidateMediaSpec(media); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -1559,11 +1571,11 @@ func (s *Server) handleUpdatePrinter(w http.ResponseWriter, r *http.Request) {
 	res, err := s.DB.ExecContext(r.Context(), `
 		UPDATE printers
 		SET name = ?, description = ?, driver = ?, endpoint = ?, printer_model = ?, enabled = ?,
-		    label_width_mm = ?, label_height_mm = ?, dpi = ?, media_type = ?, auto_detect_media = ?,
+		    label_width_mm = ?, label_height_mm = ?, dpi = ?, media_type = ?, rotation = ?, auto_detect_media = ?,
 		    updated_at = ?
 		WHERE id = ?
 	`, req.Name, req.Description, req.Driver, req.Endpoint, req.PrinterModel, boolToInt(enabled),
-		media.WidthMM, media.HeightMM, media.DPI, media.MediaType, boolToInt(autoDetect),
+		media.WidthMM, media.HeightMM, media.DPI, media.MediaType, media.Rotation, boolToInt(autoDetect),
 		now, id)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "unable to update printer")
@@ -1790,6 +1802,7 @@ func (s *Server) handlePreviewLabelTemplate(w http.ResponseWriter, r *http.Reque
 		HeightMM   float64           `json:"height_mm"`
 		DPI        int               `json:"dpi"`
 		MediaType  string            `json:"media_type"`
+		Rotation   int               `json:"rotation"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -1823,6 +1836,7 @@ func (s *Server) handlePreviewLabelTemplate(w http.ResponseWriter, r *http.Reque
 		HeightMM:  req.HeightMM,
 		DPI:       req.DPI,
 		MediaType: req.MediaType,
+		Rotation:  req.Rotation,
 	}.Normalize(printer.DriverIPPPDF)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())

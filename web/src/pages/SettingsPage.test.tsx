@@ -1382,6 +1382,137 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     });
   });
 
+  it("supports per-printer rotation across drivers, summary display, editing, and live preview", async () => {
+    const createdPrinters: Record<string, unknown>[] = [];
+    const updatedPrinters: { id: string; body: Record<string, unknown> }[] = [];
+    const previewPayloads: Record<string, unknown>[] = [];
+    const existingPrinters: PrinterRecord[] = [
+      {
+        id: 1,
+        name: "Brother Roll",
+        description: null,
+        driver: "brother_ql_tcp",
+        endpoint: "192.168.1.50:9100",
+        printer_model: null,
+        enabled: true,
+        label_width_mm: 62,
+        label_height_mm: 100,
+        dpi: 300,
+        media_type: "continuous",
+        rotation: 90,
+      },
+      {
+        id: 2,
+        name: "CUPS QL600",
+        description: null,
+        driver: "ipp_pdf",
+        endpoint: "http://192.168.1.51:631/printers/ql600",
+        printer_model: null,
+        enabled: true,
+        label_width_mm: 62,
+        label_height_mm: 40,
+        dpi: 300,
+        media_type: "die_cut",
+        rotation: 270,
+      },
+      {
+        id: 3,
+        name: "Unrotated PDF",
+        description: null,
+        driver: "browser_pdf",
+        endpoint: "",
+        printer_model: null,
+        enabled: true,
+        label_width_mm: 57.15,
+        label_height_mm: 31.75,
+        dpi: 300,
+        media_type: "die_cut",
+        rotation: 0,
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/printers" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ printers: existingPrinters }), { status: 200 });
+        }
+        if (url === "/api/printers" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          createdPrinters.push(body);
+          return new Response(JSON.stringify({ printer: { id: 99, ...body } }), { status: 201 });
+        }
+        const patchMatch = url.match(/^\/api\/printers\/(\d+)$/);
+        if (patchMatch && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body));
+          updatedPrinters.push({ id: patchMatch[1], body });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url === "/api/label-templates") {
+          return new Response(JSON.stringify({ templates: [] }), { status: 200 });
+        }
+        if (url === "/api/label-templates/preview") {
+          previewPayloads.push(JSON.parse(String(init?.body)));
+          return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "Content-Type": "image/png" } });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    renderSettings(ADMIN_USER, { initialEntry: "/settings?tab=printing" });
+
+    // Summary shows non-zero rotation and omits 0°.
+    const brotherRow = (await screen.findByText("Brother Roll")).closest("div.py-2\\.5") as HTMLElement;
+    expect(within(brotherRow).getByText("90°")).toBeInTheDocument();
+    const cupsRow = screen.getByText("CUPS QL600").closest("div.py-2\\.5") as HTMLElement;
+    expect(within(cupsRow).getByText("270°")).toBeInTheDocument();
+    const unrotatedRow = screen.getByText("Unrotated PDF").closest("div.py-2\\.5") as HTMLElement;
+    expect(within(unrotatedRow).queryByText("0°")).not.toBeInTheDocument();
+
+    // Rotation selector is rendered across drivers and label sizes (including IPP auto-detect).
+    const driverSelect = screen.getByLabelText("Printer driver") as HTMLSelectElement;
+    const rotationSelect = screen.getByLabelText("Label rotation") as HTMLSelectElement;
+    expect(Array.from(rotationSelect.options).map((o) => o.textContent)).toEqual(["0°", "90°", "180°", "270°"]);
+    for (const drv of ["brother_ql_tcp", "ipp_pdf", "raw_tcp_zpl", "browser_pdf"]) {
+      fireEvent.change(driverSelect, { target: { value: drv } });
+      expect(screen.getByLabelText("Label rotation")).toBeInTheDocument();
+    }
+
+    // Creating a printer submits the selected rotation.
+    fireEvent.change(screen.getByPlaceholderText("Printer name"), { target: { value: "Rotated Local" } });
+    fireEvent.change(screen.getByLabelText("Label rotation"), { target: { value: "90" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Printer" }));
+    await waitFor(() => expect(createdPrinters).toHaveLength(1));
+    expect(createdPrinters[0]).toMatchObject({ name: "Rotated Local", driver: "browser_pdf", rotation: 90 });
+
+    // Editing a rotated printer reloads its rotation and submits updates.
+    fireEvent.click(screen.getByLabelText("Edit CUPS QL600"));
+    expect((screen.getByLabelText("Label rotation") as HTMLSelectElement).value).toBe("270");
+    fireEvent.change(screen.getByLabelText("Label rotation"), { target: { value: "180" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Printer" }));
+    await waitFor(() => expect(updatedPrinters).toHaveLength(1));
+    expect(updatedPrinters[0]).toEqual({ id: "2", body: expect.objectContaining({ rotation: 180 }) });
+
+    // Live Preview inherits configured printer rotation and shows it in option/header.
+    const previewSelect = screen.getByLabelText("Preview label size") as HTMLSelectElement;
+    const brotherOption = Array.from(previewSelect.options).find((o) => o.value === "printer:1");
+    expect(brotherOption?.textContent).toContain("90°");
+    const unrotatedOption = Array.from(previewSelect.options).find((o) => o.value === "printer:3");
+    expect(unrotatedOption?.textContent).not.toContain("0°");
+
+    fireEvent.change(previewSelect, { target: { value: "printer:1" } });
+    expect(await screen.findByText(/Live Preview \(62\.0 × 100\.0 mm @ 300 DPI · 90°\)/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(previewPayloads.some((p) => p.rotation === 90 && p.width_mm === 62 && p.height_mm === 100)).toBe(true);
+    });
+
+    fireEvent.change(previewSelect, { target: { value: "preset:2.25x1.25" } });
+    expect(await screen.findByText("Live Preview (57.1 × 31.8 mm @ 300 DPI)")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(previewPayloads[previewPayloads.length - 1]).toMatchObject({ rotation: 0 });
+    });
+  });
+
   it("shows HA internal URL helper and notifications notice in home_assistant mode, and omits them in local mode", async () => {
     vi.stubGlobal(
       "fetch",

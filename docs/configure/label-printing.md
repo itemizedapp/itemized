@@ -26,7 +26,7 @@ Itemized renders printer-agnostic QR labels directly on the server and supports 
    - **Zebra ZSB Series (IPP ZPL)**: Direct IPP printing (`http://192.168.1.50:631/ipp/print`).
    - **Rollo / Munbyn / TSC / iDPRT (TSPL :9100)**: Direct TSPL2 printing to networked thermal printers (`192.168.1.50:9100`).
    - **Browser Print / PDF (Local Printer)**: No network endpoint needed; opens an exact-size single- or multi-page PDF (one label per page) in your browser for manual prints, bulk reprints, Purchase / Quick Add workflows, and automatic Open or freeze/thaw Transfer due-date reprints.
-3. Choose a **Label size** (`Auto-detect...` for IPP printers—which queries the loaded roll size automatically when you save—a preset such as `2.25" × 1.25"` or Brother `DK-1209 62 × 29 mm`, or custom dimensions in `mm` or `in`), along with **DPI** (and **Die-Cut / Continuous** media type for Brother QL and TSPL printers).
+3. Choose a **Label size** (`Auto-detect...` for IPP printers—which queries the loaded roll size automatically when you save—a preset such as `2.25" × 1.25"` or Brother `DK-1209 62 × 29 mm`, or custom dimensions in `mm` or `in`), along with **DPI**, **Rotation** (`0°`, `90°`, `180°`, or `270°` clockwise—useful for laying out a `62 × 100 mm` continuous roll label in landscape at `90°`), and **Die-Cut / Continuous** media type (for Brother QL and TSPL printers).
 4. Select **Add Printer**, then click **Test Print** to verify output.
 
 Make sure your **Base URL** in **Settings → General** is set to your HTTPS address so printed QR codes encode the right URL.
@@ -48,5 +48,5 @@ Under **Settings → Label Printing → Label Designer**, switch between **item*
 - Place the optional **QR Code** and each field onto any position of the **3×3 anchor grid** (`Top Left` through `Bottom Right`).
 - Set independent **text alignment** (`Left`, `Center`, or `Right`), **font size**, **bold**, and **icons** per field, and toggle or reorder fields within a cell by dragging their grip handles or using the arrow buttons.
 - On **item** labels, the default layout places **Item Name** (`item_name`, small non-bold text) between **Product Name** and **Due Date**. When an item has no individual name, `Item Name` is omitted with no blank gap so unnamed product labels stay unchanged.
-- Use the **Live Preview** size switcher to see the exact rendered output for any configured printer or label size preset.
+- Use the **Live Preview** size switcher to see the exact rendered output for any configured printer (including its configured rotation as printed) or label size preset.
 - Select **Save Template** to apply changes across all printers, or **Reset to Default** anytime to restore the built-in layout.

@@ -2,7 +2,9 @@ package db
 
 import (
 	"database/sql"
+	"io/fs"
 	"path/filepath"
+	"sort"
 	"testing"
 )
 
@@ -1755,5 +1757,103 @@ func TestDisableDueDateMigration(t *testing.T) {
 	}
 	if disabled != 0 {
 		t.Fatalf("expected migrated disable_due_date=0, got %d", disabled)
+	}
+}
+
+func TestMigration026PrinterRotation(t *testing.T) {
+	now := NowUTC()
+
+	// 1. Fresh DB defaults rotation to 0 and enforces CHECK (rotation IN (0, 90, 180, 270)).
+	conn, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open fresh DB: %v", err)
+	}
+	defer conn.Close()
+
+	res, err := conn.Exec(`
+		INSERT INTO printers (name, driver, endpoint, created_at, updated_at)
+		VALUES ('Default Rot', 'browser_pdf', '', ?, ?)
+	`, now, now)
+	if err != nil {
+		t.Fatalf("insert default rotation printer: %v", err)
+	}
+	defID, _ := res.LastInsertId()
+	var rot int
+	if err := conn.QueryRow(`SELECT rotation FROM printers WHERE id = ?`, defID).Scan(&rot); err != nil {
+		t.Fatalf("select default rotation: %v", err)
+	}
+	if rot != 0 {
+		t.Fatalf("expected default rotation 0, got %d", rot)
+	}
+
+	for _, deg := range []int{0, 90, 180, 270} {
+		if _, err := conn.Exec(`
+			INSERT INTO printers (name, driver, endpoint, rotation, created_at, updated_at)
+			VALUES (?, 'browser_pdf', '', ?, ?, ?)
+		`, "Rot "+string(rune('0'+deg/90)), deg, now, now); err != nil {
+			t.Fatalf("insert valid rotation %d failed: %v", deg, err)
+		}
+	}
+	for _, bad := range []int{45, -90, 360} {
+		if _, err := conn.Exec(`
+			INSERT INTO printers (name, driver, endpoint, rotation, created_at, updated_at)
+			VALUES ('Bad Rot', 'browser_pdf', '', ?, ?, ?)
+		`, bad, now, now); err == nil {
+			t.Fatalf("expected CHECK violation for rotation %d", bad)
+		}
+	}
+
+	// 2. Upgraded DB defaults pre-existing printers to rotation 0.
+	dbPath := filepath.Join(t.TempDir(), "rotation_upgrade.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	if err != nil {
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && e.Name() != "026_printer_rotation.sql" {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	for _, m := range names {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+
+	res, err = rawDB.Exec(`
+		INSERT INTO printers (name, driver, endpoint, label_width_mm, label_height_mm, dpi, media_type, auto_detect_media, created_at, updated_at)
+		VALUES ('Legacy QL', 'brother_ql_tcp', '192.168.1.50:9100', 62, 100, 300, 'continuous', 0, ?, ?)
+	`, now, now)
+	if err != nil {
+		t.Fatalf("seed legacy printer: %v", err)
+	}
+	legacyID, _ := res.LastInsertId()
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 026 failed: %v", err)
+	}
+	if err := rawDB.QueryRow(`SELECT rotation FROM printers WHERE id = ?`, legacyID).Scan(&rot); err != nil {
+		t.Fatalf("query migrated rotation: %v", err)
+	}
+	if rot != 0 {
+		t.Fatalf("expected migrated rotation=0, got %d", rot)
 	}
 }

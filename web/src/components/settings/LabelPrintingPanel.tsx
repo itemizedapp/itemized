@@ -27,6 +27,7 @@ import {
   PrinterDriver,
   PrinterMediaType,
   PrinterRecord,
+  PrinterRotation,
   PrintersResponse,
   TextAlign,
 } from "../../api";
@@ -104,6 +105,13 @@ const DEFAULT_FALLBACK_SPEC: LabelTemplateSpec = {
     { field: "due_date", enabled: true, position: "middle_right", align: "left", size: "sm", bold: false, max_lines: 1, icon: "hourglass", date_format: "2006-01-02" },
   ],
 };
+
+const ROTATION_OPTIONS: PrinterRotation[] = [0, 90, 180, 270];
+
+function normalizeRotation(value?: number): PrinterRotation {
+  if (value === 90 || value === 180 || value === 270) return value;
+  return 0;
+}
 
 function driverKind(driver: PrinterDriver): "ipp" | "tcp" | "browser" {
   return DRIVER_OPTIONS.find((d) => d.value === driver)?.kind ?? "ipp";
@@ -230,6 +238,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
   const [pHeightMM, setPHeightMM] = useState(29);
   const [pDPI, setPDPI] = useState(300);
   const [pMediaType, setPMediaType] = useState<PrinterMediaType>("die_cut");
+  const [pRotation, setPRotation] = useState<PrinterRotation>(0);
   const [pAutoDetect, setPAutoDetect] = useState(false);
 
   useEffect(() => {
@@ -249,6 +258,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
     setPHeightMM(29);
     setPDPI(300);
     setPMediaType("die_cut");
+    setPRotation(0);
     setPAutoDetect(false);
   };
 
@@ -280,6 +290,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
     setPHeightMM(h);
     setPDPI(pr.dpi ?? defaultDPIForDriver(pr.driver));
     setPMediaType(mt);
+    setPRotation(normalizeRotation(pr.rotation));
     const isAuto = Boolean(pr.auto_detect_media) && driverKind(pr.driver) === "ipp";
     setPAutoDetect(isAuto);
     if (isAuto) {
@@ -326,6 +337,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
           height_mm: pr.label_height_mm ?? 31.75,
           dpi: pr.dpi ?? defaultDPIForDriver(pr.driver),
           media_type: pr.media_type ?? "die_cut",
+          rotation: normalizeRotation(pr.rotation),
         };
       }
     }
@@ -336,6 +348,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
       height_mm: preset.heightMM,
       dpi: preset.dpi ?? 300,
       media_type: preset.mediaType,
+      rotation: 0 as PrinterRotation,
     };
   }, [previewTarget, printers]);
 
@@ -507,6 +520,7 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
               label_height_mm: pHeightMM,
               dpi: pDPI,
               media_type: supportsMediaType ? pMediaType : "die_cut",
+              rotation: pRotation,
               auto_detect_media: kind === "ipp" ? pAutoDetect : false,
             };
             try {
@@ -692,6 +706,19 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                   <option value="continuous">{t("settings.printing.mediaContinuous")}</option>
                 </select>
               )}
+
+              <select
+                aria-label={t("settings.printing.rotationAriaLabel")}
+                value={pRotation}
+                onChange={(e) => setPRotation(normalizeRotation(Number(e.target.value)))}
+                className={`${INLINE_INPUT_CLASS} w-24`}
+              >
+                {ROTATION_OPTIONS.map((deg) => (
+                  <option key={deg} value={deg}>
+                    {t("settings.printing.rotationOption", { degrees: deg })}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -743,6 +770,12 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
                           ? t("settings.printing.mediaContinuous")
                           : t("settings.printing.mediaDieCut")}
                       </span>
+                    </>
+                  )}
+                  {normalizeRotation(pr.rotation) !== 0 && (
+                    <>
+                      <span>·</span>
+                      <span>{t("settings.printing.rotationOption", { degrees: normalizeRotation(pr.rotation) })}</span>
                     </>
                   )}
                 </div>
@@ -826,11 +859,18 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/60">
           <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {t("settings.printing.livePreview", {
-                width: previewDimensions.width_mm.toFixed(1),
-                height: previewDimensions.height_mm.toFixed(1),
-                dpi: previewDimensions.dpi,
-              })}
+              {previewDimensions.rotation !== 0
+                ? t("settings.printing.livePreviewRotated", {
+                    width: previewDimensions.width_mm.toFixed(1),
+                    height: previewDimensions.height_mm.toFixed(1),
+                    dpi: previewDimensions.dpi,
+                    rotation: previewDimensions.rotation,
+                  })
+                : t("settings.printing.livePreview", {
+                    width: previewDimensions.width_mm.toFixed(1),
+                    height: previewDimensions.height_mm.toFixed(1),
+                    dpi: previewDimensions.dpi,
+                  })}
             </span>
             <select
               aria-label={t("settings.printing.previewLabelSizeAriaLabel")}
@@ -840,16 +880,20 @@ export const LabelPrintingPanel: React.FC<SettingsFeedbackProps> = ({
             >
               {printers.length > 0 && (
                 <optgroup label={t("settings.printing.configuredPrintersGroup")}>
-                  {printers.map((pr) => (
-                    <option key={pr.id} value={`printer:${pr.id}`}>
-                      {pr.name} (
-                      {t("settings.printing.dimensionsMm", {
-                        width: (pr.label_width_mm ?? 57.15).toFixed(1),
-                        height: (pr.label_height_mm ?? 31.75).toFixed(1),
-                      })}
-                      )
-                    </option>
-                  ))}
+                  {printers.map((pr) => {
+                    const rot = normalizeRotation(pr.rotation);
+                    return (
+                      <option key={pr.id} value={`printer:${pr.id}`}>
+                        {pr.name} (
+                        {t("settings.printing.dimensionsMm", {
+                          width: (pr.label_width_mm ?? 57.15).toFixed(1),
+                          height: (pr.label_height_mm ?? 31.75).toFixed(1),
+                        })}
+                        {rot !== 0 ? ` · ${t("settings.printing.rotationOption", { degrees: rot })}` : ""}
+                        )
+                      </option>
+                    );
+                  })}
                 </optgroup>
               )}
               <optgroup label={t("settings.printing.sizePresetsGroup")}>

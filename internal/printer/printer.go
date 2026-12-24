@@ -46,6 +46,7 @@ type PrinterConfig struct {
 	LabelHeightMM   float64 `json:"label_height_mm"`
 	DPI             int     `json:"dpi"`
 	MediaType       string  `json:"media_type"`
+	Rotation        int     `json:"rotation"`
 	AutoDetectMedia bool    `json:"auto_detect_media"`
 }
 
@@ -56,6 +57,7 @@ func (c PrinterConfig) MediaSpec() (MediaSpec, error) {
 		HeightMM:  c.LabelHeightMM,
 		DPI:       c.DPI,
 		MediaType: c.MediaType,
+		Rotation:  c.Rotation,
 	}.Normalize(c.Driver)
 }
 

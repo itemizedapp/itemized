@@ -69,6 +69,11 @@ The system SHALL ship embedded default structured JSON templates for `item`, `pr
 - **WHEN** an administrator edits a template in Settings and selects a configured printer or label size preset in the preview switcher
 - **THEN** the preview size dropdown and all Label Printers form dropdowns stay constrained within their container width without causing horizontal page overflow, and the system renders a preview image using the same layout engine used for printing at that label's physical dimensions and DPI, using sample payload data whose product name follows the standardized LLM-classified comma-inverted Title Case format (e.g., `"Milk, Whole"`)
 
+#### Scenario: Live preview reflects configured printer rotation
+- **WHEN** an administrator selects a configured printer with a non-zero `rotation` (`90`, `180`, or `270`) in the Live Preview switcher
+- **THEN** the preview switcher option and Live Preview header display the printer's rotation angle (e.g., `90°`), the request to `POST /api/label-templates/preview` includes that printer's `rotation`, and the preview displays the rotated-as-printed image directly without introducing a template-level rotation control
+- **AND** when a preset or a printer with `rotation: 0` is selected, no rotation angle is displayed in the preview header or dropdown label
+
 #### Scenario: Saving and resetting a structured template
 - **WHEN** an administrator saves a valid structured JSON template for `item` labels (including QR/field anchor positions, text alignment, field toggles, ordering, font scale, bold styling, line limits, icons, and date formatting)
 - **THEN** subsequent item label prints and previews use the saved override
@@ -83,7 +88,7 @@ The system SHALL ship embedded default structured JSON templates for `item`, `pr
 - **THEN** the system rejects the request with HTTP 403 Forbidden
 
 ### Requirement: Printer-owned label sizes and media configuration
-Each `Printer` record SHALL store `label_width_mm`, `label_height_mm`, `dpi`, `media_type` (`die_cut` or `continuous`), and `auto_detect_media` (for IPP drivers). The Settings printer form SHALL provide label size presets and custom `mm`/`in` inputs across desktop and mobile viewports, and SHALL display the `Die-Cut`/`Continuous` media type control and configured-printer summary only for `brother_ql_tcp` and `tspl_tcp` (submitting `die_cut` otherwise). The server SHALL reject invalid dimensions, DPI, or media types with HTTP 422.
+Each `Printer` record SHALL store `label_width_mm`, `label_height_mm`, `dpi`, `media_type` (`die_cut` or `continuous`), `rotation` (`0`, `90`, `180`, or `270` degrees clockwise, defaulting to `0`), and `auto_detect_media` (for IPP drivers). The Settings printer form SHALL provide label size presets, custom `mm`/`in` inputs, and a `Rotation` (`0°`, `90°`, `180°`, `270°`) selector for all drivers and label sizes (auto-detect, presets, and custom) across desktop and mobile viewports; SHALL display non-zero rotation in the configured-printer summary (omitting it when `0`); and SHALL display the `Die-Cut`/`Continuous` media type control and configured-printer summary only for `brother_ql_tcp` and `tspl_tcp` (submitting `die_cut` otherwise). The server SHALL reject invalid dimensions, DPI, media types, or rotation values with HTTP 422.
 
 #### Scenario: Configuring a printer with a label size preset
 - **WHEN** an administrator creates or updates a printer selecting a preset (e.g., `2.25"×1.25"`, `2"×1"`, Brother `62×29mm` die-cut, Brother `62mm` continuous, `40×30mm`, `40×40mm`, or `4"×2"`)
@@ -92,6 +97,16 @@ Each `Printer` record SHALL store `label_width_mm`, `label_height_mm`, `dpi`, `m
 #### Scenario: Configuring a printer with custom dimensions
 - **WHEN** an administrator enters custom dimensions in `mm` (`5`–`300`) or `in` (`0.2`–`12`, e.g., `4 × 2 in`) on a printer
 - **THEN** the form enforces unit-appropriate bounds, the server persists `label_width_mm` and `label_height_mm`, and rendered labels scale accordingly
+
+#### Scenario: Configuring a printer rotation angle
+- **WHEN** an administrator creates or updates a printer using any driver and label size (preset, custom, or IPP auto-detect) and selects a `rotation` of `0°`, `90°`, `180°`, or `270°`
+- **THEN** the server persists `rotation` on the printer record, the configured printers list displays the rotation angle when non-zero (e.g., `90°`) and omits it when `0`, and editing the printer reloads its saved `rotation`
+
+#### Scenario: Rotating label layout and output bitmap across all drivers
+- **WHEN** a label is rendered for a printer with `rotation` set to `90` or `270` degrees clockwise
+- **THEN** the layout engine lays out the template onto the swapped `label_height_mm × label_width_mm` canvas and rotates the resulting 1-bit monochrome bitmap clockwise (`90°` or `270°`) back into physical `label_width_mm × label_height_mm` dimensions, preserving physical printhead width, feed length, and PDF MediaBox across all six drivers (`ipp_zpl`, `raw_tcp_zpl`, `ipp_pdf`, `brother_ql_tcp`, `tspl_tcp`, `browser_pdf`), test prints, and single/batch PDFs
+- **AND** when `rotation` is `180`, the layout engine lays out on `label_width_mm × label_height_mm` and rotates the bitmap `180°`
+- **AND** when `rotation` is `0`, rendered output is unchanged
 
 #### Scenario: Auto-detect label size on save for IPP printers
 - **WHEN** an administrator selects `Auto-detect...` (the default label size option for IPP drivers `ipp_zpl` and `ipp_pdf`) and saves a printer
@@ -106,6 +121,10 @@ Each `Printer` record SHALL store `label_width_mm`, `label_height_mm`, `dpi`, `m
 #### Scenario: Rejecting invalid media dimensions
 - **WHEN** an administrator submits `POST /api/printers` or `PATCH /api/printers/{id}` with `label_width_mm <= 0`, `label_height_mm <= 0`, or an invalid `media_type`
 - **THEN** the server rejects the request with HTTP 422 Unprocessable Entity
+
+#### Scenario: Rejecting invalid rotation value
+- **WHEN** an administrator submits `POST /api/printers` or `PATCH /api/printers/{id}` (or `POST /api/label-templates/preview`) with a `rotation` value outside `{0, 90, 180, 270}` (for example, `45` or `-90`)
+- **THEN** the server rejects the request with HTTP 422 Unprocessable Entity and does not persist the invalid configuration
 
 ### Requirement: Client-side single-label PDF printing
 The system SHALL support a `browser_pdf` printer driver that requires no network endpoint and renders exact-size PDFs (one label per page) on demand for authenticated users (`admin` and `member`). Manual prints, bulk reprints, Purchase / Quick Add workflows, and Open or freeze/thaw Transfer due-date reprints SHALL open a consolidated single- or multi-page PDF when a `browser_pdf` printer is enabled, and Settings Test Print SHALL open a test label PDF. Server-returned `pdf_urls` SHALL remain logical app-relative API paths, and the browser SHALL resolve them under the current deployment prefix.

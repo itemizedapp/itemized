@@ -354,6 +354,8 @@
       "printerDpiAriaLabel": "Printer-DPI",
       "dpiOption": "{{dpi}} DPI",
       "mediaTypeAriaLabel": "Mediatype",
+      "rotationAriaLabel": "Labelrotatie",
+      "rotationOption": "{{degrees}}°",
       "mediaDieCut": "Gestanst",
       "mediaContinuous": "Doorlopend",
       "savePrinter": "Printer opslaan",
@@ -373,6 +375,7 @@
         "location": "locatie"
       },
       "livePreview": "Live voorbeeld ({{width}} × {{height}} mm @ {{dpi}} DPI)",
+      "livePreviewRotated": "Live voorbeeld ({{width}} × {{height}} mm @ {{dpi}} DPI · {{rotation}}°)",
       "previewLabelSizeAriaLabel": "Labelformaat voor voorbeeld",
       "configuredPrintersGroup": "Geconfigureerde printers",
       "sizePresetsGroup": "Formaatvoorinstellingen",
