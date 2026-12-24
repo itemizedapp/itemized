@@ -118,8 +118,8 @@ func TestGetProductNotFound(t *testing.T) {
 	ctx := authCtx(user)
 
 	_, _, err := d.getProduct(ctx, nil, getProductInput{ID: 999})
-	if err == nil {
-		t.Fatal("expected error for non-existent product")
+	if err == nil || !strings.Contains(err.Error(), "product not found") {
+		t.Fatalf("expected product not found error, got %v", err)
 	}
 }
 
@@ -259,8 +259,8 @@ func TestConsumeItemInvalidReason(t *testing.T) {
 	ctx := authCtx(user)
 
 	_, _, err := d.consumeItem(ctx, nil, consumeItemInput{ItemID: 1, Reason: "invalid"})
-	if err == nil {
-		t.Fatal("expected error for invalid reason")
+	if err == nil || !strings.Contains(err.Error(), "invalid reason") {
+		t.Fatalf("expected invalid reason error, got %v", err)
 	}
 }
 
@@ -1033,6 +1033,34 @@ func TestCreateItemsToolProductNotFound(t *testing.T) {
 	_, _, err := d.createItems(ctx, nil, createItemsInput{ProductID: 999})
 	if err == nil || !strings.Contains(err.Error(), "product not found") {
 		t.Fatalf("expected product not found error, got %v", err)
+	}
+}
+
+// TestUpdateItemLifecycleOnlySkipsRequiredCustomFields verifies that a
+// lifecycle-only patch (design decision 4) skips required-custom-field
+// validation: the handler drops the client-sent "id" key before the check, so
+// an item with an unset required field can still be opened or restored.
+func TestUpdateItemLifecycleOnlySkipsRequiredCustomFields(t *testing.T) {
+	srv, user := setupTestServer(t)
+	d := &toolDeps{server: srv}
+	ctx := authCtx(user)
+	now := "2026-01-01T00:00:00Z"
+
+	// Required item-scoped field on category 1; seeded item 1 has no value.
+	if _, err := srv.DB.ExecContext(ctx, `INSERT INTO category_custom_fields (category_id, key, name, scope, field_type, required, created_at, updated_at) VALUES (1, 'tested', 'Tested', 'item', 'boolean', 1, ?, ?)`, now, now); err != nil {
+		t.Fatalf("seed required field: %v", err)
+	}
+
+	_, _, err := d.updateItem(ctx, nil, map[string]any{"id": float64(1), "opened_on_date": "2026-01-02"})
+	if err != nil {
+		t.Fatalf("lifecycle-only update with unset required field: %v", err)
+	}
+	var opened string
+	if err := srv.DB.QueryRowContext(ctx, `SELECT opened_on_date FROM items WHERE id = 1`).Scan(&opened); err != nil {
+		t.Fatalf("load item: %v", err)
+	}
+	if opened != "2026-01-02" {
+		t.Fatalf("expected opened_on_date 2026-01-02, got %q", opened)
 	}
 }
 

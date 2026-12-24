@@ -1136,7 +1136,7 @@ func (d *toolDeps) deleteBarcode(ctx context.Context, req *mcp.CallToolRequest, 
 
 // --- Tool input types: Items ---
 
-// createItemsInput mirrors api.CreateItemsInput fields (design decision 3).
+// createItemsInput mirrors the POST /api/items request body (design decision 3).
 type createItemsInput struct {
 	ProductID            int64          `json:"product_id" jsonschema:"ID of the product to create items for (required)"`
 	Quantity             int            `json:"quantity,omitempty" jsonschema:"Number of items to create (default 1, max 500)"`

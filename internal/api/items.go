@@ -601,7 +601,11 @@ func (s *Server) handleCreateItems(w http.ResponseWriter, r *http.Request) {
 	// and an unparseable due date, like the shared layer did.
 	if req.VariantID != nil {
 		if err := s.validateVariantOfProduct(r.Context(), *req.VariantID, p.ID); err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			if errors.Is(err, errVariantNotOwned) {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+			} else {
+				writeInternalError(w, "create item validate variant", err)
+			}
 			return
 		}
 	}
@@ -747,6 +751,9 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	// Fork fix (design decision 4): drop the client-sent "id" key so
+	// lifecycle-only patches are recognized, like the old shared layer did.
+	delete(req, "id")
 
 	// Apply partial updates (allowing explicit null to clear dates for Undo!).
 	locID := existing.LocationID
@@ -802,7 +809,11 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 	// checked, so an item with older bad data stays editable.
 	if varID != nil && (existing.VariantID == nil || *varID != *existing.VariantID) {
 		if err := s.validateVariantOfProduct(r.Context(), *varID, existing.ProductID); err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			if errors.Is(err, errVariantNotOwned) {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+			} else {
+				writeInternalError(w, "update item validate variant", err)
+			}
 			return
 		}
 	}
@@ -915,6 +926,11 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 // items; the fork refuses with 409.
 var errItemConsumed = errors.New("item is already consumed")
 
+// errVariantNotOwned is returned when a variant does not exist or belongs to
+// another product. Fork fix (design decision 4); distinct from DB errors so
+// callers can map it to 422 while unexpected failures stay 500.
+var errVariantNotOwned = errors.New("variant_id does not belong to this product")
+
 // validateVariantOfProduct reports whether variantID belongs to productID.
 // Fork fix (design decision 4): upstream's item create/update and bulk
 // update_variant accept a variant from another product.
@@ -922,7 +938,7 @@ func (s *Server) validateVariantOfProduct(ctx context.Context, variantID, produc
 	var owner int64
 	err := s.DB.QueryRowContext(ctx, `SELECT product_id FROM variants WHERE id = ?`, variantID).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != productID) {
-		return errors.New("variant_id does not belong to this product")
+		return errVariantNotOwned
 	}
 	return err
 }
@@ -1243,8 +1259,14 @@ func (s *Server) openUnopenedItem(ctx context.Context, r *http.Request, prev *It
 	}
 	openStr := today.Format(domain.DateLayout)
 	now := db.NowUTC()
-	if _, err := s.DB.ExecContext(ctx, `UPDATE items SET opened_on_date = ?, due_on_date = ?, updated_at = ? WHERE id = ?`, openStr, nextDue, now, prev.ID); err != nil {
+	// Fork fix (design decision 4): only open rows that are still unconsumed;
+	// a concurrent consume between the pre-check and this UPDATE maps to 409.
+	res, err := s.DB.ExecContext(ctx, `UPDATE items SET opened_on_date = ?, due_on_date = ?, updated_at = ? WHERE id = ? AND consumed_on_date IS NULL`, openStr, nextDue, now, prev.ID)
+	if err != nil {
 		return nil, nil, nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, nil, nil, errItemConsumed
 	}
 	updated, err := s.getItemByID(ctx, prev.ID)
 	if err != nil {
@@ -1292,6 +1314,10 @@ func (s *Server) handleOpenItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	updated, warnings, pdfURLs, err := s.openUnopenedItem(r.Context(), r, prev, p)
+	if errors.Is(err, errItemConsumed) {
+		writeError(w, http.StatusConflict, "item is already consumed")
+		return
+	}
 	if err != nil {
 		writeInternalError(w, "open item update", err)
 		return
@@ -1344,6 +1370,10 @@ func (s *Server) handleOpenNextProductItem(w http.ResponseWriter, r *http.Reques
 	}
 
 	updated, warnings, pdfURLs, err := s.openUnopenedItem(r.Context(), r, prev, p)
+	if errors.Is(err, errItemConsumed) {
+		writeError(w, http.StatusConflict, "item is already consumed")
+		return
+	}
 	if err != nil {
 		writeInternalError(w, "open next update item", err)
 		return
@@ -1433,8 +1463,13 @@ func (s *Server) transferSingleItem(ctx context.Context, itemID, targetLocID int
 		nextDue = domain.FormatDate(domain.CalculateTransferDueDate(todayUTC(), existingDue, fromFreezer, toLoc.IsFreezer, p.DefaultDueDaysOnFreeze, p.DefaultDueDaysOnThaw))
 	}
 	now := db.NowUTC()
-	if _, err := s.DB.ExecContext(ctx, `UPDATE items SET location_id = ?, due_on_date = ?, updated_at = ? WHERE id = ?`, targetLocID, nextDue, now, itemID); err != nil {
+	// Fork fix (design decision 4): only move rows that are still unconsumed.
+	res, err := s.DB.ExecContext(ctx, `UPDATE items SET location_id = ?, due_on_date = ?, updated_at = ? WHERE id = ? AND consumed_on_date IS NULL`, targetLocID, nextDue, now, itemID)
+	if err != nil {
 		return nil, nil, nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, nil, nil, errItemConsumed
 	}
 	updated, err := s.getItemByID(ctx, itemID)
 	return prev, updated, p, err

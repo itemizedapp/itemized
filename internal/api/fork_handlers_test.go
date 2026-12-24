@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -177,11 +179,6 @@ func createSharedItemsFixture(t *testing.T, h http.Handler, tok string) (catID, 
 	return catID, locID, prodID, itemID
 }
 
-// TestPurchaseItemRequiredCustomField verifies that PurchaseItem (which
-// delegates to CreateItems) enforces required item custom fields: a purchase
-// without the required field creates no items and returns an error, and a
-// purchase with the field succeeds.
-// exercised by existing tests.
 func TestItemHandlerErrorPaths(t *testing.T) {
 	_, h, tok := setupSharedItemsTestServer(t)
 	_, locID, prodID, itemID := createSharedItemsFixture(t, h, tok)
@@ -317,15 +314,40 @@ func TestItemHandlerErrorPaths(t *testing.T) {
 }
 
 func TestBulkUpdateRejectsBadValues(t *testing.T) {
-	_, h, tok := setupSharedItemsTestServer(t)
-	_, _, _, itemID := createSharedItemsFixture(t, h, tok)
+	srv, h, tok := setupSharedItemsTestServer(t)
+	catID, locID, _, itemID := createSharedItemsFixture(t, h, tok)
 	rec := doReq(t, h, http.MethodPost, "/api/items/bulk", map[string]any{"action": "update_due_date", "item_ids": []int64{itemID}, "due_on_date": "next week"}, tok)
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422, got %d: %s", rec.Code, rec.Body.String())
 	}
-	rec = doReq(t, h, http.MethodPost, "/api/items/bulk", map[string]any{"action": "update_variant", "item_ids": []int64{itemID}, "variant_id": 9999}, tok)
+
+	// A variant that exists but belongs to another product must be skipped
+	// (fork fix, design decision 4), not applied to the item.
+	var prodResp struct{ Product Product }
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name": "Bread", "category_id": catID, "default_location_id": locID, "label_print_mode": "none",
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create second product: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &prodResp)
+	var varResp struct{ Variant Variant }
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", prodResp.Product.ID), map[string]any{"name": "Loaf"}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create foreign variant: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &varResp)
+
+	rec = doReq(t, h, http.MethodPost, "/api/items/bulk", map[string]any{"action": "update_variant", "item_ids": []int64{itemID}, "variant_id": varResp.Variant.ID}, tok)
 	if !strings.Contains(rec.Body.String(), `"processed":0`) {
 		t.Fatalf("expected the item to be skipped, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var variantID sql.NullInt64
+	if err := srv.DB.QueryRowContext(context.Background(), `SELECT variant_id FROM items WHERE id = ?`, itemID).Scan(&variantID); err != nil {
+		t.Fatalf("load item: %v", err)
+	}
+	if variantID.Valid {
+		t.Fatalf("expected variant_id unchanged (NULL), got %d", variantID.Int64)
 	}
 }
 

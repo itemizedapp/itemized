@@ -184,8 +184,14 @@ func (s *Server) OpenItem(ctx context.Context, id int64) (prev *Item, updated *I
 	nextDue := domain.FormatDate(domain.CalculateOpenDueDate(today, existingDue, p.DefaultDueDaysOnOpen))
 	openStr := today.Format(domain.DateLayout)
 	now := db.NowUTC()
-	if _, err := s.DB.ExecContext(ctx, `UPDATE items SET opened_on_date = ?, due_on_date = ?, updated_at = ? WHERE id = ?`, openStr, nextDue, now, id); err != nil {
+	// Fork fix (design decision 4): only open rows that are still unconsumed;
+	// a concurrent consume between the pre-check and this UPDATE maps to 409.
+	res, err := s.DB.ExecContext(ctx, `UPDATE items SET opened_on_date = ?, due_on_date = ?, updated_at = ? WHERE id = ? AND consumed_on_date IS NULL`, openStr, nextDue, now, id)
+	if err != nil {
 		return nil, nil, nil, false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, nil, nil, false, &apiError{Status: http.StatusConflict, Message: "item is already consumed"}
 	}
 	updated, _ = s.getItemByID(ctx, id)
 	s.publishInventoryChanged()
