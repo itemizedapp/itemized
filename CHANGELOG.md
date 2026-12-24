@@ -7,6 +7,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.21.0] - 2026-12-23
+
+1.21.0 upgrades search and inventory workflows. Quick Search now matches product variant names and accepts scanned label QR codes, retail barcodes, and optional camera input, while inventory lists gain a one-tap **Quick Open** action for the next unopened unit. Administrators can configure custom OIDC scopes and map an OIDC group claim to the Admin role, standalone instances check for updates immediately after upgrading, and Quick Search now has a single clear/dismiss button.
+
+### Upgrade notes
+
+- Adds optional `OIDC_SCOPES`, `OIDC_GROUPS_CLAIM`, and `OIDC_ADMIN_GROUP` environment variables (also configurable under Settings → Users & SSO); disabled by default so existing OIDC setups require no changes.
+- **No manual migration steps or new database schema changes.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; OIDC settings (including the new options) remain disabled in Home Assistant mode, and no wrapper action is required.
+
+### Added
+
+- **OIDC scopes and Admin group role mapping.** Configure custom OIDC scopes and optionally assign the Admin role from an OIDC group claim (with UserInfo fallback and last-admin protection) under Settings → Users & SSO.
+- **Quick Open action on inventory lists.** Open the next unopened unit of a product in one tap alongside Consume—or across multiple selected products via the bulk More menu—with Undo support and automatic due-date label reprints.
+- **QR code and camera scanning in Quick Search.** Scan itemized label QR codes (`/go/{i,p,l}/{id}`), legacy UUIDs, or retail/custom barcodes directly into Quick Search using a hardware scanner or the new optional camera toggle (off by default on all devices) to jump straight to label quick-action pages or browse matching products.
+- **Variant-name product search.** Search now matches product variant names—including multi-word product + variant and product + custom item queries—and surfaces matched variant names inline in Quick Search results.
+
+### Changed
+
+- **Immediate post-upgrade update checks and faster stats refresh.** Standalone instances now perform their startup update check after upgrades or rollbacks (respecting the 60-second startup delay) instead of waiting up to 24 hours, align post-restart check schedules to the remaining 24-hour window, and refresh public `/stats` edge caches every 5 minutes.
+
+### Fixed
+
+- **Single clear/dismiss button in Quick Search modal.** Typing in Quick Search now shows a single `X` button that clears the query first and dismisses the modal on a second click, eliminating the duplicate adjacent `X` buttons.
+- **Pre-fill variant measurement on variable-measurement products.** Selecting or scanning a measured variant when adding items to stock or the shopping cart now pre-fills the item measurement field (while remaining editable), fixing unit-price entry without re-typing measurements.
+
 ## [1.20.2] - 2026-12-22
 
 1.20.2 adds controls for keeping a shared instance's **Household Language** aligned with browser auto-detection. Demo Mode now locks **Household Language** so visitors cannot change the shared language for others while retaining per-browser preview under **Account → Language**, and operators can set `DEFAULT_LANGUAGE=auto` to lock the setting to **Auto (Browser language)**. Existing configurations require no changes and there are no database migrations.
@@ -691,7 +717,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.20.2...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.21.0...HEAD
+[1.21.0]: https://github.com/itemizedapp/itemized/compare/v1.20.2...v1.21.0
 [1.20.2]: https://github.com/itemizedapp/itemized/compare/v1.20.1...v1.20.2
 [1.20.1]: https://github.com/itemizedapp/itemized/compare/v1.20.0...v1.20.1
 [1.20.0]: https://github.com/itemizedapp/itemized/compare/v1.19.1...v1.20.0

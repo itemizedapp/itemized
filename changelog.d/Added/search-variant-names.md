@@ -1,1 +1,0 @@
-- **Variant-name product search.** Search now matches product variant names—including multi-word product + variant and product + custom item queries—and surfaces matched variant names inline in Quick Search results.

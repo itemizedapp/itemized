@@ -1,1 +1,0 @@
-- **Pre-fill variant measurement on variable-measurement products.** Selecting or scanning a measured variant when adding items to stock or the shopping cart now pre-fills the item measurement field (while remaining editable), fixing unit-price entry without re-typing measurements.

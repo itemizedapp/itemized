@@ -1,1 +1,0 @@
-- **Quick Open action on inventory lists.** Open the next unopened unit of a product in one tap alongside Consume—or across multiple selected products via the bulk More menu—with Undo support and automatic due-date label reprints.
