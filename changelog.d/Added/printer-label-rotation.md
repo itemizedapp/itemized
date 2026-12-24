@@ -1,2 +1,0 @@
-- **Per-printer label rotation.** Configure `0°`, `90°`, `180°`, or `270°` clockwise rotation on any label printer under Settings → Label Printing (with matching Live Preview) to lay out landscape labels along narrow or continuous rolls across all drivers.
-  Upgrade note: Applies automatic SQLite migration `026_printer_rotation.sql`, defaulting all existing printers to `0°`; no manual steps required.
