@@ -46,11 +46,21 @@ Itemized is designed to make tracking everything in your pantry, fridge, freezer
 - **[Label printing and visual label designer](docs/configure/label-printing.md)**: Print scannable QR labels to Zebra, Brother QL, TSPL, CUPS/IPP, or local browser printers at any label size with the visual label designer.
 - **[UPC lookup and AI classification](docs/configure/upc-and-ai.md)**: Automatically look up unknown retail barcodes across the Open Facts databases and optionally normalize names with an LLM.
 - **[Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md)**: Manage household users, Admin and Member roles, passwords, appearance, quick actions, and optional OpenID Connect single sign-on.
-- **[Settings overview](docs/configure/settings.md)**: Navigate Personal and Admin Settings panels for Account, Preferences, Notifications, API Tokens, General, Users & SSO, AI, and Label Printing.
+- **[Settings overview](docs/configure/settings.md)**: Navigate Personal and Admin Settings panels for Account, Language & Preferences, Notifications, API Tokens, General, Users & SSO, AI, and Label Printing.
 - **[Push notifications](docs/configure/push-notifications.md)**: Enable daily PWA push digests for expiring items and your shopping list on iOS, Android, and desktop.
 - **[Home Assistant integration](docs/configure/home-assistant.md)**: Connect itemized to Home Assistant via HACS with one-click pairing, live updates, sensors, calendar, two-way shopping list, native actions, and blueprints.
 - **[API tokens and external integrations](docs/configure/api-tokens-and-integrations.md)**: Create long-lived Personal API Tokens and connect itemized to Home Assistant REST sensors, iOS Shortcuts, and custom scripts.
 - **[Home Assistant blueprints](docs/configure/home-assistant-blueprints.md)**: Import zero-HACS itemized automation blueprints for actionable expiration alerts and grocery-trip shopping reminders using the REST command package.
+
+---
+
+## Languages
+
+Itemized ships with **18 built-in languages** embedded directly in the binary (lazy-loaded on demand with no external CDN requests):
+
+English · Deutsch · Français · Español · Nederlands · Italiano · Português (Brasil) · Polski · Svenska · Norsk bokmål · Dansk · Suomi · Čeština · 日本語 · 简体中文 · 繁體中文 · 한국어 · Türkçe
+
+Each household member can choose their own UI language or inherit browser auto-detection, while **Household Language** (`DEFAULT_LANGUAGE` or **Settings → General**) keeps OpenFoodFacts localized title lookups, optional AI product naming, and receipt matching consistent across your shared catalog. See [Settings overview](docs/configure/settings.md) and [Household language behavior](docs/configure/upc-and-ai.md#household-language-behavior).
 
 ---
 
