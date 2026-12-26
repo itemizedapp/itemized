@@ -1,1 +1,0 @@
-- **Direct QR links to Product and Location pages.** Scanning a printed itemized QR code (`/go/i/:id`, `/go/p/:id`, or `/go/l/:id`) now redirects straight to the corresponding Product page (highlighting the scanned item, or expanding **Consumed History** when already consumed) or Location page instead of opening separate Quick Action screens.

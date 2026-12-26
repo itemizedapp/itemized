@@ -1,1 +1,0 @@
-- **Auto-hide in-cart items on Shopping List.** Fulfilled items now leave the Shopping **List** tab (along with empty category sections) once their needed quantity is in **In Cart**, reappearing automatically if removed or reduced in the cart, with a cart-aware **View In Cart** empty state when your list is complete.

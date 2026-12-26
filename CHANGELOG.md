@@ -7,6 +7,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.23.0] - 2026-12-25
+
+1.23.0 expands itemized's international support to 18 languages, adds five new household currencies (`PLN`, `CZK`, `CNY`, `TWD`, and `TRY`), and polishes locale-aware number, currency, sorting, and timestamp formatting across the app. It also streamlines daily workflows by automatically hiding fulfilled in-cart items from the Shopping **List** tab and routing printed QR code scans directly to the corresponding Product or Location page.
+
+### Upgrade notes
+
+- `DEFAULT_LANGUAGE` now accepts the 13 newly added locale codes (`it`, `pt-BR`, `pl`, `sv`, `nb`, `da`, `fi`, `cs`, `ja`, `zh-CN`, `zh-TW`, `ko`, `tr`) and common regional/script aliases in addition to `auto`, `en`, `de`, `fr`, `es`, and `nl`; existing configurations require no changes.
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action is required.
+
+### Added
+
+- **Expanded UI and household languages.** Added 13 new locales (Italian, Brazilian Portuguese, Polish, Swedish, Norwegian Bokmål, Danish, Finnish, Czech, Japanese, Simplified Chinese, Traditional Chinese, Korean, and Turkish) for 18 languages total, along with canonical BCP-47 regional/script/alias normalization (`pt-BR`, `zh-CN`, `zh-TW`, `nb` from `no`/`nn`), CLDR-aware plural parity checks, OpenFoodFacts primary-subtag lookup, and localized AI product naming rules.
+- **Additional currencies and locale formatting polish.** Added `PLN`, `CZK`, `CNY`, `TWD`, and `TRY` household currencies with `Intl.DisplayNames`-localized currency dropdown names, locale-aware decimal formatting for price trends, label dimensions, and file-size limits, active-locale alphabetical sorting, and local calendar dates for API token and notification timestamps.
+
+### Changed
+
+- **Auto-hide in-cart items on Shopping List.** Fulfilled items now leave the Shopping **List** tab (along with empty category sections) once their needed quantity is in **In Cart**, reappearing automatically if removed or reduced in the cart, with a cart-aware **View In Cart** empty state when your list is complete.
+- **Direct QR links to Product and Location pages.** Scanning a printed itemized QR code (`/go/i/:id`, `/go/p/:id`, or `/go/l/:id`) now redirects straight to the corresponding Product page (highlighting the scanned item, or expanding **Consumed History** when already consumed) or Location page instead of opening separate Quick Action screens.
+
 ## [1.22.0] - 2026-12-24
 
 1.22.0 focuses on label printing controls. Administrators can now choose the default label print mode for new products, and label printers support 0°, 90°, 180°, or 270° rotation with a matching Live Preview. Households with multiple printers can set a household and per-user default printer so each print job goes to a single resolved device instead of broadcasting to every enabled printer.
@@ -732,7 +752,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.22.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.23.0...HEAD
+[1.23.0]: https://github.com/itemizedapp/itemized/compare/v1.22.0...v1.23.0
 [1.22.0]: https://github.com/itemizedapp/itemized/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/itemizedapp/itemized/compare/v1.20.2...v1.21.0
 [1.20.2]: https://github.com/itemizedapp/itemized/compare/v1.20.1...v1.20.2
