@@ -34,6 +34,7 @@ Household devices share live **List**, **In Cart**, and **Put Away** state via S
 On the **List** tab:
 
 - Tap **Add to Cart** to set quantity, store, price (math like `9.99 / 3`, **Each | Total**, or **Unit** on variable-measurement products), measurement, freezer status, variant, and expiration (**Ready**), or **Quick +N** to stage a quantity under the selected store (`Needs Details`). Variable-measurement additions default to **Unit** with a required measurement; priced entries open in **Each**.
+- Once an item's needed quantity is staged in **In Cart**, it leaves the **List** tab (along with empty category sections) so you only see remaining items. Partially staged items stay visible with **X in cart** and **Quick +N** until fulfilled. Removing or reducing an item in **In Cart** returns it to **List**, and when all list items are in the cart, **List** displays a **View In Cart** shortcut.
 - Tap **Hide for now** to temporarily hide a card without removing it.
 - Each card has a **Need [- N +]** stepper: **+** raises the target and **-** lowers it to the low-stock floor. Badges show **Min need N** or **Manually added** (pinned; stepping to `0` removes it and its **In Cart** entries).
 - With price history, cards show the latest paid price (`~$4.29` or `~$4.29 · Costco`) and a quiet **Cheaper at <Store>** hint when the selected store is at least 10% higher.

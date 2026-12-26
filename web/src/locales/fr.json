@@ -1435,6 +1435,8 @@
     },
     "list": {
       "empty": "Rien à acheter pour le moment.",
+      "emptyAllInCart": "Toute votre liste de courses est dans votre panier.",
+      "viewInCart": "Voir le panier",
       "scanItemToCart": "Scanner vers le panier",
       "unordered": "Non classé",
       "hideForNowAria": "Masquer {{name}} pour l'instant",

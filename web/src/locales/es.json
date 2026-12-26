@@ -1435,6 +1435,8 @@
     },
     "list": {
       "empty": "No hay nada pendiente en tu lista de compras.",
+      "emptyAllInCart": "Todo lo de tu lista de compras está en tu carrito.",
+      "viewInCart": "Ver carrito",
       "scanItemToCart": "Escanear al carrito",
       "unordered": "Sin orden",
       "hideForNowAria": "Ocultar {{name}} por ahora",

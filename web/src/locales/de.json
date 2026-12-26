@@ -1435,6 +1435,8 @@
     },
     "list": {
       "empty": "Auf deiner Einkaufsliste steht gerade nichts.",
+      "emptyAllInCart": "Alles auf deiner Einkaufsliste ist im Warenkorb.",
+      "viewInCart": "Zum Warenkorb",
       "scanItemToCart": "In Warenkorb scannen",
       "unordered": "Nicht sortiert",
       "hideForNowAria": "{{name}} vorerst ausblenden",

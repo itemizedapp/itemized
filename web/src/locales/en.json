@@ -1435,6 +1435,8 @@
     },
     "list": {
       "empty": "Nothing to buy on your shopping list right now.",
+      "emptyAllInCart": "Everything on your shopping list is in your cart.",
+      "viewInCart": "View In Cart",
       "scanItemToCart": "Scan Item to Cart",
       "unordered": "Unordered",
       "hideForNowAria": "Hide {{name}} for now",

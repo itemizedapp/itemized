@@ -162,18 +162,8 @@ describe("ShoppingPage unified workspace", () => {
       if (url === "/api/shopping/cart" && init?.method === "POST") {
         lastQuickAddPayload = JSON.parse(String(init.body));
         state = makeShoppingState({
-          groups: [
-            {
-              ...state.groups[0],
-              items: [
-                {
-                  ...state.groups[0].items[0],
-                  in_cart_quantity: 2,
-                  captured: true,
-                },
-              ],
-            },
-          ],
+          groups: [],
+          dismissed_items: [],
           cart_items: [
             {
               id: 41,
@@ -201,7 +191,7 @@ describe("ShoppingPage unified workspace", () => {
               updated_at: "",
             },
           ],
-          counts: { to_buy: 1, in_cart: 1, needs_details: 1, put_away: 0 },
+          counts: { to_buy: 0, in_cart: 1, needs_details: 1, put_away: 0 },
         });
         return jsonResponse({ cart_item_id: 41, shopping: state });
       }
@@ -213,7 +203,7 @@ describe("ShoppingPage unified workspace", () => {
             ...state.dismissed_items,
             { product_id: 5, name: "Whole Milk", category_id: 1, category_name: "Dairy" },
           ],
-          counts: { to_buy: 0, in_cart: 1, needs_details: 1, put_away: 0 },
+          counts: { to_buy: 0, in_cart: 0, needs_details: 0, put_away: 0 },
         });
         return jsonResponse({ shopping: state });
       }
@@ -257,8 +247,17 @@ describe("ShoppingPage unified workspace", () => {
     fireEvent.click(eggBtn);
     await waitFor(() => expect(addedProductId).toBe(12));
 
-    // 1-tap Quick +2 on left, primary solid-indigo Add to Cart on right; hides Quick +N once captured
-    expect(screen.getByText("Whole Milk").className).not.toContain("line-through");
+    // Hide for now & restore dismissed item
+    fireEvent.click(screen.getByRole("button", { name: /Hide Whole Milk for now/i }));
+    await waitFor(() => expect(dismissedProductId).toBe(5));
+
+    fireEvent.click(screen.getByRole("button", { name: /Hidden for now/i }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Restore/i })[0]);
+    await waitFor(() => expect(restoredProductId).toBe(99));
+
+    // Wait for Whole Milk to return after restore, then fulfill with Quick +2
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+    expect(screen.getByText("Dairy")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Details" })).not.toBeInTheDocument();
     const quickBtn = screen.getByRole("button", { name: "Quick +2" });
     const addToCartBtn = screen.getByRole("button", { name: "Add to Cart" });
@@ -276,20 +275,16 @@ describe("ShoppingPage unified workspace", () => {
       })
     );
     await waitFor(() =>
-      expect(screen.getByText("Whole Milk").className).toContain("line-through")
+      expect(screen.queryByText("Whole Milk")).not.toBeInTheDocument()
     );
-    expect(screen.queryByRole("button", { name: /^Quick \+/ })).not.toBeInTheDocument();
-    const capturedAddBtn = screen.getByRole("button", { name: "Add to Cart" });
-    expect(capturedAddBtn.className).not.toContain("bg-indigo-600");
-    expect(capturedAddBtn.className).toContain("border-slate-300");
-
-    // Hide for now & restore dismissed item
-    fireEvent.click(screen.getByRole("button", { name: /Hide Whole Milk for now/i }));
-    await waitFor(() => expect(dismissedProductId).toBe(5));
-
-    fireEvent.click(screen.getByRole("button", { name: /Hidden for now/i }));
-    fireEvent.click(screen.getAllByRole("button", { name: /Restore/i })[0]);
-    await waitFor(() => expect(restoredProductId).toBe(99));
+    expect(screen.queryByText("Dairy")).not.toBeInTheDocument();
+    const emptyAllInCart = await screen.findByTestId("list-empty-state");
+    expect(emptyAllInCart).toHaveTextContent("Everything on your shopping list is in your cart.");
+    expect(within(emptyAllInCart).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual([
+      "Scan Item to Cart",
+      "View In Cart",
+      "Add to List",
+    ]);
   });
 
   it("handles Needs details soft Finish & Print confirmation (Review queue vs Use defaults), Confirm defaults, and Clear Cart", async () => {
@@ -908,6 +903,174 @@ describe("ShoppingPage unified workspace", () => {
     expect(putAwayEmpty.className).not.toContain("bg-white");
   });
 
+  it("shows a cart-aware empty state on List when all items are in cart and switches to In Cart", async () => {
+    const state = makeShoppingState({
+      groups: [],
+      cart_items: [
+        {
+          id: 88,
+          product_id: 5,
+          product_name: "Whole Milk",
+          category_name: "Dairy",
+          variant_id: null,
+          variant_name: "Default",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 2,
+          purchased_on_date: "2026-12-02",
+          due_on_date: null,
+          effective_due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      counts: { to_buy: 0, in_cart: 1, needs_details: 0, put_away: 0 },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url === "/api/shopping") return jsonResponse({ shopping: state });
+        return jsonResponse({});
+      })
+    );
+
+    renderShopping("/shopping");
+
+    const listEmpty = await screen.findByTestId("list-empty-state");
+    expect(listEmpty.className).toContain("border-dashed");
+    expect(listEmpty.className).not.toContain("bg-white");
+    expect(listEmpty).toHaveTextContent("Everything on your shopping list is in your cart.");
+    const buttons = within(listEmpty).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual([
+      "Scan Item to Cart",
+      "View In Cart",
+      "Add to List",
+    ]);
+
+    fireEvent.click(buttons[1]);
+    expect(await screen.findByTestId("confirmed-cart-section")).toBeInTheDocument();
+    expect(screen.getByText("Whole Milk")).toBeInTheDocument();
+  });
+
+  it("returns a fulfilled item to List when decremented or removed from In Cart", async () => {
+    const milkListItem = {
+      ...makeShoppingState().groups[0].items[0],
+      product_id: 5,
+      name: "Whole Milk",
+      needed_quantity: 2,
+      in_cart_quantity: 0,
+      captured: false,
+    };
+    let state = makeShoppingState({
+      groups: [],
+      cart_items: [
+        {
+          id: 99,
+          product_id: 5,
+          product_name: "Whole Milk",
+          category_name: "Dairy",
+          variant_id: null,
+          variant_name: "Default",
+          default_location_id: 10,
+          default_location_name: "Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 2,
+          purchased_on_date: "2026-12-02",
+          due_on_date: null,
+          effective_due_on_date: "2026-12-09",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: true,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      counts: { to_buy: 0, in_cart: 1, needs_details: 0, put_away: 0 },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: true });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: mockLayouts });
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url === "/api/shopping") return jsonResponse({ shopping: state });
+        if (url === "/api/shopping/cart/99" && init?.method === "PATCH") {
+          state = makeShoppingState({
+            groups: [
+              {
+                category_id: 1,
+                category_name: "Dairy",
+                unordered: false,
+                items: [{ ...milkListItem, in_cart_quantity: 1, captured: false }],
+              },
+            ],
+            cart_items: [{ ...state.cart_items[0], quantity: 1 }],
+            counts: { to_buy: 1, in_cart: 1, needs_details: 0, put_away: 0 },
+          });
+          return jsonResponse({ shopping: state });
+        }
+        if (url === "/api/shopping/cart/99" && init?.method === "DELETE") {
+          state = makeShoppingState({
+            groups: [
+              {
+                category_id: 1,
+                category_name: "Dairy",
+                unordered: false,
+                items: [{ ...milkListItem, in_cart_quantity: 0, captured: false }],
+              },
+            ],
+            cart_items: [],
+            counts: { to_buy: 1, in_cart: 0, needs_details: 0, put_away: 0 },
+          });
+          return jsonResponse({ shopping: state });
+        }
+        return jsonResponse({});
+      })
+    );
+
+    renderShopping("/shopping?tab=cart");
+
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+    // Decrement from 2 -> 1 in In Cart: returns to List with 1 in cart and Quick +1
+    fireEvent.click(screen.getByRole("button", { name: "Decrease Whole Milk quantity" }));
+    fireEvent.click(screen.getByRole("tab", { name: /List/i }));
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+    expect(screen.getByText("1 in cart")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Quick +1" })).toBeInTheDocument();
+
+    // Remove completely from In Cart: returns to List with Quick +2 and no in-cart pill
+    fireEvent.click(screen.getByRole("tab", { name: /In Cart/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Whole Milk from cart" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Remove Whole Milk from cart" })).not.toBeInTheDocument()
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /List/i }));
+    expect(await screen.findByText("Whole Milk")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/in cart/)).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Quick +2" })).toBeInTheDocument();
+  });
+
   it("groups duplicate products on Put Away with collapsible children and group checkbox selection", async () => {
     let state = makeShoppingState({
       put_away_items: [
@@ -1057,13 +1220,13 @@ describe("ShoppingPage unified workspace", () => {
               default_location_name: "Fridge",
               default_location_is_freezer: false,
               in_stock_count: 0,
-              minimum_value: 1,
+              minimum_value: 3,
               manually_added_to_shopping_list: false,
               reason: "low_stock",
-              needed_quantity: 1,
-              min_needed_quantity: 1,
+              needed_quantity: 3,
+              min_needed_quantity: 3,
               in_cart_quantity: 2,
-              captured: true,
+              captured: false,
               default_due_days: 7,
               calculated_due_days: null,
               default_due_days_on_freeze: null,
@@ -1295,12 +1458,20 @@ describe("ShoppingPage unified workspace", () => {
       in_cart_quantity: 0,
       captured: false,
     };
-    const manualInCartItem = {
+    const manualPartialItem = {
       ...manualItem,
       product_id: 22,
       name: "Balsamic Vinegar",
       needed_quantity: 2,
-      in_cart_quantity: 2,
+      in_cart_quantity: 1,
+      captured: false,
+    };
+    const capturedHiddenItem = {
+      ...manualItem,
+      product_id: 25,
+      name: "Canned Corn",
+      needed_quantity: 1,
+      in_cart_quantity: 1,
       captured: true,
     };
     const lowStockOnlyItem = {
@@ -1332,7 +1503,7 @@ describe("ShoppingPage unified workspace", () => {
           category_id: 1,
           category_name: "Dairy",
           unordered: false,
-          items: [manualItem, manualInCartItem, lowStockOnlyItem, manualAndLowStockItem],
+          items: [manualItem, manualPartialItem, capturedHiddenItem, lowStockOnlyItem, manualAndLowStockItem],
         },
       ],
       dismissed_items: [],
@@ -1426,24 +1597,28 @@ describe("ShoppingPage unified workspace", () => {
     expect(screen.getByRole("button", { name: "Hide Whole Milk for now" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Hide Butter for now" })).toBeInTheDocument();
 
-    // The stepper is visible even on the captured card.
-    const capturedMinus = screen.getByRole("button", {
+    // Captured items returned by stale/mocked state are defensively hidden from List.
+    expect(screen.queryByText("Canned Corn")).not.toBeInTheDocument();
+
+    // The stepper is visible on the partially-staged card.
+    const partialMinus = screen.getByRole("button", {
       name: "Decrease needed quantity for Balsamic Vinegar",
     });
-    expect(capturedMinus.parentElement).toHaveTextContent("2");
+    expect(partialMinus.parentElement).toHaveTextContent("2");
 
-    // Left-side metadata shows the reason badge; the stepper sits in the right action cluster.
-    const capturedCard = screen.getByText("Balsamic Vinegar").closest(".rounded-2xl") as HTMLElement;
-    expect(within(capturedCard).getByText("Manually added")).toBeInTheDocument();
-    const capturedIncrease = within(capturedCard).getByRole("button", {
+    // Left-side metadata shows the reason badge + in-cart progress; the stepper sits in the right action cluster.
+    const partialCard = screen.getByText("Balsamic Vinegar").closest(".rounded-2xl") as HTMLElement;
+    expect(within(partialCard).getByText("Manually added")).toBeInTheDocument();
+    expect(within(partialCard).getByText("1 in cart")).toBeInTheDocument();
+    const partialIncrease = within(partialCard).getByRole("button", {
       name: "Increase needed quantity for Balsamic Vinegar",
     });
-    const needCluster = capturedIncrease.parentElement?.parentElement as HTMLElement;
+    const needCluster = partialIncrease.parentElement?.parentElement as HTMLElement;
     const bottomBar = needCluster.parentElement as HTMLElement;
     const leftMeta = bottomBar.firstElementChild as HTMLElement;
     const actionCluster = bottomBar.lastElementChild as HTMLElement;
     expect(needCluster).toHaveTextContent("Need");
-    expect(actionCluster).not.toHaveTextContent("Quick +");
+    expect(within(actionCluster).getByRole("button", { name: "Quick +1" })).toBeInTheDocument();
     expect(
       within(actionCluster).getByRole("button", { name: "Add to Cart" })
     ).toBeInTheDocument();
@@ -1493,7 +1668,7 @@ describe("ShoppingPage unified workspace", () => {
     expect(await screen.findByText("Removed Olive Oil from shopping list.")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Olive Oil")).not.toBeInTheDocument());
 
-    // Bumping a captured card un-crosses it and restores Quick +N.
+    // Bumping a partially-staged card raises Quick +N accordingly.
     fireEvent.click(
       screen.getByRole("button", { name: "Increase needed quantity for Balsamic Vinegar" })
     );
@@ -1506,7 +1681,7 @@ describe("ShoppingPage unified workspace", () => {
     const balsamicCard = screen.getByText("Balsamic Vinegar").closest(".rounded-2xl");
     expect(balsamicCard).not.toBeNull();
     expect(
-      within(balsamicCard as HTMLElement).getByRole("button", { name: "Quick +1" })
+      within(balsamicCard as HTMLElement).getByRole("button", { name: "Quick +2" })
     ).toBeInTheDocument();
   });
 

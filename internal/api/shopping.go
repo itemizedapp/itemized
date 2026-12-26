@@ -603,6 +603,13 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 			}
 		}
 
+		needed := domain.ShoppingListNeededQuantity(r.inStock, r.minVal, r.isManual, r.shopQty)
+		inCart := inCartByProduct[r.pid]
+		captured := inCart >= needed
+		if captured {
+			continue
+		}
+
 		catName := ""
 		if c, ok := catMap[r.catID]; ok {
 			catName = c.HierarchyName
@@ -625,13 +632,8 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 			locFreezer = l.IsFreezer
 		}
 
-		needed := domain.ShoppingListNeededQuantity(r.inStock, r.minVal, r.isManual, r.shopQty)
 		minNeeded := domain.ShoppingListMinimumNeededQuantity(r.inStock, r.minVal)
-		inCart := inCartByProduct[r.pid]
-		captured := inCart >= needed
-		if !captured {
-			toBuyCount++
-		}
+		toBuyCount++
 
 		var reason *string
 		if r.isManual {

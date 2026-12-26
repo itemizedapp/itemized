@@ -324,6 +324,23 @@ export const ShoppingPage: React.FC = () => {
     put_away: 0,
   };
   const groups = useMemo(() => shopping?.groups ?? [], [shopping]);
+  const visibleGroups = useMemo(
+    () =>
+      groups
+        .map((group) => ({
+          ...group,
+          items: group.items.filter(
+            (item) =>
+              !(
+                item.captured ||
+                (item.needed_quantity > 0 &&
+                  item.in_cart_quantity >= item.needed_quantity)
+              )
+          ),
+        }))
+        .filter((group) => group.items.length > 0),
+    [groups]
+  );
   const dismissedItems = useMemo(
     () => shopping?.dismissed_items ?? [],
     [shopping]
@@ -1262,13 +1279,15 @@ export const ShoppingPage: React.FC = () => {
           )}
 
           {/* Category Groups */}
-          {groups.length === 0 ? (
+          {visibleGroups.length === 0 ? (
             <div
               data-testid="list-empty-state"
               className="rounded-2xl border border-dashed border-slate-200 px-6 py-16 text-center dark:border-slate-800"
             >
               <p className="text-sm text-slate-600 dark:text-slate-400">
-                {t("shopping.list.empty")}
+                {inCartCount > 0
+                  ? t("shopping.list.emptyAllInCart")
+                  : t("shopping.list.empty")}
               </p>
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <button
@@ -1286,6 +1305,16 @@ export const ShoppingPage: React.FC = () => {
                   <ScanBarcode className="h-3.5 w-3.5" />
                   {t("shopping.list.scanItemToCart")}
                 </button>
+                {inCartCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("cart")}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    <ShoppingCart className="h-3.5 w-3.5" />
+                    {t("shopping.list.viewInCart")}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setAddBarOpen(true)}
@@ -1298,7 +1327,7 @@ export const ShoppingPage: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-5">
-              {groups.map((group) => (
+              {visibleGroups.map((group) => (
                 <section key={group.category_id} className="space-y-2.5">
                   <div className="flex items-center justify-between px-1">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
@@ -1312,10 +1341,6 @@ export const ShoppingPage: React.FC = () => {
                   </div>
                   <div className="grid grid-cols-1 gap-3">
                     {group.items.map((item) => {
-                      const isCaptured =
-                        item.captured ||
-                        (item.needed_quantity > 0 &&
-                          item.in_cart_quantity >= item.needed_quantity);
                       const remainingNeeded = Math.max(
                         1,
                         (item.needed_quantity || 1) - item.in_cart_quantity
@@ -1331,21 +1356,11 @@ export const ShoppingPage: React.FC = () => {
                       return (
                         <div
                           key={item.product_id}
-                          className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
-                            isCaptured
-                              ? "border-emerald-200/80 bg-emerald-50/30 opacity-80 dark:border-emerald-500/20 dark:bg-emerald-950/10"
-                              : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/70"
-                          }`}
+                          className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 transition dark:border-slate-800 dark:bg-slate-900/70"
                         >
                           <div>
                             <div className="flex items-start justify-between gap-2">
-                              <span
-                                className={`font-semibold ${
-                                  isCaptured
-                                    ? "line-through text-slate-500 dark:text-slate-400"
-                                    : "text-slate-900 dark:text-white"
-                                }`}
-                              >
+                              <span className="font-semibold text-slate-900 dark:text-white">
                                 {item.name}
                               </span>
                               <div className="flex shrink-0 items-center gap-1">
@@ -1449,26 +1464,20 @@ export const ShoppingPage: React.FC = () => {
                             </div>
 
                             <div className="flex w-full items-center justify-end gap-1.5 sm:w-auto">
-                              {!isCaptured && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleQuickAddToCart(item, remainingNeeded)}
-                                  title={t("shopping.list.quickAddTitle")}
-                                  className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                                >
-                                  {t("shopping.list.quickAdd", { count: remainingNeeded })}
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleQuickAddToCart(item, remainingNeeded)}
+                                title={t("shopping.list.quickAddTitle")}
+                                className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                              >
+                                {t("shopping.list.quickAdd", { count: remainingNeeded })}
+                              </button>
                               <button
                                 type="button"
                                 onClick={() =>
                                   setReviewTarget({ kind: "add_from_list", item })
                                 }
-                                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                                  isCaptured
-                                    ? "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                                    : "bg-indigo-600 text-white hover:bg-indigo-700"
-                                }`}
+                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-indigo-700"
                               >
                                 <ShoppingCart className="h-3.5 w-3.5" />
                                 {t("shopping.list.addToCart")}

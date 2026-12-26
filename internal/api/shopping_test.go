@@ -1511,3 +1511,214 @@ func TestShoppingPutAwaySetAsDefaultLocation(t *testing.T) {
 		t.Fatalf("expected remaining sparkling2 moved to updated default location %d, got %+v", garageID, spark2Item)
 	}
 }
+
+func TestShoppingListOmitsCapturedItems(t *testing.T) {
+	e := newShoppingListTestEnv(t)
+
+	// Create a second category so fulfilling the only item in a category drops that group.
+	catRec := doReq(t, e.h, http.MethodPost, "/api/categories", map[string]any{"name": "Bakery"}, e.tok)
+	if catRec.Code != http.StatusCreated {
+		t.Fatalf("create Bakery category failed: %d %s", catRec.Code, catRec.Body.String())
+	}
+	var catResp struct {
+		Category Category `json:"category"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &catResp)
+	bakeryID := catResp.Category.ID
+
+	milk := e.createProduct(t, map[string]any{"name": "Milk", "minimum_value": 2})
+	bread := e.createProduct(t, map[string]any{
+		"name":                            "Sourdough",
+		"category_id":                     bakeryID,
+		"manually_added_to_shopping_list": true,
+	})
+	eggs := e.createProduct(t, map[string]any{"name": "Eggs", "minimum_value": 1})
+
+	getShopping := func() ShoppingState {
+		t.Helper()
+		rec := doReq(t, e.h, http.MethodGet, "/api/shopping", nil, e.tok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/shopping failed: %d %s", rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Shopping ShoppingState `json:"shopping"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode shopping: %v", err)
+		}
+		return resp.Shopping
+	}
+	findListItem := func(state ShoppingState, productID int64) (ShoppingListItemView, bool) {
+		for _, g := range state.Groups {
+			for _, it := range g.Items {
+				if it.ProductID == productID {
+					return it, true
+				}
+			}
+		}
+		return ShoppingListItemView{}, false
+	}
+	hasGroup := func(state ShoppingState, categoryID int64) bool {
+		for _, g := range state.Groups {
+			if g.CategoryID == categoryID {
+				return true
+			}
+		}
+		return false
+	}
+	hasDismissed := func(state ShoppingState, productID int64) bool {
+		for _, d := range state.DismissedItems {
+			if d.ProductID == productID {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Dismiss Eggs initially so we can verify captured dismissed items are omitted.
+	if rec := doReq(t, e.h, http.MethodPost, "/api/shopping/dismiss", map[string]any{"product_id": eggs.ID}, e.tok); rec.Code != http.StatusOK {
+		t.Fatalf("dismiss eggs failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	initial := getShopping()
+	if initial.Counts.ToBuy != 2 || !hasGroup(initial, bakeryID) || !hasDismissed(initial, eggs.ID) {
+		t.Fatalf("unexpected initial state: to_buy=%d groups=%+v dismissed=%+v", initial.Counts.ToBuy, initial.Groups, initial.DismissedItems)
+	}
+
+	// (a) Stage full needed quantity for Sourdough (only item in Bakery).
+	rec := doReq(t, e.h, http.MethodPost, "/api/shopping/cart", map[string]any{
+		"product_id":        bread.ID,
+		"quantity":          1,
+		"details_confirmed": false,
+	}, e.tok)
+	if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+		t.Fatalf("stage bread failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var breadCartResp struct {
+		CartItemID int64         `json:"cart_item_id"`
+		Shopping   ShoppingState `json:"shopping"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &breadCartResp)
+	breadCartID := breadCartResp.CartItemID
+
+	if _, ok := findListItem(breadCartResp.Shopping, bread.ID); ok {
+		t.Fatalf("expected fulfilled Sourdough to be omitted from groups")
+	}
+	if hasGroup(breadCartResp.Shopping, bakeryID) {
+		t.Fatalf("expected empty Bakery group to be omitted once Sourdough is in cart")
+	}
+	if breadCartResp.Shopping.Counts.ToBuy != 1 {
+		t.Fatalf("expected counts.to_buy=1, got %d", breadCartResp.Shopping.Counts.ToBuy)
+	}
+
+	// External /api/shopping-list MUST remain unaffected and report Sourdough as checked.
+	extRec := doReq(t, e.h, http.MethodGet, "/api/shopping-list", nil, e.tok)
+	if extRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/shopping-list failed: %d %s", extRec.Code, extRec.Body.String())
+	}
+	var extResp struct {
+		Items []ShoppingListItem `json:"items"`
+	}
+	_ = json.Unmarshal(extRec.Body.Bytes(), &extResp)
+	foundExtBread := false
+	for _, it := range extResp.Items {
+		if it.ID == bread.ID {
+			foundExtBread = true
+			if !it.Checked || it.PendingQuantity != 1 {
+				t.Fatalf("expected /api/shopping-list bread checked=true pending=1, got checked=%v pending=%d", it.Checked, it.PendingQuantity)
+			}
+		}
+	}
+	if !foundExtBread {
+		t.Fatalf("expected /api/shopping-list to still include fulfilled bread")
+	}
+
+	// (b) Partial staging for Milk (1 of 2) keeps Milk visible in groups with captured=false.
+	rec = doReq(t, e.h, http.MethodPost, "/api/shopping/cart", map[string]any{
+		"product_id":        milk.ID,
+		"quantity":          1,
+		"details_confirmed": false,
+	}, e.tok)
+	if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+		t.Fatalf("stage partial milk failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var milkCartResp struct {
+		CartItemID int64         `json:"cart_item_id"`
+		Shopping   ShoppingState `json:"shopping"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &milkCartResp)
+	milkItem, ok := findListItem(milkCartResp.Shopping, milk.ID)
+	if !ok {
+		t.Fatalf("expected partially staged Milk to remain in groups")
+	}
+	if milkItem.InCartQuantity != 1 || milkItem.Captured || milkItem.NeededQuantity != 2 {
+		t.Fatalf("unexpected partial Milk view: %+v", milkItem)
+	}
+	if milkCartResp.Shopping.Counts.ToBuy != 1 {
+		t.Fatalf("expected counts.to_buy=1 with partial Milk, got %d", milkCartResp.Shopping.Counts.ToBuy)
+	}
+
+	// Fulfill Milk completely (2 of 2) -> omitted from groups, to_buy becomes 0.
+	rec = doReq(t, e.h, http.MethodPatch, "/api/shopping/cart/"+itoa(milkCartResp.CartItemID), map[string]any{"quantity": 2}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch milk qty=2 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	afterFullMilk := getShopping()
+	if _, ok := findListItem(afterFullMilk, milk.ID); ok || afterFullMilk.Counts.ToBuy != 0 {
+		t.Fatalf("expected Milk omitted and to_buy=0, got to_buy=%d groups=%+v", afterFullMilk.Counts.ToBuy, afterFullMilk.Groups)
+	}
+
+	// (c) Reducing Milk in cart to 1 restores it to groups with 1 in cart.
+	rec = doReq(t, e.h, http.MethodPatch, "/api/shopping/cart/"+itoa(milkCartResp.CartItemID), map[string]any{"quantity": 1}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch milk qty=1 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	afterReduceMilk := getShopping()
+	milkItem, ok = findListItem(afterReduceMilk, milk.ID)
+	if !ok || milkItem.InCartQuantity != 1 || milkItem.Captured || afterReduceMilk.Counts.ToBuy != 1 {
+		t.Fatalf("expected reduced Milk back in groups with in_cart=1 to_buy=1, got ok=%v item=%+v to_buy=%d", ok, milkItem, afterReduceMilk.Counts.ToBuy)
+	}
+
+	// (e) Raising needed_quantity above in_cart_quantity on fulfilled Sourdough restores it to groups.
+	rec = doReq(t, e.h, http.MethodPatch, "/api/shopping/list/"+itoa(bread.ID), map[string]any{"needed_quantity": 2}, e.tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bump bread needed_quantity failed: %d %s", rec.Code, rec.Body.String())
+	}
+	afterBump := getShopping()
+	breadItem, ok := findListItem(afterBump, bread.ID)
+	if !ok || breadItem.InCartQuantity != 1 || breadItem.NeededQuantity != 2 || breadItem.Captured || !hasGroup(afterBump, bakeryID) {
+		t.Fatalf("expected bumped Sourdough back in Bakery group, got ok=%v item=%+v", ok, breadItem)
+	}
+
+	// Deleting Sourdough cart row keeps it on List with in_cart_quantity=0.
+	if rec := doReq(t, e.h, http.MethodDelete, "/api/shopping/cart/"+itoa(breadCartID), nil, e.tok); rec.Code != http.StatusOK {
+		t.Fatalf("delete bread cart item failed: %d %s", rec.Code, rec.Body.String())
+	}
+	afterDelBread := getShopping()
+	breadItem, ok = findListItem(afterDelBread, bread.ID)
+	if !ok || breadItem.InCartQuantity != 0 || breadItem.NeededQuantity != 2 {
+		t.Fatalf("expected Sourdough in groups with in_cart=0 needed=2 after delete, got ok=%v item=%+v", ok, breadItem)
+	}
+
+	// (d) Dismissed Eggs checked off via /api/shopping-list (leaving dismissal row intact)
+	// is omitted from dismissed_items while captured, and returns when unchecked/removed.
+	eggsRec := doReq(t, e.h, http.MethodPut, "/api/shopping-list/"+itoa(eggs.ID), map[string]any{
+		"checked":  true,
+		"quantity": 1,
+	}, e.tok)
+	if eggsRec.Code != http.StatusOK {
+		t.Fatalf("check off eggs failed: %d %s", eggsRec.Code, eggsRec.Body.String())
+	}
+	if hasDismissed(getShopping(), eggs.ID) {
+		t.Fatalf("expected captured dismissed Eggs to be omitted from dismissed_items")
+	}
+
+	if rec := doReq(t, e.h, http.MethodPut, "/api/shopping-list/"+itoa(eggs.ID), map[string]any{
+		"checked": false,
+	}, e.tok); rec.Code != http.StatusOK {
+		t.Fatalf("uncheck eggs failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if !hasDismissed(getShopping(), eggs.ID) {
+		t.Fatalf("expected un-captured Eggs to return to dismissed_items")
+	}
+}

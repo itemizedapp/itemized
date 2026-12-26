@@ -31,7 +31,7 @@ Every **List** card shows a **Need [- N +]** stepper on the bottom-right before 
 
 ## Adding to cart and enrichment
 
-On the **List** tab in **Shopping**, tap **Add to Cart** to set quantity, variant, freezer status, and expiration upfront (staging directly into **Ready**), or tap **Quick +N** for 1-tap default staging of the remaining needed quantity. Adding items from the bulk action bar on any inventory view—or checking items off via Home Assistant or the `/api/shopping-list` integration—also stages them into **In Cart** with defaults.
+On the **List** tab in **Shopping**, tap **Add to Cart** to set quantity, variant, freezer status, and expiration upfront (staging directly into **Ready**), or tap **Quick +N** for 1-tap default staging of the remaining needed quantity. Adding items from the bulk action bar on any inventory view—or checking items off via Home Assistant or the `/api/shopping-list` integration—also stages them into **In Cart** with defaults. Once an item's needed quantity is in **In Cart**, it leaves the **List** tab (along with empty category sections) so you do not have to scroll past picked items; removing or reducing it in **In Cart** returns it to **List**. When every item on your list is in the cart, **List** shows a **View In Cart** shortcut.
 
 When a product has price history, its **List** card shows the latest paid price and store (`~$4.29 · Costco`), plus a quiet **Cheaper at <Store>** hint when a selected store's latest price is at least 10% higher than another store's recent price. The **Add to Cart** and **Add Details** forms show a muted **Last** / **Lowest** price reference beneath the price field.
 

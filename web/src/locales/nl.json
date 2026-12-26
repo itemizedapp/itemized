@@ -1435,6 +1435,8 @@
     },
     "list": {
       "empty": "Momenteel niets te kopen op je boodschappenlijst.",
+      "emptyAllInCart": "Alles op je boodschappenlijst zit in je winkelwagen.",
+      "viewInCart": "Winkelwagen bekijken",
       "scanItemToCart": "Artikel in winkelwagen scannen",
       "unordered": "Niet gesorteerd",
       "hideForNowAria": "{{name}} voorlopig verbergen",
