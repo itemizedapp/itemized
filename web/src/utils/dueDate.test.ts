@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDaysISO, computeDefaultDueISO } from "./dueDate";
+import { addDaysISO, computeDefaultDueISO, formatLocalDateISO } from "./dueDate";
 
 describe("dueDate", () => {
   it("adds days across month boundaries", () => {
@@ -33,5 +33,16 @@ describe("dueDate", () => {
 
   it("returns an empty due date when there is no purchase date", () => {
     expect(computeDefaultDueISO("", true, 3, 7, 30)).toBe("");
+  });
+
+  it("formats RFC3339 timestamps in local calendar date while preserving date-only strings", () => {
+    expect(formatLocalDateISO("")).toBe("");
+    expect(formatLocalDateISO("2026-12-25")).toBe("2026-12-25");
+    expect(formatLocalDateISO("not-a-date-extra")).toBe("not-a-date");
+
+    const ts = "2026-12-26T01:30:00Z";
+    const d = new Date(ts);
+    const expected = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    expect(formatLocalDateISO(ts)).toBe(expected);
   });
 });

@@ -12,6 +12,7 @@ import {
 import i18n from "../i18n";
 import { useHelp } from "./HelpContext";
 import { withBase } from "../basePath";
+import { formatLocalDateISO } from "../utils/dueDate";
 import { LEARN_MORE_CLASS } from "./settings/styles";
 
 interface NotificationsCardProps {
@@ -380,10 +381,10 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">
                       {target.last_used_at
                         ? t("notifications.targetAddedWithLastSent", {
-                            date: target.created_at.slice(0, 10),
-                            lastSent: target.last_used_at.slice(0, 10),
+                            date: formatLocalDateISO(target.created_at),
+                            lastSent: formatLocalDateISO(target.last_used_at),
                           })
-                        : t("notifications.targetAdded", { date: target.created_at.slice(0, 10) })}
+                        : t("notifications.targetAdded", { date: formatLocalDateISO(target.created_at) })}
                     </div>
                     {target.last_error && (
                       <div className="mt-0.5 text-[11px] text-rose-600 dark:text-rose-400">{target.last_error}</div>

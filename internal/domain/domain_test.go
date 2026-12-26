@@ -276,6 +276,21 @@ func TestNormalizeCurrencyCodeAndMinorUnits(t *testing.T) {
 	if got := CurrencyMinorUnits("USD"); got != 2 {
 		t.Fatalf("expected 2 minor units for USD, got %d", got)
 	}
+	for _, tc := range []struct{ raw, want string }{
+		{" pln ", "PLN"},
+		{"czk", "CZK"},
+		{"CNY", "CNY"},
+		{"twd", "TWD"},
+		{"try", "TRY"},
+	} {
+		got, err := NormalizeCurrencyCode(tc.raw)
+		if err != nil || got != tc.want {
+			t.Fatalf("NormalizeCurrencyCode(%q) = %q (err=%v), want %q", tc.raw, got, err, tc.want)
+		}
+		if exp := CurrencyMinorUnits(got); exp != 2 {
+			t.Fatalf("CurrencyMinorUnits(%q) = %d, want 2", got, exp)
+		}
+	}
 }
 
 func TestPreferredUnitPriceUnit(t *testing.T) {

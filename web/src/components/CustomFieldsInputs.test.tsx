@@ -7,6 +7,7 @@ import {
   CustomFieldDraftMap,
   CustomFieldInputs,
   formatCustomFieldValue,
+  formatFileSizeLimit,
   serializeCustomFieldsDraft,
 } from "./CustomFieldsInputs";
 
@@ -78,5 +79,14 @@ describe("CustomFieldsInputs numeric localization", () => {
     expect(screen.getByTestId("canonical")).toHaveTextContent("1.5");
     fireEvent.blur(input);
     expect(input).toHaveValue("1,5");
+  });
+
+  it("formats file size limits using the active locale decimal separator", async () => {
+    expect(formatFileSizeLimit(1_500_000)).toBe("1.5 MB");
+    expect(formatFileSizeLimit(2_500)).toBe("2.5 KB");
+    expect(formatFileSizeLimit(2_000_000)).toBe("2 MB");
+    await applyLanguage("de");
+    expect(formatFileSizeLimit(1_500_000)).toBe("1,5 MB");
+    expect(formatFileSizeLimit(2_500)).toBe("2,5 KB");
   });
 });

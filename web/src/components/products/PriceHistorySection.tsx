@@ -11,6 +11,7 @@ import {
 } from "../../api";
 import i18n from "../../i18n";
 import { formatMinorUnits, formatUnitLabel, formatUnitPrice } from "../../utils/currency";
+import { formatDecimalNumber } from "../../utils/numberFormat";
 import {
   buildStoreColorMap,
   formatCompactMeasurement,
@@ -339,7 +340,10 @@ export const PriceHistorySection: React.FC<PriceHistorySectionProps> = ({
                           const absPct = Math.abs(tr.percent_change);
                           const pctText = Number.isInteger(absPct)
                             ? String(absPct)
-                            : absPct.toFixed(1);
+                            : formatDecimalNumber(absPct, {
+                                minimumFractionDigits: 1,
+                                maximumFractionDigits: 1,
+                              });
                           const pillClass =
                             tr.direction === "up"
                               ? "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"

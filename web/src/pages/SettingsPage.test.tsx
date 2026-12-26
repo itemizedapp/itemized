@@ -1519,7 +1519,7 @@ describe("SettingsPage Appearance, Quick Actions, and API Tokens", () => {
     });
 
     fireEvent.change(previewSelect, { target: { value: "preset:2.25x1.25" } });
-    expect(await screen.findByText("Live Preview (57.1 × 31.8 mm @ 300 DPI)")).toBeInTheDocument();
+    expect(await screen.findByText("Live Preview (57.2 × 31.8 mm @ 300 DPI)")).toBeInTheDocument();
     await waitFor(() => {
       expect(previewPayloads[previewPayloads.length - 1]).toMatchObject({ rotation: 0 });
     });

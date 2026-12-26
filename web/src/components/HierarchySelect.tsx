@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Plus, Search, Snowflake, X } from "lucide-react";
+import { resolveActiveLocale } from "../utils/numberFormat";
 
 export interface HierarchyCreateInput {
   name: string;
@@ -23,7 +24,8 @@ export interface TreeNode<T extends HierarchyItem> {
   children: TreeNode<T>[];
 }
 
-export function buildHierarchyTree<T extends HierarchyItem>(items: T[]): TreeNode<T>[] {
+export function buildHierarchyTree<T extends HierarchyItem>(items: T[], locale?: string): TreeNode<T>[] {
+  const activeLocale = resolveActiveLocale(locale);
   const byParent = new Map<number | null, T[]>();
   const validIds = new Set(items.map((i) => i.id));
 
@@ -35,7 +37,7 @@ export function buildHierarchyTree<T extends HierarchyItem>(items: T[]): TreeNod
   }
 
   for (const list of byParent.values()) {
-    list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    list.sort((a, b) => a.name.localeCompare(b.name, activeLocale, { sensitivity: "base" }));
   }
 
   const visited = new Set<number>();
@@ -117,7 +119,8 @@ export function HierarchySelect<T extends HierarchyItem>({
   createEntityLabel,
   showFreezerOption = false,
 }: HierarchySelectProps<T>) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLocale = resolveActiveLocale(i18n.resolvedLanguage || i18n.language);
   const resolvedPlaceholder = placeholder ?? t("hierarchy.selectPlaceholder");
   const resolvedEmptyLabel = emptyLabel ?? t("common.none");
   const resolvedCreateEntityLabel = createEntityLabel ?? t("hierarchy.defaultEntity");
@@ -148,10 +151,10 @@ export function HierarchySelect<T extends HierarchyItem>({
       m.set(pid, list);
     }
     for (const list of m.values()) {
-      list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+      list.sort((a, b) => a.name.localeCompare(b.name, activeLocale, { sensitivity: "base" }));
     }
     return m;
-  }, [items]);
+  }, [items, activeLocale]);
 
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -159,9 +162,9 @@ export function HierarchySelect<T extends HierarchyItem>({
     return items
       .filter((item) => (item.hierarchy_name || item.name).toLowerCase().includes(q))
       .sort((a, b) =>
-        (a.hierarchy_name || a.name).localeCompare(b.hierarchy_name || b.name, undefined, { sensitivity: "base" })
+        (a.hierarchy_name || a.name).localeCompare(b.hierarchy_name || b.name, activeLocale, { sensitivity: "base" })
       );
-  }, [items, query]);
+  }, [items, query, activeLocale]);
 
   const closeMenu = () => {
     setOpen(false);

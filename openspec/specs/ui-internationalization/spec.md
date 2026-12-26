@@ -37,11 +37,15 @@ Language tags SHALL be normalized (trimmed, lowercased, `_` to `-`) by matching 
 - **THEN** the UI resolves to English (`en`)
 
 ### Requirement: Document language attribute and Intl formatting synchronization
-Whenever the resolved UI language changes, the application SHALL update the document root `<html lang="...">` attribute to the resolved BCP-47 code and format currencies, unit prices, numbers, dates, and times using `Intl.NumberFormat` / `Intl.DateTimeFormat` with that resolved locale (while still honoring the household's configured currency code and timezone).
+Whenever the resolved UI language changes, the application SHALL update `<html lang="...">` to the resolved BCP-47 code and synchronize `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.DisplayNames` currency labels, locale-aware decimal displays (percentages, label dimensions, file-size limits), and `localeCompare` list collation with that locale while honoring the household currency and timezone.
 
 #### Scenario: Switching language updates HTML lang and formatted output
 - **WHEN** the resolved UI language switches from `en` to `de` on an instance configured with currency `EUR`
 - **THEN** `document.documentElement.lang` is set to `"de"`, prices format using German locale conventions (such as comma decimals with `€`), and dates/times use German month and clock conventions
+
+#### Scenario: Currency options, numeric badges, and list sorting follow active UI locale
+- **WHEN** the active UI language is `pl` or `sv`
+- **THEN** currency dropdown options use localized names from `Intl.DisplayNames` (falling back to English labels if unavailable), non-integer trend percentages, label mm dimensions, and file-size limits use comma decimals via `formatDecimalNumber`, and store/location/category dropdowns sort using the active UI locale in `localeCompare`
 
 ### Requirement: Automated translation parity verification and domain glossary
 The repository SHALL include an in-repo domain glossary covering all supported languages for LLM-assisted translation maintenance and an automated check invoked by `make check` that fails if any non-English locale file contains invalid JSON, is missing a non-plural key from `en`, omits a CLDR plural category required by `Intl.PluralRules(locale)`, contains stray/obsolete keys not in `en`, has empty values, or omits/alters any `{{placeholder}}` interpolation variable relative to `en`.
@@ -97,3 +101,14 @@ When `DEFAULT_LANGUAGE` is set to `auto` (case-insensitive, trimmed), the server
 #### Scenario: DEFAULT_LANGUAGE=auto overrides SQLite setting and locks PATCH
 - **WHEN** SQLite `settings.default_language` is `"fr"` and `DEFAULT_LANGUAGE=auto` (or `AUTO`) is set in the environment
 - **THEN** `GET /api/settings` returns `default_language: ""`, `default_language_source: "env"`, and `default_language_configured: "fr"`, `GET /api/auth/status` returns `default_language: ""`, `PATCH /api/settings` with `{"default_language": "de"}` returns HTTP `409 Conflict`, and `PATCH /api/settings` with `{"default_language": ""}` succeeds as a no-op without modifying SQLite
+
+### Requirement: Local calendar date formatting for UTC timestamps
+RFC3339 timestamps shown in API token metadata and notification target lists (`created_at`, `last_used_at`, `expires_at`) SHALL be formatted as `YYYY-MM-DD` in the viewer's local calendar timezone rather than slicing the UTC prefix. Date-only `YYYY-MM-DD` strings SHALL be returned unchanged.
+
+#### Scenario: Evening local viewer sees local date for UTC timestamp
+- **WHEN** a user in a negative UTC offset views an API token or notification target created at an RFC3339 UTC timestamp representing the next UTC calendar day
+- **THEN** the UI renders the viewer's local `YYYY-MM-DD` date instead of the UTC calendar date
+
+#### Scenario: Date-only string is preserved without timezone shift
+- **WHEN** `formatLocalDateISO` receives `"2026-12-25"` (no time component)
+- **THEN** it returns `"2026-12-25"` unchanged regardless of the local timezone

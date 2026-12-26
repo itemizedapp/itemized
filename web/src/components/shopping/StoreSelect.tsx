@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Plus, X } from "lucide-react";
 import { apiFetch, StoreLayout } from "../../api";
+import { resolveActiveLocale } from "../../utils/numberFormat";
 
 interface StoreSelectProps {
   id?: string;
@@ -29,7 +30,8 @@ export const StoreSelect: React.FC<StoreSelectProps> = ({
   className = "w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white",
   placeholder,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLocale = resolveActiveLocale(i18n.resolvedLanguage || i18n.language);
   const qc = useQueryClient();
   const resolvedAriaLabel = ariaLabel ?? t("stores.select.ariaLabel");
   const resolvedPlaceholder = placeholder ?? t("stores.select.placeholder");
@@ -39,8 +41,8 @@ export const StoreSelect: React.FC<StoreSelectProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const sortedStores = useMemo(
-    () => [...stores].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
-    [stores]
+    () => [...stores].sort((a, b) => a.name.localeCompare(b.name, activeLocale, { sensitivity: "base" })),
+    [stores, activeLocale]
   );
 
   const handleCreate = async () => {

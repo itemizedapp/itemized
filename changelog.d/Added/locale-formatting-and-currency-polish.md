@@ -1,0 +1,1 @@
+- **Additional currencies and locale formatting polish.** Added `PLN`, `CZK`, `CNY`, `TWD`, and `TRY` household currencies with `Intl.DisplayNames`-localized currency dropdown names, locale-aware decimal formatting for price trends, label dimensions, and file-size limits, active-locale alphabetical sorting, and local calendar dates for API token and notification timestamps.

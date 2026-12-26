@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { collectDescendantIds, HierarchySelect, HierarchyItem } from "./HierarchySelect";
+import { buildHierarchyTree, collectDescendantIds, HierarchySelect, HierarchyItem } from "./HierarchySelect";
 
 const SAMPLE_LOCATIONS: HierarchyItem[] = [
   { id: 1, name: "Kitchen", parent_id: null, hierarchy_name: "Kitchen" },
@@ -275,5 +275,14 @@ describe("HierarchySelect (searchable hierarchical drill-down)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Location" }));
     fireEvent.change(screen.getByLabelText("Search Location"), { target: { value: "Nonexistent" } });
     expect(screen.queryByRole("button", { name: /Create / })).not.toBeInTheDocument();
+  });
+
+  it("sorts hierarchy tree nodes using the supplied locale collation", () => {
+    const items = [
+      { id: 1, name: "Äpple", parent_id: null },
+      { id: 2, name: "Zebra", parent_id: null },
+    ];
+    expect(buildHierarchyTree(items, "en").map((n) => n.item.name)).toEqual(["Äpple", "Zebra"]);
+    expect(buildHierarchyTree(items, "sv").map((n) => n.item.name)).toEqual(["Zebra", "Äpple"]);
   });
 });

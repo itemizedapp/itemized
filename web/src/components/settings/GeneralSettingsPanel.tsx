@@ -3,7 +3,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ExternalLink, HelpCircle, RefreshCw } from "lucide-react";
 import { apiFetch, AppSettings, triggerUpdateCheck } from "../../api";
-import { DEFAULT_CURRENCY_CODE, normalizeCurrencyCode, SUPPORTED_CURRENCIES } from "../../utils/currency";
+import {
+  DEFAULT_CURRENCY_CODE,
+  formatCurrencyOptionLabel,
+  normalizeCurrencyCode,
+  SUPPORTED_CURRENCIES,
+} from "../../utils/currency";
 import { normalizeLanguagePreference, SUPPORTED_LANGUAGES } from "../../i18n/languages";
 import { useHelp } from "../HelpContext";
 import { useLanguage } from "../LanguageContext";
@@ -90,8 +95,8 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
     options.add("UTC");
     const configured = settings?.timezone_configured?.trim();
     if (configured) options.add(configured);
-    return Array.from(options).sort((a, b) => a.localeCompare(b));
-  }, [settings?.timezone_configured]);
+    return Array.from(options).sort((a, b) => a.localeCompare(b, resolvedLanguage));
+  }, [settings?.timezone_configured, resolvedLanguage]);
   const serverDefaultTimezone = settings?.timezone?.trim() || t("settings.general.serverLocalTimezone");
 
   useEffect(() => {
@@ -231,7 +236,7 @@ export const GeneralSettingsPanel: React.FC<GeneralSettingsPanelProps> = ({
           >
             {SUPPORTED_CURRENCIES.map((c) => (
               <option key={c.code} value={c.code}>
-                {c.label}
+                {formatCurrencyOptionLabel(c, resolvedLanguage)}
               </option>
             ))}
           </select>

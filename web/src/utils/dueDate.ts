@@ -16,6 +16,18 @@ export function localTodayISO(): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+export function formatLocalDateISO(isoTimestamp: string): string {
+  const trimmed = isoTimestamp.trim();
+  if (!trimmed) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const d = new Date(trimmed);
+  if (Number.isNaN(d.getTime())) return trimmed.slice(0, 10);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 export function computeDefaultDueISO(
   purchasedOn: string,
   goingToFreezer: boolean,

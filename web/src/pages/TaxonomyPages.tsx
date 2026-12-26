@@ -3,6 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Loader2, Pencil, Plus, Printer, Search, SlidersHorizontal, Snowflake, Sparkles, Trash2, X } from "lucide-react";
+import { resolveActiveLocale } from "../utils/numberFormat";
 import {
   apiFetch,
   Category,
@@ -652,7 +653,8 @@ export const LocationsPage: React.FC = () => {
 };
 
 export const LocationDetailPage: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLocale = resolveActiveLocale(i18n.resolvedLanguage || i18n.language);
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -696,7 +698,7 @@ export const LocationDetailPage: React.FC = () => {
   const parentBreadcrumb = parentPathBreadcrumb(data.location);
   const subLocations = allLocations
     .filter((l) => l.parent_id === data.location.id)
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    .sort((a, b) => a.name.localeCompare(b.name, activeLocale, { sensitivity: "base" }));
 
   const refreshLocations = () => {
     void qc.invalidateQueries({ queryKey: ["locations"] });

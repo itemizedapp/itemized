@@ -26,6 +26,11 @@ var SupportedCurrencies = map[string]int{
 	"INR": 2,
 	"SGD": 2,
 	"HKD": 2,
+	"PLN": 2,
+	"CZK": 2,
+	"CNY": 2,
+	"TWD": 2,
+	"TRY": 2,
 	"JPY": 0,
 	"KRW": 0,
 }

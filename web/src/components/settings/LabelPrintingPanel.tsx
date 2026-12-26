@@ -36,6 +36,7 @@ import {
 import { useHelp } from "../HelpContext";
 import { withBase } from "../../basePath";
 import { arrayMove, usePointerSortable } from "../../hooks/usePointerSortable";
+import { formatDecimalNumber } from "../../utils/numberFormat";
 import { CARD_CLASS, INLINE_INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps } from "./styles";
 
 interface LabelPreset {
@@ -914,8 +915,14 @@ export const LabelPrintingPanel: React.FC<LabelPrintingPanelProps> = ({
                   <span>·</span>
                   <span>
                     {t("settings.printing.dimensionsMm", {
-                      width: (pr.label_width_mm ?? 57.15).toFixed(1),
-                      height: (pr.label_height_mm ?? 31.75).toFixed(1),
+                      width: formatDecimalNumber(pr.label_width_mm ?? 57.15, {
+                        minimumFractionDigits: 1,
+                        maximumFractionDigits: 1,
+                      }),
+                      height: formatDecimalNumber(pr.label_height_mm ?? 31.75, {
+                        minimumFractionDigits: 1,
+                        maximumFractionDigits: 1,
+                      }),
                     })}
                   </span>
                   <span>·</span>
@@ -1020,14 +1027,26 @@ export const LabelPrintingPanel: React.FC<LabelPrintingPanelProps> = ({
             <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {previewDimensions.rotation !== 0
                 ? t("settings.printing.livePreviewRotated", {
-                    width: previewDimensions.width_mm.toFixed(1),
-                    height: previewDimensions.height_mm.toFixed(1),
+                    width: formatDecimalNumber(previewDimensions.width_mm, {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    }),
+                    height: formatDecimalNumber(previewDimensions.height_mm, {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    }),
                     dpi: previewDimensions.dpi,
                     rotation: previewDimensions.rotation,
                   })
                 : t("settings.printing.livePreview", {
-                    width: previewDimensions.width_mm.toFixed(1),
-                    height: previewDimensions.height_mm.toFixed(1),
+                    width: formatDecimalNumber(previewDimensions.width_mm, {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    }),
+                    height: formatDecimalNumber(previewDimensions.height_mm, {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    }),
                     dpi: previewDimensions.dpi,
                   })}
             </span>
@@ -1045,8 +1064,14 @@ export const LabelPrintingPanel: React.FC<LabelPrintingPanelProps> = ({
                       <option key={pr.id} value={`printer:${pr.id}`}>
                         {pr.name} (
                         {t("settings.printing.dimensionsMm", {
-                          width: (pr.label_width_mm ?? 57.15).toFixed(1),
-                          height: (pr.label_height_mm ?? 31.75).toFixed(1),
+                          width: formatDecimalNumber(pr.label_width_mm ?? 57.15, {
+                            minimumFractionDigits: 1,
+                            maximumFractionDigits: 1,
+                          }),
+                          height: formatDecimalNumber(pr.label_height_mm ?? 31.75, {
+                            minimumFractionDigits: 1,
+                            maximumFractionDigits: 1,
+                          }),
                         })}
                         {rot !== 0 ? ` · ${t("settings.printing.rotationOption", { degrees: rot })}` : ""}
                         )
