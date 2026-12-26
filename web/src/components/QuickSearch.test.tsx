@@ -436,7 +436,7 @@ describe("QuickSearch", () => {
     expect(onNavigate).not.toHaveBeenCalled();
 
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith("/go/p/77"));
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith("/products/77"));
 
     fireEvent.change(input, { target: { value: unknownUuid } });
     fireEvent.keyDown(input, { key: "Enter" });

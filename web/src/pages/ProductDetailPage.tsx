@@ -158,6 +158,22 @@ export const ProductDetailPage: React.FC = () => {
   }, [storesData?.store_layouts, createdStores]);
 
   const items = data?.items ?? [];
+  const recentConsumed = data?.recent_consumed ?? [];
+  const rawItemParam = searchParams.get("item");
+  const highlightedItemId = useMemo(() => {
+    if (!rawItemParam || !/^\d+$/.test(rawItemParam)) return null;
+    const parsed = Number(rawItemParam);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }, [rawItemParam]);
+  const isHighlightedInStock =
+    highlightedItemId !== null && items.some((it) => it.id === highlightedItemId);
+  const isHighlightedConsumed =
+    highlightedItemId !== null &&
+    !isHighlightedInStock &&
+    recentConsumed.some((it) => it.id === highlightedItemId);
+  const autoExpandedHighlightKeyRef = useRef<string | null>(null);
+  const scrolledHighlightKeyRef = useRef<string | null>(null);
+
   const itemIdSet = useMemo(() => new Set(items.map((it) => it.id)), [items]);
   const activeSelectedIds = useMemo(
     () => selectedIds.filter((itemId) => itemIdSet.has(itemId)),
@@ -176,6 +192,37 @@ export const ProductDetailPage: React.FC = () => {
       selectAllRef.current.indeterminate = someSelected;
     }
   }, [someSelected, items.length]);
+
+  useEffect(() => {
+    if (!id || highlightedItemId === null || !isHighlightedConsumed) return;
+    const key = `${id}:${highlightedItemId}`;
+    if (autoExpandedHighlightKeyRef.current === key) return;
+    autoExpandedHighlightKeyRef.current = key;
+    setConsumedHistoryOpen(true);
+  }, [id, highlightedItemId, isHighlightedConsumed]);
+
+  useEffect(() => {
+    if (!id || highlightedItemId === null) return;
+    const ready = isHighlightedInStock || (isHighlightedConsumed && consumedHistoryOpen);
+    if (!ready) return;
+    const key = `${id}:${highlightedItemId}`;
+    if (scrolledHighlightKeyRef.current === key) return;
+    const selectors = isHighlightedInStock
+      ? [
+          `[data-testid="item-desktop-row-${highlightedItemId}"]`,
+          `[data-testid="item-mobile-card-${highlightedItemId}"]`,
+        ]
+      : [`[data-testid="consumed-history-item-${highlightedItemId}"]`];
+    const candidates: HTMLElement[] = [];
+    for (const sel of selectors) {
+      const el = document.querySelector<HTMLElement>(sel);
+      if (el) candidates.push(el);
+    }
+    if (candidates.length === 0) return;
+    const target = candidates.find((el) => el.offsetParent !== null) ?? candidates[0];
+    scrolledHighlightKeyRef.current = key;
+    target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  }, [id, highlightedItemId, isHighlightedInStock, isHighlightedConsumed, consumedHistoryOpen]);
 
   useEffect(() => {
     if (searchParams.get("notice") === "item_already_consumed") {
@@ -274,7 +321,6 @@ export const ProductDetailPage: React.FC = () => {
     lowest_price: null,
     entries: [],
   };
-  const recentConsumed = data.recent_consumed ?? [];
   const allCategoryFields: CategoryCustomField[] =
     data.category_custom_fields ?? fallbackCatFields?.fields ?? [];
   const productCustomFields = allCategoryFields.filter((f) => f.scope === "product");
@@ -945,6 +991,7 @@ export const ProductDetailPage: React.FC = () => {
               {items.map((it) => {
                 const showDueDate = !product.disable_due_date;
                 const checked = activeSelectedIds.includes(it.id);
+                const highlighted = highlightedItemId === it.id;
                 const measText = formatItemMeasurement(it);
                 const overdue = showDueDate && Boolean(it.due_on_date && it.due_on_date < localTodayISO());
                 const purchaseParts: string[] = [];
@@ -965,10 +1012,13 @@ export const ProductDetailPage: React.FC = () => {
                   <div
                     key={it.id}
                     data-testid={`item-mobile-card-${it.id}`}
+                    data-highlighted={highlighted ? "true" : undefined}
                     className={`rounded-xl border p-3 transition ${
-                      checked
-                        ? "border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-500/10"
-                        : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950"
+                      highlighted
+                        ? "border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/60 dark:border-indigo-400 dark:bg-indigo-500/15 dark:ring-indigo-400/60"
+                        : checked
+                          ? "border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-500/10"
+                          : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950"
                     }`}
                   >
                     <div
@@ -1096,6 +1146,7 @@ export const ProductDetailPage: React.FC = () => {
                   {items.map((it) => {
                     const showDueDate = !product.disable_due_date;
                     const checked = activeSelectedIds.includes(it.id);
+                    const highlighted = highlightedItemId === it.id;
                     const measText = formatItemMeasurement(it);
                     const overdue = showDueDate && Boolean(it.due_on_date && it.due_on_date < localTodayISO());
                     const hasPurchaseFields = Boolean(it.store_name) || it.price_cents != null;
@@ -1110,7 +1161,14 @@ export const ProductDetailPage: React.FC = () => {
                       <tr
                         key={it.id}
                         data-testid={`item-desktop-row-${it.id}`}
-                        className={checked ? "bg-indigo-50/70 dark:bg-indigo-500/10" : ""}
+                        data-highlighted={highlighted ? "true" : undefined}
+                        className={
+                          highlighted
+                            ? "bg-indigo-50/80 ring-2 ring-inset ring-indigo-500/70 dark:bg-indigo-500/15 dark:ring-indigo-400/70"
+                            : checked
+                              ? "bg-indigo-50/70 dark:bg-indigo-500/10"
+                              : ""
+                        }
                       >
                         <td className="py-2.5 pr-2 align-top">
                           <input
@@ -1427,11 +1485,18 @@ export const ProductDetailPage: React.FC = () => {
           </button>
           {consumedHistoryOpen && (
             <div className="mt-3 space-y-2">
-              {recentConsumed.map((it) => (
+              {recentConsumed.map((it) => {
+                const highlighted = highlightedItemId === it.id;
+                return (
                 <div
                   key={it.id}
                   data-testid={`consumed-history-item-${it.id}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2"
+                  data-highlighted={highlighted ? "true" : undefined}
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                    highlighted
+                      ? "border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/60 dark:border-indigo-400 dark:bg-indigo-500/15 dark:ring-indigo-400/60"
+                      : "border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950/60"
+                  }`}
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900 dark:text-white">
@@ -1474,7 +1539,8 @@ export const ProductDetailPage: React.FC = () => {
                     <RotateCcw className="h-3 w-3" /> {t("productDetail.restore")}
                   </button>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

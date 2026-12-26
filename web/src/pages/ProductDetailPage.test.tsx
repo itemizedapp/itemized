@@ -3223,11 +3223,11 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
     });
   }
 
-  function renderDetail() {
+  function renderDetail(initialEntry = "/products/1") {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
       <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={["/products/1"]}>
+        <MemoryRouter initialEntries={[initialEntry]}>
           <Routes>
             <Route path="/products/:id" element={<ProductDetailPage />} />
           </Routes>
@@ -4018,5 +4018,84 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
       volume_value: null,
       volume_unit: null,
     });
+  });
+
+  it("highlights and scrolls to an in-stock item when opened with ?item=<id>", async () => {
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    const response = {
+      ...MOCK_PRODUCT_RESPONSE,
+      items: [
+        { ...MOCK_PRODUCT_RESPONSE.items[0], id: 42, name: "Scanned Jar" },
+        { ...MOCK_PRODUCT_RESPONSE.items[0], id: 43, name: "Other Jar" },
+      ],
+    };
+    const fetchMock = vi.fn();
+    mockBaseFetch(response, fetchMock);
+
+    renderDetail("/products/1?item=42");
+    const desktopRow = await screen.findByTestId("item-desktop-row-42");
+    const mobileCard = screen.getByTestId("item-mobile-card-42");
+    expect(desktopRow).toHaveAttribute("data-highlighted", "true");
+    expect(desktopRow.className).toContain("ring-indigo-500/70");
+    expect(mobileCard).toHaveAttribute("data-highlighted", "true");
+    expect(mobileCard.className).toContain("ring-indigo-500/60");
+    expect(screen.getByTestId("item-desktop-row-43")).not.toHaveAttribute("data-highlighted");
+    expect(screen.getByTestId("item-mobile-card-43")).not.toHaveAttribute("data-highlighted");
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+  });
+
+  it("auto-expands Consumed History, highlights the item, scrolls, and shows toast for consumed ?item=<id>&notice=item_already_consumed", async () => {
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    const response = {
+      ...MOCK_PRODUCT_RESPONSE,
+      recent_consumed: [
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 42,
+          name: "Finished Jar",
+          consumed_on_date: "2026-11-20",
+          consumed_reason: "used",
+        },
+      ],
+    };
+    const fetchMock = vi.fn();
+    mockBaseFetch(response, fetchMock);
+
+    renderDetail("/products/1?item=42&notice=item_already_consumed");
+    const consumedRow = await screen.findByTestId("consumed-history-item-42");
+    expect(consumedRow).toHaveAttribute("data-highlighted", "true");
+    expect(consumedRow.className).toContain("ring-indigo-500/60");
+    expect(within(consumedRow).getByRole("button", { name: /Restore/i })).toBeInTheDocument();
+    expect(screen.getByTestId("product-detail-status-toast")).toBeInTheDocument();
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+  });
+
+  it("ignores unknown or invalid ?item query parameters without highlighting or expanding Consumed History", async () => {
+    const response = {
+      ...MOCK_PRODUCT_RESPONSE,
+      recent_consumed: [
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 77,
+          consumed_on_date: "2026-11-20",
+          consumed_reason: "used",
+        },
+      ],
+    };
+    const fetchMock = vi.fn();
+    mockBaseFetch(response, fetchMock);
+
+    const { unmount } = renderDetail("/products/1?item=999999");
+    await screen.findByTestId("consumed-history-section");
+    expect(document.querySelector('[data-highlighted="true"]')).toBeNull();
+    expect(screen.queryByTestId("consumed-history-item-77")).not.toBeInTheDocument();
+    unmount();
+
+    renderDetail("/products/1?item=abc");
+    await screen.findByTestId("consumed-history-section");
+    expect(document.querySelector('[data-highlighted="true"]')).toBeNull();
+    expect(screen.queryByTestId("consumed-history-item-77")).not.toBeInTheDocument();
   });
 });

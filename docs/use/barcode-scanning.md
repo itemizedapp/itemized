@@ -22,11 +22,11 @@ Itemized decodes retail barcodes (UPC-A, UPC-E, EAN-13, EAN-8) as well as itemiz
 
 ## Scanning printed QR codes with your phone camera
 
-Pointing your phone's native camera app at any printed itemized QR code opens **QR Quick Action** at `/go/i/:id`, `/go/p/:id`, or `/go/l/:id` without opening the scanner drawer:
+Pointing your phone's native camera app at any printed itemized QR code resolves the label (including legacy UUIDs and merged product aliases) and opens the matching **Product** or **Location** page directly:
 
-- **Item QR (`/go/i/:id`)**: **Consume** (with **Undo**), **Mark Spoiled**, **Open** (with **Undo**), **Transfer**, **Shopping List** toggle, or **Restore**. Named units display their **Item Name**, and consumed screens show **Spoiled** / **Missing** dispositions.
-- **Product QR (`/go/p/:id`)**: **Consume Next** (with **Undo**), per-item **Consume** / **Mark Spoiled** / **Open** / **Transfer** (showing item names when set), **Quick Add (+1)**, and **Shopping List** toggle.
-- **Location QR (`/go/l/:id`)**: Lists in-stock items (showing item names, filterable by product or item name) plus clickable **Sub-locations** chips for direct shelf actions.
+- **Item QR (`/go/i/:id`)**: Opens the product page with that specific unit highlighted and scrolled into view. If the item was already consumed, **Consumed History** expands automatically with a notice so you can **Restore** it.
+- **Product QR (`/go/p/:id`)**: Opens the product detail page directly.
+- **Location QR (`/go/l/:id`)**: Opens the location detail page showing its sub-locations, stored items, and **Audit** action.
 
 ## Five scanning workflows
 

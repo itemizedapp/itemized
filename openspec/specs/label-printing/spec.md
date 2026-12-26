@@ -144,7 +144,7 @@ The system SHALL support a `browser_pdf` printer driver that requires no network
 
 #### Scenario: Auto-reprint on Open or freeze/thaw Transfer with a browser_pdf printer enabled
 - **WHEN** a `browser_pdf` printer is the resolved printer and an authenticated user opens an item (`POST /api/items/{id}/open` or bulk `open`) or transfers an item into or out of a freezer (`POST /api/items/{id}/transfer` or bulk `transfer`) belonging to a `per_item` product such that `due_on_date` changes
-- **THEN** the server returns `pdf_urls` (a single-item PDF URL for one item, or a consolidated multi-page batch PDF URL for multiple items) reflecting the updated due date, and the web application opens the PDF for browser printing from `ProductDetailPage`, `ScannerDrawer`, and `QrActionPage`
+- **THEN** the server returns `pdf_urls` (a single-item PDF URL for one item, or a consolidated multi-page batch PDF URL for multiple items) reflecting the updated due date, and the web application opens the PDF for browser printing from `ProductDetailPage` and `ScannerDrawer`
 
 #### Scenario: Test print for a browser_pdf printer in Settings
 - **WHEN** an administrator clicks "Test Print" on a `browser_pdf` printer in Settings
