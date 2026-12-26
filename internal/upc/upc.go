@@ -219,8 +219,11 @@ func (c *Client) LookupWithLanguage(ctx context.Context, barcode, lang string) (
 	}
 
 	title := ""
+	desc := ""
 	if normLang != "" {
-		title = localizedString(rawProd, "product_name_"+normLang)
+		candidates := openFoodFactsLangCandidates(normLang)
+		title = firstLocalizedString(rawProd, "product_name_", candidates)
+		desc = firstLocalizedString(rawProd, "generic_name_", candidates)
 	}
 	if title == "" {
 		title = strings.TrimSpace(prod.ProductName)
@@ -235,10 +238,6 @@ func (c *Client) LookupWithLanguage(ctx context.Context, barcode, lang string) (
 		return nil, nil
 	}
 
-	desc := ""
-	if normLang != "" {
-		desc = localizedString(rawProd, "generic_name_"+normLang)
-	}
 	if desc == "" {
 		desc = strings.TrimSpace(prod.GenericName)
 	}
@@ -258,4 +257,24 @@ func (c *Client) LookupWithLanguage(ctx context.Context, barcode, lang string) (
 		Measurement: strings.TrimSpace(prod.Quantity),
 		Source:      source,
 	}, nil
+}
+
+func openFoodFactsLangCandidates(normLang string) []string {
+	primary := domain.PrimaryLanguageSubtag(normLang)
+	if primary == "" {
+		return nil
+	}
+	if normLang == "nb" {
+		return []string{"nb", "no"}
+	}
+	return []string{primary}
+}
+
+func firstLocalizedString(raw map[string]any, prefix string, langs []string) string {
+	for _, code := range langs {
+		if val := localizedString(raw, prefix+code); val != "" {
+			return val
+		}
+	}
+	return ""
 }

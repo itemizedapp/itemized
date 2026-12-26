@@ -798,6 +798,32 @@ func languageDisplayName(raw string) (code, name string, ok bool) {
 		return "es", "Spanish", true
 	case "nl":
 		return "nl", "Dutch", true
+	case "it":
+		return "it", "Italian", true
+	case "pt-BR":
+		return "pt-BR", "Brazilian Portuguese", true
+	case "pl":
+		return "pl", "Polish", true
+	case "sv":
+		return "sv", "Swedish", true
+	case "nb":
+		return "nb", "Norwegian Bokmål", true
+	case "da":
+		return "da", "Danish", true
+	case "fi":
+		return "fi", "Finnish", true
+	case "cs":
+		return "cs", "Czech", true
+	case "ja":
+		return "ja", "Japanese", true
+	case "zh-CN":
+		return "zh-CN", "Simplified Chinese", true
+	case "zh-TW":
+		return "zh-TW", "Traditional Chinese", true
+	case "ko":
+		return "ko", "Korean", true
+	case "tr":
+		return "tr", "Turkish", true
 	default:
 		return "", "", false
 	}
@@ -849,6 +875,97 @@ func buildNamingConventionRules(lang string) string {
   * "AH Biologische Gala Appels" -> "Appels, Gala"
   * "Campina Volle Melk" -> "Melk, vol"
   * "Maille Dijon Mosterd" -> "Mosterd, Dijon"`, name, code)
+	case "it":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural Italian capitalization (do NOT force English Title Case on adjectives).
+- Examples:
+  * "Mele Gala Bio" -> "Mele, Gala"
+  * "Latte Intero Fresco Granarolo" -> "Latte, intero"
+  * "Senape di Digione Maille" -> "Senape, Digione"`, name, code)
+	case "pt-BR":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural Brazilian Portuguese capitalization (do NOT force English Title Case on adjectives).
+- Examples:
+  * "Maçãs Gala Orgânicas" -> "Maçãs, Gala"
+  * "Leite Integral Piracanjuba" -> "Leite, integral"
+  * "Mostarda Dijon Maille" -> "Mostarda, Dijon"`, name, code)
+	case "pl":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural Polish capitalization (do NOT force English Title Case on adjectives).
+- Examples:
+  * "Jabłka Gala Bio" -> "Jabłka, Gala"
+  * "Mleko pełne Łaciate" -> "Mleko, pełne"
+  * "Musztarda dijon Roleski" -> "Musztarda, dijon"`, name, code)
+	case "sv":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural Swedish capitalization (do NOT force English Title Case on adjectives).
+- Examples:
+  * "Ekologiska Gala Äpplen" -> "Äpplen, Gala"
+  * "Arla Standardmjölk" -> "Mjölk, standard"
+  * "Dijonsenap Maille" -> "Senap, dijon"`, name, code)
+	case "nb":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural Norwegian Bokmål capitalization (do NOT force English Title Case on adjectives).
+- Examples:
+  * "Økologiske Gala Epler" -> "Epler, Gala"
+  * "Tine Helmelk" -> "Melk, hel"
+  * "Dijonsennep Maille" -> "Sennep, dijon"`, name, code)
+	case "da":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural Danish capitalization (do NOT force English Title Case on adjectives).
+- Examples:
+  * "Økologiske Gala Æbler" -> "Æbler, Gala"
+  * "Arla Sødmælk" -> "Mælk, sød"
+  * "Dijonsennep Maille" -> "Sennep, dijon"`, name, code)
+	case "fi":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural Finnish capitalization (do NOT force English Title Case on adjectives).
+- Examples:
+  * "Luomu Gala Omenat" -> "Omenat, Gala"
+  * "Valio Täysmaito" -> "Maito, täys"
+  * "Maille Dijon Sinappi" -> "Sinappi, dijon"`, name, code)
+	case "cs":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural Czech capitalization (do NOT force English Title Case on adjectives).
+- Examples:
+  * "Bio jablka Gala" -> "Jablka, Gala"
+  * "Plnotučné mléko Madeta" -> "Mléko, plnotučné"
+  * "Dijonská hořčice Maille" -> "Hořčice, dijonská"`, name, code)
+	case "tr":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s). Use natural Turkish capitalization (do NOT force English Title Case on adjectives).
+- Examples:
+  * "Organik Gala Elma" -> "Elma, Gala"
+  * "Sütaş Tam Yağlı Süt" -> "Süt, tam yağlı"
+  * "Maille Dijon Hardal" -> "Hardal, Dijon"`, name, code)
+	case "ja":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s) using natural Japanese script. Use the comma-inverted "Item, Variety" format with the generic base item noun first.
+- Examples:
+  * "明治おいしい牛乳" -> "牛乳, 成分無調整"
+  * "国産ふじりんご" -> "りんご, ふじ"
+  * "マイユ ディジョンマスタード" -> "マスタード, ディジョン"`, name, code)
+	case "zh-CN":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s) using Simplified Chinese script. Use the comma-inverted "Item, Variety" format with the generic base item noun first.
+- Examples:
+  * "伊利全脂纯牛奶" -> "牛奶, 全脂"
+  * "有机嘎啦苹果" -> "苹果, 嘎啦"
+  * "魅雅第戎芥末酱" -> "芥末酱, 第戎"`, name, code)
+	case "zh-TW":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s) using Traditional Chinese script. Use the comma-inverted "Item, Variety" format with the generic base item noun first.
+- Examples:
+  * "光泉全脂鮮乳" -> "鮮乳, 全脂"
+  * "有機富士蘋果" -> "蘋果, 富士"
+  * "魅雅第戎芥末醬" -> "芥末醬, 第戎"`, name, code)
+	case "ko":
+		return base + fmt.Sprintf(`
+- Language: write product names in %s (%s) using Korean Hangul. Use the comma-inverted "Item, Variety" format with the generic base item noun first.
+- Examples:
+  * "서울우유 1A등급 우유" -> "우유, 일반"
+  * "유기농 부사 사과" -> "사과, 부사"
+  * "마이유 디종 머스터드" -> "머스터드, 디종"`, name, code)
 	default:
 		return base + `
 - Language: write product names in English (en) using Title Case.

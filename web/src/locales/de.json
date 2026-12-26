@@ -284,7 +284,7 @@
       "groupsClaimPlaceholder": "groups",
       "adminGroupLabel": "Admin-Gruppe",
       "adminGroupPlaceholder": "itemized-admins",
-      "roleMappingHelp": "Benutzer mit exakt dieser Gruppe erhalten bei jedem Login die Admin-Rolle, alle anderen die Mitglieder-Rolle. Die Zugriffskontrolle bleibt beim Identitätsanbieter, und der letzte Admin wird nie herabgestuft.",
+      "roleMappingHelp": "Benutzer mit exakt dieser Gruppe erhalten bei jedem Login die Admin-Rolle, alle anderen OIDC-Benutzer die Mitglieder-Rolle. Die Zugriffskontrolle bleibt beim Identitätsanbieter, und der letzte Admin wird nie herabgestuft.",
       "saveSettings": "OIDC-Einstellungen speichern",
       "saved": "OIDC-Einstellungen gespeichert.",
       "saveError": "OIDC-Einstellungen konnten nicht gespeichert werden"

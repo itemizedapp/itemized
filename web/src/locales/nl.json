@@ -284,7 +284,7 @@
       "groupsClaimPlaceholder": "groups",
       "adminGroupLabel": "Beheerdersgroep",
       "adminGroupPlaceholder": "itemized-admins",
-      "roleMappingHelp": "Gebruikers die exact tot deze groep behoren worden bij elke login beheerder en alle anderen lid. Toegangscontrole blijft bij je identiteitsprovider en de laatst overgebleven beheerder wordt nooit teruggezet.",
+      "roleMappingHelp": "Gebruikers die exact tot deze groep behoren worden bij elke login beheerder en alle andere OIDC-gebruikers lid. Toegangscontrole blijft bij je identiteitsprovider en de laatst overgebleven beheerder wordt nooit teruggezet.",
       "saveSettings": "OIDC-instellingen opslaan",
       "saved": "OIDC-instellingen opgeslagen.",
       "saveError": "OIDC-instellingen opslaan mislukt"

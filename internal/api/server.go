@@ -1187,7 +1187,7 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, auth.ErrInvalidLanguage) {
-		writeError(w, http.StatusUnprocessableEntity, "language must be empty or one of en, de, fr, es, nl")
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("language must be empty or one of %s", strings.Join(domain.SupportedLanguages, ", ")))
 		return
 	}
 	if errors.Is(err, auth.ErrDuplicateEmail) {
@@ -1506,7 +1506,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			var err error
 			normLang, err = domain.NormalizeLanguageCode(langStr)
 			if err != nil {
-				writeError(w, http.StatusUnprocessableEntity, "default_language must be empty or one of en, de, fr, es, nl")
+				writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("default_language must be empty or one of %s", strings.Join(domain.SupportedLanguages, ", ")))
 				return
 			}
 		}

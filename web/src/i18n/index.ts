@@ -8,6 +8,19 @@ const localeLoaders: Record<Exclude<SupportedLanguage, "en">, () => Promise<{ de
   fr: () => import("../locales/fr.json"),
   es: () => import("../locales/es.json"),
   nl: () => import("../locales/nl.json"),
+  it: () => import("../locales/it.json"),
+  "pt-BR": () => import("../locales/pt-BR.json"),
+  pl: () => import("../locales/pl.json"),
+  sv: () => import("../locales/sv.json"),
+  nb: () => import("../locales/nb.json"),
+  da: () => import("../locales/da.json"),
+  fi: () => import("../locales/fi.json"),
+  cs: () => import("../locales/cs.json"),
+  ja: () => import("../locales/ja.json"),
+  "zh-CN": () => import("../locales/zh-CN.json"),
+  "zh-TW": () => import("../locales/zh-TW.json"),
+  ko: () => import("../locales/ko.json"),
+  tr: () => import("../locales/tr.json"),
 };
 
 const loadedLocales = new Set<SupportedLanguage>(["en"]);

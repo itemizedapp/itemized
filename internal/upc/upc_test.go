@@ -254,3 +254,70 @@ func TestLookupWithLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestLookupWithLanguageRegionalAndNorwegianFallback(t *testing.T) {
+	makeClient := func(payload string) *Client {
+		return &Client{
+			BaseURL: "https://off.test",
+			HTTPClient: &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					return jsonResponse(payload), nil
+				}),
+			},
+		}
+	}
+
+	// Regional codes map to primary ISO 639-1 OpenFoodFacts field keys.
+	regClient := makeClient(`{
+		"status": 1,
+		"product": {
+			"product_name": "Whole Milk",
+			"product_name_pt": "Leite Integral",
+			"generic_name": "Milk",
+			"generic_name_pt": "Leite",
+			"product_name_zh": "全脂牛奶",
+			"generic_name_zh": "牛奶",
+			"product_type": "food"
+		}
+	}`)
+	resPT, err := regClient.LookupWithLanguage(context.Background(), "7891234567890", "pt-BR")
+	if err != nil || resPT == nil || resPT.Title != "Leite Integral" || resPT.Description != "Leite" {
+		t.Fatalf("pt-BR lookup = %+v err=%v", resPT, err)
+	}
+	resZH, err := regClient.LookupWithLanguage(context.Background(), "4711234567890", "zh-TW")
+	if err != nil || resZH == nil || resZH.Title != "全脂牛奶" || resZH.Description != "牛奶" {
+		t.Fatalf("zh-TW lookup = %+v err=%v", resZH, err)
+	}
+
+	// Norwegian Bokmal prefers nb over no, falling back to no when nb is absent/blank.
+	nbBoth := makeClient(`{
+		"status": 1,
+		"product": {
+			"product_name": "Whole Milk",
+			"product_name_nb": "Helmelk NB",
+			"product_name_no": "Helmelk NO",
+			"generic_name_nb": "Melk NB",
+			"generic_name_no": "Melk NO",
+			"product_type": "food"
+		}
+	}`)
+	resNB, err := nbBoth.LookupWithLanguage(context.Background(), "7031234567890", "nb")
+	if err != nil || resNB == nil || resNB.Title != "Helmelk NB" || resNB.Description != "Melk NB" {
+		t.Fatalf("nb preferred lookup = %+v err=%v", resNB, err)
+	}
+
+	nbFallback := makeClient(`{
+		"status": 1,
+		"product": {
+			"product_name": "Whole Milk",
+			"product_name_nb": "  ",
+			"product_name_no": "Helmelk NO",
+			"generic_name_no": "Melk NO",
+			"product_type": "food"
+		}
+	}`)
+	resNO, err := nbFallback.LookupWithLanguage(context.Background(), "7031234567890", "no-NO")
+	if err != nil || resNO == nil || resNO.Title != "Helmelk NO" || resNO.Description != "Melk NO" {
+		t.Fatalf("nb fallback to no lookup = %+v err=%v", resNO, err)
+	}
+}
