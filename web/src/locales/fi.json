@@ -911,7 +911,11 @@
       "consumeAllMultiDescription_one": "Käytetäänkö kaikki {{count}} erä {{productCount}} valitusta tuotteesta?",
       "consumeAllMultiDescription_other": "Käytetäänkö kaikki {{count}} erää {{productCount}} valitusta tuotteesta?",
       "consumeAllConfirm": "Käytä kaikki",
-      "consumeAllBusy": "Käytetään..."
+      "consumeAllBusy": "Käytetään...",
+      "consumeAllSingleLocationDescription_one": "Käytetäänkö kaikki {{count}} erä kohteessa {{location}} 1 valitusta tuotteesta ({{name}})?",
+      "consumeAllSingleLocationDescription_other": "Käytetäänkö kaikki {{count}} erää kohteessa {{location}} 1 valitusta tuotteesta ({{name}})?",
+      "consumeAllMultiLocationDescription_one": "Käytetäänkö kaikki {{count}} erä kohteessa {{location}} {{productCount}} valitusta tuotteesta?",
+      "consumeAllMultiLocationDescription_other": "Käytetäänkö kaikki {{count}} erää kohteessa {{location}} {{productCount}} valitusta tuotteesta?"
     },
     "inStockCountFormatted": "{{count}} varastossa",
     "partialStockUnitsTitle": "{{count}} fyysistä yksikköä varastossa",
@@ -937,7 +941,8 @@
       "saveChanges": "Tallenna muutokset",
       "saveChangesBulk": "Päivitä {{count}} tuotetta",
       "duePolicyLabel": "Sääntö"
-    }
+    },
+    "locationsMore": "+{{count}} lisää"
   },
   "productDetail": {
     "loading": "Ladataan tuotetta...",

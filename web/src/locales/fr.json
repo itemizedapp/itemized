@@ -929,7 +929,13 @@
       "consumeAllMultiDescription_many": "Consommer les {{count}} articles parmi {{productCount}} produits sélectionnés ?",
       "consumeAllMultiDescription_other": "Consommer les {{count}} articles parmi {{productCount}} produits sélectionnés ?",
       "consumeAllConfirm": "Tout consommer",
-      "consumeAllBusy": "Consommation..."
+      "consumeAllBusy": "Consommation...",
+      "consumeAllSingleLocationDescription_one": "Consommer l'unique ({{count}}) article dans {{location}} de 1 produit sélectionné ({{name}}) ?",
+      "consumeAllSingleLocationDescription_many": "Consommer les {{count}} articles dans {{location}} de 1 produit sélectionné ({{name}}) ?",
+      "consumeAllSingleLocationDescription_other": "Consommer les {{count}} articles dans {{location}} de 1 produit sélectionné ({{name}}) ?",
+      "consumeAllMultiLocationDescription_one": "Consommer l'unique ({{count}}) article dans {{location}} parmi {{productCount}} produits sélectionnés ?",
+      "consumeAllMultiLocationDescription_many": "Consommer les {{count}} articles dans {{location}} parmi {{productCount}} produits sélectionnés ?",
+      "consumeAllMultiLocationDescription_other": "Consommer les {{count}} articles dans {{location}} parmi {{productCount}} produits sélectionnés ?"
     },
     "inStockCountFormatted": "{{count}} en stock",
     "partialStockUnitsTitle": "{{count}} unité(s) physique(s) en stock",
@@ -955,7 +961,8 @@
       "saveChanges": "Enregistrer les modifications",
       "saveChangesBulk": "Mettre à jour {{count}} produits",
       "duePolicyLabel": "Politique"
-    }
+    },
+    "locationsMore": "+{{count}} autres"
   },
   "productDetail": {
     "loading": "Chargement du produit...",

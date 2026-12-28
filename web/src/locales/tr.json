@@ -911,7 +911,11 @@
       "consumeAllMultiDescription_one": "Seçili {{productCount}} üründeki {{count}} öğenin tümü tüketilsin mi?",
       "consumeAllMultiDescription_other": "Seçili {{productCount}} üründeki {{count}} öğenin tümü tüketilsin mi?",
       "consumeAllConfirm": "Tümünü Tüket",
-      "consumeAllBusy": "Tüketiliyor..."
+      "consumeAllBusy": "Tüketiliyor...",
+      "consumeAllSingleLocationDescription_one": "Seçili 1 ürün ({{name}}) için {{location}} konumundaki {{count}} öğenin tümü tüketilsin mi?",
+      "consumeAllSingleLocationDescription_other": "Seçili 1 ürün ({{name}}) için {{location}} konumundaki {{count}} öğenin tümü tüketilsin mi?",
+      "consumeAllMultiLocationDescription_one": "Seçili {{productCount}} ürün için {{location}} konumundaki {{count}} öğenin tümü tüketilsin mi?",
+      "consumeAllMultiLocationDescription_other": "Seçili {{productCount}} ürün için {{location}} konumundaki {{count}} öğenin tümü tüketilsin mi?"
     },
     "inStockCountFormatted": "{{count}} stokta",
     "partialStockUnitsTitle": "Stokta {{count}} fiziksel birim",
@@ -937,7 +941,8 @@
       "saveChanges": "Değişiklikleri kaydet",
       "saveChangesBulk": "{{count}} ürünü güncelle",
       "duePolicyLabel": "Politika"
-    }
+    },
+    "locationsMore": "+{{count}} daha"
   },
   "productDetail": {
     "loading": "Ürün yükleniyor...",

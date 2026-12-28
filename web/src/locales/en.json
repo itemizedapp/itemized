@@ -934,10 +934,15 @@
       "consumeAllMultiDescription_one": "Consume all {{count}} item across {{productCount}} selected products?",
       "consumeAllMultiDescription_other": "Consume all {{count}} items across {{productCount}} selected products?",
       "consumeAllConfirm": "Consume All",
-      "consumeAllBusy": "Consuming..."
+      "consumeAllBusy": "Consuming...",
+      "consumeAllSingleLocationDescription_one": "Consume all {{count}} item in {{location}} for 1 selected product ({{name}})?",
+      "consumeAllSingleLocationDescription_other": "Consume all {{count}} items in {{location}} for 1 selected product ({{name}})?",
+      "consumeAllMultiLocationDescription_one": "Consume all {{count}} item in {{location}} across {{productCount}} selected products?",
+      "consumeAllMultiLocationDescription_other": "Consume all {{count}} items in {{location}} across {{productCount}} selected products?"
     },
     "inStockCountFormatted": "{{count}} in stock",
-    "partialStockUnitsTitle": "{{count}} physical unit(s) in stock"
+    "partialStockUnitsTitle": "{{count}} physical unit(s) in stock",
+    "locationsMore": "+{{count}} more"
   },
   "productDetail": {
     "loading": "Loading product...",

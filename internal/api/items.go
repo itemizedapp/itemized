@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -993,8 +994,16 @@ func validateConsumedReason(reason *string) error {
 // a standard consume endpoint. An empty body defaults to "used"; "missing" is
 // reserved for audit reconciliation and item updates.
 func parseConsumeReason(w http.ResponseWriter, r *http.Request) (string, bool) {
+	reason, _, ok := parseProductConsumeOptions(w, r)
+	return reason, ok
+}
+
+// parseProductConsumeOptions decodes an optional {"reason": "used"|"spoiled", "location_id": <id|null>}
+// JSON body from product consume endpoints.
+func parseProductConsumeOptions(w http.ResponseWriter, r *http.Request) (string, *int64, bool) {
 	var req struct {
-		Reason string `json:"reason"`
+		Reason     string `json:"reason"`
+		LocationID *int64 `json:"location_id"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
 	dec := json.NewDecoder(r.Body)
@@ -1005,17 +1014,74 @@ func parseConsumeReason(w http.ResponseWriter, r *http.Request) (string, bool) {
 		} else {
 			writeError(w, http.StatusBadRequest, "invalid json")
 		}
-		return "", false
+		return "", nil, false
 	}
 	switch strings.TrimSpace(req.Reason) {
 	case "":
-		return "used", true
+		return "used", req.LocationID, true
 	case "used", "spoiled":
-		return strings.TrimSpace(req.Reason), true
+		return strings.TrimSpace(req.Reason), req.LocationID, true
 	default:
 		writeError(w, http.StatusUnprocessableEntity, "invalid reason")
-		return "", false
+		return "", nil, false
 	}
+}
+
+// parseOptionalLocationIDBody decodes an optional {"location_id": <id|null>} body.
+func parseOptionalLocationIDBody(w http.ResponseWriter, r *http.Request) (*int64, bool) {
+	var req struct {
+		LocationID *int64 `json:"location_id"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid json")
+		}
+		return nil, false
+	}
+	return req.LocationID, true
+}
+
+func (s *Server) resolveOptionalLocationScope(ctx context.Context, w http.ResponseWriter, locationID *int64) ([]int64, bool) {
+	if locationID == nil {
+		return nil, true
+	}
+	if *locationID <= 0 {
+		writeError(w, http.StatusUnprocessableEntity, "invalid location_id")
+		return nil, false
+	}
+	locs, byID, err := s.listAllLocations(ctx)
+	if err != nil {
+		writeInternalError(w, "load locations for scope", err)
+		return nil, false
+	}
+	if _, ok := byID[*locationID]; !ok {
+		writeError(w, http.StatusUnprocessableEntity, "location_id not found")
+		return nil, false
+	}
+	allowed := collectDescendantLocationIDs(*locationID, locs)
+	ids := make([]int64, 0, len(allowed))
+	for id := range allowed {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids, true
+}
+
+func locationIDInClause(ids []int64, column string) (string, []any) {
+	if len(ids) == 0 {
+		return "", nil
+	}
+	ph := strings.TrimRight(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	return " AND " + column + " IN (" + ph + ")", args
 }
 
 func patchNullableString(m map[string]any, key string, current *string) *string {
@@ -1123,7 +1189,11 @@ func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, "invalid product id")
 		return
 	}
-	reason, ok := parseConsumeReason(w, r)
+	reason, locationID, ok := parseProductConsumeOptions(w, r)
+	if !ok {
+		return
+	}
+	scopeIDs, ok := s.resolveOptionalLocationScope(r.Context(), w, locationID)
 	if !ok {
 		return
 	}
@@ -1135,14 +1205,16 @@ func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	locClause, locArgs := locationIDInClause(scopeIDs, "i.location_id")
+	queryArgs := append([]any{productID}, locArgs...)
 	var nextID int64
 	err = s.DB.QueryRowContext(r.Context(), `
 		SELECT i.id FROM items i
 		JOIN products p ON p.id = i.product_id
-		WHERE i.product_id = ? AND i.consumed_on_date IS NULL
+		WHERE i.product_id = ? AND i.consumed_on_date IS NULL`+locClause+`
 		ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC
 		LIMIT 1
-	`, productID).Scan(&nextID)
+	`, queryArgs...).Scan(&nextID)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusConflict, "no in-stock items to consume")
 		return
@@ -1180,7 +1252,11 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, "invalid product id")
 		return
 	}
-	reason, ok := parseConsumeReason(w, r)
+	reason, locationID, ok := parseProductConsumeOptions(w, r)
+	if !ok {
+		return
+	}
+	scopeIDs, ok := s.resolveOptionalLocationScope(r.Context(), w, locationID)
 	if !ok {
 		return
 	}
@@ -1201,6 +1277,8 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	selLocClause, selLocArgs := locationIDInClause(scopeIDs, "i.location_id")
+	selectArgs := append([]any{productID}, selLocArgs...)
 	updated, err := s.queryItemsWith(r.Context(), tx, `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
@@ -1212,9 +1290,9 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 		JOIN products p ON p.id = i.product_id
 		LEFT JOIN variants v ON v.id = i.variant_id
 		LEFT JOIN store_layouts sl ON sl.id = i.store_id
-		WHERE i.product_id = ? AND i.consumed_on_date IS NULL
+		WHERE i.product_id = ? AND i.consumed_on_date IS NULL`+selLocClause+`
 		ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC
-	`, productID)
+	`, selectArgs...)
 	if err != nil {
 		writeInternalError(w, "consume all select items", err)
 		return
@@ -1227,10 +1305,11 @@ func (s *Server) handleConsumeAllProductItems(w http.ResponseWriter, r *http.Req
 
 	today := todayUTC().Format(domain.DateLayout)
 	now := db.NowUTC()
+	updLocClause, updLocArgs := locationIDInClause(scopeIDs, "location_id")
+	updateArgs := append([]any{today, reason, now, productID}, updLocArgs...)
 	res, err := tx.ExecContext(r.Context(), `
 		UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ?
-		WHERE product_id = ? AND consumed_on_date IS NULL
-	`, today, reason, now, productID)
+		WHERE product_id = ? AND consumed_on_date IS NULL`+updLocClause, updateArgs...)
 	if err != nil {
 		writeInternalError(w, "consume all update items", err)
 		return
@@ -1349,6 +1428,14 @@ func (s *Server) handleOpenNextProductItem(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid product id")
 		return
 	}
+	locationID, ok := parseOptionalLocationIDBody(w, r)
+	if !ok {
+		return
+	}
+	scopeIDs, ok := s.resolveOptionalLocationScope(r.Context(), w, locationID)
+	if !ok {
+		return
+	}
 	p, err := s.getProductByID(r.Context(), productID)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "product not found")
@@ -1358,14 +1445,16 @@ func (s *Server) handleOpenNextProductItem(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	locClause, locArgs := locationIDInClause(scopeIDs, "i.location_id")
+	queryArgs := append([]any{productID}, locArgs...)
 	var nextID int64
 	err = s.DB.QueryRowContext(r.Context(), `
 		SELECT i.id FROM items i
 		JOIN products p ON p.id = i.product_id
-		WHERE i.product_id = ? AND i.consumed_on_date IS NULL AND (i.opened_on_date IS NULL OR i.opened_on_date = '')
+		WHERE i.product_id = ? AND i.consumed_on_date IS NULL AND (i.opened_on_date IS NULL OR i.opened_on_date = '')`+locClause+`
 		ORDER BY CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END, CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC, i.id ASC
 		LIMIT 1
-	`, productID).Scan(&nextID)
+	`, queryArgs...).Scan(&nextID)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusConflict, "no unopened in-stock items to open")
 		return

@@ -911,7 +911,11 @@
       "consumeAllMultiDescription_one": "Förbruka {{count}} artikel över {{productCount}} valda produkter?",
       "consumeAllMultiDescription_other": "Förbruka alla {{count}} artiklar över {{productCount}} valda produkter?",
       "consumeAllConfirm": "Förbruka alla",
-      "consumeAllBusy": "Förbrukar..."
+      "consumeAllBusy": "Förbrukar...",
+      "consumeAllSingleLocationDescription_one": "Förbruka {{count}} artikel i {{location}} för 1 vald produkt ({{name}})?",
+      "consumeAllSingleLocationDescription_other": "Förbruka alla {{count}} artiklar i {{location}} för 1 vald produkt ({{name}})?",
+      "consumeAllMultiLocationDescription_one": "Förbruka {{count}} artikel i {{location}} för {{productCount}} valda produkter?",
+      "consumeAllMultiLocationDescription_other": "Förbruka alla {{count}} artiklar i {{location}} för {{productCount}} valda produkter?"
     },
     "inStockCountFormatted": "{{count}} i lager",
     "partialStockUnitsTitle": "{{count}} fysisk(a) enhet(er) i lager",
@@ -937,7 +941,8 @@
       "saveChanges": "Spara ändringar",
       "saveChangesBulk": "Uppdatera {{count}} produkter",
       "duePolicyLabel": "Policy"
-    }
+    },
+    "locationsMore": "+{{count}} till"
   },
   "productDetail": {
     "loading": "Laddar produkt...",

@@ -947,7 +947,15 @@
       "consumeAllMultiDescription_many": "Zużyć wszystkie {{count}} artykułów w {{productCount}} zaznaczonych produktach?",
       "consumeAllMultiDescription_other": "Zużyć {{count}} artykułu w {{productCount}} zaznaczonych produktach?",
       "consumeAllConfirm": "Zużyj wszystko",
-      "consumeAllBusy": "Zużywanie..."
+      "consumeAllBusy": "Zużywanie...",
+      "consumeAllSingleLocationDescription_one": "Zużyć {{count}} artykuł w {{location}} dla 1 zaznaczonego produktu ({{name}})?",
+      "consumeAllSingleLocationDescription_few": "Zużyć wszystkie {{count}} artykuły w {{location}} dla 1 zaznaczonego produktu ({{name}})?",
+      "consumeAllSingleLocationDescription_many": "Zużyć wszystkie {{count}} artykułów w {{location}} dla 1 zaznaczonego produktu ({{name}})?",
+      "consumeAllSingleLocationDescription_other": "Zużyć {{count}} artykułu w {{location}} dla 1 zaznaczonego produktu ({{name}})?",
+      "consumeAllMultiLocationDescription_one": "Zużyć {{count}} artykuł w {{location}} w ramach {{productCount}} zaznaczonych produktów?",
+      "consumeAllMultiLocationDescription_few": "Zużyć wszystkie {{count}} artykuły w {{location}} w ramach {{productCount}} zaznaczonych produktów?",
+      "consumeAllMultiLocationDescription_many": "Zużyć wszystkie {{count}} artykułów w {{location}} w ramach {{productCount}} zaznaczonych produktów?",
+      "consumeAllMultiLocationDescription_other": "Zużyć {{count}} artykułu w {{location}} w ramach {{productCount}} zaznaczonych produktów?"
     },
     "inStockCountFormatted": "{{count}} na stanie",
     "partialStockUnitsTitle": "Fizyczne sztuki na stanie: {{count}}",
@@ -973,7 +981,8 @@
       "saveChanges": "Zapisz zmiany",
       "saveChangesBulk": "Zaktualizuj {{count}} produktów",
       "duePolicyLabel": "Zasada"
-    }
+    },
+    "locationsMore": "+{{count}} więcej"
   },
   "productDetail": {
     "loading": "Ładowanie produktu...",

@@ -911,7 +911,11 @@
       "consumeAllMultiDescription_one": "Alle {{count}} artikel verdeeld over {{productCount}} geselecteerde producten verbruiken?",
       "consumeAllMultiDescription_other": "Alle {{count}} artikelen verdeeld over {{productCount}} geselecteerde producten verbruiken?",
       "consumeAllConfirm": "Alles verbruiken",
-      "consumeAllBusy": "Verbruiken..."
+      "consumeAllBusy": "Verbruiken...",
+      "consumeAllSingleLocationDescription_one": "Alle {{count}} artikel in {{location}} voor 1 geselecteerd product ({{name}}) verbruiken?",
+      "consumeAllSingleLocationDescription_other": "Alle {{count}} artikelen in {{location}} voor 1 geselecteerd product ({{name}}) verbruiken?",
+      "consumeAllMultiLocationDescription_one": "Alle {{count}} artikel in {{location}} voor {{productCount}} geselecteerde producten verbruiken?",
+      "consumeAllMultiLocationDescription_other": "Alle {{count}} artikelen in {{location}} voor {{productCount}} geselecteerde producten verbruiken?"
     },
     "inStockCountFormatted": "{{count}} op voorraad",
     "partialStockUnitsTitle": "{{count}} fysieke eenheid/eenheden op voorraad",
@@ -937,7 +941,8 @@
       "saveChanges": "Wijzigingen opslaan",
       "saveChangesBulk": "{{count}} producten bijwerken",
       "duePolicyLabel": "Beleid"
-    }
+    },
+    "locationsMore": "+{{count}} meer"
   },
   "productDetail": {
     "loading": "Product laden...",

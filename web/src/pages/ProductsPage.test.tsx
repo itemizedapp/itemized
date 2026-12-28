@@ -2740,4 +2740,280 @@ describe("ProductsPage bulk Consume All", () => {
     fireEvent.change(screen.getByPlaceholderText("Filter products..."), { target: { value: "Oats" } });
     await waitFor(() => expect(screen.queryByTestId("product-bulk-edit-modal")).not.toBeInTheDocument());
   });
+
+  it("renders stacked desktop and inline mobile multi-location breakdowns with +N more and full tooltip", async () => {
+    const products = [
+      {
+        ...RICH_MOCK_PRODUCTS[0],
+        id: 301,
+        name: "Single Loc Item",
+        category_name: "Pantry",
+        in_stock_count: 8,
+        next_location_name: "HWR",
+        location_counts: [{ location_id: 1, location_name: "HWR", count: 8 }],
+      },
+      {
+        ...RICH_MOCK_PRODUCTS[0],
+        id: 302,
+        name: "Thai Basil",
+        category_name: "Spices",
+        in_stock_count: 8,
+        next_location_name: "HWR",
+        location_counts: [
+          { location_id: 1, location_name: "HWR", count: 7 },
+          { location_id: 2, location_name: "Guest Room", count: 1 },
+        ],
+      },
+      {
+        ...RICH_MOCK_PRODUCTS[0],
+        id: 303,
+        name: "Four Loc Item",
+        category_name: "Spices",
+        in_stock_count: 9,
+        next_location_name: "HWR",
+        location_counts: [
+          { location_id: 1, location_name: "HWR", count: 5 },
+          { location_id: 2, location_name: "Guest Room", count: 2 },
+          { location_id: 3, location_name: "Garage", count: 1 },
+          { location_id: 4, location_name: "Cellar", count: 1 },
+        ],
+      },
+      {
+        ...RICH_MOCK_PRODUCTS[0],
+        id: 304,
+        name: "No Loc Item",
+        category_name: "Misc",
+        in_stock_count: 0,
+        next_location_name: "",
+        location_counts: [],
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              printers_enabled: false,
+              user: { id: 1, email: "a@b.c", role: "member" },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/categories")) {
+          return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        }
+        if (url.startsWith("/api/locations")) {
+          return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        }
+        if (url.startsWith("/api/products")) {
+          return new Response(
+            JSON.stringify({
+              products,
+              status_counts: { in_stock: 3, due_soon: 0, overdue: 0, all: 4 },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/?status=all"]}>
+          <Routes>
+            <Route path="/" element={<ProductsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const table = await screen.findByTestId("products-table");
+    const mobileCards = screen.getByTestId("products-card-list");
+
+    // 1 location stays unchanged without (8)
+    const singleRow = within(table).getByText("Single Loc Item").closest("tr")!;
+    expect(within(singleRow).getByText("HWR")).toBeInTheDocument();
+    expect(within(singleRow).queryByText("HWR (8)")).not.toBeInTheDocument();
+
+    // 2 locations: stacked leading count pill + hanging indent on both desktop and mobile (Category on its own line on mobile)
+    const basilRow = within(table).getByText("Thai Basil").closest("tr")!;
+    const basilDesktopBreakdown = within(basilRow).getByTitle("HWR (7), Guest Room (1)");
+    expect(basilDesktopBreakdown).toHaveTextContent("7HWR1Guest Room");
+    const basilCard = within(mobileCards).getByText("Thai Basil").closest<HTMLElement>("div.group")!;
+    expect(within(basilCard).getByText("Spices")).toBeInTheDocument();
+    const basilMobileBreakdown = within(basilCard).getByTitle("HWR (7), Guest Room (1)");
+    expect(basilMobileBreakdown).toHaveTextContent("7HWR1Guest Room");
+
+    // 4 locations capped at 2 + "+2 more" with full tooltip on both desktop and mobile
+    const fourRow = within(table).getByText("Four Loc Item").closest("tr")!;
+    const fourTooltip = "HWR (5), Guest Room (2), Garage (1), Cellar (1)";
+    expect(within(fourRow).getByTitle(fourTooltip)).toHaveTextContent("5HWR2Guest Room+2 more");
+    const fourCard = within(mobileCards).getByText("Four Loc Item").closest<HTMLElement>("div.group")!;
+    expect(within(fourCard).getByTitle(fourTooltip)).toHaveTextContent("5HWR2Guest Room+2 more");
+
+    // 0 locations falls back to dash on desktop and omits segment on mobile
+    const emptyRow = within(table).getByText("No Loc Item").closest("tr")!;
+    expect(within(emptyRow).getAllByText("—").length).toBeGreaterThanOrEqual(1);
+    const emptyCard = within(mobileCards).getByText("No Loc Item").closest("div.group")!;
+    expect(emptyCard).not.toHaveTextContent("Misc •");
+  });
+
+  it("scopes quick and bulk stock actions to active location_id filter and updates Consume All dialog copy", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const prod = {
+      ...RICH_MOCK_PRODUCTS[0],
+      id: 401,
+      name: "Thai Basil",
+      in_stock_count: 2,
+      unopened_count: 2,
+      next_location_name: "Guest Room",
+      location_counts: [{ location_id: 2, location_name: "Guest Room", count: 2 }],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          calls.push({ url, body: init.body ? JSON.parse(String(init.body)) : undefined });
+          if (url.endsWith("/open-next")) {
+            return new Response(
+              JSON.stringify({
+                item: { id: 91, product_id: 401, product_name: "Thai Basil", location_name: "Guest Room", opened_on_date: "2026-12-27", due_on_date: "2026-12-31" },
+                previous: { id: 91, opened_on_date: null, due_on_date: "2026-12-31" },
+              }),
+              { status: 200 }
+            );
+          }
+          if (url.endsWith("/consume-next")) {
+            return new Response(
+              JSON.stringify({
+                item: { id: 91, product_id: 401, product_name: "Thai Basil", location_name: "Guest Room", consumed_on_date: "2026-12-27" },
+                previous: { id: 91, consumed_on_date: null },
+              }),
+              { status: 200 }
+            );
+          }
+          if (url.endsWith("/consume-all")) {
+            return new Response(
+              JSON.stringify({
+                items: [
+                  { id: 91, product_id: 401, product_name: "Thai Basil", location_name: "Guest Room" },
+                  { id: 92, product_id: 401, product_name: "Thai Basil", location_name: "Guest Room" },
+                ],
+                consumed_count: 2,
+              }),
+              { status: 200 }
+            );
+          }
+        }
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              llm_enabled: false,
+              printers_enabled: false,
+              quick_actions_enabled: true,
+              user: { id: 1, email: "a@b.c", role: "member" },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/categories")) {
+          return new Response(JSON.stringify({ categories: [] }), { status: 200 });
+        }
+        if (url.startsWith("/api/locations")) {
+          return new Response(
+            JSON.stringify({
+              locations: [{ id: 2, name: "Guest Room", parent_id: null, hierarchy_name: "Guest Room" }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/products")) {
+          return new Response(
+            JSON.stringify({
+              products: [prod],
+              status_counts: { in_stock: 1, due_soon: 0, overdue: 0, all: 1 },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/?status=in_stock&location_id=2"]}>
+          <Routes>
+            <Route path="/" element={<ProductsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const table = await screen.findByTestId("products-table");
+
+    // Quick Open & Quick Consume include location_id: 2
+    fireEvent.click(within(table).getByRole("button", { name: "Quick open Thai Basil" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/products/401/open-next")).toBe(true)
+    );
+    expect(calls[calls.length - 1].body).toEqual({ location_id: 2 });
+
+    fireEvent.click(within(table).getByRole("button", { name: "Quick consume Thai Basil" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/products/401/consume-next")).toBe(true)
+    );
+    expect(calls[calls.length - 1].body).toEqual({ location_id: 2 });
+
+    // Bulk Open
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Thai Basil" }));
+    fireEvent.click(screen.getByTestId("products-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(within(screen.getByTestId("bulk-more-menu")).getByRole("menuitem", { name: "Open" }));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url === "/api/products/401/open-next")).toHaveLength(2)
+    );
+    expect(calls[calls.length - 1].body).toEqual({ location_id: 2 });
+
+    // Bulk Consume
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Thai Basil" }));
+    fireEvent.click(within(screen.getByTestId("products-bulk-bar")).getByRole("button", { name: "Consume" }));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url === "/api/products/401/consume-next")).toHaveLength(2)
+    );
+    expect(calls[calls.length - 1].body).toEqual({ location_id: 2 });
+
+    // Bulk Mark Spoiled includes reason + location_id
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Thai Basil" }));
+    fireEvent.click(screen.getByTestId("products-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(within(screen.getByTestId("bulk-more-menu")).getByRole("menuitem", { name: "Mark Spoiled" }));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url === "/api/products/401/consume-next")).toHaveLength(3)
+    );
+    expect(calls[calls.length - 1].body).toEqual({ reason: "spoiled", location_id: 2 });
+
+    // Bulk Consume All dialog names Guest Room and sends location_id: 2
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Select Thai Basil" }));
+    fireEvent.click(screen.getByTestId("products-bulk-bar").querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(within(screen.getByTestId("bulk-more-menu")).getByRole("menuitem", { name: "Consume All" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Consume all 2 items in Guest Room for 1 selected product (Thai Basil)?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Consume All" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/products/401/consume-all")).toBe(true)
+    );
+    expect(calls[calls.length - 1].body).toEqual({ location_id: 2 });
+  });
 });

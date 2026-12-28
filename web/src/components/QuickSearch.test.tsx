@@ -594,4 +594,80 @@ describe("QuickSearch", () => {
     expect(stopTrack).toHaveBeenCalled();
     expect(onNavigate).not.toHaveBeenCalled();
   });
+
+  it("renders inline multi-location breakdowns consistent with ProductsPage, including +N more tooltip and single-location unchanged", async () => {
+    const products = [
+      makeProduct({
+        id: 50,
+        name: "Single Loc",
+        category_name: "Pantry",
+        in_stock_count: 8,
+        next_location_name: "HWR",
+        location_counts: [{ location_id: 1, location_name: "HWR", count: 8 }],
+      }),
+      makeProduct({
+        id: 51,
+        name: "Thai Basil",
+        category_name: "Spices",
+        in_stock_count: 8,
+        next_location_name: "HWR",
+        location_counts: [
+          { location_id: 1, location_name: "HWR", count: 7 },
+          { location_id: 2, location_name: "Guest Room", count: 1 },
+        ],
+      }),
+      makeProduct({
+        id: 52,
+        name: "Four Loc",
+        category_name: "Spices",
+        in_stock_count: 9,
+        next_location_name: "HWR",
+        location_counts: [
+          { location_id: 1, location_name: "HWR", count: 5 },
+          { location_id: 2, location_name: "Guest Room", count: 2 },
+          { location_id: 3, location_name: "Garage", count: 1 },
+          { location_id: 4, location_name: "Cellar", count: 1 },
+        ],
+      }),
+      makeProduct({
+        id: 53,
+        name: "Empty Stock",
+        category_name: "Misc",
+        in_stock_count: 0,
+        next_location_name: "",
+        default_location_name: "Cupboard",
+        location_counts: [],
+      }),
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ products }), { status: 200 }))
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <QuickSearchModal open={true} onClose={vi.fn()} onSelectProduct={vi.fn()} />
+      </QueryClientProvider>
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("Search products..."), {
+      target: { value: "loc" },
+    });
+
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(4);
+    expect(options[0]).toHaveTextContent("Pantry • HWR");
+    expect(options[0]).not.toHaveTextContent("HWR (8)");
+    expect(within(options[1]).getByText("Spices")).toBeInTheDocument();
+    expect(within(options[1]).getByTitle("HWR (7), Guest Room (1)")).toHaveTextContent(
+      "7HWR1Guest Room"
+    );
+    expect(within(options[2]).getByText("Spices")).toBeInTheDocument();
+    expect(
+      within(options[2]).getByTitle("HWR (5), Guest Room (2), Garage (1), Cellar (1)")
+    ).toHaveTextContent("5HWR2Guest Room+2 more");
+    expect(options[3]).toHaveTextContent("Misc • Cupboard");
+  });
 });

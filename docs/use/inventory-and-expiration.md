@@ -22,7 +22,7 @@ Itemized tracks **Items** under each **Product** so you know what expires and wh
 
 ## Views and sorting
 
-Use sidebar filters for **In Stock**, **Shopping List**, **Due Soon**, **Overdue**, and **All Items**; filter by **Location** or **Category**, or sort by **Name**, **Soonest Due**, or **Stock Count**.
+Use sidebar filters for **In Stock**, **Shopping List**, **Due Soon**, **Overdue**, and **All Items**; filter by **Location** or **Category**, or sort by **Name**, **Soonest Due**, or **Stock Count**. When a product spans multiple locations, each row lists up to two locations with a leading count badge (plus `+N more` and a full tooltip). Filtering by **Location** scopes stock counts, due dates, sorting, and quick or bulk **Open**/**Consume**/**Mark Spoiled**/**Consume All** actions to that location and its sub-locations, while keeping shopping-list alerts household-wide.
 
 ## Due-date rules
 

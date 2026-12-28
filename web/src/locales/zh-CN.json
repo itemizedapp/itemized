@@ -893,7 +893,9 @@
       "consumeAllSingleDescription_other": "确定全部消耗所选 1 个商品（{{name}}）的 {{count}} 件物品吗？",
       "consumeAllMultiDescription_other": "确定全部消耗所选 {{productCount}} 个商品中的 {{count}} 件物品吗？",
       "consumeAllConfirm": "全部消耗",
-      "consumeAllBusy": "消耗中..."
+      "consumeAllBusy": "消耗中...",
+      "consumeAllSingleLocationDescription_other": "确定全部消耗所选 1 个商品（{{name}}）在 {{location}} 的 {{count}} 件物品吗？",
+      "consumeAllMultiLocationDescription_other": "确定全部消耗所选 {{productCount}} 个商品在 {{location}} 的 {{count}} 件物品吗？"
     },
     "inStockCountFormatted": "库存 {{count}}",
     "partialStockUnitsTitle": "实际库存件数：{{count}}",
@@ -919,7 +921,8 @@
       "saveChanges": "保存更改",
       "saveChangesBulk": "更新 {{count}} 个商品",
       "duePolicyLabel": "策略"
-    }
+    },
+    "locationsMore": "另有 {{count}} 处"
   },
   "productDetail": {
     "loading": "正在加载商品...",

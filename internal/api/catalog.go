@@ -78,6 +78,12 @@ type Variant struct {
 	UpdatedAt          string         `json:"updated_at"`
 }
 
+type ProductLocationCount struct {
+	LocationID   int64  `json:"location_id"`
+	LocationName string `json:"location_name"`
+	Count        int    `json:"count"`
+}
+
 type Product struct {
 	ID                          int64          `json:"id"`
 	LegacyUUID                  *string        `json:"legacy_uuid,omitempty"`
@@ -116,6 +122,7 @@ type Product struct {
 	UnopenedCount               int                       `json:"unopened_count"`
 	NextDueOnDate               *string                   `json:"next_due_on_date"`
 	NextLocationName            string                    `json:"next_location_name,omitempty"`
+	LocationCounts              []ProductLocationCount    `json:"location_counts"`
 	NextItemID                  *int64                    `json:"-"`
 	MatchedVariantNames         []string                  `json:"matched_variant_names,omitempty"`
 	MatchedItemNames            []string                  `json:"matched_item_names,omitempty"`
@@ -851,13 +858,30 @@ func (p *productInput) validateWithDefault(defaultPrintMode string) error {
 }
 
 func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Product, error) {
+	products, _, err := s.loadProductsWithLocationScope(ctx, searchQuery, nil)
+	return products, err
+}
+
+func (s *Server) loadProductsWithLocationScope(ctx context.Context, searchQuery string, allowedLocs map[int64]bool) ([]Product, map[int64]bool, error) {
+	products, locMap, catMap, err := s.loadProductRows(ctx, searchQuery)
+	if err != nil {
+		return nil, nil, err
+	}
+	hasScopedItem, err := s.populateProductStats(ctx, products, catMap, locMap, allowedLocs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return products, hasScopedItem, nil
+}
+
+func (s *Server) loadProductRows(ctx context.Context, searchQuery string) ([]Product, map[int64]Location, map[int64]Category, error) {
 	_, catMap, err := s.listAllCategories(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	_, locMap, err := s.listAllLocations(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 
 	const selectProductCols = `
@@ -894,21 +918,21 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			WHERE b.barcode IN (`+placeholders+`)
 		`, args...)
 		if bcErr != nil {
-			return nil, bcErr
+			return nil, nil, nil, bcErr
 		}
 		var matchedIDs []any
 		for bcRows.Next() {
 			var pid int64
 			if scanErr := bcRows.Scan(&pid); scanErr != nil {
 				bcRows.Close()
-				return nil, scanErr
+				return nil, nil, nil, scanErr
 			}
 			matchedIDs = append(matchedIDs, pid)
 		}
 		bcErr = bcRows.Err()
 		bcRows.Close()
 		if bcErr != nil {
-			return nil, bcErr
+			return nil, nil, nil, bcErr
 		}
 		if len(matchedIDs) > 0 {
 			idPlaceholders := strings.TrimRight(strings.Repeat("?,", len(matchedIDs)), ",")
@@ -928,21 +952,21 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			WHERE b.barcode = ?
 		`, q)
 		if exactErr != nil {
-			return nil, exactErr
+			return nil, nil, nil, exactErr
 		}
 		var exactMatchedIDs []any
 		for exactRows.Next() {
 			var pid int64
 			if scanErr := exactRows.Scan(&pid); scanErr != nil {
 				exactRows.Close()
-				return nil, scanErr
+				return nil, nil, nil, scanErr
 			}
 			exactMatchedIDs = append(exactMatchedIDs, pid)
 		}
 		exactErr = exactRows.Err()
 		exactRows.Close()
 		if exactErr != nil {
-			return nil, exactErr
+			return nil, nil, nil, exactErr
 		}
 		if len(exactMatchedIDs) > 0 {
 			idPlaceholders := strings.TrimRight(strings.Repeat("?,", len(exactMatchedIDs)), ",")
@@ -952,7 +976,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		} else {
 			cleanQ = domain.NormalizeSearchQuery(q)
 			if cleanQ == "" {
-				return []Product{}, nil
+				return []Product{}, nil, nil, nil
 			}
 			keywords = domain.SearchKeywords(cleanQ)
 			fuzzyFilter = true
@@ -963,20 +987,20 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 				WHERE name IS NOT NULL AND TRIM(name) != ''
 			`)
 			if vnErr != nil {
-				return nil, vnErr
+				return nil, nil, nil, vnErr
 			}
 			for vnRows.Next() {
 				var pid int64
 				var vname string
 				if scanErr := vnRows.Scan(&pid, &vname); scanErr != nil {
 					vnRows.Close()
-					return nil, scanErr
+					return nil, nil, nil, scanErr
 				}
 				variantNames[pid] = append(variantNames[pid], vname)
 			}
 			if err := vnRows.Err(); err != nil {
 				vnRows.Close()
-				return nil, err
+				return nil, nil, nil, err
 			}
 			vnRows.Close()
 			activeItemNames = make(map[int64][]string)
@@ -986,27 +1010,27 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 				WHERE consumed_on_date IS NULL AND name IS NOT NULL AND TRIM(name) != ''
 			`)
 			if inErr != nil {
-				return nil, inErr
+				return nil, nil, nil, inErr
 			}
 			for inRows.Next() {
 				var pid int64
 				var iname string
 				if scanErr := inRows.Scan(&pid, &iname); scanErr != nil {
 					inRows.Close()
-					return nil, scanErr
+					return nil, nil, nil, scanErr
 				}
 				activeItemNames[pid] = append(activeItemNames[pid], iname)
 			}
 			if err := inRows.Err(); err != nil {
 				inRows.Close()
-				return nil, err
+				return nil, nil, nil, err
 			}
 			inRows.Close()
 			rows, err = s.DB.QueryContext(ctx, selectProductCols+` ORDER BY p.name COLLATE NOCASE ASC`)
 		}
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 
@@ -1019,7 +1043,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	for rows.Next() {
 		p, err := scanProduct(rows)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		if fuzzyFilter {
 			m := domain.MatchProductSearch(p.Name, cleanQ, keywords)
@@ -1091,7 +1115,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		products = append(products, p)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	if fuzzyFilter {
 		sort.SliceStable(scored, func(i, j int) bool {
@@ -1108,16 +1132,99 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			products[i] = sp.product
 		}
 	}
+	return products, locMap, catMap, nil
+}
 
+func buildLocationCounts(locCounts map[int64]int, firstLocID *int64, locMap map[int64]Location) []ProductLocationCount {
+	if len(locCounts) == 0 {
+		return []ProductLocationCount{}
+	}
+	out := make([]ProductLocationCount, 0, len(locCounts))
+	for lid, count := range locCounts {
+		loc, ok := locMap[lid]
+		if !ok {
+			continue
+		}
+		out = append(out, ProductLocationCount{
+			LocationID:   lid,
+			LocationName: loc.HierarchyName,
+			Count:        count,
+		})
+	}
+	if len(out) == 0 {
+		return []ProductLocationCount{}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if firstLocID != nil {
+			iFirst := out[i].LocationID == *firstLocID
+			jFirst := out[j].LocationID == *firstLocID
+			if iFirst != jFirst {
+				return iFirst
+			}
+		}
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		ai := strings.ToLower(out[i].LocationName)
+		aj := strings.ToLower(out[j].LocationName)
+		if ai != aj {
+			return ai < aj
+		}
+		return out[i].LocationID < out[j].LocationID
+	})
+	return out
+}
+
+func (s *Server) populateProductStats(ctx context.Context, products []Product, catMap map[int64]Category, locMap map[int64]Location, allowedLocs map[int64]bool) (map[int64]bool, error) {
 	// Aggregate unconsumed item stats per product (ordered so first row per product is the next-due item, tie-broken by first entered).
 	type stockStat struct {
 		count         int
 		unopenedCount int
 		nextDue       *string
+		nextLocID     *int64
 		nextLocName   string
 		nextItemID    *int64
+		locCounts     map[int64]int
+		itemIDs       []int64
 	}
-	stats := make(map[int64]*stockStat)
+	record := func(m map[int64]*stockStat, pid, itemID int64, locID sql.NullInt64, due, opened sql.NullString) {
+		st, ok := m[pid]
+		if !ok {
+			st = &stockStat{locCounts: make(map[int64]int)}
+			nextID := itemID
+			st.nextItemID = &nextID
+			if due.Valid && due.String != "" {
+				v := due.String
+				st.nextDue = &v
+			}
+			if locID.Valid {
+				if l, exists := locMap[locID.Int64]; exists {
+					lid := locID.Int64
+					st.nextLocID = &lid
+					st.nextLocName = l.HierarchyName
+				}
+			}
+			m[pid] = st
+		}
+		st.count++
+		st.itemIDs = append(st.itemIDs, itemID)
+		if !opened.Valid || opened.String == "" {
+			st.unopenedCount++
+		}
+		if locID.Valid {
+			if _, exists := locMap[locID.Int64]; exists {
+				st.locCounts[locID.Int64]++
+			}
+		}
+	}
+
+	globalStats := make(map[int64]*stockStat)
+	var scopedStats map[int64]*stockStat
+	var hasScopedItem map[int64]bool
+	if allowedLocs != nil {
+		scopedStats = make(map[int64]*stockStat)
+		hasScopedItem = make(map[int64]bool)
+	}
 	statRows, err := s.DB.QueryContext(ctx, `
 		SELECT i.product_id, i.id, i.location_id, i.due_on_date, i.opened_on_date
 		FROM items i
@@ -1141,25 +1248,10 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		if err := statRows.Scan(&pid, &itemID, &locID, &due, &opened); err != nil {
 			return nil, err
 		}
-		st, ok := stats[pid]
-		if !ok {
-			st = &stockStat{}
-			nextID := itemID
-			st.nextItemID = &nextID
-			if due.Valid && due.String != "" {
-				v := due.String
-				st.nextDue = &v
-			}
-			if locID.Valid {
-				if l, exists := locMap[locID.Int64]; exists {
-					st.nextLocName = l.HierarchyName
-				}
-			}
-			stats[pid] = st
-		}
-		st.count++
-		if !opened.Valid || opened.String == "" {
-			st.unopenedCount++
+		record(globalStats, pid, itemID, locID, due, opened)
+		if allowedLocs != nil && locID.Valid && allowedLocs[locID.Int64] {
+			hasScopedItem[pid] = true
+			record(scopedStats, pid, itemID, locID, due, opened)
 		}
 	}
 	if err := statRows.Err(); err != nil {
@@ -1173,33 +1265,73 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	}
 	for i := range products {
 		p := &products[i]
-		if st, ok := stats[p.ID]; ok {
-			p.InStockCount = st.count
-			p.UnopenedCount = st.unopenedCount
-			if !p.DisableDueDate {
-				p.NextDueOnDate = st.nextDue
-			}
-			p.NextLocationName = st.nextLocName
-			p.NextItemID = st.nextItemID
+		globalCount := 0
+		if gst, ok := globalStats[p.ID]; ok {
+			globalCount = gst.count
 		}
-		physShortage := domain.ShoppingListShortage(p.InStockCount, p.MinimumValue)
+		// Keep replenishment state household-wide even when filtering by location.
+		physShortage := domain.ShoppingListShortage(globalCount, p.MinimumValue)
 		p.ProjectedShortage = physShortage
-		if pf := partialForecasts[p.ID]; pf != nil {
-			p.DepletionForecast = pf.ProductForecast
-			p.EffectiveStockCount = pf.EffectiveStockCount
-			if pf.ProjectedShortage > p.ProjectedShortage {
-				p.ProjectedShortage = pf.ProjectedShortage
+		pf := partialForecasts[p.ID]
+		if pf != nil && pf.ProjectedShortage > p.ProjectedShortage {
+			p.ProjectedShortage = pf.ProjectedShortage
+		}
+		p.LowStock = domain.IsLowStock(globalCount, p.MinimumValue)
+		p.LowStockAmount = domain.LowStockAmount(globalCount, p.MinimumValue)
+		p.OnShoppingList = domain.IsOnShoppingListWithShortage(p.ProjectedShortage, p.ManuallyAddedToShoppingList, p.ShoppingListQuantity)
+
+		displayStat := globalStats[p.ID]
+		if allowedLocs != nil {
+			displayStat = scopedStats[p.ID]
+		}
+		if displayStat != nil {
+			p.InStockCount = displayStat.count
+			p.UnopenedCount = displayStat.unopenedCount
+			if !p.DisableDueDate {
+				p.NextDueOnDate = displayStat.nextDue
+			}
+			p.NextLocationName = displayStat.nextLocName
+			p.NextItemID = displayStat.nextItemID
+			p.LocationCounts = buildLocationCounts(displayStat.locCounts, displayStat.nextLocID, locMap)
+		} else {
+			p.InStockCount = 0
+			p.UnopenedCount = 0
+			p.NextDueOnDate = nil
+			p.NextLocationName = ""
+			p.NextItemID = nil
+			p.LocationCounts = []ProductLocationCount{}
+		}
+
+		if pf != nil {
+			if allowedLocs == nil {
+				p.DepletionForecast = pf.ProductForecast
+				p.EffectiveStockCount = pf.EffectiveStockCount
+			} else if displayStat != nil && displayStat.count > 0 {
+				sum := 0.0
+				for _, itemID := range displayStat.itemIDs {
+					if f, ok := pf.ItemForecasts[itemID]; ok && f != nil {
+						sum += float64(f.EstimatedRemainingPercent) / 100.0
+					} else {
+						sum += 1.0
+					}
+				}
+				rounded := math.Round(sum*100) / 100
+				p.EffectiveStockCount = &rounded
+				p.DepletionForecast = domain.SoonestDepletionForecast(pf.ItemForecasts, displayStat.itemIDs)
+			} else {
+				p.EffectiveStockCount = nil
+				p.DepletionForecast = nil
 			}
 		}
-		p.LowStock = domain.IsLowStock(p.InStockCount, p.MinimumValue)
-		p.LowStockAmount = domain.LowStockAmount(p.InStockCount, p.MinimumValue)
-		p.OnShoppingList = domain.IsOnShoppingListWithShortage(p.ProjectedShortage, p.ManuallyAddedToShoppingList, p.ShoppingListQuantity)
+
 		if p.DisableDueDate {
 			p.NextDueOnDate = nil
 			p.DueSoon = false
 			p.Overdue = false
 			p.CalculatedDueDays = nil
 		} else {
+			p.DueSoon = false
+			p.Overdue = false
 			if p.NextDueOnDate != nil {
 				if t, err := domain.ParseDate(*p.NextDueOnDate); err == nil && t != nil {
 					p.DueSoon = domain.IsDueSoon(t, today, 7)
@@ -1214,7 +1346,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	if err := s.attachProductListCustomFields(ctx, products, catMap); err != nil {
 		return nil, err
 	}
-	return products, nil
+	return hasScopedItem, nil
 }
 
 type rowScanner interface {
@@ -1259,6 +1391,7 @@ func scanProduct(r rowScanner) (Product, error) {
 	p.WeightValue, p.WeightUnit = nullFloatPtr(wtV), nullStrPtr(wtU)
 	p.LengthValue, p.LengthUnit = nullFloatPtr(lenV), nullStrPtr(lenU)
 	p.CountValue, p.CountUnit = nullFloatPtr(cntV), nullStrPtr(cntU)
+	p.LocationCounts = []ProductLocationCount{}
 	p.CustomFields = map[string]any{}
 	return p, nil
 }
@@ -1271,12 +1404,6 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 		status = "in_stock"
 	}
 
-	allProducts, err := s.loadProducts(ctx, q)
-	if err != nil {
-		writeInternalError(w, "catalog internal error", err)
-		return
-	}
-
 	// Optional category / location hierarchy filters
 	var allowedCats map[int64]bool
 	if rawCat := r.URL.Query().Get("category_id"); rawCat != "" {
@@ -1286,25 +1413,18 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var allowedLocProducts map[int64]bool
 	var allowedLocs map[int64]bool
 	if rawLoc := r.URL.Query().Get("location_id"); rawLoc != "" {
 		if lid, err := strconv.ParseInt(rawLoc, 10, 64); err == nil {
 			locs, _, _ := s.listAllLocations(ctx)
 			allowedLocs = collectDescendantLocationIDs(lid, locs)
-			allowedLocProducts = make(map[int64]bool)
-			rows, _ := s.DB.QueryContext(ctx, `SELECT DISTINCT product_id, location_id FROM items WHERE consumed_on_date IS NULL`)
-			if rows != nil {
-				for rows.Next() {
-					var pid int64
-					var ilid sql.NullInt64
-					if rows.Scan(&pid, &ilid) == nil && ilid.Valid && allowedLocs[ilid.Int64] {
-						allowedLocProducts[pid] = true
-					}
-				}
-				rows.Close()
-			}
 		}
+	}
+
+	allProducts, allowedLocProducts, err := s.loadProductsWithLocationScope(ctx, q, allowedLocs)
+	if err != nil {
+		writeInternalError(w, "catalog internal error", err)
+		return
 	}
 
 	statusCounts := map[string]int{

@@ -947,7 +947,15 @@
       "consumeAllMultiDescription_many": "Spotřebovat {{count}} položky napříč {{productCount}} vybranými produkty?",
       "consumeAllMultiDescription_other": "Spotřebovat všech {{count}} položek napříč {{productCount}} vybranými produkty?",
       "consumeAllConfirm": "Spotřebovat vše",
-      "consumeAllBusy": "Spotřebovávání..."
+      "consumeAllBusy": "Spotřebovávání...",
+      "consumeAllSingleLocationDescription_one": "Spotřebovat {{count}} položku v {{location}} pro 1 vybraný produkt ({{name}})?",
+      "consumeAllSingleLocationDescription_few": "Spotřebovat všechny {{count}} položky v {{location}} pro 1 vybraný produkt ({{name}})?",
+      "consumeAllSingleLocationDescription_many": "Spotřebovat {{count}} položky v {{location}} pro 1 vybraný produkt ({{name}})?",
+      "consumeAllSingleLocationDescription_other": "Spotřebovat všech {{count}} položek v {{location}} pro 1 vybraný produkt ({{name}})?",
+      "consumeAllMultiLocationDescription_one": "Spotřebovat {{count}} položku v {{location}} napříč {{productCount}} vybranými produkty?",
+      "consumeAllMultiLocationDescription_few": "Spotřebovat všechny {{count}} položky v {{location}} napříč {{productCount}} vybranými produkty?",
+      "consumeAllMultiLocationDescription_many": "Spotřebovat {{count}} položky v {{location}} napříč {{productCount}} vybranými produkty?",
+      "consumeAllMultiLocationDescription_other": "Spotřebovat všech {{count}} položek v {{location}} napříč {{productCount}} vybranými produkty?"
     },
     "inStockCountFormatted": "{{count}} skladem",
     "partialStockUnitsTitle": "Fyzických kusů skladem: {{count}}",
@@ -973,7 +981,8 @@
       "saveChanges": "Uložit změny",
       "saveChangesBulk": "Aktualizovat {{count}} produktů",
       "duePolicyLabel": "Pravidlo"
-    }
+    },
+    "locationsMore": "+{{count}} dalších"
   },
   "productDetail": {
     "loading": "Načítání produktu...",

@@ -11,7 +11,9 @@ import { useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
 import { ProductBulkEditModal } from "../components/products/ProductBulkEditModal";
 import { BulkBusyAction, ProductsBulkBar } from "../components/ProductsBulkBar";
+import { HierarchyPath, LocationBreakdownList } from "../components/LocationBreakdown";
 import { clearListSelection, consumeListSelection, restoreMainScrollPosition, saveListSelection, saveMainScrollPosition } from "../scrollRestore";
+import { summarizeLocationCounts } from "../utils/locationCounts";
 
 interface ReclassifyRow {
   productId: number;
@@ -270,6 +272,9 @@ export const ProductsPage: React.FC = () => {
     try {
       const res = await apiFetch<OpenItemResponse>(`/api/products/${product.id}/open-next`, {
         method: "POST",
+        ...(activeLocationId !== null
+          ? { body: JSON.stringify({ location_id: activeLocationId }) }
+          : {}),
       });
       for (const pdfUrl of res.pdf_urls || []) {
         await openPDFForPrint(pdfUrl);
@@ -309,6 +314,9 @@ export const ProductsPage: React.FC = () => {
     try {
       const res = await apiFetch<{ item: Item; previous: Item }>(`/api/products/${product.id}/consume-next`, {
         method: "POST",
+        ...(activeLocationId !== null
+          ? { body: JSON.stringify({ location_id: activeLocationId }) }
+          : {}),
       });
       void invalidateInventoryQueries(qc);
       void qc.invalidateQueries({ queryKey: ["product", String(product.id)] });
@@ -535,6 +543,12 @@ export const ProductsPage: React.FC = () => {
   const activeLocation = locationId
     ? locations.find((l) => String(l.id) === locationId) ?? null
     : null;
+  const parsedLocationId = locationId ? Number(locationId) : null;
+  const activeLocationId =
+    parsedLocationId !== null && Number.isFinite(parsedLocationId) && parsedLocationId > 0
+      ? parsedLocationId
+      : null;
+  const activeLocationLabel = activeLocation?.hierarchy_name || activeLocation?.name || "";
   const activeCategory = categoryId
     ? categories.find((c) => String(c.id) === categoryId) ?? null
     : null;
@@ -563,6 +577,9 @@ export const ProductsPage: React.FC = () => {
         targets.map((p) =>
           apiFetch<OpenItemResponse>(`/api/products/${p.id}/open-next`, {
             method: "POST",
+            ...(activeLocationId !== null
+              ? { body: JSON.stringify({ location_id: activeLocationId }) }
+              : {}),
           })
         )
       );
@@ -639,6 +656,9 @@ export const ProductsPage: React.FC = () => {
         targets.map((p) =>
           apiFetch<{ item: Item; previous: Item }>(`/api/products/${p.id}/consume-next`, {
             method: "POST",
+            ...(activeLocationId !== null
+              ? { body: JSON.stringify({ location_id: activeLocationId }) }
+              : {}),
           })
         )
       );
@@ -694,6 +714,9 @@ export const ProductsPage: React.FC = () => {
         targets.map((p) =>
           apiFetch<ConsumeAllItemsResponse>(`/api/products/${p.id}/consume-all`, {
             method: "POST",
+            ...(activeLocationId !== null
+              ? { body: JSON.stringify({ location_id: activeLocationId }) }
+              : {}),
           })
         )
       );
@@ -752,7 +775,11 @@ export const ProductsPage: React.FC = () => {
         targets.map((p) =>
           apiFetch<{ item: Item; previous: Item }>(`/api/products/${p.id}/consume-next`, {
             method: "POST",
-            body: JSON.stringify({ reason: "spoiled" }),
+            body: JSON.stringify(
+              activeLocationId !== null
+                ? { reason: "spoiled", location_id: activeLocationId }
+                : { reason: "spoiled" }
+            ),
           })
         )
       );
@@ -1794,10 +1821,41 @@ export const ProductsPage: React.FC = () => {
                         />
                       </label>
                     </div>
-                    <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                      {p.category_name}
-                      {p.next_location_name ? <> &bull; {p.next_location_name}</> : null}
-                    </div>
+                    {(() => {
+                      const locSummary = summarizeLocationCounts(
+                        p.location_counts,
+                        p.next_location_name
+                      );
+                      if (locSummary.kind === "multiple") {
+                        return (
+                          <>
+                            {p.category_name && (
+                              <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                                <HierarchyPath name={p.category_name} />
+                              </div>
+                            )}
+                            <LocationBreakdownList
+                              summary={locSummary}
+                              layout="stacked"
+                              moreLabel={t("products.locationsMore", { count: locSummary.hiddenCount })}
+                              className="mt-1.5 text-xs"
+                            />
+                          </>
+                        );
+                      }
+                      const singleOrFallback =
+                        locSummary.kind === "single" ? locSummary.label : locSummary.fallback;
+                      return (
+                        <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                          {p.category_name ? <HierarchyPath name={p.category_name} /> : null}
+                          {singleOrFallback ? (
+                            <>
+                              {" "}&bull; <HierarchyPath name={singleOrFallback} />
+                            </>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -1904,7 +1962,7 @@ export const ProductsPage: React.FC = () => {
                   </th>
                   <th
                     aria-sort={sort === "name" ? "ascending" : undefined}
-                    className="py-2.5 pr-3 font-semibold"
+                    className="py-2.5 pr-4 font-semibold"
                   >
                     <button
                       type="button"
@@ -1918,7 +1976,7 @@ export const ProductsPage: React.FC = () => {
                   </th>
                   <th
                     aria-sort={sort === "category" ? "ascending" : undefined}
-                    className="py-2.5 pr-3 font-semibold"
+                    className="py-2.5 pr-4 font-semibold"
                   >
                     <button
                       type="button"
@@ -1932,7 +1990,7 @@ export const ProductsPage: React.FC = () => {
                   </th>
                   <th
                     aria-sort={sort === "location" ? "ascending" : undefined}
-                    className="py-2.5 pr-3 font-semibold"
+                    className="py-2.5 pr-4 font-semibold"
                   >
                     <button
                       type="button"
@@ -1946,7 +2004,7 @@ export const ProductsPage: React.FC = () => {
                   </th>
                   <th
                     aria-sort={sort === "stock" ? "descending" : undefined}
-                    className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold"
+                    className="w-px whitespace-nowrap py-2.5 pr-5 text-right font-semibold"
                   >
                     <button
                       type="button"
@@ -1960,7 +2018,7 @@ export const ProductsPage: React.FC = () => {
                   </th>
                   <th
                     aria-sort={sort === "due_date" ? "ascending" : undefined}
-                    className="whitespace-nowrap py-2.5 pr-3 font-semibold"
+                    className="w-px whitespace-nowrap py-2.5 pr-5 font-semibold"
                   >
                     <button
                       type="button"
@@ -1974,7 +2032,7 @@ export const ProductsPage: React.FC = () => {
                   </th>
                   <th
                     aria-sort={sort === "shopping_list" ? "descending" : undefined}
-                    className="whitespace-nowrap py-2.5 pr-4 font-semibold"
+                    className="w-px whitespace-nowrap py-2.5 pr-5 font-semibold"
                   >
                     <button
                       type="button"
@@ -2015,7 +2073,7 @@ export const ProductsPage: React.FC = () => {
                           className="cursor-pointer rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950"
                         />
                       </td>
-                      <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white">
+                      <td className="py-2.5 pr-4 font-medium text-slate-900 dark:text-white">
                         <Link
                           to={`/products/${p.id}`}
                           state={{ from: currentListUrl }}
@@ -2028,11 +2086,36 @@ export const ProductsPage: React.FC = () => {
                           {p.name}
                         </Link>
                       </td>
-                      <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-300">{p.category_name}</td>
-                      <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-400">
-                        {p.next_location_name || <span className="text-slate-500">—</span>}
+                      <td className="py-2.5 pr-4 text-slate-700 dark:text-slate-300">
+                        {p.category_name ? <HierarchyPath name={p.category_name} /> : null}
                       </td>
-                      <td className="whitespace-nowrap py-2.5 pr-3 text-right">
+                      <td className="py-2.5 pr-4 text-slate-600 dark:text-slate-400">
+                        {(() => {
+                          const locSummary = summarizeLocationCounts(
+                            p.location_counts,
+                            p.next_location_name
+                          );
+                          if (locSummary.kind === "empty") {
+                            return locSummary.fallback ? (
+                              <HierarchyPath name={locSummary.fallback} />
+                            ) : (
+                              <span className="text-slate-500">—</span>
+                            );
+                          }
+                          if (locSummary.kind === "single") {
+                            return <HierarchyPath name={locSummary.label} />;
+                          }
+                          return (
+                            <LocationBreakdownList
+                              summary={locSummary}
+                              layout="stacked"
+                              compact
+                              moreLabel={t("products.locationsMore", { count: locSummary.hiddenCount })}
+                            />
+                          );
+                        })()}
+                      </td>
+                      <td className="w-px whitespace-nowrap py-2.5 pr-5 text-right">
                         {(() => {
                           const isPartial =
                             Boolean(p.track_partial_stock) &&
@@ -2060,7 +2143,7 @@ export const ProductsPage: React.FC = () => {
                           );
                         })()}
                       </td>
-                      <td className="whitespace-nowrap py-2.5 pr-3">
+                      <td className="w-px whitespace-nowrap py-2.5 pr-5">
                         {p.overdue ? (
                           <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 dark:bg-rose-500/15 px-2 py-0.5 text-xs font-medium text-rose-700 dark:text-rose-300">
                             <AlertTriangle className="h-3 w-3" /> {t("products.badges.overdueWithDate", { date: p.next_due_on_date })}
@@ -2075,7 +2158,7 @@ export const ProductsPage: React.FC = () => {
                           <span className="text-slate-500">—</span>
                         )}
                       </td>
-                      <td className="whitespace-nowrap py-2.5 pr-4">
+                      <td className="w-px whitespace-nowrap py-2.5 pr-5">
                         {p.on_shopping_list ? (
                           <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
                             <ShoppingCart className="h-3 w-3" />
@@ -2519,14 +2602,26 @@ export const ProductsPage: React.FC = () => {
           title={t("products.confirm.consumeAllTitle")}
           description={
             bulkConfirm.targets.length === 1
-              ? t("products.confirm.consumeAllSingleDescription", {
-                  count: bulkConfirm.totalUnits,
-                  name: bulkConfirm.targets[0].name,
-                })
-              : t("products.confirm.consumeAllMultiDescription", {
-                  count: bulkConfirm.totalUnits,
-                  productCount: bulkConfirm.targets.length,
-                })
+              ? activeLocationLabel
+                ? t("products.confirm.consumeAllSingleLocationDescription", {
+                    count: bulkConfirm.totalUnits,
+                    name: bulkConfirm.targets[0].name,
+                    location: activeLocationLabel,
+                  })
+                : t("products.confirm.consumeAllSingleDescription", {
+                    count: bulkConfirm.totalUnits,
+                    name: bulkConfirm.targets[0].name,
+                  })
+              : activeLocationLabel
+                ? t("products.confirm.consumeAllMultiLocationDescription", {
+                    count: bulkConfirm.totalUnits,
+                    productCount: bulkConfirm.targets.length,
+                    location: activeLocationLabel,
+                  })
+                : t("products.confirm.consumeAllMultiDescription", {
+                    count: bulkConfirm.totalUnits,
+                    productCount: bulkConfirm.targets.length,
+                  })
           }
           confirmLabel={t("products.confirm.consumeAllConfirm")}
           busyLabel={t("products.confirm.consumeAllBusy")}

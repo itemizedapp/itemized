@@ -911,7 +911,11 @@
       "consumeAllMultiDescription_one": "Forbrug {{count}} artikel på tværs af {{productCount}} valgte produkter?",
       "consumeAllMultiDescription_other": "Forbrug alle {{count}} artikler på tværs af {{productCount}} valgte produkter?",
       "consumeAllConfirm": "Forbrug alle",
-      "consumeAllBusy": "Forbruger..."
+      "consumeAllBusy": "Forbruger...",
+      "consumeAllSingleLocationDescription_one": "Forbrug {{count}} artikel i {{location}} for 1 valgt produkt ({{name}})?",
+      "consumeAllSingleLocationDescription_other": "Forbrug alle {{count}} artikler i {{location}} for 1 valgt produkt ({{name}})?",
+      "consumeAllMultiLocationDescription_one": "Forbrug {{count}} artikel i {{location}} på tværs af {{productCount}} valgte produkter?",
+      "consumeAllMultiLocationDescription_other": "Forbrug alle {{count}} artikler i {{location}} på tværs af {{productCount}} valgte produkter?"
     },
     "inStockCountFormatted": "{{count}} på lager",
     "partialStockUnitsTitle": "{{count}} fysisk(e) enhed(er) på lager",
@@ -937,7 +941,8 @@
       "saveChanges": "Gem ændringer",
       "saveChangesBulk": "Opdater {{count}} produkter",
       "duePolicyLabel": "Regel"
-    }
+    },
+    "locationsMore": "+{{count}} mere"
   },
   "productDetail": {
     "loading": "Indlæser produkt...",

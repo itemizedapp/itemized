@@ -229,6 +229,12 @@ export interface DepletionForecast {
   days_until_depletion: number | null;
 }
 
+export interface ProductLocationCount {
+  location_id: number;
+  location_name: string;
+  count: number;
+}
+
 export interface Product {
   id: number;
   legacy_uuid?: string;
@@ -265,6 +271,7 @@ export interface Product {
   unopened_count: number;
   next_due_on_date: string | null;
   next_location_name?: string;
+  location_counts?: ProductLocationCount[];
   matched_variant_names?: string[];
   matched_item_names?: string[];
   on_shopping_list: boolean;

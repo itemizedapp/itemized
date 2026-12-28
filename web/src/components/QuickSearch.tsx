@@ -10,7 +10,9 @@ import {
   qrPathFromScanResolution,
   type ItemizedQrKind,
 } from "../utils/qrNavigation";
+import { formatInlineLocationSummary, summarizeLocationCounts } from "../utils/locationCounts";
 import { BarcodeCameraViewfinder } from "./BarcodeScanner";
+import { LocationBreakdownList } from "./LocationBreakdown";
 import { ModalBackdrop } from "./ModalBackdrop";
 
 const QUICK_SEARCH_CAMERA_HOLD_MS = 220;
@@ -535,8 +537,14 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
                     p.matched_variant_names,
                     p.matched_item_names
                   );
-                  const locationName = p.next_location_name || p.default_location_name;
-                  const metadata = [p.category_name, locationName].filter(Boolean).join(" • ");
+                  const locSummary = summarizeLocationCounts(
+                    p.location_counts,
+                    p.next_location_name || p.default_location_name
+                  );
+                  const locationText = formatInlineLocationSummary(locSummary, (count) =>
+                    t("products.locationsMore", { count })
+                  );
+                  const metadata = [p.category_name, locationText].filter(Boolean).join(" • ");
                   const hasBadges = Boolean(p.overdue || p.due_soon || p.on_shopping_list);
 
                   return (
@@ -585,10 +593,26 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
                         </span>
                       </div>
 
-                      {metadata && (
-                        <div className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-400">
-                          {metadata}
-                        </div>
+                      {locSummary.kind === "multiple" ? (
+                        <>
+                          {p.category_name && (
+                            <div className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-400">
+                              {p.category_name}
+                            </div>
+                          )}
+                          <LocationBreakdownList
+                            summary={locSummary}
+                            layout="inline"
+                            moreLabel={t("products.locationsMore", { count: locSummary.hiddenCount })}
+                            className="mt-1 text-xs"
+                          />
+                        </>
+                      ) : (
+                        metadata && (
+                          <div className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-400">
+                            {metadata}
+                          </div>
+                        )
                       )}
 
                       {hasBadges && (
