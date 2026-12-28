@@ -1,0 +1,198 @@
+package spike
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"authelia.com/provider/oauth2"
+	"authelia.com/provider/oauth2/compose"
+	"authelia.com/provider/oauth2/storage"
+)
+
+const issuer = "https://itemized.example.com"
+const resource = issuer + "/mcp"
+const secret = "s3cret-s3cret-s3cret-s3cret-s3cret-s3cret"
+
+var flows int
+var graceFor = 30 * time.Second
+
+func code(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	e := oauth2.ErrorToRFC6749Error(err)
+	return e.ErrorField + " (" + e.HintField + ")"
+}
+
+func setup(redirects ...string) (oauth2.Provider, *storage.MemoryStore) {
+	config := &oauth2.Config{
+		Issuer:        issuer,
+		GlobalSecret:  []byte("global-secret-global-secret-global-secret"),
+		EndpointURLs:  oauth2.EndpointURLs{Authorization: issuer + "/oauth/authorize", Token: issuer + "/oauth/token"},
+		ScopeStrategy: oauth2.ExactScopeStrategy, TokenEntropy: 32,
+		RefreshTokenScopes: []string{}, AccessTokenLifespan: time.Hour,
+		RefreshTokenLifespan: 30 * 24 * time.Hour, RefreshTokenGracePeriod: graceFor,
+	}
+	compose.ApplyOAuth21Profile(config)
+	mem := storage.NewMemoryStore()
+	sum, err := oauth2.NewBCryptClientSecretPlain(secret, 10)
+	if err != nil {
+		panic(err)
+	}
+	mem.Clients["c"] = &oauth2.DefaultClient{ID: "c", ClientSecret: sum, RedirectURIs: redirects,
+		GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"},
+		Scopes: []string{"mcp"}, Resource: []string{resource}}
+	return compose.Compose(config, mem, compose.NewOAuth2HMACStrategy(config),
+		compose.OAuth2AuthorizeExplicitFactory, compose.OAuth2RefreshTokenGrantFactory, compose.OAuth2PKCEFactory), mem
+}
+
+func authorize(p oauth2.Provider, redirect, res string, pkce bool) (string, string, error) {
+	ctx := context.Background()
+	flows++
+	v := fmt.Sprintf("verifier-verifier-verifier-verifier-verifier-%d", flows)
+	sum := sha256.Sum256([]byte(v))
+	q := url.Values{"client_id": {"c"}, "redirect_uri": {redirect}, "response_type": {"code"}, "scope": {"mcp"},
+		"state": {"state-state-state"}, "access_type": {"offline"}, "prompt": {"consent"}}
+	if res != "" {
+		q.Set("resource", res)
+	}
+	if pkce {
+		q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(sum[:]))
+		q.Set("code_challenge_method", "S256")
+	}
+	ar, err := p.NewAuthorizeRequest(ctx, httptest.NewRequest(http.MethodGet, issuer+"/oauth/authorize?"+q.Encode(), nil))
+	if err != nil {
+		return "", "", err
+	}
+	ar.GrantScope("mcp")
+	for _, r := range ar.GetRequestedResource() {
+		ar.GrantResource(r)
+	}
+	resp, err := p.NewAuthorizeResponse(ctx, ar, &oauth2.DefaultSession{Subject: "1"})
+	if err != nil {
+		return "", "", err
+	}
+	return resp.GetCode(), v, nil
+}
+
+func token(p oauth2.Provider, method, sec string, form url.Values) (string, string, []string, error) {
+	ctx := context.Background()
+	if method == "post" {
+		form.Set("client_id", "c")
+		form.Set("client_secret", sec)
+	}
+	r := httptest.NewRequest(http.MethodPost, issuer+"/oauth/token", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if method == "basic" {
+		r.SetBasicAuth("c", sec)
+	}
+	ar, err := p.NewAccessRequest(ctx, r, &oauth2.DefaultSession{})
+	if err != nil {
+		return "", "", nil, err
+	}
+	resp, err := p.NewAccessResponse(ctx, ar)
+	if err != nil {
+		return "", "", nil, err
+	}
+	rt, _ := resp.ToMap()["refresh_token"].(string)
+	return resp.GetAccessToken(), rt, ar.GetGrantedResource(), nil
+}
+
+func TestManual(t *testing.T) {
+	ha := "https://my.home-assistant.io/redirect/oauth"
+	for _, method := range []string{"post", "basic"} {
+		p, _ := setup(ha)
+		c, v, err := authorize(p, ha, resource, true)
+		if err != nil {
+			t.Fatal(code(err))
+		}
+		form := func() url.Values {
+			return url.Values{"grant_type": {"authorization_code"}, "code": {c}, "redirect_uri": {ha}, "code_verifier": {v}, "resource": {resource}}
+		}
+		_, rt, res, err := token(p, method, secret, form())
+		t.Logf("%s: exchange %s, granted resource %v, refresh issued %v", method, code(err), res, rt != "")
+		ref := func(s string) url.Values {
+			return url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s}, "resource": {resource}}
+		}
+		_, rt2, _, err := token(p, method, secret, ref(rt))
+		t.Logf("%s: refresh %s", method, code(err))
+		_, _, _, err = token(p, method, secret, ref(rt))
+		t.Logf("%s: same refresh token again within grace %s", method, code(err))
+		_, _, _, err = token(p, method, "wrong", ref(rt2))
+		t.Logf("%s: wrong secret %s", method, code(err))
+	}
+	p, _ := setup(ha)
+	_, _, err := authorize(p, ha, resource, false)
+	t.Log("no PKCE:", code(err))
+	_, _, err = authorize(p, ha, "https://other.example.com/mcp", true)
+	t.Log("other resource:", code(err))
+	_, _, err = authorize(p, "https://evil.example/cb", resource, true)
+	t.Log("other redirect:", code(err))
+	c, v, err := authorize(p, ha, "", true)
+	if err == nil {
+		_, _, res, e := token(p, "post", secret, url.Values{"grant_type": {"authorization_code"}, "code": {c}, "redirect_uri": {ha}, "code_verifier": {v}})
+		t.Log("no resource parameter:", code(e), "granted", res)
+	} else {
+		t.Log("no resource parameter:", code(err))
+	}
+	for _, r := range []string{"https://claude.ai/api/mcp/auth_callback", "http://localhost:8080/callback", "http://homeassistant.local:8123/auth/external/callback"} {
+		p, _ := setup(r)
+		_, _, err := authorize(p, r, resource, true)
+		t.Logf("redirect %s: %s", r, code(err))
+	}
+}
+
+type native struct{ *oauth2.DefaultClient }
+
+func (native) GetApplicationType() string { return "native" }
+
+func TestLoopbackAndGrace(t *testing.T) {
+	for _, r := range []string{"http://localhost:8080/callback", "http://127.0.0.1:8080/callback"} {
+		p, mem := setup(r)
+		mem.Clients["c"] = native{mem.Clients["c"].(*oauth2.DefaultClient)}
+		c, v, err := authorize(p, r, resource, true)
+		if err == nil {
+			_, _, _, err = token(p, "post", secret, url.Values{"grant_type": {"authorization_code"}, "code": {c}, "redirect_uri": {r}, "code_verifier": {v}})
+		}
+		t.Log("native confidential", r, code(err))
+	}
+
+	ha := "https://my.home-assistant.io/redirect/oauth"
+	p, _ := setup(ha)
+	graceFor = time.Second
+	p, _ = setup(ha)
+	c, v, _ := authorize(p, ha, resource, true)
+	_, rt, _, _ := token(p, "post", secret, url.Values{"grant_type": {"authorization_code"}, "code": {c}, "redirect_uri": {ha}, "code_verifier": {v}})
+	ref := func(s string) url.Values {
+		return url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s}}
+	}
+	_, rt2, _, _ := token(p, "post", secret, ref(rt))
+	time.Sleep(2 * time.Second)
+	_, _, _, err := token(p, "post", secret, ref(rt))
+	t.Log("reuse after grace:", code(err))
+	_, _, _, err = token(p, "post", secret, ref(rt2))
+	t.Log("rest of grant after reuse:", code(err))
+}
+
+func TestLoopbackOtherPort(t *testing.T) {
+	for _, host := range []string{"localhost", "127.0.0.1"} {
+		registered, used := "http://"+host+":8080/callback", "http://"+host+":9000/callback"
+		p, mem := setup(registered)
+		mem.Clients["c"] = native{mem.Clients["c"].(*oauth2.DefaultClient)}
+		c, v, err := authorize(p, used, resource, true)
+		if err == nil {
+			_, _, _, err = token(p, "post", secret, url.Values{"grant_type": {"authorization_code"}, "code": {c}, "redirect_uri": {used}, "code_verifier": {v}})
+		}
+		if err != nil {
+			t.Fatal(host, ": ", code(err))
+		}
+	}
+}

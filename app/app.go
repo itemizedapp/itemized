@@ -57,6 +57,7 @@ type Config struct {
 	// DisableEnvFallback ignores process environment variables for embedded
 	// isolation.
 	DisableEnvFallback bool
+	MCPOAuthEnabled    bool
 	// TrustProxy controls whether X-Forwarded-* headers influence request
 	// derived URLs.
 	TrustProxy bool
@@ -141,6 +142,7 @@ func New(cfg Config) (*Instance, error) {
 	srv.MCPHandler = mcp.NewHandler(srv)
 	srv.BaseURLOverride = cfg.BaseURL
 	srv.DisableEnvFallback = cfg.DisableEnvFallback
+	srv.MCPOAuthEnabled = cfg.MCPOAuthEnabled || (!cfg.DisableEnvFallback && strings.EqualFold(strings.TrimSpace(os.Getenv("MCP_OAUTH_ENABLED")), "true"))
 	srv.TrustProxy = cfg.TrustProxy
 	srv.DisableNetworkPrinters = cfg.DisableNetworkPrinters
 

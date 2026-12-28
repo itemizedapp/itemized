@@ -41,6 +41,7 @@ describe("APP_SCREENS registry", () => {
       "settings/account",
       "settings/notifications",
       "settings/api-tokens",
+      "settings/oauth-clients",
       "settings/instance",
       "settings/oidc",
       "settings/llm",

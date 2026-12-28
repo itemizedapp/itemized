@@ -13,7 +13,7 @@ Itemized compiles to a single self-contained Go binary with the React web interf
 
 ## Build from source
 
-Requires Go 1.26+ and Node.js 22+:
+Requires Go 1.27+ and Node.js 22+:
 
 ```bash
 cd web && npm ci && npm run build && cd ..

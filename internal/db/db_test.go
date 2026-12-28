@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"path/filepath"
+	"sort"
 	"testing"
 )
 
@@ -1755,5 +1756,82 @@ func TestDisableDueDateMigration(t *testing.T) {
 	}
 	if disabled != 0 {
 		t.Fatalf("expected migrated disable_due_date=0, got %d", disabled)
+	}
+}
+
+func TestLegacyMemberEmailSelfSetBackfill(t *testing.T) {
+	rawDB, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "legacy-email.db"))
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+	rawDB.SetMaxOpenConns(1)
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	entries, err := migrationsFS.ReadDir("migrations")
+	if err != nil {
+		t.Fatalf("read migrations: %v", err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() && entry.Name() < "026_email_self_set.sql" {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Strings(names)
+	now := NowUTC()
+	for _, name := range names {
+		body, err := migrationsFS.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", name, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, name, now); err != nil {
+			t.Fatalf("record %s: %v", name, err)
+		}
+	}
+	for _, user := range []struct {
+		email string
+		role  string
+	}{
+		{"admin@example.com", "admin"},
+		{"member@example.com", "member"},
+	} {
+		if _, err := rawDB.Exec(`INSERT INTO users (email, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, user.email, "hash", user.role, now, now); err != nil {
+			t.Fatalf("seed %s: %v", user.email, err)
+		}
+	}
+	if _, err := rawDB.Exec(`UPDATE users SET email = ? WHERE email = ?`, "victim@example.com", "member@example.com"); err != nil {
+		t.Fatalf("change legacy member email: %v", err)
+	}
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate legacy email database: %v", err)
+	}
+	var memberSelfSet int
+	if err := rawDB.QueryRow(`SELECT email_self_set FROM users WHERE email = ?`, "victim@example.com").Scan(&memberSelfSet); err != nil {
+		t.Fatalf("query legacy member: %v", err)
+	}
+	if memberSelfSet != 1 {
+		t.Fatalf("legacy member email_self_set = %d, want 1", memberSelfSet)
+	}
+	var adminSelfSet int
+	if err := rawDB.QueryRow(`SELECT email_self_set FROM users WHERE email = ?`, "admin@example.com").Scan(&adminSelfSet); err != nil {
+		t.Fatalf("query legacy admin: %v", err)
+	}
+	if adminSelfSet != 0 {
+		t.Fatalf("legacy admin email_self_set = %d, want 0", adminSelfSet)
+	}
+	if _, err := rawDB.Exec(`INSERT INTO users (email, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, "new-member@example.com", "hash", "member", now, now); err != nil {
+		t.Fatalf("create new member: %v", err)
+	}
+	var newMemberSelfSet int
+	if err := rawDB.QueryRow(`SELECT email_self_set FROM users WHERE email = ?`, "new-member@example.com").Scan(&newMemberSelfSet); err != nil {
+		t.Fatalf("query new member: %v", err)
+	}
+	if newMemberSelfSet != 0 {
+		t.Fatalf("new member email_self_set = %d, want 0", newMemberSelfSet)
 	}
 }

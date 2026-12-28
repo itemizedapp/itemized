@@ -5,6 +5,33 @@ import (
 	"time"
 )
 
+func TestLoginRateLimiterReservationReleasesWithoutCharge(t *testing.T) {
+	now := time.Now()
+	l := newLoginRateLimiter(1, time.Minute)
+	l.nowFunc = func() time.Time { return now }
+
+	for i := 0; i < 3; i++ {
+		if !l.Acquire("client:one|ip:1.2.3.4") {
+			t.Fatal("released reservation consumed the failure budget")
+		}
+		if l.Acquire("client:one|ip:1.2.3.4") {
+			t.Fatal("concurrent reservation exceeded the budget")
+		}
+		l.Release("client:one|ip:1.2.3.4", false)
+	}
+	if !l.Acquire("client:one|ip:1.2.3.4") {
+		t.Fatal("budget unavailable before charged failure")
+	}
+	l.Release("client:one|ip:1.2.3.4", true)
+	if l.Acquire("client:one|ip:1.2.3.4") {
+		t.Fatal("charged budget remained available")
+	}
+	if !l.Acquire("client:two|ip:1.2.3.4") {
+		t.Fatal("one client consumed another client's budget")
+	}
+	l.Release("client:two|ip:1.2.3.4", false)
+}
+
 func TestLoginRateLimiterAllowNChargesTokensAtomically(t *testing.T) {
 	now := time.Now()
 	l := newLoginRateLimiter(5, time.Minute)

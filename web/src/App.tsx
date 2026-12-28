@@ -11,6 +11,7 @@ import { LanguageProvider, useLanguage } from "./components/LanguageContext";
 import { ThemeProvider, useTheme } from "./components/ThemeContext";
 import { normalizeLanguagePreference } from "./i18n/languages";
 import { AuthPage } from "./pages/AuthPage";
+import { OAuthConsentPage } from "./pages/OAuthConsentPage";
 import { ProductsPage } from "./pages/ProductsPage";
 import { ProductFormPage } from "./pages/ProductFormPage";
 import { ProductDetailPage } from "./pages/ProductDetailPage";
@@ -107,6 +108,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
 
   return (
     <Routes>
+      <Route path="/oauth/consent" element={<OAuthConsentPage />} />
       <Route path="/" element={<Layout user={authStatus.user} onLogout={handleLogout} title={t("nav.titles.inventory")} demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><ProductsPage /></Layout>} />
       <Route path="/search" element={<Layout user={authStatus.user} onLogout={handleLogout} title={t("nav.titles.search")} demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><SearchPage /></Layout>} />
       <Route path="/shopping" element={<Layout user={authStatus.user} onLogout={handleLogout} title={t("nav.titles.shopping")} demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><ShoppingPage /></Layout>} />
@@ -121,7 +123,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({ onOidcRedirect }) => {
       <Route path="/go/:kind/:id" element={<Layout user={authStatus.user} onLogout={handleLogout} title={t("nav.titles.quickAction")} demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><QrActionPage /></Layout>} />
       <Route path="/pair" element={<Layout user={authStatus.user} onLogout={handleLogout} title={t("nav.titles.pairClient")} demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><PairPage user={authStatus.user} demoMode={demoMode} /></Layout>} />
       <Route path="/pair/:code" element={<Layout user={authStatus.user} onLogout={handleLogout} title={t("nav.titles.pairClient")} demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable}><PairPage user={authStatus.user} demoMode={demoMode} /></Layout>} />
-      <Route path="/settings" element={<Layout user={authStatus.user} onLogout={handleLogout} title={t("nav.titles.settings")} demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable} splitPane><SettingsPage user={authStatus.user} demoMode={demoMode} authMode={authMode} haAppSlug={authStatus.ha_app_slug} /></Layout>} />
+      <Route path="/settings" element={<Layout user={authStatus.user} onLogout={handleLogout} title={t("nav.titles.settings")} demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable} splitPane><SettingsPage user={authStatus.user} demoMode={demoMode} authMode={authMode} haAppSlug={authStatus.ha_app_slug} mcpOauthEnabled={Boolean(authStatus.mcp_oauth_enabled)} /></Layout>} />
       <Route path="/help" element={<Layout user={authStatus.user} onLogout={handleLogout} title={t("nav.titles.userGuide")} demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">{t("common.loadingUserGuide")}</div>}><LazyHelpPage /></Suspense></Layout>} />
       <Route path="/help/*" element={<Layout user={authStatus.user} onLogout={handleLogout} title={t("nav.titles.userGuide")} demoMode={demoMode} demoResetAt={demoResetAt} authMode={authMode} updateAvailable={updateAvailable} splitPane><Suspense fallback={<div className="p-6 text-sm text-slate-600 dark:text-slate-400">{t("common.loadingUserGuide")}</div>}><LazyHelpPage /></Suspense></Layout>} />
       <Route path="*" element={<Navigate to="/" replace />} />

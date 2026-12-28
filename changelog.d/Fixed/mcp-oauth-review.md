@@ -1,0 +1,3 @@
+- **OAuth sign-in hardening.** Keep recovery from changing saved OIDC settings, accept valid consent origins, and prevent consent framing on every consent route variant.
+- **OAuth endpoint protection.** Apply client-and-IP authentication failure budgets before bcrypt on token and revocation requests without charging ordinary grant errors.
+- **OAuth token maintenance.** Return successful revocation for invalid tokens, retain used codes and rotated refresh tokens for replay detection during cleanup, and validate Unicode client names correctly.

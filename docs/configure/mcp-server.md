@@ -14,9 +14,11 @@ screens: []
 
 itemized includes a built-in **MCP (Model Context Protocol) server** that lets AI assistants—such as **Claude Desktop**, **Vibe**, and other MCP-compatible clients—interact with your inventory using natural language. Ask "what's expiring soon?", "add milk to my shopping list", or "how many eggs do I have?" without writing custom scripts.
 
+For claude.ai, Home Assistant, or Claude Code connections that use OAuth, see [OAuth for MCP clients](mcp-oauth.md). OAuth is optional and disabled by default; the Personal API Token setup below continues to work.
+
 ## How it works
 
-The MCP server runs inside the itemized binary and is mounted at `/mcp` using **streamable HTTP** transport. It uses the same **Personal API Tokens** (`itm_...`) you already create for Home Assistant and other integrations—no new credentials to manage.
+The MCP server runs inside the itemized binary and is mounted at `/mcp` using **streamable HTTP** transport. It accepts the same **Personal API Tokens** (`itm_...`) you already create for Home Assistant and other integrations, a valid session cookie, or—when enabled—an OAuth access token issued through the [OAuth setup guide](mcp-oauth.md).
 
 ```
 AI assistant  ←→  MCP (streamable HTTP)  ←→  itemized /mcp  ←→  SQLite
@@ -107,8 +109,8 @@ both admin and member roles.
 
 ## Security
 
-- The MCP endpoint requires authentication via `Authorization: Bearer itm_...`
-  or a valid session cookie—unauthenticated requests receive HTTP 401.
+- The MCP endpoint requires authentication via `Authorization: Bearer itm_...`,
+  a valid session cookie, or an OAuth access token when `MCP_OAUTH_ENABLED=true`—unauthenticated requests receive HTTP 401. OAuth tokens are accepted only at `/mcp`, not the REST `/api/` routes.
 - The endpoint is stateless: every request is authenticated on its own, and no
   MCP session ID carries identity between requests.
 - Personal API Tokens are stored as SHA-256 hashes; the plaintext token is

@@ -148,10 +148,12 @@ func extractGroupsClaim(raw map[string]any, claimPath string) ([]string, bool) {
 }
 
 type pendingOIDCState struct {
-	Verifier  string
-	Kind      string
-	Next      string
-	ExpiresAt time.Time
+	Verifier string
+	Kind     string
+	Next     string
+	// LinkUserID is set when a signed-in user is linking their own account.
+	LinkUserID int64
+	ExpiresAt  time.Time
 }
 
 // SanitizeNextPath validates a post-login redirect path so only safe relative
@@ -204,6 +206,15 @@ func pkceChallenge(verifier string) string {
 }
 
 func (m *OIDCManager) BeginAuth(ctx context.Context, cfg OIDCConfig, sessionKind, nextPath string) (string, error) {
+	return m.begin(ctx, cfg, pendingOIDCState{Kind: sessionKind, Next: nextPath})
+}
+
+// BeginLink starts a sign-in that links the resulting identity to userID.
+func (m *OIDCManager) BeginLink(ctx context.Context, cfg OIDCConfig, userID int64, nextPath string) (string, error) {
+	return m.begin(ctx, cfg, pendingOIDCState{Kind: SessionKindCookie, Next: nextPath, LinkUserID: userID})
+}
+
+func (m *OIDCManager) begin(ctx context.Context, cfg OIDCConfig, pending pendingOIDCState) (string, error) {
 	if !cfg.Enabled() {
 		return "", errors.New("oidc is not configured")
 	}
@@ -224,12 +235,10 @@ func (m *OIDCManager) BeginAuth(ctx context.Context, cfg OIDCConfig, sessionKind
 
 	m.mu.Lock()
 	m.pruneLocked()
-	m.states[state] = pendingOIDCState{
-		Verifier:  verifier,
-		Kind:      sessionKind,
-		Next:      SanitizeNextPath(nextPath),
-		ExpiresAt: time.Now().UTC().Add(10 * time.Minute),
-	}
+	pending.Verifier = verifier
+	pending.Next = SanitizeNextPath(pending.Next)
+	pending.ExpiresAt = time.Now().UTC().Add(10 * time.Minute)
+	m.states[state] = pending
 	m.mu.Unlock()
 
 	oauthCfg := oauth2.Config{
@@ -249,12 +258,16 @@ func (m *OIDCManager) BeginAuth(ctx context.Context, cfg OIDCConfig, sessionKind
 }
 
 type OIDCResult struct {
-	Issuer      string
-	Subject     string
-	Email       string
-	Groups      []string
-	SessionKind string
-	Next        string
+	Issuer  string
+	Subject string
+	Email   string
+	// EmailVerified is the ID token's email_verified claim.
+	EmailVerified bool
+	Groups        []string
+	SessionKind   string
+	Next          string
+	// LinkUserID is non-zero when this sign-in was started by BeginLink.
+	LinkUserID int64
 }
 
 func (m *OIDCManager) CompleteAuth(ctx context.Context, cfg OIDCConfig, state, code string) (*OIDCResult, error) {
@@ -309,6 +322,8 @@ func (m *OIDCManager) CompleteAuth(ctx context.Context, cfg OIDCConfig, state, c
 
 	var claims struct {
 		Email string `json:"email"`
+		// Some providers (e.g. AWS Cognito) send this as a string.
+		EmailVerified any `json:"email_verified"`
 	}
 	_ = idToken.Claims(&claims)
 
@@ -338,12 +353,14 @@ func (m *OIDCManager) CompleteAuth(ctx context.Context, cfg OIDCConfig, state, c
 	}
 
 	return &OIDCResult{
-		Issuer:      idToken.Issuer,
-		Subject:     idToken.Subject,
-		Email:       claims.Email,
-		Groups:      groups,
-		SessionKind: pending.Kind,
-		Next:        SanitizeNextPath(pending.Next),
+		Issuer:        idToken.Issuer,
+		Subject:       idToken.Subject,
+		Email:         claims.Email,
+		EmailVerified: claims.EmailVerified == true || claims.EmailVerified == "true",
+		Groups:        groups,
+		SessionKind:   pending.Kind,
+		Next:          SanitizeNextPath(pending.Next),
+		LinkUserID:    pending.LinkUserID,
 	}, nil
 }
 

@@ -24,6 +24,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"itemized/internal/auth"
 	"itemized/internal/db"
 	"itemized/internal/printer"
 )
@@ -1433,13 +1434,14 @@ func TestOIDCScopesAndAdminGroupCallbackFlow(t *testing.T) {
 			now := time.Now().UTC()
 			header, _ := json.Marshal(map[string]any{"alg": "RS256", "typ": "JWT", "kid": kid})
 			payload, _ := json.Marshal(map[string]any{
-				"iss":          idp.URL,
-				"sub":          currentSub,
-				"aud":          "itemized-client",
-				"iat":          now.Unix(),
-				"exp":          now.Add(10 * time.Minute).Unix(),
-				"email":        currentEmail,
-				"entitlements": currentGroups,
+				"iss":            idp.URL,
+				"sub":            currentSub,
+				"aud":            "itemized-client",
+				"iat":            now.Unix(),
+				"exp":            now.Add(10 * time.Minute).Unix(),
+				"email":          currentEmail,
+				"email_verified": true,
+				"entitlements":   currentGroups,
 			})
 			signingInput := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
 			digest := sha256.Sum256([]byte(signingInput))
@@ -1572,6 +1574,84 @@ func TestOIDCScopesAndAdminGroupCallbackFlow(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &settings)
 	if settings["oidc_scopes"] != "" || settings["oidc_groups_claim"] != "" || settings["oidc_admin_group"] != "" {
 		t.Fatalf("expected cleared OIDC fields, got %+v", settings)
+	}
+
+	// Explicit linking: needs a browser session and the password, and the
+	// callback only completes for the user who started it.
+	loginCookie := func(email string) *http.Cookie {
+		rec := doReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{"email": email, "password": "password123"}, "")
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == auth.SessionCookieName {
+				return c
+			}
+		}
+		t.Fatalf("login %s: no session cookie: %d %s", email, rec.Code, rec.Body.String())
+		return nil
+	}
+	adminCookie := loginCookie("admin@home.local")
+	body := map[string]string{"current_password": "password123"}
+	if rec := doReq(t, h, http.MethodPost, "/api/auth/oidc/link", body, adminTok); rec.Code != http.StatusForbidden {
+		t.Fatalf("link with bearer token: expected 403, got %d", rec.Code)
+	}
+	wrong := map[string]string{"current_password": "nope-nope"}
+	if rec := doJSONReqWithCookie(t, h, http.MethodPost, "/api/auth/oidc/link", wrong, adminCookie); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("link with wrong password: expected 422, got %d", rec.Code)
+	}
+	startLink := func() string {
+		rec := doJSONReqWithCookie(t, h, http.MethodPost, "/api/auth/oidc/link", body, adminCookie)
+		var out struct {
+			URL string `json:"url"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		loc, err := url.Parse(out.URL)
+		if rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("start link: %d %s", rec.Code, rec.Body.String())
+		}
+		return "/api/auth/oidc/callback?code=ok&state=" + url.QueryEscape(loc.Query().Get("state"))
+	}
+	currentSub, currentEmail = "sub-admin", "elsewhere@home.local"
+	if rec := doReq(t, h, http.MethodGet, startLink(), nil, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("callback without session: expected 403, got %d", rec.Code)
+	}
+	if rec := doJSONReqWithCookie(t, h, http.MethodGet, startLink(), nil, adminCookie); rec.Code != http.StatusFound {
+		t.Fatalf("link callback: expected 302, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, role = runOIDCLogin("sub-admin", "elsewhere@home.local", []string{"itemized-admins"}); role != "admin" {
+		t.Fatalf("sign in with linked identity: role %q", role)
+	}
+
+	// OIDC_RECOVERY restores password login when Force is saved in settings.
+	if rec := doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"oidc_force": "true"}, adminTok); rec.Code != http.StatusOK {
+		t.Fatalf("force: %d %s", rec.Code, rec.Body.String())
+	}
+	login := map[string]string{"email": "admin@home.local", "password": "password123"}
+	if rec := doReq(t, h, http.MethodPost, "/api/auth/login", login, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("forced oidc: expected 403, got %d", rec.Code)
+	}
+	t.Setenv("OIDC_RECOVERY", "true")
+	if rec := doReq(t, h, http.MethodPost, "/api/auth/login", login, ""); rec.Code != http.StatusOK {
+		t.Fatalf("recovery: expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodGet, "/api/settings", nil, adminTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("recovery settings: expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var recoverySettings struct {
+		OIDCForce bool `json:"oidc_force"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &recoverySettings); err != nil {
+		t.Fatalf("decode recovery settings: %v", err)
+	}
+	if !recoverySettings.OIDCForce {
+		t.Fatal("recovery settings hid the saved forced-OIDC value")
+	}
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"oidc_force": recoverySettings.OIDCForce}, adminTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save recovery settings: expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	t.Setenv("OIDC_RECOVERY", "false")
+	if rec := doReq(t, h, http.MethodPost, "/api/auth/login", login, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("forced OIDC after recovery: expected 403, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 

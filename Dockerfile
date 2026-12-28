@@ -11,7 +11,7 @@ COPY web/ ./
 RUN npm run build
 
 # Stage 2: Build pure-Go server (CGO_ENABLED=0 for easy multi-arch)
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS go-builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src

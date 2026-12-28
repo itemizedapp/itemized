@@ -146,6 +146,45 @@ describe("AppRoutes logout behavior", () => {
     expect(screen.getByText(/Redirecting to your identity provider/i)).toBeInTheDocument();
   });
 
+  it("returns from local login to OAuth consent with the original query", async () => {
+    let loggedIn = false;
+    const search = "?client_id=ito_client_123&state=a%20b&code_challenge=abc";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/auth/status") {
+        return new Response(JSON.stringify({
+          initialized: true, oidc_enabled: false, oidc_force: false, user: loggedIn ? testUser : null,
+        }), { status: 200 });
+      }
+      if (url === "/api/auth/login" && init?.method === "POST") {
+        loggedIn = true;
+        return new Response(JSON.stringify({ user: testUser }), { status: 200 });
+      }
+      if (url === `/api/oauth/consent${search}`) {
+        return new Response(JSON.stringify({
+          client_name: "Claude", redirect_host: "client.example.com", user_email: testUser.email, loopback: false,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={[`/oauth/consent${search}`]}>
+          <HelpProvider><AppRoutes /></HelpProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    fireEvent.change(await screen.findByLabelText(/Email address/i), { target: { value: testUser.email } });
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "password123" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sign In/i }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Authorize MCP access" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Claude")).toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledWith(`/api/oauth/consent${search}`, expect.any(Object));
+  });
+
   it("redirects legacy /shopping/:id routes to /shopping with title Shopping", async () => {
     vi.stubGlobal(
       "fetch",

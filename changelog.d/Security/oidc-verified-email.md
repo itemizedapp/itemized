@@ -1,0 +1,2 @@
+- **Safer OIDC account linking**: an identity is linked to an existing account by email only when your provider asserts `email_verified`, the account is not already linked and a member did not choose the address. You can link your own account under Settings, Account & Preferences.
+  Upgrade note: authentik sends `email_verified: false` by default, and some providers omit the claim. With forced OIDC, set `OIDC_RECOVERY=true` to sign in with a password and link the account. This release also adds a database migration.

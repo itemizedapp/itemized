@@ -80,6 +80,12 @@
       "updateAccount": "Actualizar cuenta",
       "accountUpdated": "Cuenta actualizada.",
       "accountUpdateError": "No se pudo actualizar la cuenta",
+      "ssoTitle": "Inicio de sesión único",
+      "ssoLinked": "Esta cuenta está vinculada al inicio de sesión único.",
+      "ssoNotLinked": "Esta cuenta no está vinculada al inicio de sesión único.",
+      "ssoLink": "Vincular inicio de sesión único",
+      "ssoRelink": "Vincular otra identidad",
+      "ssoLinkError": "No se pudo iniciar la vinculación",
       "appearance": "Apariencia",
       "appearanceDemoDescription": "Elige un tema para este navegador. Los cambios se aplican localmente en esta sesión demo.",
       "appearanceDescription": "Elige cómo se ve itemized. Sistema sigue automáticamente el modo claro u oscuro de tu dispositivo.",
@@ -150,7 +156,8 @@
       "general": "General",
       "usersSso": "Usuarios y SSO",
       "ai": "IA y clasificación",
-      "printing": "Etiquetas"
+      "printing": "Etiquetas",
+      "oauthClients": "Clientes OAuth"
     },
     "ai": {
       "title": "Clasificación LLM y lectura de tickets (opcional)",
@@ -432,6 +439,36 @@
       "invalidTemplate": "Plantilla no válida",
       "resetToDefault": "Restablecer",
       "templateReset": "Plantilla de {{entity}} restablecida a los valores predeterminados."
+    },
+    "oauthClients": {
+      "title": "Clientes OAuth",
+      "description": "Conecta claude.ai, Home Assistant o Claude Code a tu endpoint MCP.",
+      "adminTitle": "Clientes OAuth (todos los usuarios)",
+      "adminDescription": "Revisa y revoca clientes MCP sin eliminar cuentas de usuario.",
+      "namePlaceholder": "Nombre del cliente (p. ej., Claude)",
+      "nameAriaLabel": "Nombre del cliente OAuth",
+      "redirectsLabel": "URI de redirección (una por línea)",
+      "redirectsPlaceholder": "https://client.example.com/callback",
+      "redirectsAriaLabel": "URI de redirección OAuth",
+      "presets": "Preajustes:",
+      "claudeCodePort": "Puerto de callback de Claude Code",
+      "claudeCodeHint": "Claude Code usa",
+      "creating": "Creando...",
+      "create": "Crear cliente",
+      "validationError": "Introduce un nombre de cliente y al menos una URI de redirección.",
+      "created": "Cliente OAuth \"{{name}}\" creado.",
+      "createError": "No se pudo crear el cliente OAuth",
+      "deleted": "Cliente OAuth \"{{name}}\" eliminado.",
+      "deleteError": "No se pudo eliminar el cliente OAuth",
+      "secretWarning": "Copia ahora el ID y el secreto del cliente. El secreto solo se muestra una vez.",
+      "dismiss": "Descartar",
+      "clientId": "ID de cliente",
+      "clientSecret": "Secreto de cliente",
+      "copy": "Copiar",
+      "loadError": "No se pudieron cargar los clientes OAuth.",
+      "empty": "Aún no hay clientes OAuth.",
+      "deleteAriaLabel": "Eliminar cliente OAuth {{name}}",
+      "delete": "Eliminar"
     }
   },
   "nav": {
@@ -2150,5 +2187,17 @@
     "dailySendTime": "Hora diaria de envío",
     "serverTimezone": "Zona horaria del servidor: {{timezone}}",
     "saveDigestPreferences": "Guardar preferencias"
+  },
+  "oauthConsent": {
+    "title": "Autorizar acceso MCP",
+    "subtitle": "Un cliente quiere conectarse a tu inventario de itemized.",
+    "loadError": "Esta solicitud de autorización no es válida o no está disponible para tu cuenta.",
+    "client": "Cliente",
+    "redirectHost": "Host de redirección",
+    "signedInAs": "Sesión iniciada como",
+    "loopbackWarning": "Este cliente usa una redirección de loopback en este dispositivo. Apruébala solo si iniciaste la conexión tú mismo.",
+    "permissionNote": "Al aprobar, este cliente obtiene acceso a tu inventario mediante MCP. Debes dar consentimiento en cada autorización.",
+    "deny": "Denegar",
+    "approve": "Aprobar"
   }
 }

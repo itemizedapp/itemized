@@ -20,6 +20,7 @@ export const APP_SCREENS: AppScreen[] = [
   { id: "qr-action", kind: "route", label: "QR Quick Action", routePath: "/go/:kind/:id" },
   { id: "pair", kind: "route", label: "Pair Client", routePath: "/pair" },
   { id: "pair-code", kind: "route", label: "Pair Client Code", routePath: "/pair/:code" },
+  { id: "oauth-consent", kind: "route", label: "OAuth Consent", routePath: "/oauth/consent" },
   { id: "settings", kind: "route", label: "Settings", routePath: "/settings" },
   { id: "help", kind: "route", label: "User Guide", routePath: "/help" },
   { id: "help-article", kind: "route", label: "User Guide Article", routePath: "/help/*" },
@@ -28,6 +29,7 @@ export const APP_SCREENS: AppScreen[] = [
   { id: "settings/account", kind: "settings", label: "Account" },
   { id: "settings/notifications", kind: "settings", label: "Push Notifications" },
   { id: "settings/api-tokens", kind: "settings", label: "API Tokens" },
+  { id: "settings/oauth-clients", kind: "settings", label: "OAuth Clients" },
   { id: "settings/instance", kind: "settings", label: "Instance Configuration" },
   { id: "settings/oidc", kind: "settings", label: "OIDC" },
   { id: "settings/llm", kind: "settings", label: "LLM Product Classification" },
@@ -57,6 +59,7 @@ export function screenIdForPathname(pathname: string): string {
   if (/^\/go\/[^/]+\/[^/]+$/.test(pathname)) return "qr-action";
   if (pathname === "/pair") return "pair";
   if (/^\/pair\/[^/]+$/.test(pathname)) return "pair-code";
+  if (pathname === "/oauth/consent") return "oauth-consent";
   if (pathname === "/settings") return "settings";
   if (pathname === "/help") return "help";
   if (/^\/help\/[^/]+$/.test(pathname)) return "help-article";

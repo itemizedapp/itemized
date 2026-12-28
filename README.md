@@ -46,12 +46,14 @@ Itemized is designed to make tracking everything in your pantry, fridge, freezer
 - **[Label printing and visual label designer](docs/configure/label-printing.md)**: Print scannable QR labels to Zebra, Brother QL, TSPL, CUPS/IPP, or local browser printers at any label size with the visual label designer.
 - **[UPC lookup and AI classification](docs/configure/upc-and-ai.md)**: Automatically look up unknown retail barcodes across the Open Facts databases and optionally normalize names with an LLM.
 - **[Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md)**: Manage household users, Admin and Member roles, passwords, appearance, quick actions, and optional OpenID Connect single sign-on.
+- **[Linking accounts to single sign-on](docs/configure/sso-account-linking.md)**: How an existing itemized account gets linked to an OIDC identity, and how to recover when you cannot sign in.
 - **[Settings overview](docs/configure/settings.md)**: Navigate Personal and Admin Settings panels for Account, Preferences, Notifications, API Tokens, General, Users & SSO, AI, and Label Printing.
 - **[Push notifications](docs/configure/push-notifications.md)**: Enable daily PWA push digests for expiring items and your shopping list on iOS, Android, and desktop.
 - **[Home Assistant integration](docs/configure/home-assistant.md)**: Connect itemized to Home Assistant via HACS with one-click pairing, live updates, sensors, calendar, two-way shopping list, native actions, and blueprints.
 - **[API tokens and external integrations](docs/configure/api-tokens-and-integrations.md)**: Create long-lived Personal API Tokens and connect itemized to Home Assistant REST sensors, iOS Shortcuts, and custom scripts.
 - **[Home Assistant blueprints](docs/configure/home-assistant-blueprints.md)**: Import zero-HACS itemized automation blueprints for actionable expiration alerts and grocery-trip shopping reminders using the REST command package.
 - **[MCP server](docs/configure/mcp-server.md)**: Connect AI assistants (Claude, Vibe, etc.) to your itemized inventory using the Model Context Protocol.
+- **[OAuth for MCP clients](docs/configure/mcp-oauth.md)**: Connect claude.ai, Home Assistant, and Claude Code to itemized with OAuth 2.1 and PKCE.
 
 ---
 
@@ -162,6 +164,7 @@ See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls)
 | `PUID` | `1000` | `99` | No | [Unraid Community Apps](docs/self-hosting/unraid.md) |
 | `PGID` | `1000` | `100` | No | [Unraid Community Apps](docs/self-hosting/unraid.md) |
 | `BASE_URL` | *(request host)* | `https://itemized.example.com` | Only when unset | [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls) |
+| `MCP_OAUTH_ENABLED` | `false` | `true` | No | [OAuth for MCP clients](docs/configure/mcp-oauth.md) |
 | `TRUST_PROXY` | `false` | `true` | No | [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls) |
 | `BASE_PATH` | `/` | `/itemized` | No | [Subpath and Home Assistant Ingress](docs/self-hosting/README.md#subpath-and-home-assistant-ingress) |
 | `TRUST_INGRESS_HEADER` | `false` | `true` | No | [Subpath and Home Assistant Ingress](docs/self-hosting/README.md#subpath-and-home-assistant-ingress) |
@@ -173,6 +176,7 @@ See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls)
 | `OIDC_CLIENT_SECRET` | *(empty)* | `secret-value` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
 | `OIDC_AUTO_PROVISION` | `false` | `true` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
 | `OIDC_FORCE` | `false` | `true` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
+| `OIDC_RECOVERY` | `false` | `true` | No | [Linking accounts to single sign-on](docs/configure/sso-account-linking.md) |
 | `OIDC_SCOPES` | `openid profile email` | `openid profile email groups` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
 | `OIDC_GROUPS_CLAIM` | `groups` *(when admin group set)* | `entitlements` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |
 | `OIDC_ADMIN_GROUP` | *(disabled)* | `itemized-admins` | Yes | [Household accounts and OIDC SSO](docs/configure/accounts-and-sso.md) |

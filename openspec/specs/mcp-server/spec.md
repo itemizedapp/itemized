@@ -18,15 +18,15 @@ The system SHALL expose an MCP (Model Context Protocol) server at `/mcp` (joined
 - **THEN** it runs as the user who authenticated that request, and no MCP session ID carries identity between requests
 
 #### Scenario: Unauthenticated request to MCP endpoint is rejected
-- **WHEN** a client sends a request to `/mcp` without a valid Bearer token or session cookie
-- **THEN** the system rejects the request with HTTP 401
+- **WHEN** a client sends a request to `/mcp` without a valid API token, OAuth access token or session cookie
+- **THEN** the system rejects the request with HTTP 401, with a discovery challenge when OAuth is enabled
 
 #### Scenario: MCP endpoint respects base path
 - **WHEN** itemized is deployed under a subpath (e.g. `BASE_PATH=/itemized`) and a client connects to `/itemized/mcp`
 - **THEN** the system serves the MCP endpoint at the subpath-joined route
 
 ### Requirement: API key authentication for MCP clients
-MCP clients SHALL authenticate using Personal API Tokens (`itm_...`) via `Authorization: Bearer <token>` headers, validated by the existing `ValidateToken()` function. Tokens SHALL be stored as SHA-256 hashes, support optional expiration, track `last_used_at`, and enforce the owning user's role. No new token types or auth code paths SHALL be introduced.
+MCP clients SHALL authenticate with a Personal API Token (`itm_...`), a web session, or, when OAuth is enabled, an OAuth access token issued by itemized. API tokens SHALL be validated by `ValidateToken()`, stored as SHA-256 hashes, support optional expiration, track `last_used_at` and enforce the owning user's role. OAuth requests SHALL enforce the user's current role and carry the same restrictions as API token requests.
 
 #### Scenario: Valid API token authenticates MCP session
 - **WHEN** a client connects to `/mcp` with `Authorization: Bearer itm_...` for a non-expired token
@@ -35,6 +35,18 @@ MCP clients SHALL authenticate using Personal API Tokens (`itm_...`) via `Author
 #### Scenario: Expired or revoked token is rejected
 - **WHEN** a client connects to `/mcp` with an expired or revoked `itm_...` token
 - **THEN** the system rejects the request with HTTP 401
+
+#### Scenario: Valid OAuth access token
+- **WHEN** a client connects to `/mcp` with a valid OAuth access token
+- **THEN** the call runs as the user who granted it
+
+#### Scenario: OAuth caller and sensitive fields
+- **WHEN** a tool call authenticated by OAuth reads an entity with sensitive custom fields
+- **THEN** the values are withheld, as for API tokens
+
+#### Scenario: OAuth token on the REST API
+- **WHEN** an OAuth access token is sent to `/api/`
+- **THEN** the system rejects it with HTTP 401
 
 ### Requirement: Role-based tool access enforcement
 MCP tools SHALL enforce the same `admin`/`member` role checks as their REST API equivalents. Tools that map to admin-only REST endpoints SHALL return a JSON-RPC error when called by a member user. No per-token scopes SHALL be introduced in this change.

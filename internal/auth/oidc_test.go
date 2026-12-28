@@ -365,3 +365,43 @@ func TestOIDCScopesAndClaimExtraction(t *testing.T) {
 		}
 	})
 }
+
+func TestCompleteAuthEmailVerified(t *testing.T) {
+	cases := []struct {
+		name  string
+		claim any
+		want  bool
+	}{
+		{"absent", nil, false},
+		{"false", false, false},
+		{"true", true, true},
+		{"string true", "true", true},
+		{"string false", "false", false},
+		{"number", 1, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			idp := newMockOIDCProvider(t)
+			if tc.claim != nil {
+				idp.idTokenClaims["email_verified"] = tc.claim
+			}
+			cfg := OIDCConfig{Issuer: idp.server.URL, ClientID: "itemized-client", RedirectURL: "http://app.local/cb"}
+			m := NewOIDCManager()
+			authURL, err := m.BeginAuth(context.Background(), cfg, SessionKindBearer, "/")
+			if err != nil {
+				t.Fatalf("BeginAuth: %v", err)
+			}
+			u, err := url.Parse(authURL)
+			if err != nil {
+				t.Fatalf("parse auth url: %v", err)
+			}
+			res, err := m.CompleteAuth(context.Background(), cfg, u.Query().Get("state"), "code")
+			if err != nil {
+				t.Fatalf("CompleteAuth: %v", err)
+			}
+			if res.EmailVerified != tc.want {
+				t.Fatalf("EmailVerified = %v, want %v", res.EmailVerified, tc.want)
+			}
+		})
+	}
+}

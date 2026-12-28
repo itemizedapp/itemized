@@ -80,6 +80,12 @@
       "updateAccount": "Account bijwerken",
       "accountUpdated": "Account bijgewerkt.",
       "accountUpdateError": "Account bijwerken mislukt",
+      "ssoTitle": "Eenmalig aanmelden (SSO)",
+      "ssoLinked": "Dit account is gekoppeld aan SSO.",
+      "ssoNotLinked": "Dit account is niet gekoppeld aan SSO.",
+      "ssoLink": "SSO koppelen",
+      "ssoRelink": "Andere identiteit koppelen",
+      "ssoLinkError": "Koppelen starten is mislukt",
       "appearance": "Weergave",
       "appearanceDemoDescription": "Kies een thema voor deze browser. Wijzigingen gelden lokaal in deze demosessie.",
       "appearanceDescription": "Kies hoe itemized eruitziet. Systeem volgt automatisch de lichte of donkere instelling van je apparaat.",
@@ -150,7 +156,8 @@
       "general": "Algemeen",
       "usersSso": "Gebruikers & SSO",
       "ai": "AI & classificatie",
-      "printing": "Labels printen"
+      "printing": "Labels printen",
+      "oauthClients": "OAuth-clients"
     },
     "ai": {
       "title": "LLM-classificatie & bonherkenning (optioneel)",
@@ -432,6 +439,36 @@
       "invalidTemplate": "Ongeldig sjabloon",
       "resetToDefault": "Standaard herstellen",
       "templateReset": "{{entity}}sjabloon hersteld naar standaard."
+    },
+    "oauthClients": {
+      "title": "OAuth-clients",
+      "description": "Koppel claude.ai, Home Assistant of Claude Code aan je MCP-eindpunt.",
+      "adminTitle": "OAuth-clients (alle gebruikers)",
+      "adminDescription": "Beheer en trek MCP-clients in zonder gebruikersaccounts te verwijderen.",
+      "namePlaceholder": "Clientnaam (bijv. Claude)",
+      "nameAriaLabel": "Naam van OAuth-client",
+      "redirectsLabel": "Omleidings-URI's (één per regel)",
+      "redirectsPlaceholder": "https://client.example.com/callback",
+      "redirectsAriaLabel": "OAuth-omleidings-URI's",
+      "presets": "Voorinstellingen:",
+      "claudeCodePort": "Claude Code-callbackpoort",
+      "claudeCodeHint": "Claude Code gebruikt",
+      "creating": "Maken...",
+      "create": "Client maken",
+      "validationError": "Voer een clientnaam en minstens één omleidings-URI in.",
+      "created": "OAuth-client \"{{name}}\" gemaakt.",
+      "createError": "OAuth-client maken mislukt",
+      "deleted": "OAuth-client \"{{name}}\" verwijderd.",
+      "deleteError": "OAuth-client verwijderen mislukt",
+      "secretWarning": "Kopieer de client-ID en het geheim nu. Het geheim wordt slechts één keer getoond.",
+      "dismiss": "Sluiten",
+      "clientId": "Client-ID",
+      "clientSecret": "Clientgeheim",
+      "copy": "Kopiëren",
+      "loadError": "OAuth-clients laden mislukt.",
+      "empty": "Nog geen OAuth-clients.",
+      "deleteAriaLabel": "OAuth-client {{name}} verwijderen",
+      "delete": "Verwijderen"
     }
   },
   "nav": {
@@ -2150,5 +2187,17 @@
     "dailySendTime": "Dagelijkse verzendtijd",
     "serverTimezone": "Servertijdzone: {{timezone}}",
     "saveDigestPreferences": "Overzichtsvoorkeuren opslaan"
+  },
+  "oauthConsent": {
+    "title": "MCP-toegang machtigen",
+    "subtitle": "Een client wil verbinden met je itemized-inventaris.",
+    "loadError": "Dit autorisatieverzoek is ongeldig of niet beschikbaar voor je account.",
+    "client": "Client",
+    "redirectHost": "Omleidingshost",
+    "signedInAs": "Aangemeld als",
+    "loopbackWarning": "Deze client gebruikt een loopback-omleiding op dit apparaat. Keur dit alleen goed als je de verbinding zelf hebt gestart.",
+    "permissionNote": "Met goedkeuring krijgt deze client via MCP toegang tot je inventaris. Voor elke autorisatie is toestemming vereist.",
+    "deny": "Weigeren",
+    "approve": "Goedkeuren"
   }
 }

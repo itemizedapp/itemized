@@ -1,0 +1,2 @@
+- **OAuth for MCP clients.** Connect claude.ai, Home Assistant, and Claude Code with manual OAuth clients, PKCE, browser consent, rotating refresh tokens, and user/admin revocation under Settings.
+  Upgrade note: Adds SQLite migration `027_mcp_oauth.sql` for OAuth clients and grants. OAuth is disabled by default; set `MCP_OAUTH_ENABLED=true` and configure an HTTPS Base URL to enable it. Building from source now requires Go 1.27+.

@@ -80,6 +80,12 @@
       "updateAccount": "Update Account",
       "accountUpdated": "Account updated.",
       "accountUpdateError": "Failed to update account",
+      "ssoTitle": "Single sign-on",
+      "ssoLinked": "This account is linked to single sign-on.",
+      "ssoNotLinked": "This account is not linked to single sign-on.",
+      "ssoLink": "Link single sign-on",
+      "ssoRelink": "Link another identity",
+      "ssoLinkError": "Failed to start linking",
       "appearance": "Appearance",
       "appearanceDemoDescription": "Choose a theme for this browser. Changes apply locally in this demo session.",
       "appearanceDescription": "Choose how itemized looks. System automatically follows your device's light or dark setting.",
@@ -150,7 +156,8 @@
       "general": "General",
       "usersSso": "Users & SSO",
       "ai": "AI & Classification",
-      "printing": "Label Printing"
+      "printing": "Label Printing",
+      "oauthClients": "OAuth Clients"
     },
     "ai": {
       "title": "LLM Classification & Receipt Matching (Optional)",
@@ -432,6 +439,36 @@
       "invalidTemplate": "Invalid template",
       "resetToDefault": "Reset to Default",
       "templateReset": "Reset {{entity}} template to built-in default."
+    },
+    "oauthClients": {
+      "title": "OAuth Clients",
+      "description": "Connect claude.ai, Home Assistant, or Claude Code to your MCP endpoint.",
+      "adminTitle": "OAuth Clients (All Users)",
+      "adminDescription": "Review and revoke MCP clients without deleting user accounts.",
+      "namePlaceholder": "Client name (e.g. Claude)",
+      "nameAriaLabel": "OAuth client name",
+      "redirectsLabel": "Redirect URIs (one per line)",
+      "redirectsPlaceholder": "https://client.example.com/callback",
+      "redirectsAriaLabel": "OAuth redirect URIs",
+      "presets": "Presets:",
+      "claudeCodePort": "Claude Code callback port",
+      "claudeCodeHint": "Claude Code uses",
+      "creating": "Creating...",
+      "create": "Create client",
+      "validationError": "Enter a client name and at least one redirect URI.",
+      "created": "OAuth client \"{{name}}\" created.",
+      "createError": "Failed to create OAuth client",
+      "deleted": "OAuth client \"{{name}}\" deleted.",
+      "deleteError": "Failed to delete OAuth client",
+      "secretWarning": "Copy the client ID and secret now. The secret is shown only once.",
+      "dismiss": "Dismiss",
+      "clientId": "Client ID",
+      "clientSecret": "Client secret",
+      "copy": "Copy",
+      "loadError": "Failed to load OAuth clients.",
+      "empty": "No OAuth clients yet.",
+      "deleteAriaLabel": "Delete OAuth client {{name}}",
+      "delete": "Delete"
     }
   },
   "nav": {
@@ -2150,5 +2187,17 @@
     "dailySendTime": "Daily send time",
     "serverTimezone": "Server timezone: {{timezone}}",
     "saveDigestPreferences": "Save Digest Preferences"
+  },
+  "oauthConsent": {
+    "title": "Authorize MCP access",
+    "subtitle": "A client is asking to connect to your itemized inventory.",
+    "loadError": "This authorization request is invalid or is not available to your account.",
+    "client": "Client",
+    "redirectHost": "Redirect host",
+    "signedInAs": "Signed in as",
+    "loopbackWarning": "This client uses a loopback redirect on this device. Only approve it if you started the connection yourself.",
+    "permissionNote": "Approval grants this client access to your inventory through MCP. Consent is required for every authorization.",
+    "deny": "Deny",
+    "approve": "Approve"
   }
 }

@@ -44,6 +44,7 @@ func main() {
 	}
 
 	srv := api.NewServer(conn, staticFS)
+	srv.MCPOAuthEnabled = strings.EqualFold(strings.TrimSpace(os.Getenv("MCP_OAUTH_ENABLED")), "true")
 	if v := web.AppVersion(); v != "" {
 		srv.AppVersion = v
 	}

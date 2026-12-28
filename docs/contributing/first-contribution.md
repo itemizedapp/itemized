@@ -15,7 +15,7 @@ This walkthrough takes you from cloning the repository to running itemized local
 
 ## Prerequisites
 
-- **Go 1.26+**
+- **Go 1.27+**
 - **Node.js 22+** and `npm`
 - **Make**
 

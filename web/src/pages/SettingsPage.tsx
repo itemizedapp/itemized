@@ -2,21 +2,24 @@ import React, { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Bell, KeyRound, Printer, SlidersHorizontal, Sparkles, User as UserIcon, Users } from "lucide-react";
+import { Bell, KeyRound, Printer, ShieldCheck, SlidersHorizontal, Sparkles, User as UserIcon, Users } from "lucide-react";
 import { apiFetch, AppSettings, User } from "../api";
 import { NotificationsCard } from "../components/NotificationsCard";
 import { SectionNavGroup, SectionNavItem, SectionNavLayout } from "../components/SectionNavLayout";
+import { SsoLinkCard } from "../components/settings/SsoLinkCard";
 import { AccountPreferencesPanel } from "../components/settings/AccountPreferencesPanel";
 import { AiClassificationPanel } from "../components/settings/AiClassificationPanel";
 import { ApiTokensPanel } from "../components/settings/ApiTokensPanel";
 import { GeneralSettingsPanel } from "../components/settings/GeneralSettingsPanel";
 import { LabelPrintingPanel } from "../components/settings/LabelPrintingPanel";
+import { OAuthClientsPanel } from "../components/settings/OAuthClientsPanel";
 import { UsersSsoPanel } from "../components/settings/UsersSsoPanel";
 
 export type SettingsTabId =
   | "account"
   | "notifications"
   | "api-tokens"
+  | "oauth-clients"
   | "general"
   | "users-sso"
   | "ai"
@@ -24,12 +27,13 @@ export type SettingsTabId =
 
 const PERSONAL_ITEMS: Array<{
   id: SettingsTabId;
-  labelKey: "settings.tabs.account" | "settings.tabs.notifications" | "settings.tabs.apiTokens";
+  labelKey: "settings.tabs.account" | "settings.tabs.notifications" | "settings.tabs.apiTokens" | "settings.tabs.oauthClients";
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "account", labelKey: "settings.tabs.account", icon: UserIcon },
   { id: "notifications", labelKey: "settings.tabs.notifications", icon: Bell },
   { id: "api-tokens", labelKey: "settings.tabs.apiTokens", icon: KeyRound },
+  { id: "oauth-clients", labelKey: "settings.tabs.oauthClients", icon: ShieldCheck },
 ];
 
 const ADMIN_ITEMS: Array<{
@@ -48,9 +52,10 @@ interface SettingsPageProps {
   demoMode?: boolean;
   authMode?: "local" | "home_assistant";
   haAppSlug?: string;
+  mcpOauthEnabled?: boolean;
 }
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = false, authMode = "local", haAppSlug }) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = false, authMode = "local", haAppSlug, mcpOauthEnabled = false }) => {
   const { t } = useTranslation();
   const isAdmin = user.role === "admin";
   const [searchParams, setSearchParams] = useSearchParams();
@@ -58,7 +63,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = fal
   const [error, setError] = useState<string | null>(null);
 
   const navGroups: SectionNavGroup[] = useMemo(() => {
-    const personalItems: SectionNavItem[] = PERSONAL_ITEMS.map((item) => ({
+    const personalItems: SectionNavItem[] = PERSONAL_ITEMS.filter(
+      (item) => item.id !== "oauth-clients" || mcpOauthEnabled
+    ).map((item) => ({
       id: item.id,
       label: t(item.labelKey),
       icon: item.icon,
@@ -73,7 +80,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = fal
       groups.push({ id: "admin", label: t("settings.groups.admin"), items: adminItems });
     }
     return groups;
-  }, [isAdmin, t]);
+  }, [isAdmin, mcpOauthEnabled, t]);
 
   const visibleTabIds = useMemo(
     () => new Set(navGroups.flatMap((g) => g.items.map((item) => item.id))),
@@ -137,7 +144,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = fal
       )}
 
       {activeTab === "account" && (
-        <AccountPreferencesPanel user={user} demoMode={demoMode} authMode={authMode} onFlash={flash} onError={reportError} />
+        <>
+          <AccountPreferencesPanel user={user} demoMode={demoMode} authMode={authMode} onFlash={flash} onError={reportError} />
+          <SsoLinkCard user={user} demoMode={demoMode} onError={reportError} />
+        </>
       )}
 
       {activeTab === "notifications" && (
@@ -148,12 +158,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, demoMode = fal
         <ApiTokensPanel demoMode={demoMode} authMode={authMode} haAppSlug={haAppSlug} onFlash={flash} onError={reportError} />
       )}
 
+      {activeTab === "oauth-clients" && mcpOauthEnabled && (
+        <OAuthClientsPanel demoMode={demoMode} onFlash={flash} onError={reportError} />
+      )}
+
       {isAdmin && activeTab === "general" && (
         <GeneralSettingsPanel settings={settings} demoMode={demoMode} onFlash={flash} onError={reportError} />
       )}
 
       {isAdmin && activeTab === "users-sso" && (
-        <UsersSsoPanel user={user} settings={settings} demoMode={demoMode} authMode={authMode} onFlash={flash} onError={reportError} />
+        <UsersSsoPanel user={user} settings={settings} demoMode={demoMode} authMode={authMode} mcpOauthEnabled={mcpOauthEnabled} onFlash={flash} onError={reportError} />
       )}
 
       {isAdmin && activeTab === "ai" && (

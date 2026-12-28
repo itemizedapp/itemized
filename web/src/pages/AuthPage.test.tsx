@@ -100,4 +100,22 @@ describe("AuthPage Force OIDC behavior", () => {
       "/api/auth/oidc/login?next=%2Fgo%2Fi%2F42"
     );
   });
+
+  it("preserves the complete OAuth consent query in the OIDC return URL", () => {
+    const redirect = vi.fn();
+    const current = "/oauth/consent?client_id=ito_client_123&state=a%20b&code_challenge=abc";
+    renderPage(
+      {
+        initialized: true,
+        oidcEnabled: true,
+        oidcForce: true,
+        onAuthenticated: vi.fn(),
+        onOidcRedirect: redirect,
+      },
+      [current]
+    );
+    const expected = `/api/auth/oidc/login?next=${encodeURIComponent(current)}`;
+    expect(redirect).toHaveBeenCalledWith(expected);
+    expect(screen.getByRole("link", { name: /Sign in with OIDC/i })).toHaveAttribute("href", expected);
+  });
 });

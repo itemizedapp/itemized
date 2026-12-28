@@ -21,6 +21,7 @@ type loginRateLimiter struct {
 	limit       int
 	window      time.Duration
 	entries     map[string][]time.Time
+	pending     map[string]int
 	lastCleanup time.Time
 	nowFunc     func() time.Time
 }
@@ -36,21 +37,14 @@ func newLoginRateLimiter(limit int, window time.Duration) *loginRateLimiter {
 		limit:       limit,
 		window:      window,
 		entries:     make(map[string][]time.Time),
+		pending:     make(map[string]int),
 		lastCleanup: time.Now(),
 		nowFunc:     time.Now,
 	}
 }
 
-func (l *loginRateLimiter) Allow(key string) bool {
-	if l == nil || key == "" {
-		return true
-	}
-	now := l.nowFunc()
+func (l *loginRateLimiter) pruneLocked(key string, now time.Time) []time.Time {
 	cutoff := now.Add(-l.window)
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
 	if now.Sub(l.lastCleanup) >= l.window {
 		for k, times := range l.entries {
 			kept := pruneTimes(times, cutoff)
@@ -62,8 +56,56 @@ func (l *loginRateLimiter) Allow(key string) bool {
 		}
 		l.lastCleanup = now
 	}
+	return pruneTimes(l.entries[key], cutoff)
+}
 
-	kept := pruneTimes(l.entries[key], cutoff)
+func (l *loginRateLimiter) Acquire(key string) bool {
+	if l == nil || key == "" {
+		return true
+	}
+	now := l.nowFunc()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	kept := l.pruneLocked(key, now)
+	if _, ok := l.entries[key]; ok {
+		l.entries[key] = kept
+	}
+	if len(kept)+l.pending[key] >= l.limit {
+		return false
+	}
+	l.pending[key]++
+	return true
+}
+
+func (l *loginRateLimiter) Release(key string, charge bool) {
+	if l == nil || key == "" {
+		return
+	}
+	now := l.nowFunc()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.pending[key] <= 1 {
+		delete(l.pending, key)
+	} else {
+		l.pending[key]--
+	}
+	kept := l.pruneLocked(key, now)
+	if _, ok := l.entries[key]; ok {
+		l.entries[key] = kept
+	}
+	if charge {
+		l.entries[key] = append(kept, now)
+	}
+}
+
+func (l *loginRateLimiter) Allow(key string) bool {
+	if l == nil || key == "" {
+		return true
+	}
+	now := l.nowFunc()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	kept := l.pruneLocked(key, now)
 	if len(kept) >= l.limit {
 		l.entries[key] = kept
 		return false
@@ -80,24 +122,9 @@ func (l *loginRateLimiter) AllowN(key string, n int) bool {
 		return true
 	}
 	now := l.nowFunc()
-	cutoff := now.Add(-l.window)
-
 	l.mu.Lock()
 	defer l.mu.Unlock()
-
-	if now.Sub(l.lastCleanup) >= l.window {
-		for k, times := range l.entries {
-			kept := pruneTimes(times, cutoff)
-			if len(kept) == 0 {
-				delete(l.entries, k)
-			} else {
-				l.entries[k] = kept
-			}
-		}
-		l.lastCleanup = now
-	}
-
-	kept := pruneTimes(l.entries[key], cutoff)
+	kept := l.pruneLocked(key, now)
 	if len(kept)+n > l.limit {
 		l.entries[key] = kept
 		return false

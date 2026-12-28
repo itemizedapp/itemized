@@ -4,12 +4,14 @@ import { useTranslation } from "react-i18next";
 import { HelpCircle, Trash2 } from "lucide-react";
 import { apiFetch, AppSettings, User } from "../../api";
 import { useHelp } from "../HelpContext";
+import { OAuthClientsPanel } from "./OAuthClientsPanel";
 import { CARD_CLASS, INLINE_INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps } from "./styles";
 
 interface UsersSsoPanelProps extends SettingsFeedbackProps {
   user: User;
   settings?: AppSettings;
   authMode?: "local" | "home_assistant";
+  mcpOauthEnabled?: boolean;
 }
 
 export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
@@ -17,6 +19,7 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
   settings,
   demoMode = false,
   authMode = "local",
+  mcpOauthEnabled = false,
   onFlash,
   onError,
 }) => {
@@ -221,6 +224,10 @@ export const UsersSsoPanel: React.FC<UsersSsoPanelProps> = ({
           ))}
         </div>
       </section>
+
+      {mcpOauthEnabled && !homeAssistantMode && (
+        <OAuthClientsPanel admin demoMode={demoMode} onFlash={onFlash} onError={onError} />
+      )}
 
       {!homeAssistantMode && (
       <form onSubmit={handleSaveOidc} className={CARD_CLASS}>
