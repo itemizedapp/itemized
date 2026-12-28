@@ -1,1 +1,0 @@
-- **Updates worker stats metrics.** `GET /stats` now computes `dau` across today and yesterday (UTC, with a day-1 month-boundary safeguard) and adds 2-day `new_2d` and `dropped_2d` aggregate counts (returning `null` on UTC days 1–4 to preserve monthly hash unlinkability).

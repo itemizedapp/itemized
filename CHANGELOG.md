@@ -7,6 +7,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.25.0] - 2026-12-27
+
+1.25.0 improves multi-location inventory workflows and visual clarity across the app. Products and Quick Search now show per-location stock breakdowns, and filtering by a location scopes stock counts, due dates, sorting, and quick/bulk stock actions to that location and its sub-locations while keeping shopping-list alerts household-wide. Hierarchy paths also render dimmed parent prefixes consistently across every surface, and the updates worker reports rolling daily active users plus 2-day new/dropped counts.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action is required.
+
+### Changed
+
+- **Consistent hierarchy path dimming across the app.** Dim parent prefixes in nested category and location paths across Quick Search, Product Detail, Shopping Mode, dropdown selectors, Scanner Drawer, Store Layout Editor, and Categories while preserving each surface's existing leaf text color.
+- **Updates worker stats metrics.** `GET /stats` now computes `dau` across today and yesterday (UTC, with a day-1 month-boundary safeguard) and adds 2-day `new_2d` and `dropped_2d` aggregate counts (returning `null` on UTC days 1–4 to preserve monthly hash unlinkability).
+
+### Fixed
+
+- **Multi-location stock breakdowns and location-scoped filtering.** Product rows and Quick Search now show per-location counts when stock is split across multiple locations, and filtering by a location scopes stock counts, due dates, sorting, and quick/bulk **Open**, **Consume**, **Mark Spoiled**, and **Consume All** actions to that location and its sub-locations (while keeping shopping-list alerts household-wide).
+
 ## [1.24.0] - 2026-12-26
 
 1.24.0 adds bulk product editing, opt-in partial stock tracking with depletion forecasting, and independent per-digest notification schedules. Households can now update shared product settings in one action, forecast when staples will run out and add them to the shopping list automatically, and choose separate send times and weekdays for the Expiring & Overdue Items and Shopping List push digests.
@@ -769,7 +787,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.24.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.25.0...HEAD
+[1.25.0]: https://github.com/itemizedapp/itemized/compare/v1.24.0...v1.25.0
 [1.24.0]: https://github.com/itemizedapp/itemized/compare/v1.23.0...v1.24.0
 [1.23.0]: https://github.com/itemizedapp/itemized/compare/v1.22.0...v1.23.0
 [1.22.0]: https://github.com/itemizedapp/itemized/compare/v1.21.0...v1.22.0
