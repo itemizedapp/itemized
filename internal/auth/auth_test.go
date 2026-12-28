@@ -1034,11 +1034,19 @@ func TestOIDCEmailLinkingRefused(t *testing.T) {
 		t.Fatalf("after resave: expected ErrLinkRefused, got %v", err)
 	}
 
-	// An admin's own change stays trusted.
+	// An admin's self-chosen address is untrusted too: a hijacked admin
+	// session must not pivot into a persistent OIDC login.
 	change(admin.ID, "boss@example.com")
+	if _, err := svc.FindOrLinkOIDCUserWithOptions(ctx, issuer, "boss", "boss@example.com", verified); !errors.Is(err, ErrLinkRefused) {
+		t.Fatalf("admin self-chosen email: expected ErrLinkRefused, got %v", err)
+	}
+	// Explicit linking still works, and the linked identity then resolves.
+	if err := svc.LinkOIDC(ctx, admin.ID, issuer, "boss"); err != nil {
+		t.Fatalf("admin explicit link: %v", err)
+	}
 	res, err := svc.FindOrLinkOIDCUserWithOptions(ctx, issuer, "boss", "boss@example.com", verified)
 	if err != nil || res.User.ID != admin.ID {
-		t.Fatalf("admin link: %v", err)
+		t.Fatalf("admin link after explicit link: %v", err)
 	}
 
 	// A linked account is never re-linked by email.
@@ -1065,6 +1073,53 @@ func TestOIDCEmailLinkingRefused(t *testing.T) {
 	if err != nil || res.User.ID != member.ID {
 		t.Fatalf("sign in after link: %v", err)
 	}
+}
+
+// A linked OIDC identity is an independent way in, so password change and
+// admin reset must clear it along with sessions and OAuth tokens.
+func TestOIDCLinkClearedOnPasswordChangeAndReset(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+	svc := NewService(conn)
+	ctx := context.Background()
+	const issuer = "https://idp.local"
+
+	linked := func(t *testing.T, email string) *User {
+		t.Helper()
+		u, err := svc.CreateUser(ctx, email, "password123", RoleMember)
+		if err != nil {
+			t.Fatalf("create user: %v", err)
+		}
+		if err := svc.LinkOIDC(ctx, u.ID, issuer, email); err != nil {
+			t.Fatalf("link: %v", err)
+		}
+		return u
+	}
+	assertCleared := func(t *testing.T, id int64) {
+		t.Helper()
+		var issuerCol, subjectCol *string
+		if err := conn.QueryRow(`SELECT oidc_issuer, oidc_subject FROM users WHERE id = ?`, id).Scan(&issuerCol, &subjectCol); err != nil {
+			t.Fatalf("query oidc columns: %v", err)
+		}
+		if issuerCol != nil || subjectCol != nil {
+			t.Fatalf("oidc link not cleared: issuer=%v subject=%v", issuerCol, subjectCol)
+		}
+	}
+
+	byChange := linked(t, "change@example.com")
+	if _, err := svc.UpdateAccount(ctx, byChange.ID, 0, "", "password123", "newpassword456", "", nil, nil, false, nil); err != nil {
+		t.Fatalf("password change: %v", err)
+	}
+	assertCleared(t, byChange.ID)
+
+	byReset := linked(t, "reset@example.com")
+	if err := svc.ResetPassword(ctx, byReset.ID, "newpassword456"); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	assertCleared(t, byReset.ID)
 }
 
 func TestOIDCLegacyMemberEmailLinkingRefusedWithRoleSync(t *testing.T) {

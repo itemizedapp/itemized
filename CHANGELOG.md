@@ -7,6 +7,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.26.0] - 2026-12-28
+
+1.26.0 fixes OIDC account-linking security issues (verified-email requirement, fail-closed legacy linking), so upgrading is recommended. It syncs this fork with upstream 1.22.0 through 1.25.0 — label printing controls with per-printer rotation and default printers, 13 new UI languages (18 total) with five new currencies, partial stock tracking with depletion forecasting, bulk product editing, per-digest notification schedules, and location-scoped stock overviews — and adds OAuth 2.1 with PKCE for MCP clients such as claude.ai, Home Assistant, and Claude Code.
+
+### Upgrade notes
+
+- Applies seven SQLite migrations on startup: upstream `026_printer_rotation.sql`, `027_user_default_printer.sql`, `028_per_digest_schedules.sql`, and `029_partial_stock_tracking.sql` (first time fork users receive the upstream 1.22.0–1.24.0 schema changes), plus fork `026_email_self_set.sql`, `027_mcp_oauth.sql`, and `028_legacy_email_self_set.sql`. Filename numbering interleaves lexically; the chains are independent and all apply automatically.
+- **Existing member accounts may need manual OIDC linking after upgrading.** Legacy email provenance is treated as unknown, so automatic linking fails closed until the user links the identity explicitly under Settings, Account & Preferences. authentik sends `email_verified: false` by default and some providers omit the claim; with forced OIDC, set `OIDC_RECOVERY=true` to sign in with a password and link the account. Changing or resetting a password also clears the linked OIDC identity; re-link under Settings after a password change.
+- **OAuth for MCP clients is disabled by default.** Set `MCP_OAUTH_ENABLED=true` and configure an HTTPS Base URL to enable it; it is unavailable in demo mode and `AUTH_MODE=home_assistant`. Building from source now requires Go 1.27+.
+- `DEFAULT_LANGUAGE` now accepts 13 additional locale codes (`it`, `pt-BR`, `pl`, `sv`, `nb`, `da`, `fi`, `cs`, `ja`, `zh-CN`, `zh-TW`, `ko`, `tr`); existing configurations require no changes.
+- `/api/notifications/preferences` replaces `digest_time` with `expiration_digest_time`, `shopping_list_digest_time`, `expiration_days`, and `shopping_list_days` (upstream 1.24.0); API consumers must update. Existing digest times are preserved for both digests.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action is required.
+
+### Security
+
+- **OIDC links are revoked on password change and reset.** Changing or resetting a password now clears the linked OIDC identity along with sessions and OAuth tokens, so credential revocation fully evicts an attacker who linked an identity.
+- **Self-chosen emails are untrusted for OIDC auto-linking, whatever the role.** Admin self-service email changes no longer stay trusted; automatic linking by verified-email match is refused until the identity is linked explicitly under Settings.
+- **Legacy OIDC email linking fails closed.** Existing member accounts are treated as having unknown email provenance during upgrade, so automatic linking is refused until the user links the identity explicitly under Settings, Account & Preferences.
+- **Safer OIDC account linking**: an identity is linked to an existing account by email only when your provider asserts `email_verified`, the account is not already linked and a member did not choose the address. You can link your own account under Settings, Account & Preferences.
+
+### Added
+
+- **OAuth for MCP clients.** Connect claude.ai, Home Assistant, and Claude Code with manual OAuth clients, PKCE, browser consent, rotating refresh tokens, and user/admin revocation under Settings.
+
+### Fixed
+
+- **Location-scoped consume-next re-checks the scope when claiming.** The claim UPDATE now also guards the requested location scope, so a concurrent transfer cannot consume an item that moved out of scope between selection and claim.
+- **MCP calls run as the caller.** An MCP session ID no longer carries the identity of whoever opened it into later requests; the endpoint is now stateless. (Carried over from this fork's 1.22.0 notes.)
+- **OAuth sign-in hardening.** Keep recovery from changing saved OIDC settings, accept valid consent origins, and prevent consent framing on every consent route variant.
+- **OAuth endpoint protection.** Apply client-and-IP authentication failure budgets before bcrypt on token and revocation requests without charging ordinary grant errors.
+- **OAuth token maintenance.** Return successful revocation for invalid tokens, retain used codes and rotated refresh tokens for replay detection during cleanup, and validate Unicode client names correctly.
+
 ## [1.25.0] - 2026-12-27
 
 1.25.0 improves multi-location inventory workflows and visual clarity across the app. Products and Quick Search now show per-location stock breakdowns, and filtering by a location scopes stock counts, due dates, sorting, and quick/bulk stock actions to that location and its sub-locations while keeping shopping-list alerts household-wide. Hierarchy paths also render dimmed parent prefixes consistently across every surface, and the updates worker reports rolling daily active users plus 2-day new/dropped counts.
@@ -787,7 +819,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.25.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.26.0...HEAD
+[1.26.0]: https://github.com/itemizedapp/itemized/compare/v1.25.0...v1.26.0
 [1.25.0]: https://github.com/itemizedapp/itemized/compare/v1.24.0...v1.25.0
 [1.24.0]: https://github.com/itemizedapp/itemized/compare/v1.23.0...v1.24.0
 [1.23.0]: https://github.com/itemizedapp/itemized/compare/v1.22.0...v1.23.0

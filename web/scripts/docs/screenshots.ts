@@ -145,6 +145,7 @@ async function main() {
         viewport: { width: 1280, height: 800 },
         deviceScaleFactor: 2,
         colorScheme: "light",
+        locale: "en-US",
       });
       await attachNormalHouseholdRoutes(context);
       const page = await context.newPage();
@@ -291,6 +292,7 @@ async function main() {
         viewport: { width: 390, height: 844 },
         deviceScaleFactor: 2,
         colorScheme: "light",
+        locale: "en-US",
       });
       await attachNormalHouseholdRoutes(mobileContext);
       const mobilePage = await mobileContext.newPage();

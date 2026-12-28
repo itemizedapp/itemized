@@ -396,7 +396,7 @@ func (s *Service) ResetPassword(ctx context.Context, id int64, newPassword strin
 	defer tx.Rollback()
 
 	now := db.NowUTC()
-	res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`, hash, now, id)
+	res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, oidc_issuer = NULL, oidc_subject = NULL, updated_at = ? WHERE id = ?`, hash, now, id)
 	if err != nil {
 		return err
 	}
@@ -434,9 +434,8 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID in
 
 	var existingEmail, existingHash, existingTheme, existingLanguage string
 	var existingQuickActions, emailSelfSet int
-	var role string
 	var existingDefaultPrinterID sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT email, password_hash, theme, quick_actions_enabled, language, role, email_self_set, default_printer_id FROM users WHERE id = ?`, userID).Scan(&existingEmail, &existingHash, &existingTheme, &existingQuickActions, &existingLanguage, &role, &emailSelfSet, &existingDefaultPrinterID)
+	err = tx.QueryRowContext(ctx, `SELECT email, password_hash, theme, quick_actions_enabled, language, email_self_set, default_printer_id FROM users WHERE id = ?`, userID).Scan(&existingEmail, &existingHash, &existingTheme, &existingQuickActions, &existingLanguage, &emailSelfSet, &existingDefaultPrinterID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -460,10 +459,10 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID in
 		nextEmail = normalizeEmail(email)
 	}
 	if nextEmail != existingEmail {
-		emailSelfSet = 0
-		if role != RoleAdmin {
-			emailSelfSet = 1
-		}
+		// Self-service email changes need no password, so a hijacked session
+		// must not pivot into a persistent OIDC login: any self-chosen address
+		// is untrusted for automatic email-match linking, whatever the role.
+		emailSelfSet = 1
 	}
 
 	nextTheme := existingTheme
@@ -541,6 +540,11 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, currentSessionID in
 			}
 		}
 		if err := oauth.RevokeUserTokensTx(ctx, tx, userID); err != nil {
+			return nil, err
+		}
+		// A linked OIDC identity is an independent way in; clear it so a
+		// password change fully evicts a hijacked session's persistence.
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET oidc_issuer = NULL, oidc_subject = NULL WHERE id = ?`, userID); err != nil {
 			return nil, err
 		}
 	}

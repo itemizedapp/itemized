@@ -62,6 +62,11 @@ The full rationale lives in `openspec/changes/mcp-http-loopback/design.md`
   filename and applied in lexical order; the chains are independent (different
   tables), so this is safe. At the next sync, renumber any *unreleased* fork
   migrations above upstream's latest number.
+- `web/scripts/docs/screenshots.ts` — pins `locale: "en-US"` on the
+  Playwright contexts. Upstream 1.23.0 added browser-locale UI language
+  auto-detection, so on non-English machines the docs screenshots rendered in
+  the machine's language and the script's English locators failed. Offer
+  upstream.
 - The 13 locales upstream added in 1.23.0 (`it`, `pt-BR`, `pl`, `sv`, `nb`,
   `da`, `fi`, `cs`, `ja`, `zh-CN`, `zh-TW`, `ko`, `tr`) carry the fork's OAuth
   and SSO-linking keys with **English placeholder values**.

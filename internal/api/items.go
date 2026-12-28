@@ -1272,6 +1272,7 @@ func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Req
 
 	locClause, locArgs := locationIDInClause(scopeIDs, "i.location_id")
 	queryArgs := append([]any{productID}, locArgs...)
+	updLocClause, updLocArgs := locationIDInClause(scopeIDs, "location_id")
 	today := todayUTC().Format(domain.DateLayout)
 	now := db.NowUTC()
 	var nextID int64
@@ -1300,9 +1301,11 @@ func (s *Server) handleConsumeNextProductItem(w http.ResponseWriter, r *http.Req
 		}
 
 		// Fork fix (design decision 4): the UPDATE only claims rows that are
-		// still unconsumed; when a concurrent consumer took the selected item
-		// first, select the next unconsumed item and retry.
-		res, err := s.DB.ExecContext(r.Context(), `UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ? WHERE id = ? AND consumed_on_date IS NULL`, today, reason, now, nextID)
+		// still unconsumed and inside the requested location scope; when a
+		// concurrent consumer took the selected item first (or moved it out of
+		// scope), select the next unconsumed item and retry.
+		updateArgs := append([]any{today, reason, now, nextID}, updLocArgs...)
+		res, err := s.DB.ExecContext(r.Context(), `UPDATE items SET consumed_on_date = ?, consumed_reason = ?, updated_at = ? WHERE id = ? AND consumed_on_date IS NULL`+updLocClause, updateArgs...)
 		if err != nil {
 			writeInternalError(w, "consume next update item", err)
 			return
