@@ -85,13 +85,17 @@ describe("qrNavigation", () => {
 
   describe("qrPathFromScanResolution", () => {
     const product = { id: 10 } as Product;
-    const item = { id: 42 } as Item;
+    const item = { id: 42, product_id: 10, consumed_on_date: null } as Item;
+    const consumedItem = { id: 42, product_id: 10, consumed_on_date: "2026-11-20" } as Item;
     const location = { id: 3 } as Location;
 
-    it("maps item, product, and location resolutions to /go/{i,p,l}/{id}", () => {
-      expect(qrPathFromScanResolution({ kind: "item", item, product })).toBe("/go/i/42");
-      expect(qrPathFromScanResolution({ kind: "product", product, items: [] })).toBe("/go/p/10");
-      expect(qrPathFromScanResolution({ kind: "location", location, items: [] })).toBe("/go/l/3");
+    it("maps item, product, and location resolutions directly to detail pages", () => {
+      expect(qrPathFromScanResolution({ kind: "item", item, product })).toBe("/products/10?item=42");
+      expect(qrPathFromScanResolution({ kind: "item", item: consumedItem, product })).toBe(
+        "/products/10?item=42&notice=item_already_consumed"
+      );
+      expect(qrPathFromScanResolution({ kind: "product", product, items: [] })).toBe("/products/10");
+      expect(qrPathFromScanResolution({ kind: "location", location, items: [] })).toBe("/locations/3");
     });
 
     it("returns null for barcode and unknown resolutions", () => {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"itemized/internal/db"
 	"itemized/internal/domain"
 )
 
@@ -161,9 +162,18 @@ func LoadDigestSnapshot(ctx context.Context, conn *sql.DB, today time.Time) (Dig
 		return fmt.Sprintf("%s (%s)", productName, itemName)
 	}
 
+	partialForecasts, err := db.LoadPartialStockForecasts(ctx, conn, nil, today)
+	if err != nil {
+		return DigestSnapshot{}, fmt.Errorf("load digest partial stock forecasts: %w", err)
+	}
+
 	var snap DigestSnapshot
 	for _, p := range order {
-		if domain.IsOnShoppingList(p.inStock, p.minVal, p.manualShop, p.shopQty) {
+		effShortage := domain.ShoppingListShortage(p.inStock, p.minVal)
+		if pf := partialForecasts[p.id]; pf != nil && pf.ProjectedShortage > effShortage {
+			effShortage = pf.ProjectedShortage
+		}
+		if domain.IsOnShoppingListWithShortage(effShortage, p.manualShop, p.shopQty) {
 			snap.ShoppingList = append(snap.ShoppingList, DigestProduct{
 				Name:          p.name,
 				NextDueOnDate: p.nextDue,
@@ -335,6 +345,7 @@ func (s *Scheduler) RunOnceAt(ctx context.Context, now time.Time) {
 	}
 	todayStr := localNow.Format(domain.DateLayout)
 	todayDate := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, time.UTC)
+	weekday := int(localNow.Weekday())
 
 	prefs, err := s.Store.ListActivePreferences(ctx)
 	if err != nil {
@@ -349,12 +360,14 @@ func (s *Scheduler) RunOnceAt(ctx context.Context, now time.Time) {
 	var snap DigestSnapshot
 
 	for _, pref := range prefs {
-		if !isDueWindow(localNow, pref.DigestTime) {
-			continue
-		}
-
-		needExp := pref.ExpirationEnabled && (pref.ExpirationLastSentDate == nil || *pref.ExpirationLastSentDate != todayStr)
-		needShop := pref.ShoppingListEnabled && (pref.ShoppingListLastSentDate == nil || *pref.ShoppingListLastSentDate != todayStr)
+		needExp := pref.ExpirationEnabled &&
+			containsDay(pref.ExpirationDays, weekday) &&
+			isDueWindow(localNow, pref.ExpirationDigestTime) &&
+			(pref.ExpirationLastSentDate == nil || *pref.ExpirationLastSentDate != todayStr)
+		needShop := pref.ShoppingListEnabled &&
+			containsDay(pref.ShoppingListDays, weekday) &&
+			isDueWindow(localNow, pref.ShoppingListDigestTime) &&
+			(pref.ShoppingListLastSentDate == nil || *pref.ShoppingListLastSentDate != todayStr)
 		if !needExp && !needShop {
 			continue
 		}
@@ -390,6 +403,15 @@ func (s *Scheduler) RunOnceAt(ctx context.Context, now time.Time) {
 			}
 		}
 	}
+}
+
+func containsDay(days []int, weekday int) bool {
+	for _, d := range days {
+		if d == weekday {
+			return true
+		}
+	}
+	return false
 }
 
 // isDueWindow returns true when now is at or after digestTime today and within catchUpGraceWindow.

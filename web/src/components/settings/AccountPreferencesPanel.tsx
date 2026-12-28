@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
 import { HelpCircle, Monitor, Moon, Sun } from "lucide-react";
 import { apiFetch, AuthStatus, ThemePreference, User } from "../../api";
@@ -63,6 +63,22 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
   const [scannerCameraDefault, setScannerCameraDefault] = useState<ScannerCameraDefault>(() =>
     readScannerCameraDefault()
   );
+  const { data: authStatus } = useQuery({
+    queryKey: ["auth-status"],
+    queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
+  });
+  const availablePrinters = authStatus?.available_printers ?? [];
+  const householdDefaultPrinter =
+    availablePrinters.find((pr) => pr.id === authStatus?.default_printer_id) ??
+    availablePrinters[0];
+  const [defaultPrinterId, setDefaultPrinterId] = useState<number | null>(
+    user.default_printer_id ?? null
+  );
+  const [savingDefaultPrinter, setSavingDefaultPrinter] = useState(false);
+
+  useEffect(() => {
+    setDefaultPrinterId(user.default_printer_id ?? null);
+  }, [user.default_printer_id]);
 
   useEffect(() => {
     setAccountEmail(user.email);
@@ -159,6 +175,48 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
     writeScannerCameraDefault(next);
     setScannerCameraDefault(next);
     onFlash(t("settings.account.scannerCameraSaved"));
+  };
+
+  const handleSelectDefaultPrinter = async (raw: string) => {
+    const nextId = raw === "" ? null : Number(raw);
+    if (nextId !== null && (!Number.isInteger(nextId) || nextId <= 0)) return;
+    if (nextId === defaultPrinterId || savingDefaultPrinter) return;
+    const previous = defaultPrinterId;
+    setDefaultPrinterId(nextId);
+    if (demoMode) {
+      qc.setQueryData<AuthStatus>(["auth-status"], (prev) =>
+        prev && prev.user
+          ? { ...prev, user: { ...prev.user, default_printer_id: nextId } }
+          : prev
+      );
+      onFlash(t("settings.account.defaultPrinterDemoNotice"));
+      return;
+    }
+    setSavingDefaultPrinter(true);
+    try {
+      const res = await apiFetch<{ user: User }>("/api/auth/account", {
+        method: "PATCH",
+        body: JSON.stringify({ default_printer_id: nextId }),
+      });
+      qc.setQueryData<AuthStatus>(["auth-status"], (prev) =>
+        prev
+          ? {
+              ...prev,
+              user:
+                res.user ??
+                (prev.user ? { ...prev.user, default_printer_id: nextId } : null),
+            }
+          : prev
+      );
+      onFlash(t("settings.account.defaultPrinterSaved"));
+    } catch (err) {
+      setDefaultPrinterId(previous);
+      onError(
+        err instanceof Error ? err.message : t("settings.account.defaultPrinterSaveError")
+      );
+    } finally {
+      setSavingDefaultPrinter(false);
+    }
   };
 
   const saveAccount = async (e: React.FormEvent) => {
@@ -415,6 +473,42 @@ export const AccountPreferencesPanel: React.FC<AccountPreferencesPanelProps> = (
             })}
           </div>
         </div>
+
+        {availablePrinters.length >= 2 && householdDefaultPrinter && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                {t("settings.account.defaultPrinter")}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                {t("settings.account.defaultPrinterDescription")}
+              </p>
+            </div>
+            <select
+              aria-label={t("settings.account.defaultPrinter")}
+              disabled={savingDefaultPrinter}
+              value={
+                defaultPrinterId != null &&
+                availablePrinters.some((pr) => pr.id === defaultPrinterId)
+                  ? String(defaultPrinterId)
+                  : ""
+              }
+              onChange={(e) => void handleSelectDefaultPrinter(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            >
+              <option value="">
+                {t("settings.account.defaultPrinterHouseholdDefault", {
+                  printer: householdDefaultPrinter.name,
+                })}
+              </option>
+              {availablePrinters.map((pr) => (
+                <option key={pr.id} value={String(pr.id)}>
+                  {pr.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </section>
     </div>
   );

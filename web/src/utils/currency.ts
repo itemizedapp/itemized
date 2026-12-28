@@ -26,9 +26,39 @@ export const SUPPORTED_CURRENCIES: CurrencyOption[] = [
   { code: "INR", label: "INR (₹) — Indian Rupee", minorUnits: 2 },
   { code: "SGD", label: "SGD ($) — Singapore Dollar", minorUnits: 2 },
   { code: "HKD", label: "HKD ($) — Hong Kong Dollar", minorUnits: 2 },
+  { code: "PLN", label: "PLN (zł) — Polish Zloty", minorUnits: 2 },
+  { code: "CZK", label: "CZK (Kč) — Czech Koruna", minorUnits: 2 },
+  { code: "CNY", label: "CNY (¥) — Chinese Yuan", minorUnits: 2 },
+  { code: "TWD", label: "TWD (NT$) — New Taiwan Dollar", minorUnits: 2 },
+  { code: "TRY", label: "TRY (₺) — Turkish Lira", minorUnits: 2 },
   { code: "JPY", label: "JPY (¥) — Japanese Yen", minorUnits: 0 },
   { code: "KRW", label: "KRW (₩) — South Korean Won", minorUnits: 0 },
 ];
+
+const currencyDisplayNamesCache = new Map<string, Intl.DisplayNames | null>();
+
+export function formatCurrencyOptionLabel(option: CurrencyOption, locale?: string): string {
+  const resolved = resolveActiveLocale(locale) ?? "en";
+  let displayNames = currencyDisplayNamesCache.get(resolved);
+  if (displayNames === undefined) {
+    try {
+      displayNames =
+        typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function"
+          ? new Intl.DisplayNames([resolved], { type: "currency" })
+          : null;
+    } catch {
+      displayNames = null;
+    }
+    currencyDisplayNamesCache.set(resolved, displayNames);
+  }
+  const localizedName = displayNames?.of(option.code);
+  if (!localizedName || localizedName === option.code) {
+    return option.label;
+  }
+  const sepIdx = option.label.indexOf(" — ");
+  const prefix = sepIdx >= 0 ? option.label.slice(0, sepIdx) : option.code;
+  return `${prefix} — ${localizedName}`;
+}
 
 const MINOR_UNITS_MAP = new Map<string, number>(
   SUPPORTED_CURRENCIES.map((c) => [c.code, c.minorUnits])

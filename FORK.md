@@ -54,6 +54,21 @@ The full rationale lives in `openspec/changes/mcp-http-loopback/design.md`
   `docs/configure/sso-account-linking.md` — OIDC account linking and the legacy provenance backfill
 - `changelog.d/` — changelog fragments
 
+## Sync notes (2026-12-28, upstream 1.25.0)
+
+- Migration numbers interleave with upstream's: fork `026_email_self_set`,
+  `027_mcp_oauth`, `028_legacy_email_self_set` sort lexically between upstream's
+  `026_printer_rotation`…`029_partial_stock_tracking`. Migrations are tracked by
+  filename and applied in lexical order; the chains are independent (different
+  tables), so this is safe. At the next sync, renumber any *unreleased* fork
+  migrations above upstream's latest number.
+- The 13 locales upstream added in 1.23.0 (`it`, `pt-BR`, `pl`, `sv`, `nb`,
+  `da`, `fi`, `cs`, `ja`, `zh-CN`, `zh-TW`, `ko`, `tr`) carry the fork's OAuth
+  and SSO-linking keys with **English placeholder values**.
+  shortcut: untranslated strings in those locales, replace with real
+  translations when a translator is available. `make i18n-check` only verifies
+  key presence and placeholder parity, not translation quality.
+
 ## Other intentional diffs vs upstream
 
 - `go.mod` / `go.sum` — add `github.com/modelcontextprotocol/go-sdk` (MCP server) and `authelia.com/provider/oauth2` (OAuth 2.1), and require Go 1.27

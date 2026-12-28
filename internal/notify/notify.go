@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -42,6 +43,9 @@ var (
 
 	// ErrInvalidDigestTime indicates a digest_time value is not valid 24-hour HH:MM.
 	ErrInvalidDigestTime = errors.New("digest_time must be in 24-hour HH:MM format")
+
+	// ErrInvalidDigestDays indicates a day-of-week array contains values outside 0 (Sunday) through 6 (Saturday).
+	ErrInvalidDigestDays = errors.New("digest days must contain integers between 0 (Sunday) and 6 (Saturday)")
 
 	// ErrInvalidTarget indicates a target payload failed validation.
 	ErrInvalidTarget = errors.New("invalid notification target")
@@ -91,24 +95,45 @@ type WebPushConfig struct {
 	Auth     string `json:"auth"`
 }
 
+// DigestSchedule represents a distinct HH:MM send time and the union of active
+// weekdays (sorted unique 0..6, Sunday=0..Saturday=6) scheduled at that time.
+type DigestSchedule struct {
+	Time string `json:"time"`
+	Days []int  `json:"days"`
+}
+
 // NotificationScheduleSnapshot summarizes the household's active digest schedule
 // for an external scheduler.
 type NotificationScheduleSnapshot struct {
-	Timezone        string   `json:"timezone"`
-	ActiveUserCount int      `json:"active_user_count"`
-	EarliestDigest  string   `json:"earliest_digest"` // earliest enabled HH:MM or ""
-	DigestTimes     []string `json:"digest_times"`
+	Timezone        string           `json:"timezone"`
+	ActiveUserCount int              `json:"active_user_count"`
+	EarliestDigest  string           `json:"earliest_digest"` // earliest enabled HH:MM or ""
+	DigestTimes     []string         `json:"digest_times"`
+	DigestSchedules []DigestSchedule `json:"digest_schedules"`
 }
 
-// Preferences holds a user's daily digest notification settings.
+// Preferences holds a user's per-digest notification schedule settings.
 type Preferences struct {
 	UserID                   int64   `json:"-"`
-	DigestTime               string  `json:"digest_time"`
 	ExpirationEnabled        bool    `json:"expiration_enabled"`
+	ExpirationDigestTime     string  `json:"expiration_digest_time"`
+	ExpirationDays           []int   `json:"expiration_days"`
 	ShoppingListEnabled      bool    `json:"shopping_list_enabled"`
+	ShoppingListDigestTime   string  `json:"shopping_list_digest_time"`
+	ShoppingListDays         []int   `json:"shopping_list_days"`
 	ExpirationLastSentDate   *string `json:"-"`
 	ShoppingListLastSentDate *string `json:"-"`
 	UpdatedAt                string  `json:"updated_at,omitempty"`
+}
+
+// PreferencesUpdate specifies partial updates to a user's per-digest preferences.
+type PreferencesUpdate struct {
+	ExpirationEnabled      *bool
+	ExpirationDigestTime   *string
+	ExpirationDays         *[]int
+	ShoppingListEnabled    *bool
+	ShoppingListDigestTime *string
+	ShoppingListDays       *[]int
 }
 
 // VAPIDKeys holds the server's VAPID ECDSA P-256 keypair.
@@ -136,6 +161,77 @@ func ValidateDigestTime(v string) error {
 		return ErrInvalidDigestTime
 	}
 	return nil
+}
+
+// AllDigestDays returns a fresh slice containing all 7 weekdays (0=Sunday..6=Saturday).
+func AllDigestDays() []int {
+	return []int{0, 1, 2, 3, 4, 5, 6}
+}
+
+// ValidateDigestDays validates that every weekday is in 0..6 (Sunday=0..Saturday=6)
+// and returns a non-nil, deduplicated, ascending-sorted copy.
+func ValidateDigestDays(days []int) ([]int, error) {
+	var seen [7]bool
+	for _, d := range days {
+		if d < 0 || d > 6 {
+			return nil, ErrInvalidDigestDays
+		}
+		seen[d] = true
+	}
+	out := make([]int, 0, 7)
+	for d := 0; d <= 6; d++ {
+		if seen[d] {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func parseDigestDays(raw string) ([]int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return AllDigestDays(), nil
+	}
+	var days []int
+	if err := json.Unmarshal([]byte(raw), &days); err != nil {
+		return nil, fmt.Errorf("parse digest days %q: %w", raw, err)
+	}
+	return ValidateDigestDays(days)
+}
+
+func resolveDigestSchedule(curEnabled bool, curTime string, curDays []int, reqEnabled *bool, reqTime *string, reqDays *[]int) (bool, string, []int, error) {
+	digestTime := strings.TrimSpace(curTime)
+	if reqTime != nil {
+		digestTime = strings.TrimSpace(*reqTime)
+	}
+	if err := ValidateDigestTime(digestTime); err != nil {
+		return false, "", nil, err
+	}
+
+	var days []int
+	var err error
+	if reqDays != nil {
+		days, err = ValidateDigestDays(*reqDays)
+	} else {
+		days, err = ValidateDigestDays(curDays)
+	}
+	if err != nil {
+		return false, "", nil, err
+	}
+
+	enabled := curEnabled
+	if reqEnabled != nil {
+		enabled = *reqEnabled
+	}
+
+	if reqDays != nil && len(days) == 0 {
+		enabled = false
+	} else if reqEnabled != nil && *reqEnabled && len(days) == 0 {
+		days = AllDigestDays()
+	} else if len(days) == 0 {
+		enabled = false
+	}
+	return enabled, digestTime, days, nil
 }
 
 // Store handles SQLite persistence for VAPID keys, user preferences, and targets.
@@ -232,25 +328,44 @@ func (s *Store) getSetting(ctx context.Context, key string) (string, error) {
 // if the user has not saved preferences yet.
 func (s *Store) GetPreferences(ctx context.Context, userID int64) (Preferences, error) {
 	prefs := Preferences{
-		UserID:     userID,
-		DigestTime: DefaultDigestTime,
+		UserID:                 userID,
+		ExpirationDigestTime:   DefaultDigestTime,
+		ExpirationDays:         AllDigestDays(),
+		ShoppingListDigestTime: DefaultDigestTime,
+		ShoppingListDays:       AllDigestDays(),
 	}
 	var expInt, shopInt int
+	var expDaysRaw, shopDaysRaw string
 	var expSent, shopSent sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT digest_time, expiration_enabled, shopping_list_enabled,
+		SELECT expiration_enabled, expiration_digest_time, expiration_days,
+		       shopping_list_enabled, shopping_list_digest_time, shopping_list_days,
 		       expiration_last_sent_date, shopping_list_last_sent_date, updated_at
 		FROM notification_preferences
 		WHERE user_id = ?
-	`, userID).Scan(&prefs.DigestTime, &expInt, &shopInt, &expSent, &shopSent, &prefs.UpdatedAt)
+	`, userID).Scan(
+		&expInt, &prefs.ExpirationDigestTime, &expDaysRaw,
+		&shopInt, &prefs.ShoppingListDigestTime, &shopDaysRaw,
+		&expSent, &shopSent, &prefs.UpdatedAt,
+	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return prefs, nil
 	}
 	if err != nil {
 		return Preferences{}, fmt.Errorf("get notification preferences: %w", err)
 	}
+	expDays, err := parseDigestDays(expDaysRaw)
+	if err != nil {
+		return Preferences{}, fmt.Errorf("get expiration_days: %w", err)
+	}
+	shopDays, err := parseDigestDays(shopDaysRaw)
+	if err != nil {
+		return Preferences{}, fmt.Errorf("get shopping_list_days: %w", err)
+	}
 	prefs.ExpirationEnabled = expInt != 0
+	prefs.ExpirationDays = expDays
 	prefs.ShoppingListEnabled = shopInt != 0
+	prefs.ShoppingListDays = shopDays
 	if expSent.Valid {
 		prefs.ExpirationLastSentDate = &expSent.String
 	}
@@ -260,31 +375,60 @@ func (s *Store) GetPreferences(ctx context.Context, userID int64) (Preferences, 
 	return prefs, nil
 }
 
-// UpdatePreferences validates and persists a user's digest preferences.
-func (s *Store) UpdatePreferences(ctx context.Context, userID int64, digestTime string, expirationEnabled, shoppingListEnabled bool) (Preferences, error) {
-	digestTime = strings.TrimSpace(digestTime)
-	if err := ValidateDigestTime(digestTime); err != nil {
+// UpdatePreferences validates and persists a user's per-digest preferences.
+func (s *Store) UpdatePreferences(ctx context.Context, userID int64, upd PreferencesUpdate) (Preferences, error) {
+	current, err := s.GetPreferences(ctx, userID)
+	if err != nil {
 		return Preferences{}, err
 	}
+
+	expEnabled, expTime, expDays, err := resolveDigestSchedule(
+		current.ExpirationEnabled, current.ExpirationDigestTime, current.ExpirationDays,
+		upd.ExpirationEnabled, upd.ExpirationDigestTime, upd.ExpirationDays,
+	)
+	if err != nil {
+		return Preferences{}, err
+	}
+	shopEnabled, shopTime, shopDays, err := resolveDigestSchedule(
+		current.ShoppingListEnabled, current.ShoppingListDigestTime, current.ShoppingListDays,
+		upd.ShoppingListEnabled, upd.ShoppingListDigestTime, upd.ShoppingListDays,
+	)
+	if err != nil {
+		return Preferences{}, err
+	}
+
+	expDaysJSON, err := json.Marshal(expDays)
+	if err != nil {
+		return Preferences{}, fmt.Errorf("marshal expiration_days: %w", err)
+	}
+	shopDaysJSON, err := json.Marshal(shopDays)
+	if err != nil {
+		return Preferences{}, fmt.Errorf("marshal shopping_list_days: %w", err)
+	}
+
 	expInt := 0
-	if expirationEnabled {
+	if expEnabled {
 		expInt = 1
 	}
 	shopInt := 0
-	if shoppingListEnabled {
+	if shopEnabled {
 		shopInt = 1
 	}
 	now := db.NowUTC()
-	_, err := s.db.ExecContext(ctx, `
+	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO notification_preferences (
-			user_id, digest_time, expiration_enabled, shopping_list_enabled, updated_at
-		) VALUES (?, ?, ?, ?, ?)
+			user_id, expiration_enabled, expiration_digest_time, expiration_days,
+			shopping_list_enabled, shopping_list_digest_time, shopping_list_days, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(user_id) DO UPDATE SET
-			digest_time = excluded.digest_time,
 			expiration_enabled = excluded.expiration_enabled,
+			expiration_digest_time = excluded.expiration_digest_time,
+			expiration_days = excluded.expiration_days,
 			shopping_list_enabled = excluded.shopping_list_enabled,
+			shopping_list_digest_time = excluded.shopping_list_digest_time,
+			shopping_list_days = excluded.shopping_list_days,
 			updated_at = excluded.updated_at
-	`, userID, digestTime, expInt, shopInt, now)
+	`, userID, expInt, expTime, string(expDaysJSON), shopInt, shopTime, string(shopDaysJSON), now)
 	if err != nil {
 		return Preferences{}, fmt.Errorf("update notification preferences: %w", err)
 	}
@@ -309,13 +453,15 @@ func (s *Store) MarkDigestSent(ctx context.Context, userID int64, topic, localDa
 }
 
 // ListActivePreferences returns preferences for all users who have at least one
-// digest enabled and at least one registered target.
+// digest enabled with non-empty days and at least one registered target.
 func (s *Store) ListActivePreferences(ctx context.Context) ([]Preferences, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.user_id, p.digest_time, p.expiration_enabled, p.shopping_list_enabled,
+		SELECT p.user_id, p.expiration_enabled, p.expiration_digest_time, p.expiration_days,
+		       p.shopping_list_enabled, p.shopping_list_digest_time, p.shopping_list_days,
 		       p.expiration_last_sent_date, p.shopping_list_last_sent_date, p.updated_at
 		FROM notification_preferences p
-		WHERE (p.expiration_enabled = 1 OR p.shopping_list_enabled = 1)
+		WHERE ((p.expiration_enabled = 1 AND p.expiration_days != '[]')
+		    OR (p.shopping_list_enabled = 1 AND p.shopping_list_days != '[]'))
 		  AND EXISTS (SELECT 1 FROM notification_targets t WHERE t.user_id = p.user_id)
 		ORDER BY p.user_id ASC
 	`)
@@ -328,12 +474,27 @@ func (s *Store) ListActivePreferences(ctx context.Context) ([]Preferences, error
 	for rows.Next() {
 		var p Preferences
 		var expInt, shopInt int
+		var expDaysRaw, shopDaysRaw string
 		var expSent, shopSent sql.NullString
-		if err := rows.Scan(&p.UserID, &p.DigestTime, &expInt, &shopInt, &expSent, &shopSent, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&p.UserID, &expInt, &p.ExpirationDigestTime, &expDaysRaw,
+			&shopInt, &p.ShoppingListDigestTime, &shopDaysRaw,
+			&expSent, &shopSent, &p.UpdatedAt,
+		); err != nil {
 			return nil, fmt.Errorf("scan active preferences: %w", err)
 		}
+		expDays, err := parseDigestDays(expDaysRaw)
+		if err != nil {
+			return nil, fmt.Errorf("parse expiration_days for user %d: %w", p.UserID, err)
+		}
+		shopDays, err := parseDigestDays(shopDaysRaw)
+		if err != nil {
+			return nil, fmt.Errorf("parse shopping_list_days for user %d: %w", p.UserID, err)
+		}
 		p.ExpirationEnabled = expInt != 0
+		p.ExpirationDays = expDays
 		p.ShoppingListEnabled = shopInt != 0
+		p.ShoppingListDays = shopDays
 		if expSent.Valid {
 			p.ExpirationLastSentDate = &expSent.String
 		}
@@ -564,42 +725,91 @@ func (s *Store) ResolveLocation(ctx context.Context) (*time.Location, string) {
 }
 
 // NotificationSchedule returns the resolved household timezone along with the
-// count of users that have at least one digest enabled and the distinct digest
-// times they have selected.
+// count of users that have at least one active digest (enabled with non-empty
+// days), the sorted distinct digest times, and weekday-aware DigestSchedules
+// grouped by HH:MM time.
 func (s *Store) NotificationSchedule(ctx context.Context) (NotificationScheduleSnapshot, error) {
 	_, tzName := s.ResolveLocation(ctx)
-	snap := NotificationScheduleSnapshot{Timezone: tzName, DigestTimes: []string{}}
+	snap := NotificationScheduleSnapshot{
+		Timezone:        tzName,
+		DigestTimes:     []string{},
+		DigestSchedules: []DigestSchedule{},
+	}
 
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT digest_time
+		SELECT expiration_enabled, expiration_digest_time, expiration_days,
+		       shopping_list_enabled, shopping_list_digest_time, shopping_list_days
 		FROM notification_preferences
 		WHERE expiration_enabled = 1 OR shopping_list_enabled = 1
-		ORDER BY digest_time ASC
 	`)
 	if err != nil {
 		return NotificationScheduleSnapshot{}, fmt.Errorf("load notification schedule: %w", err)
 	}
 	defer rows.Close()
+
+	byTime := map[string][7]bool{}
+	addEntry := func(t string, days []int) {
+		mask := byTime[t]
+		for _, d := range days {
+			if d >= 0 && d <= 6 {
+				mask[d] = true
+			}
+		}
+		byTime[t] = mask
+	}
+
 	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err != nil {
+		var expInt, shopInt int
+		var expTime, expDaysRaw, shopTime, shopDaysRaw string
+		if err := rows.Scan(&expInt, &expTime, &expDaysRaw, &shopInt, &shopTime, &shopDaysRaw); err != nil {
 			return NotificationScheduleSnapshot{}, fmt.Errorf("scan notification schedule: %w", err)
 		}
-		snap.DigestTimes = append(snap.DigestTimes, t)
+		expDays, err := parseDigestDays(expDaysRaw)
+		if err != nil {
+			return NotificationScheduleSnapshot{}, fmt.Errorf("parse expiration_days in schedule: %w", err)
+		}
+		shopDays, err := parseDigestDays(shopDaysRaw)
+		if err != nil {
+			return NotificationScheduleSnapshot{}, fmt.Errorf("parse shopping_list_days in schedule: %w", err)
+		}
+
+		active := false
+		if expInt != 0 && len(expDays) > 0 {
+			addEntry(expTime, expDays)
+			active = true
+		}
+		if shopInt != 0 && len(shopDays) > 0 {
+			addEntry(shopTime, shopDays)
+			active = true
+		}
+		if active {
+			snap.ActiveUserCount++
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return NotificationScheduleSnapshot{}, err
 	}
+
+	times := make([]string, 0, len(byTime))
+	for t := range byTime {
+		times = append(times, t)
+	}
+	sort.Strings(times)
+
+	snap.DigestTimes = times
+	snap.DigestSchedules = make([]DigestSchedule, 0, len(times))
+	for _, t := range times {
+		mask := byTime[t]
+		days := make([]int, 0, 7)
+		for d := 0; d <= 6; d++ {
+			if mask[d] {
+				days = append(days, d)
+			}
+		}
+		snap.DigestSchedules = append(snap.DigestSchedules, DigestSchedule{Time: t, Days: days})
+	}
 	if len(snap.DigestTimes) > 0 {
 		snap.EarliestDigest = snap.DigestTimes[0]
-	}
-
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(DISTINCT user_id)
-		FROM notification_preferences
-		WHERE expiration_enabled = 1 OR shopping_list_enabled = 1
-	`).Scan(&snap.ActiveUserCount); err != nil {
-		return NotificationScheduleSnapshot{}, fmt.Errorf("count active notification users: %w", err)
 	}
 	return snap, nil
 }

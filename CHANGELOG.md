@@ -7,9 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
-## [1.22.0] - 2026-12-24
+## [1.25.0] - 2026-12-27
 
-1.22.0 brings this fork up to date with upstream v1.21.0, picking up everything upstream shipped in 1.19.0 through 1.21.0: QR code and camera scanning in Quick Search, variant-name search, the one-tap Quick Open action, custom OIDC scopes with group-based admin mapping, UI internationalization, and version-aware update checks. The MCP server for AI assistants (introduced in this fork's 1.18.0) is retained and now runs on the latest upstream code, with category default locations, due-date disabling, and stricter item validation wired through the shared logic both REST and MCP use. No manual migration steps or new required environment variables—pull the new image or replace the binary and restart.
+1.25.0 improves multi-location inventory workflows and visual clarity across the app. Products and Quick Search now show per-location stock breakdowns, and filtering by a location scopes stock counts, due dates, sorting, and quick/bulk stock actions to that location and its sub-locations while keeping shopping-list alerts household-wide. Hierarchy paths also render dimmed parent prefixes consistently across every surface, and the updates worker reports rolling daily active users plus 2-day new/dropped counts.
 
 ### Upgrade notes
 
@@ -18,11 +18,64 @@ Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not a
 
 ### Changed
 
-- **Fork sync with upstream 1.21.0.** This release brings the fork up to date with upstream v1.21.0, picking up all upstream changes from 1.19.0 through 1.21.0 (documented in their own sections below). The MCP server introduced in the fork's 1.18.0 is retained and now runs on the latest upstream code, including category default locations, due-date disabling, and the Quick Open action.
+- **Consistent hierarchy path dimming across the app.** Dim parent prefixes in nested category and location paths across Quick Search, Product Detail, Shopping Mode, dropdown selectors, Scanner Drawer, Store Layout Editor, and Categories while preserving each surface's existing leaf text color.
+- **Updates worker stats metrics.** `GET /stats` now computes `dau` across today and yesterday (UTC, with a day-1 month-boundary safeguard) and adds 2-day `new_2d` and `dropped_2d` aggregate counts (returning `null` on UTC days 1–4 to preserve monthly hash unlinkability).
 
 ### Fixed
 
-- **MCP calls run as the caller.** An MCP session ID no longer carries the identity of whoever opened it into later requests; the endpoint is now stateless.
+- **Multi-location stock breakdowns and location-scoped filtering.** Product rows and Quick Search now show per-location counts when stock is split across multiple locations, and filtering by a location scopes stock counts, due dates, sorting, and quick/bulk **Open**, **Consume**, **Mark Spoiled**, and **Consume All** actions to that location and its sub-locations (while keeping shopping-list alerts household-wide).
+
+## [1.24.0] - 2026-12-26
+
+1.24.0 adds bulk product editing, opt-in partial stock tracking with depletion forecasting, and independent per-digest notification schedules. Households can now update shared product settings in one action, forecast when staples will run out and add them to the shopping list automatically, and choose separate send times and weekdays for the Expiring & Overdue Items and Shopping List push digests.
+
+### Upgrade notes
+
+- Adds SQLite migration `029_partial_stock_tracking.sql` with defaulted/nullable partial-stock columns on `products` and `items`; partial stock tracking is opt-in and disabled by default.
+- Applies SQLite migration `028_per_digest_schedules.sql`, preserving each user's existing `digest_time` for both digests with all 7 days enabled; `/api/notifications/preferences` replaces `digest_time` with `expiration_digest_time`, `shopping_list_digest_time`, `expiration_days`, and `shopping_list_days`.
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action is required.
+
+### Added
+
+- **Bulk product editing.** Select one or more products in Inventory and choose **Edit** from the bulk bar's **More** menu to update shared category, default location, due-date rules, replenishment settings, and label print mode in a single action.
+- **Partial stock tracking and depletion forecasting.** Products can now opt in to track remaining percentage (`1–100%`) on opened items, forecast depletion from `used` consumption history (with cross-size normalization, cold-start estimates, and Option A recalibration), and automatically add staples to the shopping list `replenish_lead_days` before running out when `minimum_value` is `1` or higher.
+- **Per-digest notification schedules.** Configure independent send times and day-of-week selectors for Expiring & Overdue Items and Shopping List push digests under Settings → Notifications.
+
+## [1.23.0] - 2026-12-25
+
+1.23.0 expands itemized's international support to 18 languages, adds five new household currencies (`PLN`, `CZK`, `CNY`, `TWD`, and `TRY`), and polishes locale-aware number, currency, sorting, and timestamp formatting across the app. It also streamlines daily workflows by automatically hiding fulfilled in-cart items from the Shopping **List** tab and routing printed QR code scans directly to the corresponding Product or Location page.
+
+### Upgrade notes
+
+- `DEFAULT_LANGUAGE` now accepts the 13 newly added locale codes (`it`, `pt-BR`, `pl`, `sv`, `nb`, `da`, `fi`, `cs`, `ja`, `zh-CN`, `zh-TW`, `ko`, `tr`) and common regional/script aliases in addition to `auto`, `en`, `de`, `fr`, `es`, and `nl`; existing configurations require no changes.
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action is required.
+
+### Added
+
+- **Expanded UI and household languages.** Added 13 new locales (Italian, Brazilian Portuguese, Polish, Swedish, Norwegian Bokmål, Danish, Finnish, Czech, Japanese, Simplified Chinese, Traditional Chinese, Korean, and Turkish) for 18 languages total, along with canonical BCP-47 regional/script/alias normalization (`pt-BR`, `zh-CN`, `zh-TW`, `nb` from `no`/`nn`), CLDR-aware plural parity checks, OpenFoodFacts primary-subtag lookup, and localized AI product naming rules.
+- **Additional currencies and locale formatting polish.** Added `PLN`, `CZK`, `CNY`, `TWD`, and `TRY` household currencies with `Intl.DisplayNames`-localized currency dropdown names, locale-aware decimal formatting for price trends, label dimensions, and file-size limits, active-locale alphabetical sorting, and local calendar dates for API token and notification timestamps.
+
+### Changed
+
+- **Auto-hide in-cart items on Shopping List.** Fulfilled items now leave the Shopping **List** tab (along with empty category sections) once their needed quantity is in **In Cart**, reappearing automatically if removed or reduced in the cart, with a cart-aware **View In Cart** empty state when your list is complete.
+- **Direct QR links to Product and Location pages.** Scanning a printed itemized QR code (`/go/i/:id`, `/go/p/:id`, or `/go/l/:id`) now redirects straight to the corresponding Product page (highlighting the scanned item, or expanding **Consumed History** when already consumed) or Location page instead of opening separate Quick Action screens.
+
+## [1.22.0] - 2026-12-24
+
+1.22.0 focuses on label printing controls. Administrators can now choose the default label print mode for new products, and label printers support 0°, 90°, 180°, or 270° rotation with a matching Live Preview. Households with multiple printers can set a household and per-user default printer so each print job goes to a single resolved device instead of broadcasting to every enabled printer.
+
+### Upgrade notes
+
+- Applies SQLite migration `027_user_default_printer.sql` to add nullable `users.default_printer_id`. Households with multiple enabled printers now route each print to one resolved printer (personal default, then household default, then the first enabled printer) instead of printing to every enabled printer.
+- Applies automatic SQLite migration `026_printer_rotation.sql`, defaulting all existing printers to `0°`; no manual steps required.
+- No Home Assistant App contract or configuration changes; existing ingress, proxy, and `/data/itemized.db` setups continue to work as-is.
+
+### Added
+
+- **Default label print mode and default printer selection.** Added an admin-configured **Default Label Print Mode** for newly created products under **Settings → Label Printing**, plus household and per-user **Default Printer** selection so each print job routes to a single resolved printer instead of broadcasting to all enabled printers.
+- **Per-printer label rotation.** Configure `0°`, `90°`, `180°`, or `270°` clockwise rotation on any label printer under Settings → Label Printing (with matching Live Preview) to lay out landscape labels along narrow or continuous rolls across all drivers.
 
 ## [1.21.0] - 2026-12-23
 
@@ -734,7 +787,10 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.22.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.25.0...HEAD
+[1.25.0]: https://github.com/itemizedapp/itemized/compare/v1.24.0...v1.25.0
+[1.24.0]: https://github.com/itemizedapp/itemized/compare/v1.23.0...v1.24.0
+[1.23.0]: https://github.com/itemizedapp/itemized/compare/v1.22.0...v1.23.0
 [1.22.0]: https://github.com/itemizedapp/itemized/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/itemizedapp/itemized/compare/v1.20.2...v1.21.0
 [1.20.2]: https://github.com/itemizedapp/itemized/compare/v1.20.1...v1.20.2

@@ -63,12 +63,13 @@ const (
 	DefaultLabelHeightMM = 31.75 // 1.25 inches
 )
 
-// MediaSpec defines physical label dimensions and print resolution.
+// MediaSpec defines physical label dimensions, print resolution, and rotation.
 type MediaSpec struct {
 	WidthMM   float64 `json:"width_mm"`
 	HeightMM  float64 `json:"height_mm"`
 	DPI       int     `json:"dpi"`
 	MediaType string  `json:"media_type"`
+	Rotation  int     `json:"rotation"`
 }
 
 // Normalize fills zero defaults and validates MediaSpec values.
@@ -104,6 +105,9 @@ func ValidateMediaSpec(m MediaSpec) error {
 	}
 	if m.MediaType != MediaTypeDieCut && m.MediaType != MediaTypeContinuous {
 		return fmt.Errorf("media_type must be die_cut or continuous")
+	}
+	if m.Rotation != 0 && m.Rotation != 90 && m.Rotation != 180 && m.Rotation != 270 {
+		return fmt.Errorf("rotation must be 0, 90, 180, or 270")
 	}
 	return nil
 }

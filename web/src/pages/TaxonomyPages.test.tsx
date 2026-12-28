@@ -1591,7 +1591,9 @@ describe("CategoriesPage custom field management modal", () => {
     expect(await screen.findByText("Groceries")).toBeInTheDocument();
 
     // Direct-only label appears on Groceries, not on inheriting Baking Essentials or Misc.
-    expect(screen.getByTestId("category-default-location-1")).toHaveTextContent("Kitchen > Pantry");
+    const defaultLocBadge = screen.getByTestId("category-default-location-1");
+    expect(defaultLocBadge).toHaveTextContent("Kitchen > Pantry");
+    expect(defaultLocBadge.querySelector("span.opacity-60")?.textContent).toBe("Kitchen > ");
     expect(screen.queryByTestId("category-default-location-2")).not.toBeInTheDocument();
     expect(screen.queryByTestId("category-default-location-3")).not.toBeInTheDocument();
 

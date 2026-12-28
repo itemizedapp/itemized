@@ -113,3 +113,56 @@ func TestLegacyNetworkPrinterRowsAreBlocked(t *testing.T) {
 		t.Fatalf("delete legacy printer = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestDisableNetworkPrintersBlocksDefaultsAndAvailablePrinters(t *testing.T) {
+	srv, h, tok := printerPolicyServer(t)
+
+	now := db.NowUTC()
+	res, err := srv.DB.Exec(`
+		INSERT INTO printers (name, driver, endpoint, enabled, label_width_mm, label_height_mm, dpi, media_type, auto_detect_media, created_at, updated_at)
+		VALUES ('Legacy Zebra', 'raw_tcp_zpl', 'tcp://192.168.1.70:9100', 1, 50, 25, 203, 'die_cut', 0, ?, ?)
+	`, now, now)
+	if err != nil {
+		t.Fatalf("insert legacy printer: %v", err)
+	}
+	legacyID, _ := res.LastInsertId()
+
+	rec := doReq(t, h, http.MethodPost, "/api/printers", map[string]any{
+		"name": "Browser PDF", "driver": "browser_pdf", "enabled": true,
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create browser_pdf = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct{ Printer PrinterRecord }
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	browserID := created.Printer.ID
+
+	// Legacy network default is hidden from status and rejected on PATCH settings & account.
+	_ = srv.setSetting(t.Context(), "default_printer_id", strconv.FormatInt(legacyID, 10))
+	rec = doReq(t, h, http.MethodGet, "/api/auth/status", nil, tok)
+	var status struct {
+		DefaultPrinterID  *int64             `json:"default_printer_id"`
+		AvailablePrinters []availablePrinter `json:"available_printers"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &status)
+	if status.DefaultPrinterID != nil {
+		t.Fatalf("expected nil default_printer_id when legacy printer is disallowed, got %v", *status.DefaultPrinterID)
+	}
+	if len(status.AvailablePrinters) != 1 || status.AvailablePrinters[0].ID != browserID {
+		t.Fatalf("expected only browser_pdf in available_printers, got %+v", status.AvailablePrinters)
+	}
+
+	rec = doReq(t, h, http.MethodPatch, "/api/settings", map[string]any{"default_printer_id": legacyID}, tok)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("PATCH /api/settings legacy network printer = %d, want 403", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodPatch, "/api/auth/account", map[string]any{"default_printer_id": legacyID}, tok)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("PATCH /api/auth/account legacy network printer = %d, want 403", rec.Code)
+	}
+
+	// Resolution skips disallowed legacy printer and falls back to browser_pdf.
+	if resolved := srv.resolveTargetPrinter(t.Context()); resolved == nil || resolved.ID != browserID {
+		t.Fatalf("expected fallback to browser_pdf (%d), got %+v", browserID, resolved)
+	}
+}

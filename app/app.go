@@ -34,6 +34,13 @@ type LLMConfig struct {
 	BaseURL      string
 }
 
+// DigestSchedule represents a distinct HH:MM send time and the union of active
+// weekdays (sorted unique 0..6, Sunday=0..Saturday=6) scheduled at that time.
+type DigestSchedule struct {
+	Time string
+	Days []int
+}
+
 // NotificationScheduleSnapshot summarizes the household's active digest
 // schedule for an external scheduler.
 type NotificationScheduleSnapshot struct {
@@ -41,6 +48,25 @@ type NotificationScheduleSnapshot struct {
 	ActiveUserCount int
 	EarliestDigest  string // earliest enabled HH:MM or ""
 	DigestTimes     []string
+	DigestSchedules []DigestSchedule
+}
+
+func convertScheduleSnapshot(snap notify.NotificationScheduleSnapshot) NotificationScheduleSnapshot {
+	times := make([]string, len(snap.DigestTimes))
+	copy(times, snap.DigestTimes)
+	schedules := make([]DigestSchedule, len(snap.DigestSchedules))
+	for i, s := range snap.DigestSchedules {
+		days := make([]int, len(s.Days))
+		copy(days, s.Days)
+		schedules[i] = DigestSchedule{Time: s.Time, Days: days}
+	}
+	return NotificationScheduleSnapshot{
+		Timezone:        snap.Timezone,
+		ActiveUserCount: snap.ActiveUserCount,
+		EarliestDigest:  snap.EarliestDigest,
+		DigestTimes:     times,
+		DigestSchedules: schedules,
+	}
 }
 
 // Config configures an embedded Itemized instance.
@@ -214,12 +240,7 @@ func New(cfg Config) (*Instance, error) {
 	if cfg.OnNotificationPrefsChanged != nil {
 		hook := cfg.OnNotificationPrefsChanged
 		srv.OnNotificationPrefsChanged = func(ctx context.Context, snap notify.NotificationScheduleSnapshot) {
-			hook(ctx, NotificationScheduleSnapshot{
-				Timezone:        snap.Timezone,
-				ActiveUserCount: snap.ActiveUserCount,
-				EarliestDigest:  snap.EarliestDigest,
-				DigestTimes:     snap.DigestTimes,
-			})
+			hook(ctx, convertScheduleSnapshot(snap))
 		}
 	}
 
@@ -249,12 +270,7 @@ func (i *Instance) NotificationSchedule(ctx context.Context) (NotificationSchedu
 	if err != nil {
 		return NotificationScheduleSnapshot{}, err
 	}
-	return NotificationScheduleSnapshot{
-		Timezone:        snap.Timezone,
-		ActiveUserCount: snap.ActiveUserCount,
-		EarliestDigest:  snap.EarliestDigest,
-		DigestTimes:     snap.DigestTimes,
-	}, nil
+	return convertScheduleSnapshot(snap), nil
 }
 
 // UserCount returns the number of local accounts in the instance database.

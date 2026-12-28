@@ -34,12 +34,17 @@ export function isBareUuid(raw: string): boolean {
 
 export function qrPathFromScanResolution(resolved: ScanResolution): string | null {
   switch (resolved.kind) {
-    case "item":
-      return `/go/i/${resolved.item.id}`;
+    case "item": {
+      const params = new URLSearchParams({ item: String(resolved.item.id) });
+      if (resolved.item.consumed_on_date) {
+        params.set("notice", "item_already_consumed");
+      }
+      return `/products/${resolved.item.product_id}?${params.toString()}`;
+    }
     case "product":
-      return `/go/p/${resolved.product.id}`;
+      return `/products/${resolved.product.id}`;
     case "location":
-      return `/go/l/${resolved.location.id}`;
+      return `/locations/${resolved.location.id}`;
     default:
       return null;
   }

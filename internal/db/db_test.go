@@ -2,8 +2,10 @@ package db
 
 import (
 	"database/sql"
+	"io/fs"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -1759,6 +1761,370 @@ func TestDisableDueDateMigration(t *testing.T) {
 	}
 }
 
+func TestMigration026PrinterRotation(t *testing.T) {
+	now := NowUTC()
+
+	// 1. Fresh DB defaults rotation to 0 and enforces CHECK (rotation IN (0, 90, 180, 270)).
+	conn, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open fresh DB: %v", err)
+	}
+	defer conn.Close()
+
+	res, err := conn.Exec(`
+		INSERT INTO printers (name, driver, endpoint, created_at, updated_at)
+		VALUES ('Default Rot', 'browser_pdf', '', ?, ?)
+	`, now, now)
+	if err != nil {
+		t.Fatalf("insert default rotation printer: %v", err)
+	}
+	defID, _ := res.LastInsertId()
+	var rot int
+	if err := conn.QueryRow(`SELECT rotation FROM printers WHERE id = ?`, defID).Scan(&rot); err != nil {
+		t.Fatalf("select default rotation: %v", err)
+	}
+	if rot != 0 {
+		t.Fatalf("expected default rotation 0, got %d", rot)
+	}
+
+	for _, deg := range []int{0, 90, 180, 270} {
+		if _, err := conn.Exec(`
+			INSERT INTO printers (name, driver, endpoint, rotation, created_at, updated_at)
+			VALUES (?, 'browser_pdf', '', ?, ?, ?)
+		`, "Rot "+string(rune('0'+deg/90)), deg, now, now); err != nil {
+			t.Fatalf("insert valid rotation %d failed: %v", deg, err)
+		}
+	}
+	for _, bad := range []int{45, -90, 360} {
+		if _, err := conn.Exec(`
+			INSERT INTO printers (name, driver, endpoint, rotation, created_at, updated_at)
+			VALUES ('Bad Rot', 'browser_pdf', '', ?, ?, ?)
+		`, bad, now, now); err == nil {
+			t.Fatalf("expected CHECK violation for rotation %d", bad)
+		}
+	}
+
+	// 2. Upgraded DB defaults pre-existing printers to rotation 0.
+	dbPath := filepath.Join(t.TempDir(), "rotation_upgrade.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	if err != nil {
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && e.Name() != "026_printer_rotation.sql" {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	for _, m := range names {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+
+	res, err = rawDB.Exec(`
+		INSERT INTO printers (name, driver, endpoint, label_width_mm, label_height_mm, dpi, media_type, auto_detect_media, created_at, updated_at)
+		VALUES ('Legacy QL', 'brother_ql_tcp', '192.168.1.50:9100', 62, 100, 300, 'continuous', 0, ?, ?)
+	`, now, now)
+	if err != nil {
+		t.Fatalf("seed legacy printer: %v", err)
+	}
+	legacyID, _ := res.LastInsertId()
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 026 failed: %v", err)
+	}
+	if err := rawDB.QueryRow(`SELECT rotation FROM printers WHERE id = ?`, legacyID).Scan(&rot); err != nil {
+		t.Fatalf("query migrated rotation: %v", err)
+	}
+	if rot != 0 {
+		t.Fatalf("expected migrated rotation=0, got %d", rot)
+	}
+}
+
+func TestMigration027UserDefaultPrinter(t *testing.T) {
+	now := NowUTC()
+
+	conn, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open fresh DB: %v", err)
+	}
+	defer conn.Close()
+
+	res, err := conn.Exec(`
+		INSERT INTO users (email, password_hash, role, created_at, updated_at)
+		VALUES ('u@example.com', 'hash', 'member', ?, ?)
+	`, now, now)
+	if err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	userID, _ := res.LastInsertId()
+
+	var defaultPrinter sql.NullInt64
+	if err := conn.QueryRow(`SELECT default_printer_id FROM users WHERE id = ?`, userID).Scan(&defaultPrinter); err != nil {
+		t.Fatalf("select default_printer_id: %v", err)
+	}
+	if defaultPrinter.Valid {
+		t.Fatalf("expected NULL default_printer_id by default, got %d", defaultPrinter.Int64)
+	}
+
+	res, err = conn.Exec(`
+		INSERT INTO printers (name, driver, endpoint, created_at, updated_at)
+		VALUES ('Kitchen', 'browser_pdf', '', ?, ?)
+	`, now, now)
+	if err != nil {
+		t.Fatalf("insert printer: %v", err)
+	}
+	printerID, _ := res.LastInsertId()
+
+	if _, err := conn.Exec(`UPDATE users SET default_printer_id = ? WHERE id = ?`, printerID, userID); err != nil {
+		t.Fatalf("set user default_printer_id: %v", err)
+	}
+
+	// Deleting the referenced printer clears users.default_printer_id via ON DELETE SET NULL.
+	if _, err := conn.Exec(`DELETE FROM printers WHERE id = ?`, printerID); err != nil {
+		t.Fatalf("delete printer: %v", err)
+	}
+	if err := conn.QueryRow(`SELECT default_printer_id FROM users WHERE id = ?`, userID).Scan(&defaultPrinter); err != nil {
+		t.Fatalf("re-select default_printer_id: %v", err)
+	}
+	if defaultPrinter.Valid {
+		t.Fatalf("expected NULL default_printer_id after printer deletion, got %d", defaultPrinter.Int64)
+	}
+}
+
+func TestMigration028PerDigestSchedules(t *testing.T) {
+	now := NowUTC()
+
+	rawDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer rawDB.Close()
+	rawDB.SetMaxOpenConns(1)
+	if err := applyPragmas(rawDB); err != nil {
+		t.Fatalf("apply pragmas: %v", err)
+	}
+	if _, err := rawDB.Exec(`
+		CREATE TABLE schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		)
+	`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+
+	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	if err != nil {
+		t.Fatalf("read migrations: %v", err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "028_per_digest_schedules.sql" {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	for _, m := range names {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+
+	res, err := rawDB.Exec(`
+		INSERT INTO users (email, password_hash, role, created_at, updated_at)
+		VALUES ('legacy@example.com', 'hash', 'admin', ?, ?)
+	`, now, now)
+	if err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	userID, _ := res.LastInsertId()
+
+	if _, err := rawDB.Exec(`
+		INSERT INTO notification_preferences (
+			user_id, digest_time, expiration_enabled, shopping_list_enabled,
+			expiration_last_sent_date, updated_at
+		) VALUES (?, '09:45', 1, 0, '2026-12-25', ?)
+	`, userID, now); err != nil {
+		t.Fatalf("seed legacy notification_preferences: %v", err)
+	}
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 028 failed: %v", err)
+	}
+
+	var expTime, shopTime, expDays, shopDays string
+	var expEnabled, shopEnabled int
+	var expLastSent sql.NullString
+	if err := rawDB.QueryRow(`
+		SELECT expiration_digest_time, shopping_list_digest_time,
+		       expiration_days, shopping_list_days,
+		       expiration_enabled, shopping_list_enabled, expiration_last_sent_date
+		FROM notification_preferences WHERE user_id = ?
+	`, userID).Scan(&expTime, &shopTime, &expDays, &shopDays, &expEnabled, &shopEnabled, &expLastSent); err != nil {
+		t.Fatalf("query migrated row: %v", err)
+	}
+
+	if expTime != "09:45" || shopTime != "09:45" {
+		t.Fatalf("migrated times = (%q, %q), want (09:45, 09:45)", expTime, shopTime)
+	}
+	if expDays != "[0,1,2,3,4,5,6]" || shopDays != "[0,1,2,3,4,5,6]" {
+		t.Fatalf("migrated days = (%q, %q), want [0,1,2,3,4,5,6]", expDays, shopDays)
+	}
+	if expEnabled != 1 || shopEnabled != 0 {
+		t.Fatalf("migrated enabled = (%d, %d), want (1, 0)", expEnabled, shopEnabled)
+	}
+	if !expLastSent.Valid || expLastSent.String != "2026-12-25" {
+		t.Fatalf("migrated expiration_last_sent_date = %v, want 2026-12-25", expLastSent)
+	}
+
+	rows, err := rawDB.Query(`PRAGMA table_info(notification_preferences)`)
+	if err != nil {
+		t.Fatalf("pragma table_info: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, colType string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			t.Fatalf("scan table_info: %v", err)
+		}
+		if name == "digest_time" {
+			t.Fatalf("legacy digest_time column should have been dropped")
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate table_info: %v", err)
+	}
+}
+
+func TestMigration029PartialStockTracking(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "partial-stock.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer rawDB.Close()
+
+	if _, err := rawDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	if err != nil {
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var pre029 []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && e.Name() < "029_" {
+			pre029 = append(pre029, e.Name())
+		}
+	}
+	sort.Strings(pre029)
+
+	now := NowUTC()
+	for _, m := range pre029 {
+		body, err := migrationsFS.ReadFile("migrations/" + m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(string(body)); err != nil {
+			t.Fatalf("exec %s: %v", m, err)
+		}
+		if _, err := rawDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m, now); err != nil {
+			t.Fatalf("record %s: %v", m, err)
+		}
+	}
+
+	res, err := rawDB.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Staples', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	catID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO locations (name, is_freezer, created_at, updated_at) VALUES ('Pantry', 0, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatalf("insert location: %v", err)
+	}
+	locID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO products (name, category_id, default_location_id, created_at, updated_at) VALUES ('Flour', ?, ?, ?, ?)`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert legacy product: %v", err)
+	}
+	prodID, _ := res.LastInsertId()
+	res, err = rawDB.Exec(`INSERT INTO items (product_id, location_id, created_at, updated_at) VALUES (?, ?, ?, ?)`, prodID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert legacy item: %v", err)
+	}
+	itemID, _ := res.LastInsertId()
+
+	if err := Migrate(rawDB); err != nil {
+		t.Fatalf("Migrate 029 failed: %v", err)
+	}
+
+	var track int
+	var lead sql.NullInt64
+	if err := rawDB.QueryRow(`SELECT track_partial_stock, replenish_lead_days FROM products WHERE id = ?`, prodID).Scan(&track, &lead); err != nil {
+		t.Fatalf("query migrated product: %v", err)
+	}
+	if track != 0 || lead.Valid {
+		t.Fatalf("expected defaults track=0 lead=NULL, got track=%d lead=%+v", track, lead)
+	}
+
+	var remPct sql.NullInt64
+	var remUpd sql.NullString
+	if err := rawDB.QueryRow(`SELECT remaining_percent, remaining_updated_at FROM items WHERE id = ?`, itemID).Scan(&remPct, &remUpd); err != nil {
+		t.Fatalf("query migrated item: %v", err)
+	}
+	if remPct.Valid || remUpd.Valid {
+		t.Fatalf("expected defaults remaining_percent=NULL remaining_updated_at=NULL, got %+v %+v", remPct, remUpd)
+	}
+
+	// Valid updates succeed.
+	if _, err := rawDB.Exec(`UPDATE products SET track_partial_stock = 1, replenish_lead_days = 7 WHERE id = ?`, prodID); err != nil {
+		t.Fatalf("valid product update failed: %v", err)
+	}
+	for _, validPct := range []int{1, 50, 100} {
+		if _, err := rawDB.Exec(`UPDATE items SET remaining_percent = ?, remaining_updated_at = '2026-12-26' WHERE id = ?`, validPct, itemID); err != nil {
+			t.Fatalf("valid remaining_percent=%d failed: %v", validPct, err)
+		}
+	}
+
+	// Invalid CHECK values fail.
+	for _, badLead := range []int{0, -2} {
+		if _, err := rawDB.Exec(`UPDATE products SET replenish_lead_days = ? WHERE id = ?`, badLead, prodID); err == nil {
+			t.Fatalf("expected CHECK violation for replenish_lead_days=%d", badLead)
+		}
+	}
+	for _, badPct := range []int{0, -1, 101} {
+		if _, err := rawDB.Exec(`UPDATE items SET remaining_percent = ? WHERE id = ?`, badPct, itemID); err == nil {
+			t.Fatalf("expected CHECK violation for remaining_percent=%d", badPct)
+		}
+	}
+}
 func TestLegacyMemberEmailSelfSetBackfill(t *testing.T) {
 	rawDB, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "legacy-email.db"))
 	if err != nil {
@@ -1835,3 +2201,4 @@ func TestLegacyMemberEmailSelfSetBackfill(t *testing.T) {
 		t.Fatalf("new member email_self_set = %d, want 0", newMemberSelfSet)
 	}
 }
+

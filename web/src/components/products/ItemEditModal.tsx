@@ -31,6 +31,7 @@ import {
   PriceEntryMode,
   resolvePriceDraftOnBlur,
 } from "../../utils/currency";
+import { BulkFieldRow } from "../BulkFieldRow";
 import { HierarchyCreateInput, HierarchySelect } from "../HierarchySelect";
 import {
   EMPTY_MEASUREMENT,
@@ -52,7 +53,8 @@ type EditFieldKey =
   | "store_id"
   | "price_cents"
   | "notes"
-  | "measurement";
+  | "measurement"
+  | "remaining_percent";
 
 interface FieldConsensus<T> {
   mixed: boolean;
@@ -87,6 +89,7 @@ interface ItemEditModalProps {
   useItemNames?: boolean;
   useItemMeasurements?: boolean;
   disableDueDate?: boolean;
+  trackPartialStock?: boolean;
   defaultMeasurement?: MeasurementDraft;
   variants: Variant[];
   locations: Location[];
@@ -107,6 +110,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   useItemNames = false,
   useItemMeasurements = false,
   disableDueDate = false,
+  trackPartialStock = false,
   defaultMeasurement,
   variants,
   locations,
@@ -151,41 +155,43 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
     anyItemHasMeasurement ||
     initial.measC.mixed ||
     Boolean(defaultMeasurement?.type);
-  const [itemMeasurement, setItemMeasurement] = useState<MeasurementDraft>(() => {
+  const initialItemMeasurement: MeasurementDraft = useMemo(() => {
     if (initial.measC.mixed) return { ...EMPTY_MEASUREMENT };
     if (initial.measDraft.type && initial.measDraft.unit) return initial.measDraft;
     if (useItemMeasurements && defaultMeasurement?.type && defaultMeasurement.unit) {
       return { ...defaultMeasurement, value: "" };
     }
     return { ...EMPTY_MEASUREMENT };
-  });
-  const [itemName, setItemName] = useState<string>(() =>
-    initial.nameC.mixed ? "" : initial.nameC.value
-  );
-  const [variantId, setVariantId] = useState<number | null>(() =>
-    initial.varC.mixed ? null : initial.varC.value
-  );
-  const [locationId, setLocationId] = useState<number | null>(() =>
-    initial.locC.mixed ? null : initial.locC.value
-  );
-  const [purchasedOn, setPurchasedOn] = useState<string>(() =>
-    initial.purchC.mixed ? "" : initial.purchC.value
-  );
-  const [openedOn, setOpenedOn] = useState<string>(() =>
-    initial.openC.mixed ? "" : initial.openC.value
-  );
-  const [dueOn, setDueOn] = useState<string>(() =>
-    initial.dueC.mixed ? "" : initial.dueC.value
-  );
-  const [storeId, setStoreId] = useState<number | null>(() =>
-    initial.storeC.mixed ? null : initial.storeC.value
-  );
-  const [priceInput, setPriceInput] = useState<string>(() =>
-    initial.priceC.mixed ? "" : minorUnitsToInputString(initial.priceC.value, currencyCode)
-  );
+  }, [initial.measC.mixed, initial.measDraft, useItemMeasurements, defaultMeasurement]);
+  const initialItemName = initial.nameC.mixed ? "" : initial.nameC.value;
+  const initialVariantSelection = initial.varC.mixed
+    ? "__varies__"
+    : initial.varC.value != null
+      ? String(initial.varC.value)
+      : "";
+  const initialLocationId = initial.locC.mixed ? null : initial.locC.value;
+  const initialPurchasedOn = initial.purchC.mixed ? "" : initial.purchC.value;
+  const initialOpenedOn = initial.openC.mixed ? "" : initial.openC.value;
+  const initialDueOn = initial.dueC.mixed ? "" : initial.dueC.value;
+  const initialStoreId = initial.storeC.mixed ? null : initial.storeC.value;
+  const initialPriceInput = initial.priceC.mixed
+    ? ""
+    : minorUnitsToInputString(initial.priceC.value, currencyCode);
+  const initialNotes = initial.notesC.mixed ? "" : initial.notesC.value;
+
+  const [itemMeasurement, setItemMeasurement] = useState<MeasurementDraft>(initialItemMeasurement);
+  const [itemName, setItemName] = useState<string>(initialItemName);
+  const [variantSelection, setVariantSelection] = useState<string>(initialVariantSelection);
+  const [locationId, setLocationId] = useState<number | null>(initialLocationId);
+  const [purchasedOn, setPurchasedOn] = useState<string>(initialPurchasedOn);
+  const [openedOn, setOpenedOn] = useState<string>(initialOpenedOn);
+  const [dueOn, setDueOn] = useState<string>(initialDueOn);
+  const [storeId, setStoreId] = useState<number | null>(initialStoreId);
+  const [priceInput, setPriceInput] = useState<string>(initialPriceInput);
   const [priceMode, setPriceMode] = useState<PriceEntryMode>("each");
-  const [notes, setNotes] = useState<string>(() =>
-    initial.notesC.mixed ? "" : initial.notesC.value
+  const [notes, setNotes] = useState<string>(initialNotes);
+  const [remainingPercent, setRemainingPercent] = useState<string>(() =>
+    !isBulk && items[0]?.remaining_percent != null ? String(items[0].remaining_percent) : ""
   );
 
   const [dirtyFields, setDirtyFields] = useState<Set<EditFieldKey>>(() => new Set());
@@ -223,6 +229,62 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
       next.add(key);
       return next;
     });
+  };
+
+  const restoreField = (key: EditFieldKey) => {
+    switch (key) {
+      case "name":
+        setItemName(initialItemName);
+        break;
+      case "variant_id":
+        setVariantSelection(initialVariantSelection);
+        break;
+      case "location_id":
+        setLocationId(initialLocationId);
+        break;
+      case "purchased_on_date":
+        setPurchasedOn(initialPurchasedOn);
+        break;
+      case "opened_on_date":
+        setOpenedOn(initialOpenedOn);
+        break;
+      case "due_on_date":
+        setDueOn(initialDueOn);
+        break;
+      case "store_id":
+        setStoreId(initialStoreId);
+        break;
+      case "price_cents":
+        setPriceInput(initialPriceInput);
+        setPriceMode("each");
+        break;
+      case "notes":
+        setNotes(initialNotes);
+        break;
+      case "measurement":
+        setItemMeasurement(initialItemMeasurement);
+        break;
+      case "remaining_percent":
+        setRemainingPercent(
+          !isBulk && items[0]?.remaining_percent != null ? String(items[0].remaining_percent) : ""
+        );
+        break;
+    }
+  };
+
+  const setFieldChecked = (key: EditFieldKey, nextChecked: boolean) => {
+    setDirtyFields((prev) => {
+      const next = new Set(prev);
+      if (nextChecked) {
+        next.add(key);
+      } else {
+        next.delete(key);
+      }
+      return next;
+    });
+    if (!nextChecked) {
+      restoreField(key);
+    }
   };
 
   useEffect(() => {
@@ -301,7 +363,11 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
       fields.name = trimmed || null;
     }
     if (dirtyFields.has("variant_id")) {
-      fields.variant_id = variantId;
+      if (variantSelection === "__varies__") {
+        setErrorMsg(t("bulk.selectValueError", { field: t("items.editModal.variant") }));
+        return;
+      }
+      fields.variant_id = variantSelection ? Number(variantSelection) : null;
     }
     if (dirtyFields.has("location_id")) {
       if (!locationId) {
@@ -355,6 +421,18 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
     if (dirtyFields.has("measurement")) {
       Object.assign(fields, measurementToPayload(itemMeasurement));
     }
+    if (!isBulk && trackPartialStock && dirtyFields.has("remaining_percent")) {
+      if (remainingPercent.trim() === "") {
+        fields.remaining_percent = null;
+      } else {
+        const parsedPct = Number(remainingPercent);
+        if (!Number.isInteger(parsedPct) || parsedPct < 1 || parsedPct > 100) {
+          setErrorMsg(t("items.editModal.invalidRemainingPercent"));
+          return;
+        }
+        fields.remaining_percent = parsedPct;
+      }
+    }
     if (hasCFChanges) {
       const cfSerialized = serializeCustomFieldsDraft(scopedItemFields, cfDraft, cfDirtyKeys);
       if (cfSerialized.error) {
@@ -402,13 +480,13 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
   const title = isBulk
     ? t("items.editModal.titleBulk", { count: items.length })
     : t("items.editModal.titleSingle");
-  const mixedNameUntouched = initial.nameC.mixed && !dirtyFields.has("name");
-  const mixedVariantUntouched = initial.varC.mixed && !dirtyFields.has("variant_id");
-  const mixedLocationUntouched = initial.locC.mixed && !dirtyFields.has("location_id");
-  const mixedStoreUntouched = initial.storeC.mixed && !dirtyFields.has("store_id");
-  const mixedPriceUntouched = initial.priceC.mixed && !dirtyFields.has("price_cents");
-  const mixedNotesUntouched = initial.notesC.mixed && !dirtyFields.has("notes");
-  const mixedMeasurementUntouched = initial.measC.mixed && !dirtyFields.has("measurement");
+  const mixedNameUntouched = isBulk && initial.nameC.mixed && !dirtyFields.has("name");
+  const mixedLocationUntouched = isBulk && initial.locC.mixed && !dirtyFields.has("location_id");
+  const mixedStoreUntouched = isBulk && initial.storeC.mixed && !dirtyFields.has("store_id");
+  const mixedPriceUntouched = isBulk && initial.priceC.mixed && !dirtyFields.has("price_cents");
+  const mixedNotesUntouched = isBulk && initial.notesC.mixed && !dirtyFields.has("notes");
+  const mixedMeasurementUntouched = isBulk && initial.measC.mixed && !dirtyFields.has("measurement");
+  const isMeasurementEmpty = !itemMeasurement.type && !itemMeasurement.unit && !itemMeasurement.value;
 
   return (
     <ModalSheet
@@ -453,10 +531,11 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
           )}
 
           {showItemName && (
-            <div className="block text-xs text-slate-600 dark:text-slate-400">
-              <div className="mb-1 flex items-center justify-between gap-1">
-                <span>{t("items.editModal.itemNameLabel")}</span>
-                {(itemName !== "" || mixedNameUntouched) && (
+            <BulkFieldRow
+              isBulk={isBulk}
+              label={t("items.editModal.itemNameLabel")}
+              labelRight={
+                !isBulk && itemName !== "" ? (
                   <button
                     type="button"
                     aria-label={t("items.editModal.clearItemNameAria")}
@@ -468,8 +547,19 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                   >
                     {t("common.clear")}
                   </button>
-                )}
-              </div>
+                ) : undefined
+              }
+              checked={dirtyFields.has("name")}
+              onCheckedChange={(c) => setFieldChecked("name", c)}
+              checkboxAriaLabel={t("bulk.applyFieldAria", { label: t("items.editModal.itemNameLabel") })}
+              hint={
+                isBulk && dirtyFields.has("name") && itemName.trim() === "" ? (
+                  <span className="block text-[11px] text-amber-700 dark:text-amber-300">
+                    {t("bulk.willClear")}
+                  </span>
+                ) : undefined
+              }
+            >
               <input
                 type="text"
                 aria-label={t("items.editModal.editItemNameAria")}
@@ -480,54 +570,59 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                 }}
                 placeholder={
                   mixedNameUntouched
-                    ? t("items.editModal.mixedUnchanged")
+                    ? t("bulk.varies")
                     : t("items.editModal.itemNamePlaceholder")
                 }
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500"
               />
-              {dirtyFields.has("name") && itemName.trim() === "" && initial.nameC.mixed && (
-                <span className="mt-0.5 block text-[11px] text-amber-700 dark:text-amber-300">
-                  {t("items.editModal.willBeCleared")}
-                </span>
-              )}
-            </div>
+            </BulkFieldRow>
           )}
 
           {variants.length > 0 && (
-            <label className="block text-xs text-slate-600 dark:text-slate-400">
-              {t("items.editModal.variant")}
+            <BulkFieldRow
+              isBulk={isBulk}
+              label={t("items.editModal.variant")}
+              checked={dirtyFields.has("variant_id")}
+              onCheckedChange={(c) => setFieldChecked("variant_id", c)}
+              checkboxAriaLabel={t("bulk.applyFieldAria", { label: t("items.editModal.variant") })}
+            >
               <select
                 aria-label={t("items.editModal.editVariantAria")}
-                value={
-                  mixedVariantUntouched
-                    ? "__mixed__"
-                    : variantId != null
-                      ? String(variantId)
-                      : ""
-                }
+                value={variantSelection}
                 onChange={(e) => {
                   const val = e.target.value;
-                  if (val === "__mixed__") return;
+                  if (val === "__varies__") return;
                   markDirty("variant_id");
-                  setVariantId(val ? Number(val) : null);
+                  setVariantSelection(val);
                 }}
-                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                className={`h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950 ${
+                  variantSelection === "__varies__"
+                    ? "text-slate-400 dark:text-slate-500"
+                    : "text-slate-900 dark:text-white"
+                }`}
               >
-                {mixedVariantUntouched && (
-                  <option value="__mixed__">{t("items.editModal.mixedUnchanged")}</option>
+                {variantSelection === "__varies__" && (
+                  <option value="__varies__">{t("bulk.varies")}</option>
                 )}
-                <option value="">{t("common.none")}</option>
+                <option value="" className="text-slate-900 dark:text-white">
+                  {t("common.none")}
+                </option>
                 {variants.map((v) => (
-                  <option key={v.id} value={String(v.id)}>
+                  <option key={v.id} value={String(v.id)} className="text-slate-900 dark:text-white">
                     {v.name}
                   </option>
                 ))}
               </select>
-            </label>
+            </BulkFieldRow>
           )}
 
-          <div className="block text-xs text-slate-600 dark:text-slate-400">
-            <div className="mb-1">{t("items.editModal.location")}</div>
+          <BulkFieldRow
+            isBulk={isBulk}
+            label={t("items.editModal.location")}
+            checked={dirtyFields.has("location_id")}
+            onCheckedChange={(c) => setFieldChecked("location_id", c)}
+            checkboxAriaLabel={t("bulk.applyFieldAria", { label: t("items.editModal.location") })}
+          >
             <HierarchySelect
               items={locations}
               value={locationId}
@@ -536,13 +631,13 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                 markDirty("location_id");
                 setLocationId(id);
               }}
-              placeholder={mixedLocationUntouched ? t("items.editModal.mixedUnchanged") : t("items.editModal.selectLocation")}
+              placeholder={mixedLocationUntouched ? t("bulk.varies") : t("items.editModal.selectLocation")}
               ariaLabel={t("items.editModal.editLocationAria")}
               onCreate={onCreateLocation}
               createEntityLabel={t("productForm.createLocationLabel")}
               showFreezerOption
             />
-          </div>
+          </BulkFieldRow>
 
           <div className={`grid grid-cols-1 gap-3 ${disableDueDate ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
             {(
@@ -574,14 +669,16 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                   : []),
               ] as const
             ).map((f) => {
-              const isDirty = dirtyFields.has(f.key);
-              const isMixedUntouched = f.mixed && !isDirty;
-              const isCleared = isDirty && f.value === "";
+              const isChecked = dirtyFields.has(f.key);
+              const isMixedUntouched = isBulk && f.mixed && !isChecked;
+              const willClear = isBulk && isChecked && f.value === "";
               return (
-                <div key={f.key} className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-                  <div className="mb-1 flex items-center justify-between gap-1">
-                    <span>{f.label}</span>
-                    {(f.value !== "" || isMixedUntouched) && (
+                <BulkFieldRow
+                  key={f.key}
+                  isBulk={isBulk}
+                  label={f.label}
+                  labelRight={
+                    !isBulk && f.value !== "" ? (
                       <button
                         type="button"
                         aria-label={t("items.editModal.clearFieldAria", { label: f.label })}
@@ -593,8 +690,23 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                       >
                         {t("common.clear")}
                       </button>
-                    )}
-                  </div>
+                    ) : undefined
+                  }
+                  checked={isChecked}
+                  onCheckedChange={(c) => setFieldChecked(f.key, c)}
+                  checkboxAriaLabel={t("bulk.applyFieldAria", { label: f.label })}
+                  hint={
+                    isMixedUntouched ? (
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        {t("bulk.varies")}
+                      </span>
+                    ) : willClear ? (
+                      <span className="block text-[11px] text-amber-700 dark:text-amber-300">
+                        {t("bulk.willClear")}
+                      </span>
+                    ) : undefined
+                  }
+                >
                   <input
                     type="date"
                     aria-label={f.label}
@@ -605,31 +717,83 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                     }}
                     className="block h-10 w-full min-w-0 max-w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
-                  {isMixedUntouched && (
-                    <span className="mt-0.5 block text-[11px] text-slate-500 dark:text-slate-400">
-                      {t("items.editModal.mixedUnchanged")}
-                    </span>
-                  )}
-                  {isCleared && f.mixed && (
-                    <span className="mt-0.5 block text-[11px] text-amber-700 dark:text-amber-300">
-                      {t("items.editModal.willBeCleared")}
-                    </span>
-                  )}
-                </div>
+                </BulkFieldRow>
               );
             })}
           </div>
 
-          {showMeasurement && (
-            <div className="space-y-1">
+          {!isBulk && trackPartialStock && (
+            <div className="space-y-1.5 rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                <label
+                  htmlFor="item-edit-remaining-percent"
+                  className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                >
+                  {t("items.editModal.remainingPercent")}
+                </label>
+                {remainingPercent !== "" && (
+                  <button
+                    type="button"
+                    aria-label={t("items.editModal.clearRemainingPercentAria")}
+                    onClick={() => {
+                      markDirty("remaining_percent");
+                      setRemainingPercent("");
+                    }}
+                    className="text-[11px] font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
+                  >
+                    {t("common.clear")}
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  id="item-edit-remaining-percent"
+                  type="range"
+                  min={1}
+                  max={100}
+                  step={1}
+                  aria-label={t("items.editModal.remainingPercentAria")}
+                  value={remainingPercent !== "" ? Math.max(1, Math.min(100, Number(remainingPercent) || 100)) : 100}
+                  onChange={(e) => {
+                    markDirty("remaining_percent");
+                    setRemainingPercent(e.target.value);
+                  }}
+                  className="h-1.5 flex-1 cursor-pointer accent-indigo-600"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  step={1}
+                  placeholder="—"
+                  aria-label={t("items.editModal.remainingPercentInputAria")}
+                  value={remainingPercent}
+                  onChange={(e) => {
+                    markDirty("remaining_percent");
+                    setRemainingPercent(e.target.value);
+                  }}
+                  className="w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+              {!items[0]?.opened_on_date && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t("items.editModal.remainingPercentAutoOpenHint")}
+                </p>
+              )}
+            </div>
+          )}
+
+          {showMeasurement && (
+            <BulkFieldRow
+              isBulk={isBulk}
+              alignTop
+              label={
+                <span className="font-medium text-slate-700 dark:text-slate-300">
                   {t("items.editModal.itemMeasurement")}
                 </span>
-                {(itemMeasurement.type ||
-                  itemMeasurement.unit ||
-                  itemMeasurement.value ||
-                  mixedMeasurementUntouched) && (
+              }
+              labelRight={
+                !isBulk && !isMeasurementEmpty ? (
                   <button
                     type="button"
                     aria-label={t("items.editModal.clearMeasurementAria")}
@@ -641,13 +805,23 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                   >
                     {t("common.clear")}
                   </button>
-                )}
-              </div>
-              {mixedMeasurementUntouched && (
-                <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                  {t("items.editModal.mixedUnchanged")}
-                </span>
-              )}
+                ) : undefined
+              }
+              checked={dirtyFields.has("measurement")}
+              onCheckedChange={(c) => setFieldChecked("measurement", c)}
+              checkboxAriaLabel={t("bulk.applyFieldAria", { label: t("items.editModal.itemMeasurement") })}
+              hint={
+                mixedMeasurementUntouched ? (
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                    {t("bulk.varies")}
+                  </span>
+                ) : isBulk && dirtyFields.has("measurement") && isMeasurementEmpty ? (
+                  <span className="block text-[11px] text-amber-700 dark:text-amber-300">
+                    {t("bulk.willClear")}
+                  </span>
+                ) : undefined
+              }
+            >
               <MeasurementFields
                 value={itemMeasurement}
                 onChange={(next) => {
@@ -658,14 +832,15 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                 ariaPrefix={t("items.editModal.measurementAriaPrefix")}
                 defaultOpen
               />
-            </div>
+            </BulkFieldRow>
           )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-              <div className="mb-1 flex items-center justify-between gap-1">
-                <span>{t("items.editModal.store")}</span>
-                {(storeId != null || mixedStoreUntouched) && (
+            <BulkFieldRow
+              isBulk={isBulk}
+              label={t("items.editModal.store")}
+              labelRight={
+                !isBulk && storeId != null ? (
                   <button
                     type="button"
                     aria-label={t("items.editModal.clearStoreAria")}
@@ -677,13 +852,24 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                   >
                     {t("common.clear")}
                   </button>
-                )}
-              </div>
+                ) : undefined
+              }
+              checked={dirtyFields.has("store_id")}
+              onCheckedChange={(c) => setFieldChecked("store_id", c)}
+              checkboxAriaLabel={t("bulk.applyFieldAria", { label: t("items.editModal.store") })}
+              hint={
+                isBulk && dirtyFields.has("store_id") && storeId == null ? (
+                  <span className="block text-[11px] text-amber-700 dark:text-amber-300">
+                    {t("bulk.willClear")}
+                  </span>
+                ) : undefined
+              }
+            >
               <StoreSelect
                 ariaLabel={t("items.editModal.editStoreAria")}
                 stores={stores}
                 value={storeId}
-                placeholder={mixedStoreUntouched ? t("items.editModal.mixedUnchanged") : t("items.editModal.noStore")}
+                placeholder={mixedStoreUntouched ? t("bulk.varies") : t("items.editModal.noStore")}
                 onChange={(id) => {
                   markDirty("store_id");
                   setStoreId(id);
@@ -691,23 +877,19 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                 onStoreCreated={onStoreCreated}
                 className="h-10 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               />
-              {dirtyFields.has("store_id") && storeId == null && initial.storeC.mixed && (
-                <span className="mt-0.5 block text-[11px] text-amber-700 dark:text-amber-300">
-                  {t("items.editModal.willBeCleared")}
-                </span>
-              )}
-            </div>
+            </BulkFieldRow>
 
-            <div className="block min-w-0 text-xs text-slate-600 dark:text-slate-400">
-              <div className="mb-1 flex items-center justify-between gap-1">
-                <span>
-                  {priceMode === "total"
-                    ? t("items.editModal.totalPriceLabel", { currency: currencyCode })
-                    : priceMode === "unit"
-                      ? t("items.editModal.unitPriceLabel", { currency: currencyCode, unit: unitLabel })
-                      : t("items.editModal.itemPriceLabel", { currency: currencyCode })}
-                </span>
-                {(priceInput !== "" || mixedPriceUntouched) && (
+            <BulkFieldRow
+              isBulk={isBulk}
+              label={
+                priceMode === "total"
+                  ? t("items.editModal.totalPriceLabel", { currency: currencyCode })
+                  : priceMode === "unit"
+                    ? t("items.editModal.unitPriceLabel", { currency: currencyCode, unit: unitLabel })
+                    : t("items.editModal.itemPriceLabel", { currency: currencyCode })
+              }
+              labelRight={
+                !isBulk && priceInput !== "" ? (
                   <button
                     type="button"
                     aria-label={t("items.editModal.clearPriceAria")}
@@ -719,8 +901,50 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                   >
                     {t("common.clear")}
                   </button>
-                )}
-              </div>
+                ) : undefined
+              }
+              checked={dirtyFields.has("price_cents")}
+              onCheckedChange={(c) => setFieldChecked("price_cents", c)}
+              checkboxAriaLabel={t("bulk.applyFieldAria", {
+                label: t("items.editModal.itemPriceLabel", { currency: currencyCode }),
+              })}
+              hint={
+                <>
+                  {derivedUnitMinor !== null && priceMode === "total" && (
+                    <span
+                      data-testid="edit-derived-unit-price"
+                      className="block text-[11px] text-slate-600 dark:text-slate-300"
+                    >
+                      {t("items.editModal.derivedTotalPrice", {
+                        price: formatMinorUnits(derivedUnitMinor, currencyCode),
+                        count: items.length,
+                      })}
+                    </span>
+                  )}
+                  {derivedUnitMinor !== null &&
+                    priceMode === "unit" &&
+                    parsedPriceDraft !== null &&
+                    parsedPriceDraft !== "invalid" && (
+                      <span
+                        data-testid="edit-derived-unit-price"
+                        className="block text-[11px] text-slate-600 dark:text-slate-300"
+                      >
+                        {t("items.editModal.derivedUnitPrice", {
+                          price: formatMinorUnits(derivedUnitMinor, currencyCode),
+                          value: itemMeasurement.value.trim(),
+                          unit: unitLabel,
+                          unitPrice: formatMinorUnits(parsedPriceDraft, currencyCode),
+                        })}
+                      </span>
+                    )}
+                  {isBulk && dirtyFields.has("price_cents") && priceInput.trim() === "" && (
+                    <span className="block text-[11px] text-amber-700 dark:text-amber-300">
+                      {t("bulk.willClear")}
+                    </span>
+                  )}
+                </>
+              }
+            >
               <div className="flex items-stretch gap-1.5">
                 <input
                   type="text"
@@ -756,7 +980,7 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                   }}
                   placeholder={
                     mixedPriceUntouched
-                      ? t("items.editModal.mixedUnchanged")
+                      ? t("bulk.varies")
                       : getCurrencyMinorUnits(currencyCode) === 0
                         ? t("items.editModal.pricePlaceholderZeroMinor")
                         : t("items.editModal.pricePlaceholder")
@@ -780,7 +1004,12 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                           type="button"
                           role="radio"
                           aria-checked={selected}
-                          onClick={() => setPriceMode(mode)}
+                          onClick={() => {
+                            setPriceMode(mode);
+                            if (priceInput.trim() !== "") {
+                              markDirty("price_cents");
+                            }
+                          }}
                           className={`inline-flex h-full items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
                             selected
                               ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
@@ -798,45 +1027,15 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                   </div>
                 )}
               </div>
-              {derivedUnitMinor !== null && priceMode === "total" && (
-                <span
-                  data-testid="edit-derived-unit-price"
-                  className="mt-1 block text-[11px] text-slate-600 dark:text-slate-300"
-                >
-                  {t("items.editModal.derivedTotalPrice", {
-                    price: formatMinorUnits(derivedUnitMinor, currencyCode),
-                    count: items.length,
-                  })}
-                </span>
-              )}
-              {derivedUnitMinor !== null &&
-                priceMode === "unit" &&
-                parsedPriceDraft !== null &&
-                parsedPriceDraft !== "invalid" && (
-                  <span
-                    data-testid="edit-derived-unit-price"
-                    className="mt-1 block text-[11px] text-slate-600 dark:text-slate-300"
-                  >
-                    {t("items.editModal.derivedUnitPrice", {
-                      price: formatMinorUnits(derivedUnitMinor, currencyCode),
-                      value: itemMeasurement.value.trim(),
-                      unit: unitLabel,
-                      unitPrice: formatMinorUnits(parsedPriceDraft, currencyCode),
-                    })}
-                  </span>
-                )}
-              {dirtyFields.has("price_cents") && priceInput === "" && initial.priceC.mixed && (
-                <span className="mt-0.5 block text-[11px] text-amber-700 dark:text-amber-300">
-                  {t("items.editModal.willBeCleared")}
-                </span>
-              )}
-            </div>
+            </BulkFieldRow>
           </div>
 
-          <div className="block text-xs text-slate-600 dark:text-slate-400">
-            <div className="mb-1 flex items-center justify-between gap-1">
-              <span>{t("common.notes")}</span>
-              {(notes !== "" || mixedNotesUntouched) && (
+          <BulkFieldRow
+            isBulk={isBulk}
+            alignTop
+            label={t("common.notes")}
+            labelRight={
+              !isBulk && notes !== "" ? (
                 <button
                   type="button"
                   aria-label={t("items.editModal.clearNotesAria")}
@@ -848,8 +1047,19 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                 >
                   {t("common.clear")}
                 </button>
-              )}
-            </div>
+              ) : undefined
+            }
+            checked={dirtyFields.has("notes")}
+            onCheckedChange={(c) => setFieldChecked("notes", c)}
+            checkboxAriaLabel={t("bulk.applyFieldAria", { label: t("common.notes") })}
+            hint={
+              isBulk && dirtyFields.has("notes") && notes.trim() === "" ? (
+                <span className="block text-[11px] text-amber-700 dark:text-amber-300">
+                  {t("bulk.willClear")}
+                </span>
+              ) : undefined
+            }
+          >
             <textarea
               rows={3}
               aria-label={t("items.editModal.editNotesAria")}
@@ -859,18 +1069,11 @@ export const ItemEditModal: React.FC<ItemEditModalProps> = ({
                 setNotes(e.target.value);
               }}
               placeholder={
-                mixedNotesUntouched
-                  ? t("items.editModal.mixedUnchanged")
-                  : t("items.editModal.notesPlaceholder")
+                mixedNotesUntouched ? t("bulk.varies") : t("items.editModal.notesPlaceholder")
               }
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500"
             />
-            {dirtyFields.has("notes") && notes.trim() === "" && initial.notesC.mixed && (
-              <span className="mt-0.5 block text-[11px] text-amber-700 dark:text-amber-300">
-                {t("items.editModal.willBeCleared")}
-              </span>
-            )}
-          </div>
+          </BulkFieldRow>
 
           {!isBulk && scopedItemFields.length > 0 && (
             <div

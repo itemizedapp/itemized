@@ -18,11 +18,11 @@ The web application SHALL provide a dedicated **`Store Layouts`** management scr
 - **THEN** the category moves to the target position in the list (auto-scrolling the modal when dragged near the top or bottom edge) and saving persists the new `sort_order` sequence in one store-layout API request while keeping existing Up/Down buttons functional
 
 ### Requirement: Unified Shopping workspace with Store Layout view organizer
-The system SHALL provide a single `/shopping` workspace organized into three independent, household-shared tabs (**`List`**, **`In Cart`**, **`Put Away`**) using `h-9` segmented tab buttons matching Inventory's mobile status pill height without requiring shopping sessions or trip creation. On the **`List`** tab only (placed directly below the workspace tabs, and hidden on `In Cart` and `Put Away`), a single-row `@container` toolbar matching Inventory's `min-h-[38px] rounded-xl` toolbar SHALL pair the Store selector (`All Stores` default zero-setup view plus saved Store Layouts, persisted via URL/`localStorage`), a gear control (`Manage Store Layouts` linking to `/shopping/stores`, collapsing to icon-only on narrow `< 540px` viewports), and the primary solid-indigo **`+ Add to List`** button (`Plus` icon, collapsing to icon-only on narrow `< 540px` viewports) without a duplicate desktop `Scan to Cart` button on `List`. On `List`, users SHALL be able to add products via inline **`+ Add to List`**, stage remaining needed units with defaults (`details_confirmed = false`) via an outlined secondary **`Quick +N`** button (where `N = max(1, needed_quantity - in_cart_quantity)`) calling `POST /api/shopping/cart`, open the upfront **`Add to Cart`** modal (`details_confirmed = true`) via the primary solid-indigo **`Add to Cart`** button on the right, temporarily hide items via an icon-only `Hide for now` button (`EyeOff`) aligned in every card's top-right header (without a separate `Trash2` remove icon) with undo in a collapsible `Hidden for now` section, or adjust each item's `needed_quantity` directly on the card via a cohesive `Need` stepper (`- [qty] +` matching `In Cart`'s `Ready` card stepper). `List` cards SHALL display read-only status/reason badges on the bottom-left—an amber `Min need N` badge (when `min_needed_quantity > 0`, with a tooltip showing `minimum_value` and `in_stock_count`) or a neutral `Manually added` badge (when `min_needed_quantity = 0`) alongside any `X in cart` badge—and place the `Need` stepper in the bottom-right action cluster immediately before `Quick +N` (when uncaptured) and `Add to Cart`, matching the right-aligned quantity stepper placement on `In Cart` `Ready` cards. On narrow mobile viewports (`< sm`), the bottom section SHALL stack into two wrap-safe rows—badges on the left paired with the right-aligned `Need` stepper on the upper row, and `Quick +N` / `Add to Cart` right-aligned on the lower row—so controls never overflow card bounds, while collapsing into a single horizontal bottom row on `sm+` viewports. Users SHALL be able to increase `needed_quantity` on any `List` card (including captured cards) and decrease it down to the low-stock replenishment floor (`max(0, minimum_value - in_stock_count)`), with `-` disabled at a positive floor and stepping a manual-only item (`floor = 0`) from `1` to `0` removing it from the list (clearing its manual flag, `shopping_list_quantity`, and staged `In Cart` entries). Once an item's cart quantity meets its `needed_quantity`, `List` SHALL keep it visible crossed off (`line-through`, muted emerald styling), keep the `Need` stepper visible and adjustable on the right so bumping `needed_quantity` above `in_cart_quantity` un-crosses the card and restores `Quick +N`, omit the `Quick +N` button while captured, and demote `Add to Cart` to secondary outlined styling. Across all three tabs, cards SHALL use consistent two-tier `rounded-2xl` bottom-aligned layouts, toolbar action buttons (`Add to List`, `Clear Cart`, `Reprint Labels`, and desktop workflow actions) SHALL share cohesive `min-h-[38px] rounded-xl` sizing/placement, status/error notifications SHALL use app-consistent floating bottom toasts, and empty states SHALL use dashed transparent placeholders (`border-dashed`, no card background) with **`Scan Item to Cart`** as the leftmost button on `List` and `In Cart`.
+The system SHALL provide a single `/shopping` workspace organized into three independent, household-shared tabs (**`List`**, **`In Cart`**, **`Put Away`**) using `h-9` segmented tab buttons matching Inventory's mobile status pill height without requiring shopping sessions or trip creation. On the **`List`** tab only (placed directly below the workspace tabs, and hidden on `In Cart` and `Put Away`), a single-row `@container` toolbar matching Inventory's `min-h-[38px] rounded-xl` toolbar SHALL pair the Store selector (`All Stores` default zero-setup view plus saved Store Layouts, persisted via URL/`localStorage`), a gear control (`Manage Store Layouts` linking to `/shopping/stores`, collapsing to icon-only on narrow `< 540px` viewports), and the primary solid-indigo **`+ Add to List`** button (`Plus` icon, collapsing to icon-only on narrow `< 540px` viewports) without a duplicate desktop `Scan to Cart` button on `List`. On `List`, users SHALL be able to add products via inline **`+ Add to List`**, stage remaining needed units with defaults (`details_confirmed = false`) via an outlined secondary **`Quick +N`** button (where `N = max(1, needed_quantity - in_cart_quantity)`) calling `POST /api/shopping/cart`, open the upfront **`Add to Cart`** modal (`details_confirmed = true`) via the primary solid-indigo **`Add to Cart`** button on the right, temporarily hide items via an icon-only `Hide for now` button (`EyeOff`) aligned in every card's top-right header (without a separate `Trash2` remove icon) with undo in a collapsible `Hidden for now` section, or adjust each item's `needed_quantity` directly on the card via a cohesive `Need` stepper (`- [qty] +` matching `In Cart`'s `Ready` card stepper). `List` cards SHALL display read-only status/reason badges on the bottom-left—an amber `Min need N` badge (when `min_needed_quantity > 0`, with a tooltip showing `minimum_value` and `in_stock_count`) or a neutral `Manually added` badge (when `min_needed_quantity = 0`) alongside any `X in cart` badge—and place the `Need` stepper in the bottom-right action cluster immediately before `Quick +N` and `Add to Cart`, matching the right-aligned quantity stepper placement on `In Cart` `Ready` cards. On narrow mobile viewports (`< sm`), the bottom section SHALL stack into two wrap-safe rows—badges on the left paired with the right-aligned `Need` stepper on the upper row, and `Quick +N` / `Add to Cart` right-aligned on the lower row—so controls never overflow card bounds, while collapsing into a single horizontal bottom row on `sm+` viewports. Users SHALL be able to increase `needed_quantity` on any active `List` card (including partially-staged cards) and decrease it down to the low-stock replenishment floor (`max(0, minimum_value - in_stock_count)`), with `-` disabled at a positive floor and stepping a manual-only item (`floor = 0`) from `1` to `0` removing it from the list (clearing its manual flag, `shopping_list_quantity`, and staged `In Cart` entries). Once an item's cart quantity meets or exceeds its `needed_quantity` (`in_cart_quantity >= needed_quantity`), `GET /api/shopping` and the `List` tab SHALL omit the item from `List` (and omit its category group when no uncaptured items remain in that category, as well as omitting captured items from `Hidden for now`) and decrement the `List` tab badge count. Items with partial cart progress (`0 < in_cart_quantity < needed_quantity`) SHALL remain visible on `List` with `X in cart`, the `Need` stepper, `Quick +N`, and primary `Add to Cart` until fulfilled. Removing a cart entry or reducing its cart quantity below `needed_quantity` SHALL return the item to `List` across connected devices via SSE. Across all three tabs, cards SHALL use consistent two-tier `rounded-2xl` bottom-aligned layouts, toolbar action buttons (`Add to List`, `Clear Cart`, `Reprint Labels`, and desktop workflow actions) SHALL share cohesive `min-h-[38px] rounded-xl` sizing/placement, status/error notifications SHALL use app-consistent floating bottom toasts, and empty states SHALL use dashed transparent placeholders (`border-dashed`, no card background) with **`Scan Item to Cart`** as the leftmost button on `List` and `In Cart`. When `List` has no uncaptured items while `In Cart` contains one or more entries, `List` SHALL show a cart-aware empty state message with **`Scan Item to Cart`** leftmost alongside **`View In Cart`** (switching to the `In Cart` tab) and **`+ Add to List`**.
 
 #### Scenario: Zero-setup All Stores view and Store Layout switching
 - **WHEN** a user opens `/shopping` with `All Stores` selected (or no Store Layout configured)
-- **THEN** all non-hidden shopping list products appear grouped by category without starting a session
+- **THEN** all non-hidden, uncaptured shopping list products appear grouped by category without starting a session
 - **AND** selecting a saved Store Layout reorders categories by aisle and hides excluded categories while preserving the same `In Cart` and `Put Away` queues
 
 #### Scenario: Store bar New Store button uses solid secondary styling
@@ -37,19 +37,24 @@ The system SHALL provide a single `/shopping` workspace organized into three ind
 - **WHEN** a product has `minimum_value = 4` and `in_stock_count = 1` (needed = 3), and `quantity = 1` is in `In Cart`
 - **THEN** the `List` tab displays `Min need 3` and `1 in cart` on the bottom-left and the `Need` stepper set to `3` on the bottom-right ahead of outlined **`Quick +2`** and solid-indigo **`Add to Cart`**, keeping the product active
 - **AND** clicking **`Quick +2`** sends `POST /api/shopping/cart` for `quantity = 2` with `details_confirmed = false` without overwriting existing cart entries
-- **AND** once `in_cart_quantity` reaches `3`, the product's title is crossed off (`line-through`) with muted emerald card styling, keeps `Min need 3` and `3 in cart` on the left and the `Need` stepper visible at `3` on the right ahead of a secondary outlined `Add to Cart` action while hiding `Quick +N` and decrementing the `List` tab badge count
+- **AND** once `in_cart_quantity` reaches `3`, the product disappears from `List` (along with its category section if it was the last remaining item in that category) and decrements the `List` tab badge count rather than remaining crossed off in place
+
+#### Scenario: Removing or reducing a cart item returns it to List
+- **WHEN** a product is fulfilled in `In Cart` (`needed_quantity = 2`, `in_cart_quantity = 2`, omitted from `List`) and a user removes the cart entry or reduces its quantity to `1` in `In Cart`
+- **THEN** the product reappears on `List` (showing `1 in cart` and **`Quick +1`** if partially staged, or its full `needed_quantity` if removed), increments the `List` tab badge count by 1, and propagates to connected devices via SSE
 
 #### Scenario: Bumping needed quantity on a captured card un-crosses it
-- **WHEN** a `List` card is captured (`needed_quantity = 2`, `in_cart_quantity = 2`, crossed off) and the user clicks `+` on its `Need` stepper
-- **THEN** `needed_quantity` updates to `3`, the card un-crosses and returns to active styling, **`Quick +1`** reappears, and the `List` tab badge count increments by 1
+- **WHEN** a product is fulfilled in `In Cart` (`needed_quantity = 2`, `in_cart_quantity = 2`, omitted from `List`) and `PATCH /api/shopping/list/{productId}` raises `needed_quantity` to `3`
+- **THEN** the product reappears on `List` as an active uncaptured card showing `2 in cart` and **`Quick +1`**, and the `List` tab badge count increments by 1
 
 #### Scenario: Primary Add to Cart on List opens upfront details modal
 - **WHEN** a user clicks the primary **`Add to Cart`** button on an uncaptured `List` card with `Need 2` and `0 in cart`
-- **THEN** the upfront `Add <Item> to Cart` modal opens with `Quantity` pre-filled to `2` (or `max(1, needed_quantity - in_cart_quantity)` when partially staged, or `1` when already captured) and submitting stages a `details_confirmed = true` entry directly in `Ready`
+- **THEN** the upfront `Add <Item> to Cart` modal opens with `Quantity` pre-filled to `2` (or `max(1, needed_quantity - in_cart_quantity)` when partially staged) and submitting stages a `details_confirmed = true` entry directly in `Ready`
 
 #### Scenario: Hiding and restoring an item for now
 - **WHEN** a user clicks the icon-only `Hide for now` button on a product in `List`
 - **THEN** it moves into a collapsible `Hidden for now` section without altering `manually_added_to_shopping_list` or `shopping_list_quantity`, and clicking `Restore` returns it to `List`
+- **AND** if a hidden item becomes fulfilled in `In Cart` (`in_cart_quantity >= needed_quantity`), it is omitted from `Hidden for now` while captured
 
 #### Scenario: Removing a manually added item from List
 - **WHEN** a product on `List` has `manually_added_to_shopping_list = true` and is not low stock (`minimum_value` is null or `in_stock_count >= minimum_value`)
@@ -67,12 +72,16 @@ The system SHALL provide a single `/shopping` workspace organized into three ind
 - **THEN** `DELETE /api/store-layouts/{id}` succeeds with HTTP 200 and connected clients fall back to `All Stores` without losing `In Cart` or `Put Away` items
 
 #### Scenario: Empty-state placeholders match inventory empty views with Scan Item to Cart leftmost
-- **WHEN** the `List`, `In Cart`, or `Put Away` tab has no items to display
+- **WHEN** the `List`, `In Cart`, or `Put Away` tab has no items to display (and for `List`, `In Cart` is also empty)
 - **THEN** the placeholder container uses a dashed border (`border-dashed`) with no opaque background color
 - **AND** `List` and `In Cart` place **`Scan Item to Cart`** as the leftmost action button (ahead of `Add to List` and `Browse List`, respectively)
 
+#### Scenario: Cart-aware empty state when all list items are in cart
+- **WHEN** the `List` tab has no remaining uncaptured items while `In Cart` contains one or more entries
+- **THEN** `List` renders the dashed transparent placeholder with a cart-aware message indicating that everything on the shopping list is in the cart, **`Scan Item to Cart`** as the leftmost action button, **`View In Cart`** (which switches to the `In Cart` tab), and **`+ Add to List`**
+
 ### Requirement: Real-time household shopping synchronization via SSE
-The system SHALL stream household-wide shopping updates over `GET /api/shopping/events` using Go stdlib HTTP streaming so all connected devices stay synchronized across `List` dismissals, `In Cart` mutations, `Put Away` transfers, Store Layout edits, and `/api/shopping-list` integration calls.
+The system SHALL stream household-wide shopping updates over `GET /api/shopping/events` using Go stdlib HTTP streaming so all connected devices stay synchronized across `List` dismissals, `In Cart` mutations, `Put Away` transfers, Store Layout edits, item partial-level (`remaining_percent`) updates, and `/api/shopping-list` integration calls.
 
 #### Scenario: Cart or Home Assistant mutation propagates across devices
 - **WHEN** Device A or an external integration mutates `In Cart` or `/api/shopping-list`
@@ -81,6 +90,10 @@ The system SHALL stream household-wide shopping updates over `GET /api/shopping/
 #### Scenario: Checkout commit and Put Away transfer propagate across devices
 - **WHEN** Device A commits `In Cart` or transfers items in `Put Away`
 - **THEN** connected devices receive the SSE event and immediately update their `In Cart` and `Put Away` tabs
+
+#### Scenario: Partial stock level change propagates to Shopping clients
+- **WHEN** Device A updates `remaining_percent` on a tracked item causing the product to enter or leave projected-stock replenishment
+- **THEN** the server emits `shopping_updated` on `/api/shopping/events` and connected `/shopping` clients refresh automatically
 
 ### Requirement: Unified cart staging with auto-merge on scan
 Both 1-tap `Quick +N` (`POST /api/shopping/cart` with `details_confirmed = false`) and upfront `Add to Cart` modal or `Scan / Action` `Purchase -> Add to Cart` (`details_confirmed = true`) SHALL write to household-wide `shopping_cart_items` without creating inventory items or printing labels yet. Confirming a scanned/full-form `Add to Cart` submission for a product with unreviewed (`details_confirmed = false`) cart row(s) SHALL auto-merge by replacing or decrementing unreviewed quantity rather than creating duplicates. Users SHALL also be able to remove entries or clear all entries via `Clear Cart`.
@@ -241,7 +254,7 @@ Each `shopping_cart_items` entry SHALL include a `going_to_freezer` boolean defa
 - **THEN** only one commit succeeds and prints labels, and the second receives HTTP 409
 
 ### Requirement: Adjustable shopping list needed quantity
-The system SHALL persist an optional `shopping_list_quantity` on products and expose `PATCH /api/shopping/list/{productId}` accepting `{ "needed_quantity": N }` (`0..500`), enforcing `N >= max(0, minimum_value - in_stock_count)` and broadcasting updates on `/api/shopping/events`.
+The system SHALL persist an optional `shopping_list_quantity` on products and expose `PATCH /api/shopping/list/{productId}` accepting `{ "needed_quantity": N }` (`0..500`), enforcing `N >= projected_shortage` (where `projected_shortage` equals `max(0, minimum_value - projected_stock)` when partial-stock auto-replenish applies, or `max(0, minimum_value - in_stock_count)` otherwise) and broadcasting updates on `/api/shopping/events`.
 
 #### Scenario: Setting needed quantity above low-stock shortage persists and updates Quick +N
 - **WHEN** a product has `minimum_value = 3`, `in_stock_count = 1`, and a client sends `PATCH /api/shopping/list/{productId}` with `{ "needed_quantity": 4 }`
@@ -255,6 +268,10 @@ The system SHALL persist an optional `shopping_list_quantity` on products and ex
 
 #### Scenario: Rejecting needed quantity below the low-stock floor or above max batch quantity
 - **WHEN** a product has `minimum_value = 3`, `in_stock_count = 1` (`min_needed_quantity = 2`), and a client sends `PATCH /api/shopping/list/{productId}` with `{ "needed_quantity": 1 }` (or `0`, or `501`)
+- **THEN** the server rejects the request with HTTP 422 without modifying `shopping_list_quantity` or `shopping_cart_items`
+
+#### Scenario: Rejecting needed quantity below a depleting floor
+- **WHEN** a tracked product has `minimum_value = 2`, `in_stock_count = 2`, `projected_stock = 0` (`min_needed_quantity = 2` from projected depletion), and a client sends `PATCH /api/shopping/list/{productId}` with `{ "needed_quantity": 1 }`
 - **THEN** the server rejects the request with HTTP 422 without modifying `shopping_list_quantity` or `shopping_cart_items`
 
 #### Scenario: Stepping a manual-only item to 0 removes it from the list
@@ -416,3 +433,14 @@ When `receipt_scan_enabled` is `true` and `In Cart` contains at least one item, 
 #### Scenario: Cart modals display historical price reference while editing shelf price
 - **WHEN** a user opens **Add to Cart** or **Edit Cart Item** for a product with `last_price_cents: 399` (`"Costco"`) and `lowest_price_cents: 349` (`"Aldi"`)
 - **THEN** the price field displays a muted reference line showing the last paid and lowest recorded prices alongside their stores
+
+### Requirement: Forecasted depletion replenishment badge on Shopping List cards
+When a `/shopping` `List` item includes a `depletion_forecast` (and `reason` is `"depleting"`, or a tracked opened item is forecasted to run out within `replenish_lead_days`), `GET /api/shopping` SHALL return `depletion_forecast` (`estimated_remaining_percent`, `estimated_depletion_date`, `days_until_depletion`) and `List` cards SHALL render a concise replenishment indicator (e.g., `"Est. empty in 5d · ~20% left"`, or `"Est. empty today · ~0% left"` when `days_until_depletion <= 0`) alongside existing status badges. When a `depleting` item is cleared by an upward `remaining_percent` update (and is neither manual, quantity-overridden, nor physically low stock), connected `/shopping` clients SHALL remove it from `List` automatically upon receiving the SSE update.
+
+#### Scenario: Depleting product displays forecast indicator on /shopping List card
+- **WHEN** a tracked product is auto-added to `/shopping` because its opened item is forecasted to deplete in `5` days with `~20%` remaining
+- **THEN** the `List` card renders the depletion indicator (`"Est. empty in 5d · ~20% left"`) and enforces `min_needed_quantity` equal to `projected_shortage`
+
+#### Scenario: Raising remaining percentage removes depleting item from /shopping via SSE
+- **WHEN** a user on `/products/:id` increases `remaining_percent` so the opened item's `estimated_depletion_date` moves past `today + replenish_lead_days`
+- **THEN** the server broadcasts `shopping_updated` on `/api/shopping/events` and connected `/shopping` views immediately remove the product from `List` and decrement the `List` badge count

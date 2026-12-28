@@ -2293,15 +2293,31 @@ describe("ProductDetailPage responsive layout and variant/barcode management", (
       expect(dock).toHaveTextContent("Clear (2)");
       fireEvent.click(within(dock).getByRole("button", { name: "Edit" }));
 
-      // Multi-item ItemEditModal: Total mode divides across 2 items, untouched fields stay omitted
+      // Multi-item ItemEditModal: Total mode divides across 2 items, checkboxes control applied fields
       const editModal = screen.getByTestId("item-edit-modal");
       expect(within(editModal).getByRole("heading", { name: "Edit 2 Items" })).toBeInTheDocument();
-      expect(within(editModal).getByLabelText("Edit notes")).toHaveAttribute("placeholder", "Multiple values (unchanged)");
+      expect(within(editModal).getByLabelText("Edit notes")).toHaveAttribute("placeholder", "Varies");
+      const priceCheckbox = within(editModal).getByRole("checkbox", { name: "Apply Item Price (USD)" });
+      const notesCheckbox = within(editModal).getByRole("checkbox", { name: "Apply Notes" });
+      const storeCheckbox = within(editModal).getByRole("checkbox", { name: "Apply Store" });
+      expect(priceCheckbox).not.toBeChecked();
+      expect(notesCheckbox).not.toBeChecked();
+      expect(storeCheckbox).not.toBeChecked();
+      expect(within(editModal).queryByRole("button", { name: "Clear Notes" })).not.toBeInTheDocument();
+
+      // Edit Store -> auto-checks; uncheck -> restores Varies and omits from payload
+      fireEvent.click(storeCheckbox);
+      expect(storeCheckbox).toBeChecked();
+      fireEvent.click(storeCheckbox);
+      expect(storeCheckbox).not.toBeChecked();
 
       fireEvent.click(within(editModal).getByRole("radio", { name: "Total" }));
       fireEvent.change(within(editModal).getByLabelText("Edit total price"), { target: { value: "10.00" } });
+      expect(priceCheckbox).toBeChecked();
       expect(within(editModal).getByTestId("edit-derived-unit-price")).toHaveTextContent("= $5.00 each (÷ 2)");
-      fireEvent.click(within(editModal).getByRole("button", { name: "Clear Notes" }));
+      // Check blank Notes box to clear across selected items
+      fireEvent.click(notesCheckbox);
+      expect(within(editModal).getByText("Will clear")).toBeInTheDocument();
       fireEvent.click(within(editModal).getByRole("button", { name: "Save Changes (2)" }));
 
       await waitFor(() => expect(bulkUpdateBody).not.toBeNull());
@@ -3223,11 +3239,11 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
     });
   }
 
-  function renderDetail() {
+  function renderDetail(initialEntry = "/products/1") {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
       <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={["/products/1"]}>
+        <MemoryRouter initialEntries={[initialEntry]}>
           <Routes>
             <Route path="/products/:id" element={<ProductDetailPage />} />
           </Routes>
@@ -4018,5 +4034,318 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
       volume_value: null,
       volume_unit: null,
     });
+  });
+
+  it("highlights and scrolls to an in-stock item when opened with ?item=<id>", async () => {
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    const response = {
+      ...MOCK_PRODUCT_RESPONSE,
+      items: [
+        { ...MOCK_PRODUCT_RESPONSE.items[0], id: 42, name: "Scanned Jar" },
+        { ...MOCK_PRODUCT_RESPONSE.items[0], id: 43, name: "Other Jar" },
+      ],
+    };
+    const fetchMock = vi.fn();
+    mockBaseFetch(response, fetchMock);
+
+    renderDetail("/products/1?item=42");
+    const desktopRow = await screen.findByTestId("item-desktop-row-42");
+    const mobileCard = screen.getByTestId("item-mobile-card-42");
+    expect(screen.queryByRole("columnheader", { name: "Level" })).not.toBeInTheDocument();
+    expect(desktopRow).toHaveAttribute("data-highlighted", "true");
+    expect(desktopRow.className).toContain("ring-indigo-500/70");
+    expect(mobileCard).toHaveAttribute("data-highlighted", "true");
+    expect(mobileCard.className).toContain("ring-indigo-500/60");
+    expect(screen.getByTestId("item-desktop-row-43")).not.toHaveAttribute("data-highlighted");
+    expect(screen.getByTestId("item-mobile-card-43")).not.toHaveAttribute("data-highlighted");
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+  });
+
+  it("auto-expands Consumed History, highlights the item, scrolls, and shows toast for consumed ?item=<id>&notice=item_already_consumed", async () => {
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    const response = {
+      ...MOCK_PRODUCT_RESPONSE,
+      recent_consumed: [
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 42,
+          name: "Finished Jar",
+          consumed_on_date: "2026-11-20",
+          consumed_reason: "used",
+        },
+      ],
+    };
+    const fetchMock = vi.fn();
+    mockBaseFetch(response, fetchMock);
+
+    renderDetail("/products/1?item=42&notice=item_already_consumed");
+    const consumedRow = await screen.findByTestId("consumed-history-item-42");
+    expect(consumedRow).toHaveAttribute("data-highlighted", "true");
+    expect(consumedRow.className).toContain("ring-indigo-500/60");
+    expect(within(consumedRow).getByRole("button", { name: /Restore/i })).toBeInTheDocument();
+    expect(screen.getByTestId("product-detail-status-toast")).toBeInTheDocument();
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+  });
+
+  it("ignores unknown or invalid ?item query parameters without highlighting or expanding Consumed History", async () => {
+    const response = {
+      ...MOCK_PRODUCT_RESPONSE,
+      recent_consumed: [
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 77,
+          consumed_on_date: "2026-11-20",
+          consumed_reason: "used",
+        },
+      ],
+    };
+    const fetchMock = vi.fn();
+    mockBaseFetch(response, fetchMock);
+
+    const { unmount } = renderDetail("/products/1?item=999999");
+    await screen.findByTestId("consumed-history-section");
+    expect(document.querySelector('[data-highlighted="true"]')).toBeNull();
+    expect(screen.queryByTestId("consumed-history-item-77")).not.toBeInTheDocument();
+    unmount();
+
+    renderDetail("/products/1?item=abc");
+    await screen.findByTestId("consumed-history-section");
+    expect(document.querySelector('[data-highlighted="true"]')).toBeNull();
+    expect(screen.queryByTestId("consumed-history-item-77")).not.toBeInTheDocument();
+  });
+
+  it("renders partial stock controls, clamps slider to 1..100, auto-opens unopened items with Undo, and supports ItemEditModal", async () => {
+    const patches: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const response = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        track_partial_stock: true,
+        replenish_lead_days: 7,
+        depletion_forecast: {
+          estimated_remaining_percent: 45,
+          estimated_depletion_date: "2027-01-03",
+          days_until_depletion: 8,
+        },
+      },
+      items: [
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 51,
+          opened_on_date: "2026-12-10",
+          remaining_percent: 50,
+          remaining_updated_at: "2026-12-20",
+          depletion_forecast: {
+            estimated_remaining_percent: 45,
+            estimated_depletion_date: "2027-01-03",
+            days_until_depletion: 8,
+          },
+        },
+        {
+          ...MOCK_PRODUCT_RESPONSE.items[0],
+          id: 52,
+          opened_on_date: null,
+          due_on_date: "2027-06-01",
+          remaining_percent: null,
+          remaining_updated_at: null,
+          depletion_forecast: null,
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return jsonResponse({
+            initialized: true,
+            oidc_enabled: false,
+            oidc_force: false,
+            printers_enabled: false,
+            currency_code: "USD",
+            user: { id: 1, email: "a@b.c", role: "admin" },
+          });
+        }
+        if (url === "/api/products/1" && (!init?.method || init.method === "GET")) {
+          return jsonResponse(response);
+        }
+        if (url === "/api/locations") {
+          return jsonResponse({ locations: [] });
+        }
+        if (url === "/api/store-layouts") {
+          return jsonResponse({ store_layouts: [] });
+        }
+        if (url.startsWith("/api/items/") && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body));
+          patches.push({ url, body });
+          return jsonResponse({ item: { ...response.items[1], ...body } });
+        }
+        return jsonResponse({ ok: true });
+      })
+    );
+
+    renderDetail("/products/1");
+    expect(await screen.findByRole("columnheader", { name: "Level" })).toBeInTheDocument();
+    const openedDesktopRow = screen.getByTestId("item-desktop-row-51");
+    const desktopCells = openedDesktopRow.querySelectorAll("td");
+    const desktopControl = within(openedDesktopRow).getByTestId("partial-stock-51");
+    expect(desktopControl).toHaveAttribute("data-variant", "compact");
+    expect(desktopCells[1].contains(desktopControl)).toBe(false);
+    expect(desktopCells[desktopCells.length - 2].contains(desktopControl)).toBe(true);
+    const mobileCard = screen.getByTestId("item-mobile-card-51");
+    expect(within(mobileCard).getByTestId("partial-stock-51")).toHaveAttribute("data-variant", "card");
+
+    const controls = screen.getAllByTestId("partial-stock-51");
+    const firstOpenedControl = controls[0];
+    expect(within(firstOpenedControl).getByText("~45% left")).toBeInTheDocument();
+    expect(within(firstOpenedControl).getByText("Est. empty in 8d")).toBeInTheDocument();
+    const sliders = within(firstOpenedControl).getAllByRole("slider");
+    expect(sliders).toHaveLength(1);
+    const slider = sliders[0];
+    expect(slider).toHaveAttribute("min", "1");
+    expect(slider).toHaveAttribute("max", "100");
+    // No duplicate static progress bar or duplicate percentage readout beside presets.
+    expect(firstOpenedControl.querySelector('[aria-hidden="true"]')).toBeNull();
+    expect(within(firstOpenedControl).queryByText("45%")).not.toBeInTheDocument();
+    // Live top-left readout updates during drag without sending a PATCH yet.
+    fireEvent.change(slider, { target: { value: "62" } });
+    expect(within(firstOpenedControl).getByText("~62% left")).toBeInTheDocument();
+    expect(patches).toHaveLength(0);
+
+    // Clicking 75% on unopened item #52 sends PATCH remaining_percent: 75 and offers Undo restoring unopened state.
+    const unopenedControl = screen.getAllByTestId("partial-stock-52")[0];
+    fireEvent.click(within(unopenedControl).getByRole("button", { name: /Set item #52 to 75%/i }));
+    await waitFor(() =>
+      expect(patches[0]).toEqual({
+        url: "/api/items/52",
+        body: { remaining_percent: 75 },
+      })
+    );
+    const toast = await screen.findByTestId("consume-undo-toast");
+    expect(toast).toHaveTextContent("Opened today at 75% remaining.");
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(patches[1]).toEqual({
+        url: "/api/items/52",
+        body: {
+          opened_on_date: null,
+          due_on_date: "2027-06-01",
+          remaining_percent: null,
+          remaining_updated_at: null,
+        },
+      })
+    );
+
+    // Edit modal shows Remaining % field for tracked products and sends PATCH when edited.
+    const desktopRow = screen.getByTestId("item-desktop-row-51");
+    fireEvent.click(within(desktopRow).getByRole("button", { name: "Actions for item #51" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    const pctInput = within(dialog).getByLabelText("Remaining percentage value");
+    expect(pctInput).toHaveValue(50);
+    fireEvent.change(pctInput, { target: { value: "35" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+    await waitFor(() =>
+      expect(patches[2]).toEqual({
+        url: "/api/items/51",
+        body: { remaining_percent: 35 },
+      })
+    );
+  });
+
+  it("dims parent prefixes on header category, item locations, and recently consumed locations", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/products/9") {
+          return new Response(
+            JSON.stringify({
+              product: {
+                id: 9,
+                name: "Yogurt",
+                category_id: 2,
+                category_name: "Food > Dairy",
+                default_location_id: 3,
+                default_location_name: "Kitchen > Fridge",
+                default_due_days: 7,
+                use_average_for_due_date: false,
+                minimum_value: 1,
+                label_print_mode: "none",
+                in_stock_count: 1,
+                unopened_count: 1,
+                on_shopping_list: false,
+                manually_added_to_shopping_list: false,
+                disable_due_date: false,
+              },
+              items: [
+                {
+                  id: 901,
+                  product_id: 9,
+                  location_id: 3,
+                  location_name: "Kitchen > Fridge > Top Shelf",
+                  due_on_date: "2099-01-01",
+                },
+              ],
+              recent_consumed: [
+                {
+                  id: 902,
+                  product_id: 9,
+                  location_id: 4,
+                  location_name: "Kitchen > Fridge > Door",
+                  consumed_on_date: "2026-12-20",
+                  consumed_reason: "used",
+                },
+              ],
+              variants: [],
+              barcodes: [],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/auth/status") {
+          return new Response(JSON.stringify({ printers_enabled: false }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        if (url.includes("/price-history")) {
+          return new Response(JSON.stringify({ entries: [] }), { status: 200 });
+        }
+        if (url.includes("/custom-fields")) {
+          return new Response(JSON.stringify({ fields: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/9"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Yogurt");
+    const header = screen.getByTestId("product-detail-header");
+    expect(header.querySelector("span.opacity-60")?.textContent).toBe("Food > ");
+
+    const mobileCard = screen.getByTestId("item-mobile-card-901");
+    expect(mobileCard.querySelector("span.opacity-60")?.textContent).toBe("Kitchen > Fridge > ");
+
+    const desktopRow = screen.getByTestId("item-desktop-row-901");
+    expect(desktopRow.querySelector("span.opacity-60")?.textContent).toBe("Kitchen > Fridge > ");
+
+    const consumedSection = screen.getByTestId("consumed-history-section");
+    fireEvent.click(within(consumedSection).getByRole("button"));
+    expect(consumedSection.querySelector("span.opacity-60")?.textContent).toBe("Kitchen > Fridge > ");
   });
 });

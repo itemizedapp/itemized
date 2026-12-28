@@ -22,7 +22,7 @@ Itemized tracks **Items** under each **Product** so you know what expires and wh
 
 ## Views and sorting
 
-Use sidebar filters for **In Stock**, **Shopping List**, **Due Soon**, **Overdue**, and **All Items**; filter by **Location** or **Category**, or sort by **Name**, **Soonest Due**, or **Stock Count**.
+Use sidebar filters for **In Stock**, **Shopping List**, **Due Soon**, **Overdue**, and **All Items**; filter by **Location** or **Category**, or sort by **Name**, **Soonest Due**, or **Stock Count**. When a product spans multiple locations, each row lists up to two locations with a leading count badge (plus `+N more` and a full tooltip). Filtering by **Location** scopes stock counts, due dates, sorting, and quick or bulk **Open**/**Consume**/**Mark Spoiled**/**Consume All** actions to that location and its sub-locations, while keeping shopping-list alerts household-wide.
 
 ## Due-date rules
 
@@ -34,9 +34,13 @@ Product forms group all due-date controls into a single **Due Date Tracking** ca
 
 ## Managing items
 
-List rows offer one-tap **Open** (when unopened stock exists) and **Consume** with **Undo** (**Settings → Account & Preferences** → **Quick Actions** scans QR labels instead). Bulk-select products for **Consume**, **Add to List**, or **More** (**Open**, **Consume All**, **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Merge**, **Reclassify**, **Delete Product**).
+List rows offer one-tap **Open** (when unopened stock exists) and **Consume** with **Undo** (**Settings → Account & Preferences** → **Quick Actions** scans QR labels instead). Bulk-select products for **Consume**, **Add to List**, or **More** (**Open**, **Consume All**, **Mark Spoiled**, **Add to Cart**, **Remove from List**, **Edit**, **Merge**, **Reclassify**, **Delete Product**). Bulk **Edit** updates shared category, default location, due-date, replenishment, and label settings—check fields to apply (differing values show **Varies**).
 
 Open a product for metadata, **Measurement**, variants, barcodes, **Items in Stock**, **Price History**, and collapsible **Consumed History** (**Spoiled** / **Missing** badges and **Restore**). Select items for **Consume**, **Open**, **Transfer**, **Set Due Date**, **Set Variant**, **Reprint Labels**, or **Mark Spoiled**.
+
+## Partial stock tracking
+
+For slow-moving staples (flour, olive oil, detergent), enable **Track partial stock** on the product form (off by default). Itemized forecasts remaining percentage and depletion dates from past `used` open-to-consume history (normalizing compatible sizes; ignoring `spoiled`/`missing`). On **Items in Stock**, use **75%**, **50%**, **25%** presets or the `1–100%` slider to recalibrate mid-unit or cold-start before history exists; setting `%` on an unopened item opens it today with **Undo**.
 
 ## Naming items
 

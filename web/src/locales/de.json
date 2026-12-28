@@ -102,7 +102,13 @@
       "scannerCamera": "Scanner-Kamera",
       "scannerCameraDescription": "Nur dieses Gerät. Wähle Auto (mobil ein, Desktop aus), Ein (immer aktiv) oder Aus (immer aus für Bluetooth-/USB-Scanner). Der Kamera-Button bleibt verfügbar.",
       "scannerCameraAriaLabel": "Scanner-Kamera",
-      "scannerCameraSaved": "Scanner-Kamera-Einstellung für dieses Gerät gespeichert."
+      "scannerCameraSaved": "Scanner-Kamera-Einstellung für dieses Gerät gespeichert.",
+      "defaultPrinter": "Standarddrucker",
+      "defaultPrinterDescription": "Wähle den Drucker für deine Etikettendrucke, wenn mehrere Drucker eingerichtet sind.",
+      "defaultPrinterHouseholdDefault": "Haushaltsstandard ({{printer}})",
+      "defaultPrinterSaved": "Standarddrucker gespeichert.",
+      "defaultPrinterDemoNotice": "Standarddrucker lokal für diese Sitzung aktualisiert.",
+      "defaultPrinterSaveError": "Standarddrucker konnte nicht gespeichert werden"
     },
     "general": {
       "defaultLanguage": "Haushaltssprache",
@@ -285,7 +291,7 @@
       "groupsClaimPlaceholder": "groups",
       "adminGroupLabel": "Admin-Gruppe",
       "adminGroupPlaceholder": "itemized-admins",
-      "roleMappingHelp": "Benutzer mit exakt dieser Gruppe erhalten bei jedem Login die Admin-Rolle, alle anderen die Mitglieder-Rolle. Die Zugriffskontrolle bleibt beim Identitätsanbieter, und der letzte Admin wird nie herabgestuft.",
+      "roleMappingHelp": "Benutzer mit exakt dieser Gruppe erhalten bei jedem Login die Admin-Rolle, alle anderen OIDC-Benutzer die Mitglieder-Rolle. Die Zugriffskontrolle bleibt beim Identitätsanbieter, und der letzte Admin wird nie herabgestuft.",
       "saveSettings": "OIDC-Einstellungen speichern",
       "saved": "OIDC-Einstellungen gespeichert.",
       "saveError": "OIDC-Einstellungen konnten nicht gespeichert werden"
@@ -361,6 +367,8 @@
       "printerDpiAriaLabel": "Drucker-DPI",
       "dpiOption": "{{dpi}} DPI",
       "mediaTypeAriaLabel": "Medientyp",
+      "rotationAriaLabel": "Etikettendrehung",
+      "rotationOption": "{{degrees}}°",
       "mediaDieCut": "Einzeletikett",
       "mediaContinuous": "Endlosrolle",
       "savePrinter": "Drucker speichern",
@@ -373,6 +381,17 @@
       "testFailed": "Testdruck fehlgeschlagen",
       "testPrint": "Testdruck",
       "deletePrinterAriaLabel": "{{name}} löschen",
+      "defaultsTitle": "Standardeinstellungen für den Etikettendruck",
+      "defaultsDescription": "Lege den Haushaltsstandard für den Etikettenmodus neuer Produkte und den Standarddrucker bei mehreren Druckern fest.",
+      "defaultLabelModeLabel": "Standard-Etikettenmodus",
+      "defaultLabelModeDescription": "Gilt nur für neu erstellte Produkte. Bestehende Produkte behalten ihren gespeicherten Modus.",
+      "defaultLabelModeSaved": "Standard-Etikettenmodus gespeichert.",
+      "defaultLabelModeSaveError": "Standard-Etikettenmodus konnte nicht gespeichert werden",
+      "defaultPrinterLabel": "Standarddrucker des Haushalts",
+      "defaultPrinterDescription": "Wird für Mitglieder verwendet, die keinen eigenen Standarddrucker in den Kontoeinstellungen gewählt haben.",
+      "defaultPrinterSaved": "Standarddrucker des Haushalts gespeichert.",
+      "defaultPrinterSaveError": "Standarddrucker des Haushalts konnte nicht gespeichert werden",
+      "defaultBadge": "Standard",
       "designerTitle": "Etiketten-Designer",
       "entityTypes": {
         "item": "Artikel",
@@ -380,6 +399,7 @@
         "location": "Lagerort"
       },
       "livePreview": "Live-Vorschau ({{width}} × {{height}} mm @ {{dpi}} DPI)",
+      "livePreviewRotated": "Live-Vorschau ({{width}} × {{height}} mm @ {{dpi}} DPI · {{rotation}}°)",
       "previewLabelSizeAriaLabel": "Etikettengröße für Vorschau",
       "configuredPrintersGroup": "Eingerichtete Drucker",
       "sizePresetsGroup": "Größenvorlagen",
@@ -608,36 +628,9 @@
     "approve": "Genehmigen"
   },
   "qr": {
-    "dueBadge": {
-      "none": "Kein Ablaufdatum",
-      "overdue": "Abgelaufen ({{date}})",
-      "due": "Fällig {{date}}"
-    },
-    "alreadyConsumedNotice": "{{label}} wurde bereits verbraucht.",
-    "consumedUndo": "{{label}} verbraucht",
-    "consumeError": "Artikel konnte nicht verbraucht werden",
-    "markedSpoiledUndo": "Als verdorben markiert: {{label}}",
-    "markSpoiledError": "Artikel konnte nicht als verdorben markiert werden",
-    "openedUndo": "{{label}} geöffnet",
-    "printWarning": "Druckwarnung: {{warnings}}",
-    "printWarningSuffix": " (Druckwarnung: {{warnings}})",
-    "openError": "Artikel konnte nicht geöffnet werden",
-    "restoredNotice": "{{label}} wieder in den Bestand aufgenommen.",
-    "restoreError": "Artikel konnte nicht wiederhergestellt werden",
-    "undoneNotice": "Aktion rückgängig gemacht.",
-    "undoError": "Aktion konnte nicht rückgängig gemacht werden",
-    "noteSavedNotice": "Notiz gespeichert.",
-    "noteClearedNotice": "Notiz gelöscht.",
-    "saveNoteError": "Notiz konnte nicht gespeichert werden",
-    "newLocation": "neuer Lagerort",
-    "movedNotice": "{{label}} nach {{destination}} umgelagert.{{warnSuffix}}",
-    "transferError": "Artikel konnte nicht umgelagert werden",
-    "shoppingListError": "Einkaufsliste konnte nicht aktualisiert werden",
-    "quickAddNotice": "1 Einheit von {{name}} hinzugefügt.{{warnSuffix}}",
-    "addItemError": "Artikel konnte nicht hinzugefügt werden",
+    "loading": "QR-Schnellaktionen werden geladen...",
     "invalidLinkTitle": "Ungültiger QR-Link",
     "invalidLinkDescription": "Dieser QR-Link ist keine erkannte Artikel-, Produkt- oder Lagerort-Adresse.",
-    "loading": "QR-Schnellaktionen werden geladen...",
     "notFound": {
       "itemTitle": "Artikel nicht gefunden",
       "productTitle": "Produkt nicht gefunden",
@@ -645,54 +638,7 @@
       "itemDescription": "Für diesen QR-Code wurde kein passender Artikel gefunden. Er wurde möglicherweise gelöscht.",
       "productDescription": "Für diesen QR-Code wurde kein passendes Produkt gefunden. Es wurde möglicherweise gelöscht.",
       "locationDescription": "Für diesen QR-Code wurde kein passender Lagerort gefunden. Er wurde möglicherweise gelöscht."
-    },
-    "moveToLocation": "An Lagerort umlagern",
-    "selectDestinationPlaceholder": "Ziellagerort wählen...",
-    "destinationAriaLabel": "Ziellagerort für {{name}}",
-    "moving": "Lagert um...",
-    "confirmTransfer": "Umlagern bestätigen",
-    "itemQuickAction": "Artikel-Schnellaktion",
-    "noLocation": "Kein Lagerort",
-    "openedOn": "Geöffnet {{date}}",
-    "notePlaceholder": "Notiz für diesen Artikel hinzufügen...",
-    "itemNotesAriaLabel": "Artikelnotizen",
-    "saveNote": "Notiz speichern",
-    "editNote": "Notiz bearbeiten",
-    "addNote": "Notiz hinzufügen",
-    "alreadyConsumedOn": "Bereits verbraucht am <date>{{date}}</date>",
-    "reasonSpoiled": "Verdorben",
-    "reasonMissing": "Fehlt",
-    "restoring": "Stellt wieder her...",
-    "restore": "Wiederherstellen",
-    "consuming": "Verbraucht...",
-    "consume": "Verbrauchen",
-    "marking": "Markiert...",
-    "markSpoiled": "Verdorben",
-    "opening": "Öffnet...",
-    "open": "Öffnen",
-    "transfer": "Umlagern",
-    "onShoppingList": "Auf Einkaufsliste",
-    "addToShoppingList": "Auf die Liste",
-    "viewFullProduct": "Produkt öffnen",
-    "productQuickAction": "Produkt-Schnellaktion",
-    "inStockCount": "{{count}} vorrätig",
-    "consumeNext": "Nächsten verbrauchen",
-    "dueInline": " · Fällig {{date}}",
-    "outOfStock": "Nicht vorrätig — füge unten einen Artikel hinzu oder setze das Produkt auf die Einkaufsliste.",
-    "adding": "Fügt hinzu...",
-    "quickAdd": "Schnell +1",
-    "inStockItems": "Vorrätige Artikel",
-    "inStockItemsSoonest": "Vorrätige Artikel (zuerst fällige oben)",
-    "locationQuickAction": "Lagerort-Schnellaktion",
-    "freezer": "Gefrierschrank",
-    "itemCount_one": "{{count}} Artikel",
-    "itemCount_other": "{{count}} Artikel",
-    "subLocations": "Unterorte",
-    "filterItemsPlaceholder": "Artikel an diesem Lagerort filtern...",
-    "filterItemsAriaLabel": "Artikel am Lagerort filtern",
-    "noItemsStored": "Hier sind keine Artikel gelagert.",
-    "noItemsMatchFilter": "Keine Artikel entsprechen deinem Filter.",
-    "viewFullLocation": "Lagerort öffnen"
+    }
   },
   "quickSearch": {
     "moreMatchedNames": "{{names}} +{{count}} weitere",
@@ -740,7 +686,11 @@
     "sheetTitle": "Aktionen für {{count}} ausgewählte {{entity}}",
     "closeActions": "Massenaktionen schließen",
     "deselectAll": "Alle abwählen",
-    "selectAllCount": "Alle auswählen ({{count}})"
+    "selectAllCount": "Alle auswählen ({{count}})",
+    "varies": "Variiert",
+    "willClear": "Wird geleert",
+    "applyFieldAria": "{{label}} anwenden",
+    "selectValueError": "Wähle einen Wert für {{field}} aus."
   },
   "hierarchy": {
     "selectPlaceholder": "Auswählen...",
@@ -837,7 +787,10 @@
       "dueWithDate": "Fällig {{date}}",
       "nextDueWithDate": "Fällig: {{date}}",
       "needCount": "{{count}} nötig",
-      "shoppingList": "Einkaufsliste"
+      "shoppingList": "Einkaufsliste",
+      "partialLevelDays": "~{{percent}} % · {{days}} T.",
+      "partialEmptyToday": "~{{percent}} % · heute",
+      "partialLevelOnly": "~{{percent}} %"
     },
     "onboarding": {
       "welcome": "Willkommen bei itemized",
@@ -930,7 +883,9 @@
       "undo": "Rückgängig",
       "dismissErrorAria": "Fehler schließen",
       "dismissToastAria": "Hinweis schließen",
-      "dismissStatusAria": "Statusmeldung schließen"
+      "dismissStatusAria": "Statusmeldung schließen",
+      "productUpdated": "Produkt aktualisiert.",
+      "productsUpdated": "{{count}} Produkte aktualisiert."
     },
     "merge": {
       "title": "Produkte zusammenführen",
@@ -993,8 +948,38 @@
       "consumeAllMultiDescription_one": "Alle {{count}} Artikel über {{productCount}} ausgewählte Produkte hinweg verbrauchen?",
       "consumeAllMultiDescription_other": "Alle {{count}} Artikel über {{productCount}} ausgewählte Produkte hinweg verbrauchen?",
       "consumeAllConfirm": "Alle verbrauchen",
-      "consumeAllBusy": "Verbraucht..."
-    }
+      "consumeAllBusy": "Verbraucht...",
+      "consumeAllSingleLocationDescription_one": "Alle {{count}} Artikel in {{location}} für 1 ausgewähltes Produkt ({{name}}) verbrauchen?",
+      "consumeAllSingleLocationDescription_other": "Alle {{count}} Artikel in {{location}} für 1 ausgewähltes Produkt ({{name}}) verbrauchen?",
+      "consumeAllMultiLocationDescription_one": "Alle {{count}} Artikel in {{location}} über {{productCount}} ausgewählte Produkte verbrauchen?",
+      "consumeAllMultiLocationDescription_other": "Alle {{count}} Artikel in {{location}} über {{productCount}} ausgewählte Produkte verbrauchen?"
+    },
+    "inStockCountFormatted": "{{count}} auf Lager",
+    "partialStockUnitsTitle": "{{count}} physische Einheit(en) auf Lager",
+    "editModal": {
+      "titleSingle": "Produkt bearbeiten",
+      "titleBulk": "{{count}} Produkte bearbeiten",
+      "bulkHint": "Wähle die Felder aus, die für alle ausgewählten Produkte aktualisiert werden sollen.",
+      "closeAria": "Bearbeitungsdialog schließen",
+      "clearFieldAria": "{{label}} leeren",
+      "duePolicyAria": "Richtlinie für Haltbarkeitsverfolgung",
+      "dueModeDisabled": "Ablaufdaten nicht verfolgen",
+      "trackPartialStockAria": "Teilbestand verfolgen",
+      "partialStockEnabled": "Aktiviert",
+      "partialStockDisabled": "Deaktiviert",
+      "replenishLeadDaysDisabledHint": "Erfordert aktivierten Teilbestand und Mindestbestand >= 1 für alle ausgewählten Produkte.",
+      "selectCategoryError": "Wähle eine Kategorie aus.",
+      "selectLocationError": "Wähle einen Standardlagerort aus.",
+      "invalidDueDays": "Gib eine positive ganze Zahl für Haltbarkeitstage ein.",
+      "invalidPositiveDays": "{{field}} muss eine positive ganze Zahl sein.",
+      "invalidMinimumValue": "Der Mindestbestand muss eine nicht-negative ganze Zahl sein.",
+      "invalidReplenishLeadDays": "Die Nachfüllvorlaufzeit muss eine positive ganze Zahl sein.",
+      "failed": "Produkte konnten nicht aktualisiert werden.",
+      "saveChanges": "Änderungen speichern",
+      "saveChangesBulk": "{{count}} Produkte aktualisieren",
+      "duePolicyLabel": "Richtlinie"
+    },
+    "locationsMore": "+{{count}} weitere"
   },
   "productDetail": {
     "loading": "Produkt wird geladen...",
@@ -1123,7 +1108,17 @@
     "customFieldsHeading": "Eigene Felder",
     "customFieldsOptionalHeading": "Eigene Felder (Optional)",
     "customFieldAriaPrefix": "Eigenes Feld",
-    "revealSensitiveError": "Vertrauliche Werte konnten nicht angezeigt werden"
+    "revealSensitiveError": "Vertrauliche Werte konnten nicht angezeigt werden",
+    "trackPartialStock": "Teilbestand verfolgen",
+    "trackPartialStockHint": "(verbleibende % und Aufbrauchdatum bei geöffneten Einheiten schätzen)",
+    "replenishLeadDays": "Vorlaufzeit Nachbestellung (Tage)",
+    "replenishLeadDaysPlaceholder": "z. B. 7",
+    "replenishLeadDaysRequiresMin": "Setze den Mindestbestand auf 1 oder höher, um vor dem Aufbrauchen automatisch hinzuzufügen.",
+    "stockAndReplenishment": "Bestand & Nachschub",
+    "trackPartialStockDescription": "Verbleibende % und Aufbrauchdatum für geöffnete Einheiten schätzen.",
+    "minStockShortLabel": "Mindestbestand",
+    "minStockHint": "Schwellenwert für Einkaufsliste",
+    "replenishLeadDaysHint": "Tage vor vorauss. leer hinzufügen"
   },
   "items": {
     "noLocation": "Kein Lagerort",
@@ -1147,6 +1142,7 @@
     "colLocation": "Lagerort",
     "colPurchase": "Kaufdatum",
     "colDue": "Fällig",
+    "colLevel": "Füllstand",
     "reasons": {
       "spoiled": "Verdorben",
       "missing": "Fehlt"
@@ -1178,11 +1174,9 @@
     "editModal": {
       "titleSingle": "Artikel bearbeiten",
       "titleBulk": "{{count}} Artikel bearbeiten",
-      "bulkHint": "Nur geänderte oder geleerte Felder werden bei allen ausgewählten Artikeln aktualisiert.",
+      "bulkHint": "Wähle die Felder aus, die für alle ausgewählten Artikel aktualisiert werden sollen.",
       "closeAria": "Artikel-bearbeiten-Dialog schließen",
       "failed": "Änderungen konnten nicht gespeichert werden",
-      "mixedUnchanged": "Mehrere Werte (unverändert)",
-      "willBeCleared": "Wird geleert",
       "itemNameLabel": "Artikelname (Optional)",
       "clearItemNameAria": "Artikelname leeren",
       "editItemNameAria": "Artikelname bearbeiten",
@@ -1227,7 +1221,13 @@
       "customFieldsOptional": "Eigene Felder (Optional)",
       "customFieldAriaPrefix": "Eigenes Feld bearbeiten",
       "saveChanges": "Änderungen speichern",
-      "saveChangesBulk": "Änderungen speichern ({{count}})"
+      "saveChangesBulk": "Änderungen speichern ({{count}})",
+      "remainingPercent": "Restbestand %",
+      "remainingPercentAria": "Schieberegler für Restprozent",
+      "remainingPercentInputAria": "Restprozentwert",
+      "clearRemainingPercentAria": "Restprozent löschen",
+      "remainingPercentAutoOpenHint": "Das Setzen eines Prozentwerts öffnet diese Einheit heute.",
+      "invalidRemainingPercent": "Restprozent muss eine ganze Zahl zwischen 1 und 100 sein."
     }
   },
   "variants": {
@@ -1452,6 +1452,8 @@
     },
     "list": {
       "empty": "Auf deiner Einkaufsliste steht gerade nichts.",
+      "emptyAllInCart": "Alles auf deiner Einkaufsliste ist im Warenkorb.",
+      "viewInCart": "Zum Warenkorb",
       "scanItemToCart": "In Warenkorb scannen",
       "unordered": "Nicht sortiert",
       "hideForNowAria": "{{name}} vorerst ausblenden",
@@ -1471,7 +1473,9 @@
       "quickAddTitle": "Mit Standardwerten vormerken (Details fehlen)",
       "addToCart": "In Warenkorb",
       "hiddenForNow": "Vorerst ausgeblendet ({{count}})",
-      "restore": "Einblenden"
+      "restore": "Einblenden",
+      "depletingToday": "Vorauss. heute leer · ~{{percent}} % übrig",
+      "depletingInDays": "Vorauss. in {{count}} T. leer · ~{{percent}} % übrig"
     },
     "cart": {
       "clearCart": "Leeren",
@@ -1700,7 +1704,13 @@
       "variantCustomFieldAriaPrefix": "Eigenes Variantenfeld",
       "itemDetails": "Artikeldetails",
       "itemDetailsOptional": "Artikeldetails (Optional)",
-      "itemCustomFieldAriaPrefix": "Eigenes Artikelfeld"
+      "itemCustomFieldAriaPrefix": "Eigenes Artikelfeld",
+      "minStock": "Min.-Bestand",
+      "minStockAria": "Mindestbestand",
+      "trackPartialStock": "Teilbestand verfolgen",
+      "leadDays": "Vorlauftage",
+      "leadDaysAria": "Vorlaufzeit Nachbestellung in Tagen",
+      "leadDaysRequiresMin": "Setze Min.-Bestand auf 1 oder höher, um Vorlauftage zu aktivieren."
     }
   },
   "stores": {
@@ -2176,6 +2186,7 @@
     "sending": "Sendet...",
     "sendTest": "Testbenachrichtigung senden",
     "noDevices": "Noch keine Geräte angemeldet.",
+    "noDevicesWarning": "Es sind noch keine Geräte angemeldet, daher werden keine Push-Benachrichtigungen gesendet, bis du <strong>Auf diesem Gerät aktivieren</strong> auswählst (oder ein anderes Gerät anmeldest).",
     "defaultTargetLabel": "Web-Push-Gerät",
     "targetAdded": "Hinzugefügt am {{date}}",
     "targetAddedWithLastSent": "Hinzugefügt am {{date}} · Zuletzt gesendet {{lastSent}}",
@@ -2184,7 +2195,10 @@
     "expiringDescription": "Tägliche Übersicht bald ablaufender oder bereits abgelaufener Artikel (wird übersprungen, wenn keine vorliegen).",
     "shoppingListTitle": "Einkaufsliste / Niedriger Bestand",
     "shoppingListDescription": "Separate tägliche Benachrichtigung, wenn Produkte auf deiner Einkaufsliste stehen (wird übersprungen, wenn leer).",
-    "dailySendTime": "Tägliche Sendezeit",
+    "expiringSendTime": "Sendezeit für ablaufende Artikel",
+    "shoppingListSendTime": "Sendezeit für Einkaufsliste",
+    "expiringDaysLabel": "Tage für ablaufende Artikel",
+    "shoppingListDaysLabel": "Tage für Einkaufsliste",
     "serverTimezone": "Server-Zeitzone: {{timezone}}",
     "saveDigestPreferences": "Zeitplan speichern"
   },
@@ -2199,5 +2213,18 @@
     "permissionNote": "Mit der Genehmigung erhält dieser Client über MCP Zugriff auf dein Inventar. Bei jeder Autorisierung ist eine Zustimmung erforderlich.",
     "deny": "Ablehnen",
     "approve": "Genehmigen"
+  },
+  "partialStock": {
+    "estimatedLeft": "~{{percent}} % übrig",
+    "unopened": "Ungeöffnet",
+    "unopenedHint": "%-Angabe öffnet heute",
+    "emptyToday": "Vorauss. heute leer",
+    "emptyInDays": "Vorauss. in {{count}} T. leer",
+    "noForecast": "Noch keine Prognose",
+    "sliderAria": "Restprozent für Einheit #{{id}}",
+    "setPercentAria": "Einheit #{{id}} auf {{percent}} % setzen",
+    "openedAndSetToast": "Heute mit {{percent}} % Restbestand geöffnet.",
+    "updatedToast": "Auf {{percent}} % Restbestand aktualisiert.",
+    "updateError": "Restprozent konnte nicht aktualisiert werden."
   }
 }

@@ -3,7 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { ApiError, apiFetch, Category, fetchCategoryFields, invalidateInventoryQueries, Location, Product, ProductDetailResponse, usePrintersEnabled } from "../api";
+import { ApiError, apiFetch, Category, fetchCategoryFields, invalidateInventoryQueries, LabelPrintMode, Location, Product, ProductDetailResponse, useDefaultLabelPrintMode, usePrintersEnabled } from "../api";
 import {
   CustomFieldDraftMap,
   CustomFieldInputs,
@@ -29,6 +29,7 @@ export const ProductFormPage: React.FC = () => {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
+  const defaultLabelPrintMode = useDefaultLabelPrintMode();
 
   const { data: catData } = useQuery({
     queryKey: ["categories"],
@@ -57,7 +58,10 @@ export const ProductFormPage: React.FC = () => {
   const [useItemNames, setUseItemNames] = useState(false);
   const [useItemMeasurements, setUseItemMeasurements] = useState(false);
   const [minVal, setMinVal] = useState("");
-  const [printMode, setPrintMode] = useState<"per_item" | "single" | "none">("per_item");
+  const [trackPartialStock, setTrackPartialStock] = useState(false);
+  const [replenishLeadDays, setReplenishLeadDays] = useState("");
+  const [printMode, setPrintMode] = useState<LabelPrintMode>(() => defaultLabelPrintMode);
+  const printModeManuallyEditedRef = useRef(false);
   const [measurement, setMeasurement] = useState<MeasurementDraft>(EMPTY_MEASUREMENT);
   const [cfDraft, setCfDraft] = useState<CustomFieldDraftMap>({});
   const [cfDirtyKeys, setCfDirtyKeys] = useState<Set<string>>(() => new Set());
@@ -132,10 +136,18 @@ export const ProductFormPage: React.FC = () => {
       setUseItemNames(Boolean(p.use_item_names));
       setUseItemMeasurements(Boolean(p.use_item_measurements));
       setMinVal(p.minimum_value != null ? String(p.minimum_value) : "");
+      setTrackPartialStock(Boolean(p.track_partial_stock));
+      setReplenishLeadDays(p.replenish_lead_days != null ? String(p.replenish_lead_days) : "");
       setPrintMode(p.label_print_mode);
       setMeasurement(measurementFromEntity(p));
     }
   }, [existing]);
+
+  useEffect(() => {
+    if (!isEdit && !printModeManuallyEditedRef.current) {
+      setPrintMode(defaultLabelPrintMode);
+    }
+  }, [isEdit, defaultLabelPrintMode]);
 
   useEffect(() => {
     const p = existing?.product;
@@ -275,6 +287,11 @@ export const ProductFormPage: React.FC = () => {
       use_item_measurements: useItemMeasurements,
       minimum_value: minVal ? Number(minVal) : null,
       manually_added_to_shopping_list: existing?.product?.manually_added_to_shopping_list ?? false,
+      track_partial_stock: trackPartialStock,
+      replenish_lead_days:
+        trackPartialStock && minVal && Number(minVal) >= 1 && replenishLeadDays
+          ? Number(replenishLeadDays)
+          : null,
       label_print_mode: printMode,
       ...measurementToPayload(measurement, { allowUnitOnly: useItemMeasurements }),
       ...(Object.keys(customFieldsPayload).length > 0 ? { custom_fields: customFieldsPayload } : {}),
@@ -534,22 +551,88 @@ export const ProductFormPage: React.FC = () => {
         );
       })()}
 
-      <div className={`grid grid-cols-1 gap-4 ${printersEnabled ? "sm:grid-cols-2" : ""}`}>
-        <label className="block text-xs text-slate-600 dark:text-slate-400">
-          {t("productForm.minStockLabel")}
-          <OptionalNumberInput value={minVal} onChange={setMinVal} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white" />
-        </label>
-        {printersEnabled && (
+      {(() => {
+        const minNum = minVal ? Number(minVal) : 0;
+        const canSetLeadDays = trackPartialStock && Number.isFinite(minNum) && minNum >= 1;
+        return (
+          <div
+            data-testid="stock-replenishment-card"
+            className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  {t("productForm.stockAndReplenishment")}
+                </h3>
+                {trackPartialStock && (
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {t("productForm.trackPartialStockDescription")}
+                  </p>
+                )}
+              </div>
+              <label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={trackPartialStock}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setTrackPartialStock(checked);
+                    if (!checked) {
+                      setReplenishLeadDays("");
+                    }
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                {t("productForm.trackPartialStock")}
+              </label>
+            </div>
+
+            <div className={`grid grid-cols-1 gap-4 ${trackPartialStock ? "sm:grid-cols-2" : ""}`}>
+              <label className={`block text-xs text-slate-600 dark:text-slate-400 ${trackPartialStock ? "" : "sm:max-w-xs"}`}>
+                {t("productForm.minStockShortLabel")}
+                <OptionalNumberInput
+                  value={minVal}
+                  onChange={setMinVal}
+                  className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                />
+                <span className="mt-1 block text-[11px] text-slate-500 dark:text-slate-400">
+                  {t("productForm.minStockHint")}
+                </span>
+              </label>
+              {trackPartialStock && (
+                <label className="block text-xs text-slate-600 dark:text-slate-400">
+                  {t("productForm.replenishLeadDays")}
+                  <OptionalNumberInput
+                    value={canSetLeadDays ? replenishLeadDays : ""}
+                    onChange={setReplenishLeadDays}
+                    disabled={!canSetLeadDays}
+                    placeholder={t("productForm.replenishLeadDaysPlaceholder")}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                  <span className="mt-1 block text-[11px] text-slate-500 dark:text-slate-400">
+                    {canSetLeadDays
+                      ? t("productForm.replenishLeadDaysHint")
+                      : t("productForm.replenishLeadDaysRequiresMin")}
+                  </span>
+                </label>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {printersEnabled && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <label className="block text-xs text-slate-600 dark:text-slate-400">
             {t("productForm.labelPrintMode")}
-            <select value={printMode} onChange={(e) => setPrintMode(e.target.value as "per_item" | "single" | "none")} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white">
+            <select value={printMode} onChange={(e) => { printModeManuallyEditedRef.current = true; setPrintMode(e.target.value as LabelPrintMode); }} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white">
               <option value="per_item">{t("productForm.labelModes.per_item")}</option>
               <option value="single">{t("productForm.labelModes.single")}</option>
               <option value="none">{t("productForm.labelModes.none")}</option>
             </select>
           </label>
-        )}
-      </div>
+        </div>
+      )}
 
       <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
         <input type="checkbox" checked={useItemNames} onChange={(e) => setUseItemNames(e.target.checked)} />

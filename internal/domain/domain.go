@@ -173,10 +173,17 @@ func LowStockAmount(inStock int, minimumValue *int) *int {
 }
 
 func IsOnShoppingList(inStock int, minimumValue *int, manuallyAdded bool, quantity *int) bool {
+	return IsOnShoppingListWithShortage(ShoppingListShortage(inStock, minimumValue), manuallyAdded, quantity)
+}
+
+// IsOnShoppingListWithShortage reports whether a product belongs on the
+// shopping list given its effective replenishment shortage (physical low-stock
+// shortage, or projected shortage when partial-stock auto-replenish applies).
+func IsOnShoppingListWithShortage(shortage int, manuallyAdded bool, quantity *int) bool {
 	// A stored target quantity is itself shopping-list intent: it keeps the
 	// product listed even after stock recovers so the override cannot become
 	// orphaned on an item that has disappeared from the list.
-	return manuallyAdded || quantity != nil || IsLowStock(inStock, minimumValue)
+	return manuallyAdded || quantity != nil || shortage > 0
 }
 
 // ShoppingListShortage returns the low-stock replenishment floor,
@@ -202,7 +209,16 @@ func ShoppingListMinimumNeededQuantity(inStock int, minimumValue *int) int {
 // where shortage = max(0, minimumValue - inStock). The persisted override is
 // floored by live stock so a concurrent stock drop still raises the target.
 func ShoppingListNeededQuantity(inStock int, minimumValue *int, manuallyAdded bool, shoppingListQuantity *int) int {
-	needed := ShoppingListShortage(inStock, minimumValue)
+	return ShoppingListNeededQuantityForShortage(ShoppingListShortage(inStock, minimumValue), manuallyAdded, shoppingListQuantity)
+}
+
+// ShoppingListNeededQuantityForShortage computes the effective needed quantity
+// from a precomputed effective replenishment shortage (physical or projected).
+func ShoppingListNeededQuantityForShortage(shortage int, manuallyAdded bool, shoppingListQuantity *int) int {
+	needed := shortage
+	if needed < 0 {
+		needed = 0
+	}
 	floor := 0
 	if manuallyAdded {
 		floor = 1

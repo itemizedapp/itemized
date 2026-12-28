@@ -2,12 +2,16 @@ import { describe, expect, it } from "vitest";
 import { applyLanguage } from "../i18n";
 import {
   computeItemPriceMinorUnits,
+  formatCurrencyOptionLabel,
   formatMinorUnits,
   formatUnitLabel,
   formatUnitPrice,
+  getCurrencyMinorUnits,
   minorUnitsToInputString,
+  normalizeCurrencyCode,
   parsePriceInputToMinorUnits,
   resolvePriceDraftOnBlur,
+  SUPPORTED_CURRENCIES,
 } from "./currency";
 
 describe("currency utilities", () => {
@@ -136,5 +140,23 @@ describe("currency utilities", () => {
     expect(minorUnitsToInputString(1099, "EUR")).toBe("10,99");
     expect(resolvePriceDraftOnBlur("19,98 / 2", "EUR")).toBe("9,99");
     expect(resolvePriceDraftOnBlur("10.99", "EUR")).toBe("10,99");
+  });
+
+  it("supports PLN, CZK, CNY, TWD, and TRY as two-decimal currencies", () => {
+    for (const code of ["PLN", "CZK", "CNY", "TWD", "TRY"]) {
+      expect(normalizeCurrencyCode(` ${code.toLowerCase()} `)).toBe(code);
+      expect(getCurrencyMinorUnits(code)).toBe(2);
+      expect(parsePriceInputToMinorUnits("12,50", code)).toBe(1250);
+      expect(formatMinorUnits(1250, code, "en")).toContain("12.50");
+    }
+  });
+
+  it("localizes currency dropdown labels via Intl.DisplayNames with fallback", () => {
+    const pln = SUPPORTED_CURRENCIES.find((c) => c.code === "PLN")!;
+    const jpy = SUPPORTED_CURRENCIES.find((c) => c.code === "JPY")!;
+    expect(formatCurrencyOptionLabel(pln, "en")).toBe("PLN (zł) — Polish Zloty");
+    expect(formatCurrencyOptionLabel(pln, "pl")).toMatch(/^PLN \(zł\) — /);
+    expect(formatCurrencyOptionLabel(pln, "pl")).not.toBe("PLN (zł) — Polish Zloty");
+    expect(formatCurrencyOptionLabel(jpy, "ja")).toBe("JPY (¥) — 日本円");
   });
 });

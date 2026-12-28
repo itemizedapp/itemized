@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
-import { Bell, BellRing, HelpCircle, Send, Smartphone, Trash2 } from "lucide-react";
+import { AlertTriangle, Bell, BellRing, HelpCircle, Send, Smartphone, Trash2 } from "lucide-react";
 import {
   apiFetch,
   NotificationConfig,
@@ -12,6 +12,7 @@ import {
 import i18n from "../i18n";
 import { useHelp } from "./HelpContext";
 import { withBase } from "../basePath";
+import { formatLocalDateISO } from "../utils/dueDate";
 import { LEARN_MORE_CLASS } from "./settings/styles";
 
 interface NotificationsCardProps {
@@ -25,6 +26,22 @@ const CARD_CLASS =
   "space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/60 dark:shadow-none";
 const INPUT_CLASS =
   "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-white";
+
+const ALL_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6] as const;
+const DISPLAY_WEEKDAYS = [1, 2, 3, 4, 5, 6, 0] as const;
+
+function getWeekdayLabels(locale: string): Array<{ day: number; narrow: string; long: string }> {
+  const narrowFmt = new Intl.DateTimeFormat(locale || "en", { weekday: "narrow", timeZone: "UTC" });
+  const longFmt = new Intl.DateTimeFormat(locale || "en", { weekday: "long", timeZone: "UTC" });
+  return DISPLAY_WEEKDAYS.map((day) => {
+    const ref = new Date(Date.UTC(2023, 0, 1 + day));
+    return {
+      day,
+      narrow: narrowFmt.format(ref),
+      long: longFmt.format(ref),
+    };
+  });
+}
 
 export function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -124,19 +141,27 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
     enabled: !demoMode,
   });
 
-  const [digestTime, setDigestTime] = useState("08:30");
   const [expirationEnabled, setExpirationEnabled] = useState(false);
+  const [expirationTime, setExpirationTime] = useState("08:30");
+  const [expirationDays, setExpirationDays] = useState<number[]>([...ALL_WEEKDAYS]);
   const [shoppingListEnabled, setShoppingListEnabled] = useState(false);
+  const [shoppingListTime, setShoppingListTime] = useState("08:30");
+  const [shoppingListDays, setShoppingListDays] = useState<number[]>([...ALL_WEEKDAYS]);
   const [enrolling, setEnrolling] = useState(false);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [testing, setTesting] = useState(false);
   const [localEndpointHash, setLocalEndpointHash] = useState<string | null>(null);
 
+  const weekdayLabels = getWeekdayLabels(i18n.language);
+
   useEffect(() => {
     if (!prefs) return;
-    setDigestTime(prefs.digest_time);
     setExpirationEnabled(prefs.expiration_enabled);
+    setExpirationTime(prefs.expiration_digest_time || "08:30");
+    setExpirationDays(Array.isArray(prefs.expiration_days) ? [...prefs.expiration_days] : [...ALL_WEEKDAYS]);
     setShoppingListEnabled(prefs.shopping_list_enabled);
+    setShoppingListTime(prefs.shopping_list_digest_time || "08:30");
+    setShoppingListDays(Array.isArray(prefs.shopping_list_days) ? [...prefs.shopping_list_days] : [...ALL_WEEKDAYS]);
   }, [prefs]);
 
   useEffect(() => {
@@ -166,6 +191,8 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
 
   const targets = targetsData?.targets || [];
   const thisDeviceEnrolled = Boolean(localEndpointHash && targets.some((target) => target.dedupe_key === localEndpointHash));
+  const showNoDevicesWarning =
+    !demoMode && targetsData !== undefined && targets.length === 0 && (expirationEnabled || shoppingListEnabled);
   const serverTimezone = prefs?.timezone || config?.timezone || t("notifications.timezoneLocal");
 
   const handleEnrollDevice = async () => {
@@ -255,6 +282,33 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
     }
   };
 
+  const handleToggleDigest = (
+    checked: boolean,
+    days: number[],
+    setEnabled: (v: boolean) => void,
+    setDays: (v: number[]) => void
+  ) => {
+    if (checked) {
+      setEnabled(true);
+      if (days.length === 0) {
+        setDays([...ALL_WEEKDAYS]);
+      }
+    } else {
+      setEnabled(false);
+    }
+  };
+
+  const handleToggleDay = (
+    day: number,
+    days: number[],
+    setEnabled: (v: boolean) => void,
+    setDays: (v: number[]) => void
+  ) => {
+    const nextDays = days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort((a, b) => a - b);
+    setDays(nextDays);
+    setEnabled(nextDays.length > 0);
+  };
+
   const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
     if (demoMode || savingPrefs) return;
@@ -263,9 +317,12 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
       await apiFetch<NotificationPreferences>("/api/notifications/preferences", {
         method: "PATCH",
         body: JSON.stringify({
-          digest_time: digestTime,
           expiration_enabled: expirationEnabled,
+          expiration_digest_time: expirationTime,
+          expiration_days: expirationDays,
           shopping_list_enabled: shoppingListEnabled,
+          shopping_list_digest_time: shoppingListTime,
+          shopping_list_days: shoppingListDays,
         }),
       });
       void qc.invalidateQueries({ queryKey: ["notifications-preferences"] });
@@ -380,10 +437,10 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">
                       {target.last_used_at
                         ? t("notifications.targetAddedWithLastSent", {
-                            date: target.created_at.slice(0, 10),
-                            lastSent: target.last_used_at.slice(0, 10),
+                            date: formatLocalDateISO(target.created_at),
+                            lastSent: formatLocalDateISO(target.last_used_at),
                           })
-                        : t("notifications.targetAdded", { date: target.created_at.slice(0, 10) })}
+                        : t("notifications.targetAdded", { date: formatLocalDateISO(target.created_at) })}
                     </div>
                     {target.last_error && (
                       <div className="mt-0.5 text-[11px] text-rose-600 dark:text-rose-400">{target.last_error}</div>
@@ -409,57 +466,155 @@ export const NotificationsCard: React.FC<NotificationsCardProps> = ({
           {t("notifications.digestSectionTitle")}
         </div>
 
-        <label className="flex items-start gap-2.5 text-sm text-slate-800 dark:text-slate-200">
-          <input
-            type="checkbox"
-            disabled={demoMode}
-            checked={expirationEnabled}
-            onChange={(e) => setExpirationEnabled(e.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-          />
-          <span>
-            <span className="font-medium">{t("notifications.expiringTitle")}</span>
-            <span className="block text-xs text-slate-500 dark:text-slate-400">
-              {t("notifications.expiringDescription")}
+        {showNoDevicesWarning && (
+          <div
+            role="alert"
+            data-testid="no-devices-warning"
+            className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              <Trans i18nKey="notifications.noDevicesWarning" components={{ strong: <strong /> }} />
             </span>
-          </span>
-        </label>
-
-        <label className="flex items-start gap-2.5 text-sm text-slate-800 dark:text-slate-200">
-          <input
-            type="checkbox"
-            disabled={demoMode}
-            checked={shoppingListEnabled}
-            onChange={(e) => setShoppingListEnabled(e.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-          />
-          <span>
-            <span className="font-medium">{t("notifications.shoppingListTitle")}</span>
-            <span className="block text-xs text-slate-500 dark:text-slate-400">
-              {t("notifications.shoppingListDescription")}
-            </span>
-          </span>
-        </label>
-
-        <div className="flex flex-wrap items-end gap-3 pt-1">
-          <div>
-            <label htmlFor="digest-time" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              {t("notifications.dailySendTime")}
-            </label>
-            <input
-              id="digest-time"
-              type="time"
-              disabled={demoMode}
-              value={digestTime}
-              onChange={(e) => setDigestTime(e.target.value)}
-              className={`mt-1 ${INPUT_CLASS}`}
-            />
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{t("notifications.serverTimezone", { timezone: serverTimezone })}</p>
           </div>
+        )}
+
+        <div className="space-y-2.5 rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+          <label className="flex items-start gap-2.5 text-sm text-slate-800 dark:text-slate-200">
+            <input
+              type="checkbox"
+              disabled={demoMode}
+              checked={expirationEnabled}
+              onChange={(e) => handleToggleDigest(e.target.checked, expirationDays, setExpirationEnabled, setExpirationDays)}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span>
+              <span className="font-medium">{t("notifications.expiringTitle")}</span>
+              <span className="block text-xs text-slate-500 dark:text-slate-400">
+                {t("notifications.expiringDescription")}
+              </span>
+            </span>
+          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pl-6">
+            <div
+              role="group"
+              aria-label={t("notifications.expiringDaysLabel")}
+              className="flex flex-wrap items-center gap-1"
+            >
+              {weekdayLabels.map(({ day, narrow, long }) => {
+                const selected = expirationDays.includes(day);
+                const active = expirationEnabled && selected;
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    disabled={demoMode}
+                    aria-pressed={selected}
+                    aria-label={long}
+                    title={long}
+                    onClick={() => handleToggleDay(day, expirationDays, setExpirationEnabled, setExpirationDays)}
+                    className={`h-8 w-8 rounded-full border text-xs font-semibold transition-colors disabled:opacity-50 ${
+                      active
+                        ? "border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-700 dark:border-indigo-500 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                        : selected
+                          ? "border-slate-300 bg-slate-100 text-slate-600 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
+                          : "border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400 dark:hover:border-slate-600"
+                    }`}
+                  >
+                    {narrow}
+                  </button>
+                );
+              })}
+            </div>
+            <div>
+              <label htmlFor="expiration-digest-time" className="sr-only">
+                {t("notifications.expiringSendTime")}
+              </label>
+              <input
+                id="expiration-digest-time"
+                type="time"
+                disabled={demoMode}
+                value={expirationTime}
+                onChange={(e) => setExpirationTime(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-2.5 rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+          <label className="flex items-start gap-2.5 text-sm text-slate-800 dark:text-slate-200">
+            <input
+              type="checkbox"
+              disabled={demoMode}
+              checked={shoppingListEnabled}
+              onChange={(e) =>
+                handleToggleDigest(e.target.checked, shoppingListDays, setShoppingListEnabled, setShoppingListDays)
+              }
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span>
+              <span className="font-medium">{t("notifications.shoppingListTitle")}</span>
+              <span className="block text-xs text-slate-500 dark:text-slate-400">
+                {t("notifications.shoppingListDescription")}
+              </span>
+            </span>
+          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pl-6">
+            <div
+              role="group"
+              aria-label={t("notifications.shoppingListDaysLabel")}
+              className="flex flex-wrap items-center gap-1"
+            >
+              {weekdayLabels.map(({ day, narrow, long }) => {
+                const selected = shoppingListDays.includes(day);
+                const active = shoppingListEnabled && selected;
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    disabled={demoMode}
+                    aria-pressed={selected}
+                    aria-label={long}
+                    title={long}
+                    onClick={() => handleToggleDay(day, shoppingListDays, setShoppingListEnabled, setShoppingListDays)}
+                    className={`h-8 w-8 rounded-full border text-xs font-semibold transition-colors disabled:opacity-50 ${
+                      active
+                        ? "border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-700 dark:border-indigo-500 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                        : selected
+                          ? "border-slate-300 bg-slate-100 text-slate-600 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
+                          : "border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400 dark:hover:border-slate-600"
+                    }`}
+                  >
+                    {narrow}
+                  </button>
+                );
+              })}
+            </div>
+            <div>
+              <label htmlFor="shopping-list-digest-time" className="sr-only">
+                {t("notifications.shoppingListSendTime")}
+              </label>
+              <input
+                id="shopping-list-digest-time"
+                type="time"
+                disabled={demoMode}
+                value={shoppingListTime}
+                onChange={(e) => setShoppingListTime(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {t("notifications.serverTimezone", { timezone: serverTimezone })}
+          </p>
           <button
             type="submit"
             disabled={demoMode || savingPrefs}
-            className="mb-5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+            className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
           >
             {savingPrefs ? t("common.saving") : t("notifications.saveDigestPreferences")}
           </button>

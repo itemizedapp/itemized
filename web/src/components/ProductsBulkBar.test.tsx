@@ -25,6 +25,7 @@ function renderProductsBulkBar(overrides: Partial<ProductsBulkBarProps> = {}) {
     onMarkBought: vi.fn(),
     onAddToList: vi.fn(),
     onRemoveFromList: vi.fn(),
+    onEdit: vi.fn(),
     onMerge: vi.fn(),
     onReclassify: vi.fn(),
     onDelete: vi.fn(),
@@ -64,9 +65,21 @@ describe("ProductsBulkBar", () => {
     expect(desktopConsumeAll.nextElementSibling).toBe(desktopMarkSpoiled);
     expect(desktopConsumeAll.querySelector("svg")).toHaveClass("text-slate-500");
     expect(desktopConsumeAll.querySelector("svg")).toHaveClass("lucide-package-minus");
+    const desktopEdit = within(menu).getByRole("menuitem", { name: "Edit" });
+    const desktopMerge = within(menu).getByRole("menuitem", { name: "Merge" });
+    const desktopReclassify = within(menu).getByRole("menuitem", { name: "Reclassify" });
+    expect(desktopEdit.nextElementSibling).toBe(desktopMerge);
+    expect(desktopMerge.nextElementSibling).toBe(desktopReclassify);
+    expect(desktopEdit.querySelector("svg")).toHaveClass("text-slate-500");
+    expect(desktopEdit.querySelector("svg")).toHaveClass("lucide-pencil");
     expect(within(menu).getByRole("menuitem", { name: "Delete Product" })).toHaveClass("text-rose-700");
 
-    fireEvent.click(desktopOpen);
+    fireEvent.click(desktopEdit);
+    expect(props.onEdit).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("bulk-more-menu")).not.toBeInTheDocument();
+
+    fireEvent.click(bar.querySelector('button[aria-haspopup="menu"]')!);
+    fireEvent.click(within(screen.getByTestId("bulk-more-menu")).getByRole("menuitem", { name: "Open" }));
     expect(props.onOpen).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("bulk-more-menu")).not.toBeInTheDocument();
 
@@ -85,8 +98,18 @@ describe("ProductsBulkBar", () => {
     const mobileMarkSpoiled = within(sheet).getByRole("button", { name: "Mark Spoiled" });
     expect(mobileOpen.nextElementSibling).toBe(mobileConsumeAll);
     expect(mobileConsumeAll.nextElementSibling).toBe(mobileMarkSpoiled);
+    const mobileEdit = within(sheet).getByRole("button", { name: "Edit" });
+    const mobileMerge = within(sheet).getByRole("button", { name: "Merge" });
+    const mobileReclassify = within(sheet).getByRole("button", { name: "Reclassify" });
+    expect(mobileEdit.nextElementSibling).toBe(mobileMerge);
+    expect(mobileMerge.nextElementSibling).toBe(mobileReclassify);
 
-    fireEvent.click(mobileOpen);
+    fireEvent.click(mobileEdit);
+    expect(props.onEdit).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("bulk-mobile-sheet")).not.toBeInTheDocument();
+
+    fireEvent.click(dock.querySelector('button[aria-label="More bulk actions"]')!);
+    fireEvent.click(within(screen.getByTestId("bulk-mobile-sheet")).getByRole("button", { name: "Open" }));
     expect(props.onOpen).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId("bulk-mobile-sheet")).not.toBeInTheDocument();
 
@@ -157,6 +180,7 @@ describe("ProductsBulkBar", () => {
             onMarkBought={vi.fn()}
             onAddToList={vi.fn()}
             onRemoveFromList={vi.fn()}
+            onEdit={vi.fn()}
             onMerge={vi.fn()}
             onReclassify={vi.fn()}
             onDelete={vi.fn()}
@@ -192,5 +216,25 @@ describe("ProductsBulkBar", () => {
     const dock = screen.getByTestId("products-mobile-bulk-dock");
     fireEvent.click(dock.querySelector('button[aria-label="More bulk actions"]')!);
     expect(within(screen.getByTestId("bulk-mobile-sheet")).queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
+  });
+
+  it("shows Edit in Catalog for single product selection while hiding Merge and Reclassify", () => {
+    renderProductsBulkBar({ selectedCount: 1, llmEnabled: false });
+
+    const bar = screen.getByTestId("products-bulk-bar");
+    expect(within(bar).getByRole("button", { name: "Consume" })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Add to List" })).toBeInTheDocument();
+    fireEvent.click(bar.querySelector('button[aria-haspopup="menu"]')!);
+    const menu = screen.getByTestId("bulk-more-menu");
+    expect(within(menu).getByRole("menuitem", { name: "Edit" })).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "Merge" })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "Reclassify" })).not.toBeInTheDocument();
+
+    const dock = screen.getByTestId("products-mobile-bulk-dock");
+    fireEvent.click(dock.querySelector('button[aria-label="More bulk actions"]')!);
+    const sheet = screen.getByTestId("bulk-mobile-sheet");
+    expect(within(sheet).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(within(sheet).queryByRole("button", { name: "Merge" })).not.toBeInTheDocument();
+    expect(within(sheet).queryByRole("button", { name: "Reclassify" })).not.toBeInTheDocument();
   });
 });

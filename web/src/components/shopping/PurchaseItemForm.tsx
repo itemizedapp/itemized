@@ -48,6 +48,12 @@ export interface PurchaseItemFormProps {
   onNewProdTrackDueDatesChange?: (checked: boolean) => void;
   newProdDueMode?: "rolling" | "fixed" | "manual";
   onNewProdDueModeChange?: (mode: "rolling" | "fixed" | "manual") => void;
+  newProdMinStock?: string;
+  onNewProdMinStockChange?: (val: string) => void;
+  newProdTrackPartialStock?: boolean;
+  onNewProdTrackPartialStockChange?: (checked: boolean) => void;
+  newProdReplenishLeadDays?: string;
+  onNewProdReplenishLeadDaysChange?: (val: string) => void;
   newProdMeasurement: MeasurementDraft;
   onNewProdMeasurementChange: (next: MeasurementDraft) => void;
   newProdUseItemMeasurements?: boolean;
@@ -173,6 +179,12 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
   onNewProdTrackDueDatesChange,
   newProdDueMode,
   onNewProdDueModeChange,
+  newProdMinStock,
+  onNewProdMinStockChange,
+  newProdTrackPartialStock,
+  onNewProdTrackPartialStockChange,
+  newProdReplenishLeadDays,
+  onNewProdReplenishLeadDaysChange,
   newProdMeasurement,
   onNewProdMeasurementChange,
   newProdUseItemMeasurements,
@@ -254,6 +266,17 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
 }) => {
   const { t } = useTranslation();
   const [localNewProdUseItemMeasurements, setLocalNewProdUseItemMeasurements] = React.useState(false);
+  const [localNewProdMinStock, setLocalNewProdMinStock] = React.useState("");
+  const [localNewProdTrackPartialStock, setLocalNewProdTrackPartialStock] = React.useState(false);
+  const [localNewProdReplenishLeadDays, setLocalNewProdReplenishLeadDays] = React.useState("");
+  const effectiveNewProdMinStock = newProdMinStock ?? localNewProdMinStock;
+  const effectiveNewProdTrackPartialStock =
+    newProdTrackPartialStock ?? localNewProdTrackPartialStock;
+  const effectiveNewProdReplenishLeadDays =
+    newProdReplenishLeadDays ?? localNewProdReplenishLeadDays;
+  const minStockNum = effectiveNewProdMinStock ? Number(effectiveNewProdMinStock) : 0;
+  const canSetNewProdLeadDays =
+    effectiveNewProdTrackPartialStock && Number.isFinite(minStockNum) && minStockNum >= 1;
   const [localNewProdTrackDueDates, setLocalNewProdTrackDueDates] = React.useState(true);
   const [localNewProdDueMode, setLocalNewProdDueMode] = React.useState<"rolling" | "fixed" | "manual">(
     newProdUseAvg ? "rolling" : newProdDueDays ? "fixed" : "manual"
@@ -463,6 +486,59 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
                   />
                 )}
               </div>
+            )}
+          </div>
+          <div
+            data-testid="purchase-new-product-stock-settings"
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:col-span-2"
+          >
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={effectiveNewProdTrackPartialStock}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setLocalNewProdTrackPartialStock(checked);
+                  onNewProdTrackPartialStockChange?.(checked);
+                  if (!checked) {
+                    setLocalNewProdReplenishLeadDays("");
+                    onNewProdReplenishLeadDaysChange?.("");
+                  }
+                }}
+              />
+              {t("shopping.form.trackPartialStock")}
+            </label>
+            <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300">
+              <span>{t("shopping.form.minStock")}</span>
+              <OptionalNumberInput
+                value={effectiveNewProdMinStock}
+                onChange={(v) => {
+                  setLocalNewProdMinStock(v);
+                  onNewProdMinStockChange?.(v);
+                }}
+                aria-label={t("shopping.form.minStockAria")}
+                placeholder="—"
+                className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </label>
+            {effectiveNewProdTrackPartialStock && (
+              <label
+                title={canSetNewProdLeadDays ? undefined : t("shopping.form.leadDaysRequiresMin")}
+                className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300"
+              >
+                <span>{t("shopping.form.leadDays")}</span>
+                <OptionalNumberInput
+                  value={canSetNewProdLeadDays ? effectiveNewProdReplenishLeadDays : ""}
+                  onChange={(v) => {
+                    setLocalNewProdReplenishLeadDays(v);
+                    onNewProdReplenishLeadDaysChange?.(v);
+                  }}
+                  disabled={!canSetNewProdLeadDays}
+                  aria-label={t("shopping.form.leadDaysAria")}
+                  placeholder="7"
+                  className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </label>
             )}
           </div>
           <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 sm:col-span-2">

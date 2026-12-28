@@ -8,6 +8,7 @@ import {
   fetchCategoryFields,
   invalidateInventoryQueries,
   Item,
+  LabelPrintMode,
   Location,
   openPDFForPrint,
   PrintLabelResponse,
@@ -16,6 +17,7 @@ import {
   ShoppingState,
   StoreLayout,
   useCurrencyCode,
+  useDefaultLabelPrintMode,
   usePrintersEnabled,
   Variant,
 } from "../api";
@@ -27,6 +29,7 @@ import {
   validateRequiredCustomFieldsDraft,
 } from "./CustomFieldsInputs";
 import { useHelp } from "./HelpContext";
+import { HierarchyPath } from "./HierarchyPath";
 import { HierarchyCreateInput, HierarchySelect } from "./HierarchySelect";
 import { ModalSheet } from "./ModalBackdrop";
 import { NumberInput } from "./NumberInput";
@@ -198,6 +201,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const { t } = useTranslation();
   const qc = useQueryClient();
   const printersEnabled = usePrintersEnabled();
+  const defaultLabelPrintMode = useDefaultLabelPrintMode();
+  const defaultLabelPrintModeRef = useRef<LabelPrintMode>(defaultLabelPrintMode);
+  defaultLabelPrintModeRef.current = defaultLabelPrintMode;
+  const printModeManuallyEditedRef = useRef(false);
   const currencyCode = useCurrencyCode();
   const { openHelpForScreen } = useHelp();
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -258,6 +265,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [newProdUseAvg, setNewProdUseAvg] = useState(true);
   const [newProdTrackDueDates, setNewProdTrackDueDates] = useState(true);
   const [newProdDueMode, setNewProdDueMode] = useState<"rolling" | "fixed" | "manual">("rolling");
+  const [newProdMinStock, setNewProdMinStock] = useState("");
+  const [newProdTrackPartialStock, setNewProdTrackPartialStock] = useState(false);
+  const [newProdReplenishLeadDays, setNewProdReplenishLeadDays] = useState("");
   const [purchaseBarcode, setPurchaseBarcode] = useState("");
   const [purchaseBarcodeQty, setPurchaseBarcodeQty] = useState(1);
   const [secondBarcode, setSecondBarcode] = useState("");
@@ -281,7 +291,12 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [purchaseCustomFields, setPurchaseCustomFields] = useState<CustomFieldDraftMap>({});
   const [newProdCustomFields, setNewProdCustomFields] = useState<CustomFieldDraftMap>({});
   const [variantCustomFields, setVariantCustomFields] = useState<CustomFieldDraftMap>({});
-  const [purchasePrintMode, setPurchasePrintMode] = useState<"none" | "single" | "per_item">("per_item");
+  const [purchasePrintMode, setPurchasePrintMode] = useState<LabelPrintMode>(() => defaultLabelPrintMode);
+  useEffect(() => {
+    if (!purchaseProduct && !printModeManuallyEditedRef.current) {
+      setPurchasePrintMode(defaultLabelPrintMode);
+    }
+  }, [purchaseProduct, defaultLabelPrintMode]);
   const [submittingPurchase, setSubmittingPurchase] = useState(false);
   const [purchaseSearchHits, setPurchaseSearchHits] = useState<Product[]>([]);
   const [purchaseExistingQuery, setPurchaseExistingQuery] = useState("");
@@ -635,7 +650,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setSecondBarcodeQty(1);
     setVariantId(null);
     setShowVariantSection(false);
-    setPurchasePrintMode("per_item");
+    printModeManuallyEditedRef.current = false;
+    setPurchasePrintMode(defaultLabelPrintModeRef.current);
     setPurchaseSearchHits([]);
     setPurchaseExistingQuery("");
     setLlmMatchedProduct(null);
@@ -647,6 +663,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setNewProdUseAvg(true);
     setNewProdTrackDueDates(true);
     setNewProdDueMode("rolling");
+    setNewProdMinStock("");
+    setNewProdTrackPartialStock(false);
+    setNewProdReplenishLeadDays("");
     setNewProdMeasurement(EMPTY_MEASUREMENT);
     setVariantMeasurement(EMPTY_MEASUREMENT);
     setVariantName("");
@@ -841,6 +860,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             p.default_due_days_on_freeze ?? null
           )
     );
+    printModeManuallyEditedRef.current = false;
     setPurchasePrintMode(p.label_print_mode);
     setPurchaseQty(Math.max(baseQty, unreviewedQty));
     if (!opts?.preserveScannedBarcode) {
@@ -948,7 +968,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setSecondBarcode("");
       setSecondBarcodeQty(1);
       setPurchaseQty(1);
-      setPurchasePrintMode("per_item");
+      printModeManuallyEditedRef.current = false;
+      setPurchasePrintMode(defaultLabelPrintModeRef.current);
       setShowVariantSection(true);
       setVariantId(null);
       setNewProdCatId(0);
@@ -1085,7 +1106,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setPurchaseCustomFields({});
     setNewProdCustomFields({});
     setVariantCustomFields({});
-    setPurchasePrintMode("per_item");
+    printModeManuallyEditedRef.current = false;
+    setPurchasePrintMode(defaultLabelPrintModeRef.current);
     setShowVariantSection(false);
     setNewProdName("");
     setNewProdCatId(0);
@@ -1094,6 +1116,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setNewProdUseAvg(true);
     setNewProdTrackDueDates(true);
     setNewProdDueMode("rolling");
+    setNewProdMinStock("");
+    setNewProdTrackPartialStock(false);
+    setNewProdReplenishLeadDays("");
     setNewProdMeasurement(EMPTY_MEASUREMENT);
     setVariantMeasurement(EMPTY_MEASUREMENT);
 
@@ -1253,6 +1278,15 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           default_due_days: newProdDueMode === "fixed" && newProdDueDays ? Number(newProdDueDays) : null,
           use_average_for_due_date: newProdDueMode === "rolling",
           disable_due_date: !newProdTrackDueDates,
+          minimum_value: newProdMinStock ? Number(newProdMinStock) : null,
+          track_partial_stock: newProdTrackPartialStock,
+          replenish_lead_days:
+            newProdTrackPartialStock &&
+            newProdMinStock &&
+            Number(newProdMinStock) >= 1 &&
+            newProdReplenishLeadDays
+              ? Number(newProdReplenishLeadDays)
+              : null,
           use_item_measurements: newProdUseItemMeasurements,
           label_print_mode: purchasePrintMode,
           ...measurementToPayload(newProdMeasurement, {
@@ -2130,6 +2164,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                       setPurchaseLocId(0);
                       setNewProdLocId(0);
                       setCreatingNew(true);
+                      printModeManuallyEditedRef.current = false;
+                      setPurchasePrintMode(defaultLabelPrintModeRef.current);
                       if (newProdCatId) applyCategoryDefaultLocation(newProdCatId);
                     }}
                     className="rounded-md border border-emerald-200 dark:border-emerald-400/40 bg-emerald-100 dark:bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-900 dark:text-emerald-100 hover:bg-emerald-100 dark:hover:bg-emerald-500/30"
@@ -2181,7 +2217,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                       className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-left text-sm hover:border-indigo-500"
                     >
                       <span className="font-medium text-slate-900 dark:text-slate-100">{p.name}</span>
-                      <span className="text-xs text-slate-600 dark:text-slate-400">{p.category_name}</span>
+                      <span className="text-xs text-slate-600 dark:text-slate-400">
+                        {p.category_name ? <HierarchyPath name={p.category_name} /> : null}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -2255,6 +2293,12 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     setNewProdDueMode(nextMode);
                     setNewProdUseAvg(nextMode === "rolling");
                   }}
+                  newProdMinStock={newProdMinStock}
+                  onNewProdMinStockChange={setNewProdMinStock}
+                  newProdTrackPartialStock={newProdTrackPartialStock}
+                  onNewProdTrackPartialStockChange={setNewProdTrackPartialStock}
+                  newProdReplenishLeadDays={newProdReplenishLeadDays}
+                  onNewProdReplenishLeadDaysChange={setNewProdReplenishLeadDays}
                   newProdMeasurement={newProdMeasurement}
                   onNewProdMeasurementChange={(next) => {
                     userEditedProdMeasRef.current = true;
@@ -2309,7 +2353,10 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   }}
                   disableDueDate={Boolean(purchaseProduct?.disable_due_date)}
                   labelPrintMode={purchasePrintMode}
-                  onLabelPrintModeChange={setPurchasePrintMode}
+                  onLabelPrintModeChange={(next) => {
+                    printModeManuallyEditedRef.current = true;
+                    setPurchasePrintMode(next);
+                  }}
                   goingToFreezer={goingToFreezer}
                   onGoingToFreezerChange={setGoingToFreezer}
                   defaultDueDaysOnFreeze={purchaseProduct?.default_due_days_on_freeze}
@@ -2451,7 +2498,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-left text-sm hover:border-indigo-500"
                 >
                   <span className="font-medium text-slate-900 dark:text-slate-100">{p.name}</span>
-                  <span className="text-xs text-slate-600 dark:text-slate-400">{p.category_name}</span>
+                  <span className="text-xs text-slate-600 dark:text-slate-400">
+                    {p.category_name ? <HierarchyPath name={p.category_name} /> : null}
+                  </span>
                 </button>
               ))}
             </div>
@@ -2497,7 +2546,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                             ) : null}
                           </div>
                           <div className="text-xs text-slate-600 dark:text-slate-400">
-                            {it.location_name || t("scanner.transfer.noLocation")}{" "}
+                            {it.location_name ? (
+                              <HierarchyPath name={it.location_name} />
+                            ) : (
+                              t("scanner.transfer.noLocation")
+                            )}{" "}
                             {it.due_on_date ? t("scanner.transfer.due", { date: it.due_on_date }) : ""}
                           </div>
                         </div>
@@ -2607,7 +2660,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                           ) : null}
                         </div>
                         <div className="text-xs text-slate-600 dark:text-slate-400">
-                          {it.location_name || t("scanner.candidates.noLocation")}{" "}
+                          {it.location_name ? (
+                            <HierarchyPath name={it.location_name} />
+                          ) : (
+                            t("scanner.candidates.noLocation")
+                          )}{" "}
                           {it.due_on_date ? t("scanner.transfer.due", { date: it.due_on_date }) : ""}
                         </div>
                       </div>

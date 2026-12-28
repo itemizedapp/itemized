@@ -246,11 +246,15 @@ The system SHALL track an optional `consumed_reason` (`"used"`, `"spoiled"`, or 
 - **THEN** the system rejects the request with HTTP 400 and the standard JSON error response without returning partial results
 
 ### Requirement: Shopping list and stock status filters
-The system SHALL compute stock counts from unconsumed items (`consumed_on_date IS NULL`), determine each product's `next_due_on_date` and `next_location_name` from the unconsumed item with the soonest due date (treating unset due dates last and breaking ties by first entered), identify low-stock (`in_stock_count < minimum_value`), overdue, and due-soon products, and include a product on the shopping list when `manually_added_to_shopping_list` is true or it is low stock. When a product has `disable_due_date = true`, the system SHALL expose `next_due_on_date: null`, `due_soon: false`, and `overdue: false` across catalog, resolve, and summary responses and determine `next_location_name` and `next_item_id` using FIFO entry order (`id ASC`).
+The system SHALL compute stock counts from unconsumed items (`consumed_on_date IS NULL`), determine each product's `next_due_on_date` and `next_location_name` from the unconsumed item with the soonest due date (treating unset due dates last and breaking ties by first entered), populate `location_counts` grouped by unconsumed item location (soonest-due location first), identify low-stock (`in_stock_count < minimum_value`), overdue, and due-soon products, and include a product on the shopping list when `manually_added_to_shopping_list` is true, `shopping_list_quantity` is non-null, it is physically low stock, or it has a positive projected-stock shortage from partial-stock depletion forecasting (`projected_shortage > 0`). When a product has `disable_due_date = true`, the system SHALL expose `next_due_on_date: null`, `due_soon: false`, and `overdue: false` across catalog, resolve, and summary responses and determine `next_location_name` and `next_item_id` using FIFO entry order (`id ASC`). When `GET /api/products` includes a `location_id` filter, per-product stock, unopened count, next-due metadata, due-soon/overdue flags, `location_counts`, and `effective_stock_count` SHALL be scoped to unconsumed items within that location and its descendants while `on_shopping_list`, `low_stock`, and `low_stock_amount` remain household-wide.
 
 #### Scenario: Low-stock product appears on shopping list
 - **WHEN** a product has `minimum_value = 2` and 1 unconsumed item
 - **THEN** the product is included in the shopping list with a low-stock shortage of 1
+
+#### Scenario: Depleting tracked product appears under status=shopping_list without flipping physical low_stock
+- **WHEN** a tracked product has `minimum_value = 1`, `replenish_lead_days = 7`, `in_stock_count = 1`, and its opened item is forecasted to deplete in 5 days
+- **THEN** `GET /api/products?status=shopping_list` and `GET /api/summary` include the product in the shopping list while `low_stock` remains `false`
 
 #### Scenario: Next location reflects soonest-due unconsumed item
 - **WHEN** a product's default location is `"Pantry"` and it has two unconsumed items: item A in `"Garage"` due `2026-12-20` and item B in `"Fridge"` due `2026-12-05`
@@ -264,6 +268,56 @@ The system SHALL compute stock counts from unconsumed items (`consumed_on_date I
 - **WHEN** a product has `disable_due_date = true` and an unconsumed legacy item with `due_on_date` in the past
 - **THEN** catalog, resolve, and summary responses return `next_due_on_date: null`, `due_soon: false`, and `overdue: false` for that product
 - **AND** filtering products by `overdue` or `due_soon` excludes that product
+
+#### Scenario: Unfiltered stock stays global while reporting per-location breakdown
+- **WHEN** a product has 7 unconsumed items in `"HWR"` and 1 unconsumed item in `"Guest Room"` and a client requests `GET /api/products` without `location_id`
+- **THEN** `in_stock_count` is `8` and `location_counts` lists both locations with their counts (`7` and `1`)
+
+### Requirement: Per-location stock breakdown on products
+`GET /api/products` and `GET /api/products/{id}` SHALL include a non-null `location_counts` array of `{ "location_id", "location_name", "count" }` entries grouped by `location_id` for unconsumed items (using full `hierarchy_name` and omitting items with `location_id IS NULL`). The next-due item's location (or FIFO when `disable_due_date` is `true` or due dates are unset) SHALL appear first, followed by remaining locations sorted by `count` descending then `location_name` ascending.
+
+#### Scenario: Multi-location stock breakdown ordering
+- **WHEN** a product has 7 unconsumed items in `HWR` (soonest due `2026-12-05`) and 1 unconsumed item in `Guest Room` (due `2026-12-20`)
+- **THEN** `GET /api/products` and `GET /api/products/{id}` return `location_counts` as `[{"location_id": <HWR>, "location_name": "HWR", "count": 7}, {"location_id": <Guest Room>, "location_name": "Guest Room", "count": 1}]`
+
+#### Scenario: Soonest-due location appears first even when it has fewer units
+- **WHEN** a product has 1 unconsumed item in `Guest Room` due `2026-12-05` and 7 unconsumed items in `HWR` due `2026-12-20`
+- **THEN** `location_counts[0]` is `Guest Room` (`count: 1`), matching `next_location_name`, and `location_counts[1]` is `HWR` (`count: 7`)
+
+#### Scenario: Equal-count secondary locations sort alphabetically by name
+- **WHEN** a product has its soonest-due item in `Pantry` (count 1), plus 2 items in `Garage` and 2 items in `Cellar`
+- **THEN** `location_counts` is ordered `Pantry` (1), `Cellar` (2), `Garage` (2)
+
+#### Scenario: Out-of-stock product returns empty location_counts array
+- **WHEN** a product has zero unconsumed items
+- **THEN** `GET /api/products?status=all` and `GET /api/products/{id}` return `location_counts: []`
+
+### Requirement: Location-scoped product list aggregation and filtering
+When `GET /api/products` receives `location_id`, the system SHALL expand it to that location and all descendants (`allowedLocs`), scope stock, unopened, due-date, next-location, `location_counts`, and `effective_stock_count` fields to unconsumed items in `allowedLocs`, and keep `on_shopping_list`, `low_stock`, and `low_stock_amount` household-wide. `in_stock`, `due_soon`, and `overdue` SHALL require scoped matches; `all` and `shopping_list` SHALL also match `default_location_id` in `allowedLocs`.
+
+#### Scenario: Filtering by location scopes stock count, next location, and due date
+- **WHEN** `Thai Basil` (default location `HWR`) has 7 unconsumed items in `HWR` (soonest due `2026-12-05`) and 1 unconsumed item in `Guest Room` (due `2026-12-20`), and a client requests `GET /api/products?status=in_stock&location_id=<Guest Room>`
+- **THEN** `Thai Basil` is returned with `in_stock_count: 1`, `next_location_name: "Guest Room"`, `next_due_on_date: "2026-12-20"`, and `location_counts: [{"location_id": <Guest Room>, "location_name": "Guest Room", "count": 1}]`
+
+#### Scenario: Filtering by parent location includes descendant sub-locations
+- **WHEN** `Kitchen` contains child `Fridge` and `Pantry`, and a product has 2 items in `Fridge`, 1 item in `Pantry`, and 3 items in `Garage`
+- **THEN** `GET /api/products?status=in_stock&location_id=<Kitchen>` returns `in_stock_count: 3` and `location_counts` containing only `Kitchen > Fridge` (2) and `Kitchen > Pantry` (1)
+
+#### Scenario: Default-location-only product is excluded from in_stock, due_soon, and overdue
+- **WHEN** a product has `default_location_id: <Guest Room>`, 2 overdue items in `HWR`, and 0 items in `Guest Room`
+- **THEN** `GET /api/products?location_id=<Guest Room>` omits the product from `status=in_stock`, `status=due_soon`, and `status=overdue`, and `status_counts` does not count it under those three tabs
+
+#### Scenario: Default-location-only product appears in all and shopping_list with zero scoped stock
+- **WHEN** a product has `default_location_id: <Guest Room>`, `minimum_value: 3`, `in_stock_count: 1` globally (stored in `HWR`), and 0 items in `Guest Room`
+- **THEN** `GET /api/products?status=all&location_id=<Guest Room>` and `GET /api/products?status=shopping_list&location_id=<Guest Room>` include the product with `in_stock_count: 0`, `unopened_count: 0`, `location_counts: []`, `next_location_name: ""`, `on_shopping_list: true`, `low_stock: true`, and `low_stock_amount: 2`
+
+#### Scenario: Location-scoped sorting uses scoped stock, location, and due date
+- **WHEN** a client requests `GET /api/products?status=in_stock&location_id=<Guest Room>&sort=stock` (or `sort=location`, `sort=due_date`)
+- **THEN** products are ordered by their location-scoped `in_stock_count`, `next_location_name`, or `next_due_on_date` rather than global values
+
+#### Scenario: Partial-stock effective_stock_count is scoped to the filtered location
+- **WHEN** a tracked product (`track_partial_stock = true`) has 1 opened item at 50% remaining in `HWR` and 1 unopened item in `Guest Room`
+- **THEN** `GET /api/products?status=in_stock&location_id=<Guest Room>` returns `in_stock_count: 1`, `unopened_count: 1`, and `effective_stock_count: 1`
 
 ### Requirement: Product list sorting
 `GET /api/products` SHALL support sorting results via the `sort` query parameter across all six inventory table columns: `name` (default), `category`, `location`, `stock`, `due_date`, and `shopping_list`. Unknown or omitted `sort` values SHALL preserve the default order (case-insensitive `name` ascending, or fuzzy search relevance when `q` is non-empty).
@@ -420,7 +474,7 @@ The system SHALL provide `POST /api/onboarding/starter-taxonomy` for authenticat
 - **THEN** the system rejects the request with HTTP 401 Unauthorized
 
 ### Requirement: Quick consume next-due item for a product
-The system SHALL provide `POST /api/products/{id}/consume-next` to consume the soonest-due unconsumed item for the specified product (using the existing FEFO order: soonest `due_on_date`, unset due dates last, ties broken by oldest `id`). The endpoint SHALL return HTTP 200 with `{ "item", "previous" }` for undo support, HTTP 404 when the product does not exist, and HTTP 409 when the product has no unconsumed items in stock.
+The system SHALL provide `POST /api/products/{id}/consume-next` to consume the soonest-due unconsumed item for the specified product (using the existing FEFO order: soonest `due_on_date`, unset due dates last, ties broken by oldest `id`). The optional JSON request body SHALL accept `reason` (`"used"` by default or `"spoiled"`) and an optional `location_id`; when `location_id` is non-null, the endpoint SHALL validate it as a positive integer referencing an existing location (returning HTTP 422 otherwise) and restrict selection to unconsumed items located in that location or any of its descendants. The endpoint SHALL return HTTP 200 with `{ "item", "previous" }` for undo support, HTTP 404 when the product does not exist, and HTTP 409 when no matching unconsumed items exist in stock (or in the requested location subtree).
 
 #### Scenario: Consuming the soonest-due item of a product
 - **WHEN** a product has unconsumed item A (due `2026-12-20`) and item B (due `2026-12-05`), and an authenticated user sends `POST /api/products/{id}/consume-next`
@@ -438,8 +492,17 @@ The system SHALL provide `POST /api/products/{id}/consume-next` to consume the s
 - **WHEN** a client sends `POST /api/products/{id}/consume-next` for a product ID that does not exist
 - **THEN** the system responds with HTTP 404 Not Found
 
+#### Scenario: Consuming next item scoped to a location and its descendants
+- **WHEN** a product has item A in `HWR` due `2026-12-05` and item B in `Guest Room > Shelf` due `2026-12-20`, and an authenticated client sends `POST /api/products/{id}/consume-next` with `{ "location_id": <Guest Room> }`
+- **THEN** the system consumes item B (leaving item A unconsumed) and returns HTTP 200 with `item` set to item B
+
+#### Scenario: Consuming next item with empty or invalid location_id
+- **WHEN** a product has in-stock items only in `HWR` and a client sends `POST /api/products/{id}/consume-next` with `{ "location_id": <Guest Room> }`
+- **THEN** the system responds with HTTP 409 Conflict without modifying any items
+- **AND** when a client sends a non-positive or non-existent `location_id`, the system responds with HTTP 422 Unprocessable Entity without modifying any items
+
 ### Requirement: Product unopened stock count
-`GET /api/products` and `GET /api/products/{id}` SHALL include `unopened_count` on each product object, representing the integer count of items for that product where `consumed_on_date IS NULL` and `opened_on_date` is `NULL` or empty (`0` when no unopened in-stock items exist). `unopened_count` SHALL be computed from the same unconsumed-items aggregation used for `in_stock_count`.
+`GET /api/products` and `GET /api/products/{id}` SHALL include `unopened_count` on each product object, representing the integer count of items for that product where `consumed_on_date IS NULL` and `opened_on_date` is `NULL` or empty (`0` when no unopened in-stock items exist). `unopened_count` SHALL be computed from the same unconsumed-items aggregation used for `in_stock_count` (and SHALL therefore be scoped to the selected location subtree when `GET /api/products` receives `location_id`).
 
 #### Scenario: Mixed opened, unopened, and consumed items
 - **WHEN** a product has 2 unopened in-stock items, 1 opened in-stock item, and 1 consumed unopened item
@@ -453,8 +516,12 @@ The system SHALL provide `POST /api/products/{id}/consume-next` to consume the s
 - **WHEN** a product has zero unconsumed items
 - **THEN** `GET /api/products` and `GET /api/products/{id}` return `in_stock_count: 0` and `unopened_count: 0`
 
+#### Scenario: Location-filtered unopened count ignores items in other locations
+- **WHEN** a product has 1 unopened item in `HWR` and 1 already-opened item in `Guest Room`
+- **THEN** `GET /api/products?location_id=<Guest Room>` returns `in_stock_count: 1` and `unopened_count: 0`
+
 ### Requirement: Quick open next-due unopened item for a product
-The system SHALL provide `POST /api/products/{id}/open-next` to open the soonest-due unopened, unconsumed item (`consumed_on_date IS NULL` and `opened_on_date IS NULL OR opened_on_date = ''`) for the specified product using the existing FEFO order (soonest `due_on_date` ascending, unset due dates or items of products with `disable_due_date = true` last, ties broken by lowest `id`). It SHALL set `opened_on_date` to today's UTC date (`YYYY-MM-DD`), recalculate `due_on_date` using `default_due_days_on_open` when earlier than the existing due date (or when unset) unless `disable_due_date` is `true`, trigger due-date-change label reprints and collect `print_warnings` and `pdf_urls`, publish an inventory change event, and return HTTP 200 with `{ "item", "previous", "print_warnings", "pdf_urls" }`. The endpoint SHALL return HTTP 400 for an invalid product ID, HTTP 401 when unauthenticated outside demo mode, HTTP 404 when the product does not exist, and HTTP 409 when the product has no unopened in-stock items (whether out of stock or all in-stock items are already opened).
+The system SHALL provide `POST /api/products/{id}/open-next` to open the soonest-due unopened, unconsumed item (`consumed_on_date IS NULL` and `opened_on_date IS NULL OR opened_on_date = ''`) for the specified product using the existing FEFO order (soonest `due_on_date` ascending, unset due dates or items of products with `disable_due_date = true` last, ties broken by lowest `id`). An optional JSON request body MAY include `location_id`; when non-null, the endpoint SHALL validate it as a positive integer referencing an existing location (returning HTTP 422 otherwise) and restrict selection to unopened unconsumed items located in that location or any of its descendants. It SHALL set `opened_on_date` to today's UTC date (`YYYY-MM-DD`), recalculate `due_on_date` using `default_due_days_on_open` when earlier than the existing due date (or when unset) unless `disable_due_date` is `true`, trigger due-date-change label reprints and collect `print_warnings` and `pdf_urls`, publish an inventory change event, and return HTTP 200 with `{ "item", "previous", "print_warnings", "pdf_urls" }`. The endpoint SHALL return HTTP 400 for an invalid product ID, HTTP 401 when unauthenticated outside demo mode, HTTP 404 when the product does not exist, and HTTP 409 when no matching unopened in-stock items exist (whether out of stock, all opened, or none in the requested location subtree).
 
 #### Scenario: Opening the soonest-due unopened item skips already-opened items
 - **WHEN** a product has opened item A (due `2026-12-01`), unopened item B (due `2026-12-20`), and unopened item C (due `2026-12-05`), and an authenticated client sends `POST /api/products/{id}/open-next`
@@ -481,8 +548,17 @@ The system SHALL provide `POST /api/products/{id}/open-next` to open the soonest
 - **THEN** the system responds with HTTP 404 Not Found
 - **AND** when an unauthenticated client sends `POST /api/products/{id}/open-next` outside demo mode, the system responds with HTTP 401 Unauthorized
 
+#### Scenario: Opening next unopened item scoped to a location subtree
+- **WHEN** a product has unopened item A in `HWR` due `2026-12-05` and unopened item B in `Guest Room` due `2026-12-20`, and an authenticated client sends `POST /api/products/{id}/open-next` with `{ "location_id": <Guest Room> }`
+- **THEN** the system opens item B, leaves item A unopened, and returns HTTP 200 with `item` set to item B
+
+#### Scenario: Opening next item with empty or invalid location_id
+- **WHEN** a product has unopened items only in `HWR` and an authenticated client sends `POST /api/products/{id}/open-next` with `{ "location_id": <Guest Room> }`
+- **THEN** the system responds with HTTP 409 Conflict without modifying any items
+- **AND** when a client sends a non-positive or non-existent `location_id`, the system responds with HTTP 422 Unprocessable Entity without modifying any items
+
 ### Requirement: Consume all unconsumed items for a product
-The system SHALL provide `POST /api/products/{id}/consume-all` to atomically mark every unconsumed (`consumed_on_date IS NULL`) item for the specified product as consumed with today's UTC date (`YYYY-MM-DD`) and `consumed_reason` (`"used"` by default, or `"spoiled"` when specified in the optional JSON request body), leaving already-consumed items untouched. The endpoint SHALL verify product existence, resolve location hierarchy names, capture the FEFO-ordered unconsumed item snapshot, execute the update, and derive `consumed_count` from the update's affected row count all within a single transaction before committing, with zero database queries performed after commit. Any failure prior to commit SHALL roll back the transaction cleanly and return HTTP 500 without modifying any items. Once the transaction commits, the endpoint SHALL publish a single inventory change event and return HTTP 200 with `{ "items", "consumed_count" }` where `items` contains all newly consumed items in deterministic FEFO order (soonest `due_on_date` ascending, unset due dates last, ties broken by lowest `id`), unaffected by subsequent database unavailability, context cancellation, or concurrent item modifications or deletions. The endpoint SHALL return HTTP 400 for an invalid product ID, HTTP 401 when unauthenticated outside demo mode, HTTP 404 when the product does not exist, HTTP 409 when the product has zero unconsumed items in stock, and HTTP 422 when `reason` is unsupported (leaving all item records unchanged).
+The system SHALL provide `POST /api/products/{id}/consume-all` to atomically mark every matching unconsumed (`consumed_on_date IS NULL`) item for the specified product as consumed with today's UTC date (`YYYY-MM-DD`) and `consumed_reason` (`"used"` by default, or `"spoiled"` when specified in the optional JSON request body), leaving already-consumed items untouched. When the optional JSON request body includes a non-null `location_id`, the endpoint SHALL validate it as a positive integer referencing an existing location (returning HTTP 422 otherwise) and restrict selection and updates to unconsumed items located in that location or any of its descendants. The endpoint SHALL verify product existence, resolve location hierarchy names, capture the FEFO-ordered unconsumed item snapshot, execute the update, and derive `consumed_count` from the update's affected row count all within a single transaction before committing, with zero database queries performed after commit. Any failure prior to commit SHALL roll back the transaction cleanly and return HTTP 500 without modifying any items. Once the transaction commits, the endpoint SHALL publish a single inventory change event and return HTTP 200 with `{ "items", "consumed_count" }` where `items` contains all newly consumed items in deterministic FEFO order (soonest `due_on_date` ascending, unset due dates last, ties broken by lowest `id`), unaffected by subsequent database unavailability, context cancellation, or concurrent item modifications or deletions. The endpoint SHALL return HTTP 400 for an invalid product ID, HTTP 401 when unauthenticated outside demo mode, HTTP 404 when the product does not exist, HTTP 409 when no matching unconsumed items exist in stock (or in the requested location subtree), and HTTP 422 when `reason` or `location_id` is unsupported (leaving all item records unchanged).
 
 #### Scenario: Consuming all unconsumed items while leaving already-consumed items untouched
 - **WHEN** a product has 3 unconsumed items (including items with due dates and unset due dates) and 1 previously consumed item with `consumed_on_date = "2026-12-01"` and `consumed_reason = "spoiled"`, and an authenticated user sends `POST /api/products/{id}/consume-all`
@@ -513,6 +589,15 @@ The system SHALL provide `POST /api/products/{id}/consume-all` to atomically mar
 #### Scenario: Concurrent post-commit item deletion or modification does not alter response snapshot or count
 - **WHEN** a concurrent request deletes a newly consumed item or modifies its `consumed_reason` immediately after the `POST /api/products/{id}/consume-all` transaction commits
 - **THEN** the response still reports `consumed_count` equal to the number of rows updated by this request and returns the exact in-transaction `items` snapshot (all newly consumed item IDs in FEFO order with the `consumed_reason` written by this request)
+
+#### Scenario: Consuming all items scoped to a location subtree leaves other locations untouched
+- **WHEN** a product has 7 unconsumed items in `HWR` and 1 unconsumed item in `Guest Room`, and an authenticated client sends `POST /api/products/{id}/consume-all` with `{ "location_id": <Guest Room> }`
+- **THEN** only the 1 `Guest Room` item is marked consumed, the 7 `HWR` items remain in stock, and the endpoint returns HTTP 200 with `consumed_count: 1` and the 1 consumed item
+
+#### Scenario: Consuming all items with invalid or empty location_id
+- **WHEN** a client sends `POST /api/products/{id}/consume-all` with a non-positive or non-existent `location_id`
+- **THEN** the system responds with HTTP 422 Unprocessable Entity without modifying any items
+- **AND** when the product has zero unconsumed items in a valid requested location subtree, the system responds with HTTP 409 Conflict without modifying any items
 
 ### Requirement: Sensor-friendly inventory summary endpoint
 The system SHALL provide `GET /api/summary` for authenticated clients returning compact counts (`in_stock_products`, `in_stock_items`, `all_products`, `due_soon`, `overdue`, `shopping_list`, `low_stock`) alongside lightweight arrays (`due_soon_products`, `overdue_products`, `shopping_list_products`) so integrations such as Home Assistant and iOS Shortcuts can populate multiple sensors from a single request.
@@ -553,29 +638,33 @@ The system SHALL store household-shared cart/pending purchases in the unified `s
 - **THEN** the cart rows are deleted with the product, or retained with a null `added_by_user_id` when only the user is deleted
 
 ### Requirement: Derived shopping-list item state
-Every `ShoppingListItem` SHALL embed its product and expose reason, needed and pending quantities, pending purchase date, and checked state. For shortage `s` and base need `b=max(s,manual?1:0)`, it SHALL derive `needed=max(0,b-pending)`, `checked=pending>0`, and `on_shopping_list=manual||s>0||pending>0`, including on the embedded product. Reason priority SHALL be manual, low_stock, pending, then null.
+Every `ShoppingListItem` SHALL embed its product and expose reason, needed and pending quantities, pending purchase date, checked state, and optional `depletion_forecast`. For effective shortage `s` (equal to `projected_shortage` when partial-stock auto-replenish applies, otherwise physical low-stock shortage) and base need `b=max(s,shopping_list_quantity ?? (manual?1:0))`, it SHALL derive `needed=max(0,b-pending)`, `checked=pending>0`, and `on_shopping_list=manual||shopping_list_quantity!=null||s>0||pending>0`, including on the embedded product. Reason priority SHALL be `manual`, `low_stock` (when physical shortage > 0), `depleting` (when `projected_shortage` > physical shortage), `pending`, then `null`.
 
 #### Scenario: Manual, low-stock, and combined reasons
 - **WHEN** items are built for a manual-only product, a low-stock-only product, and a product that is both manual and low stock
 - **THEN** their reasons are respectively `manual`, `low_stock`, and `manual`, and needed quantity subtracts pending quantity from `max(low_stock_shortage, 1 when manual otherwise 0)` without becoming negative
 
+#### Scenario: Depleting-only product carries reason depleting and forecast metadata
+- **WHEN** a tracked product is neither manual nor physically low stock nor pending, but has `projected_shortage = 1` from an item forecasted to deplete in 5 days
+- **THEN** its `ShoppingListItem` has `reason: "depleting"`, `needed_quantity: 1`, `on_shopping_list: true`, and populated `depletion_forecast`
+
 #### Scenario: Pending-only product is checked and on the list
-- **WHEN** a product is neither manual nor low stock but has pending quantity 2
+- **WHEN** a product is neither manual nor low stock nor depleting but has pending quantity 2
 - **THEN** its item has `pending_quantity: 2`, `needed_quantity: 0`, `checked: true`, `reason: "pending"`, and `on_shopping_list: true`
 
 #### Scenario: Single-item response can be off the list
-- **WHEN** a mutation returns a product with no manual flag, low-stock shortage, or pending quantity
+- **WHEN** a mutation returns a product with no manual flag, low-stock shortage, depleting shortage, or pending quantity
 - **THEN** both the item and embedded product have `on_shopping_list: false`, `checked: false`, and `reason: null` rather than inheriting a pre-mutation value
 
 ### Requirement: Pending-aware shopping-list listing
-`GET /api/shopping-list` SHALL return an `items` array containing products that are manual, low stock, or pending. It SHALL sort unchecked items before checked items, then by case-insensitive name and product ID, and SHALL return `[]` rather than null. Every listed item SHALL have `on_shopping_list: true`.
+`GET /api/shopping-list` SHALL return an `items` array containing products that are manual, low stock, depleting (`projected_shortage > 0`), or pending. It SHALL sort unchecked items before checked items, then by case-insensitive name and product ID, and SHALL return `[]` rather than null. Every listed item SHALL have `on_shopping_list: true`.
 
 #### Scenario: List includes every membership source and excludes unrelated products
-- **WHEN** the catalog contains manual, low-stock, pending-only, and unrelated products
-- **THEN** the response includes the first three with complete derived fields and current product stock/category/location data, excludes the unrelated product, and uses deterministic unchecked/name/ID ordering
+- **WHEN** the catalog contains manual, low-stock, depleting, pending-only, and unrelated products
+- **THEN** the response includes the first four with complete derived fields and current product stock/category/location data, excludes the unrelated product, and uses deterministic unchecked/name/ID ordering
 
 #### Scenario: Empty shopping list has a stable shape
-- **WHEN** no product is manual, low stock, or pending
+- **WHEN** no product is manual, low stock, depleting, or pending
 - **THEN** the endpoint returns HTTP 200 with `{"items":[]}`
 
 ### Requirement: Idempotent shopping-list check-off
@@ -628,15 +717,19 @@ A `PUT /api/shopping-list/{id}` request with `checked:false` SHALL delete all `s
 - **THEN** the server returns HTTP 422 for invalid input or 404 for the missing product and creates nothing
 
 ### Requirement: Idempotent shopping-list removal
-`DELETE /api/shopping-list/{id}` SHALL atomically delete all `shopping_cart_items` rows for that product and clear the manual flag, broadcast on `/api/shopping/events`, and return HTTP 200 with `ok:true` even when neither existed. It SHALL return `still_on_list` recomputed afterward and `reason:"low_stock"` or null; an unknown product SHALL return 404.
+`DELETE /api/shopping-list/{id}` SHALL atomically delete all `shopping_cart_items` rows for that product and clear the manual flag, broadcast on `/api/shopping/events`, and return HTTP 200 with `ok:true` even when neither existed. It SHALL return `still_on_list` recomputed afterward and `reason:"low_stock"`, `"depleting"`, or `null`; an unknown product SHALL return 404.
 
 #### Scenario: Removing manual-only or pending-only membership
-- **WHEN** a product with no low-stock shortage is removed, whether its membership was manual, in cart, or both
+- **WHEN** a product with no low-stock or depleting shortage is removed, whether its membership was manual, in cart, or both
 - **THEN** manual and cart state are cleared and the response has `still_on_list:false` and `reason:null`
 
 #### Scenario: Low stock survives removal
 - **WHEN** a manually pinned low-stock product is removed
 - **THEN** its manual flag and cart rows are cleared but the response has `still_on_list:true` and `reason:"low_stock"`
+
+#### Scenario: Depleting trigger survives removal
+- **WHEN** a manually pinned product with `projected_shortage > 0` and physical shortage `0` is removed
+- **THEN** its manual flag and cart rows are cleared but the response has `still_on_list:true` and `reason:"depleting"`
 
 #### Scenario: Removal retries and unknown products
 - **WHEN** removal is repeated for an existing product, or requested for an unknown product ID
@@ -906,3 +999,140 @@ Product creation endpoints (`POST /api/products`, `POST /api/workflows/purchase`
 #### Scenario: Fallback applies across purchase, cart, and shopping-list product creation
 - **WHEN** `Frozen Foods` has `effective_default_location_id` set to `Kitchen > Freezer` and a client creates a new product via `POST /api/workflows/purchase` (`new_product`), `POST /api/shopping/cart` (`new_product`), or `POST /api/shopping-list` (`name`) omitting `default_location_id`
 - **THEN** the newly created product persists `default_location_id` pointing to `Kitchen > Freezer`
+
+### Requirement: Opt-in partial stock tracking and gated replenish lead time on products
+The system SHALL store `track_partial_stock` (boolean defaulting to `false`) and optional `replenish_lead_days` (nullable positive integer) on `Product` records. Omitting either field on create or update requests SHALL default `track_partial_stock` to `false` and `replenish_lead_days` to `null`. When `replenish_lead_days` is non-null on `POST /api/products`, `PATCH /api/products/{id}`, or `new_product` payloads on `POST /api/workflows/purchase` and `POST /api/shopping/cart`, the system SHALL require `track_partial_stock = true`, `minimum_value != null && minimum_value >= 1`, and `replenish_lead_days >= 1`, rejecting violations with HTTP 422 Unprocessable Entity without mutating records.
+
+#### Scenario: New and existing products default to partial stock tracking disabled
+- **WHEN** a product is created without specifying `track_partial_stock` or `replenish_lead_days` (or exists prior to migration)
+- **THEN** product responses return `track_partial_stock: false` and `replenish_lead_days: null`
+
+#### Scenario: Enabling partial stock tracking with valid minimum and lead days succeeds
+- **WHEN** an authenticated client creates or updates a product with `track_partial_stock: true`, `minimum_value: 1`, and `replenish_lead_days: 7`
+- **THEN** the system persists all three values and returns them on subsequent product responses
+
+#### Scenario: Rejecting replenish_lead_days when prerequisites are missing or invalid
+- **WHEN** an authenticated client submits `replenish_lead_days: 7` with `track_partial_stock: false`, or with `minimum_value: null` or `minimum_value: 0`, or submits `replenish_lead_days: 0` or `-3`
+- **THEN** the system rejects the request with HTTP 422 Unprocessable Entity without modifying the database
+
+#### Scenario: Clearing minimum_value or disabling track_partial_stock requires clearing replenish_lead_days
+- **WHEN** an existing product has `track_partial_stock: true`, `minimum_value: 1`, and `replenish_lead_days: 7`, and a client sends `PATCH /api/products/{id}` setting `minimum_value: null` (or `0`, or `track_partial_stock: false`) while leaving `replenish_lead_days: 7`
+- **THEN** the system rejects the request with HTTP 422 Unprocessable Entity until `replenish_lead_days` is also cleared to `null`
+
+### Requirement: Item remaining percentage tracking with auto-open and lossless undo
+The system SHALL store nullable `remaining_percent` (integer `1..100`) and nullable `remaining_updated_at` (`YYYY-MM-DD`) on `Item` records. API requests (`PATCH /api/items/{id}`) setting `remaining_percent` outside `1..100` (including `0`) or passing a malformed `remaining_updated_at` SHALL be rejected with HTTP 422 Unprocessable Entity. Setting `remaining_percent` to a valid integer `1..100`:
+- SHALL set `remaining_updated_at` to today's date (`YYYY-MM-DD`) when `remaining_updated_at` is omitted from the request, or store the supplied valid `remaining_updated_at` when explicitly provided (supporting Undo restoration).
+- SHALL automatically set `opened_on_date` to today's date when the item is currently unopened (and apply open due-date recalculation when `disable_due_date` is `false`, including any due-date-change label reprint warnings/PDF URLs).
+- SHALL broadcast updates on both inventory and `/api/shopping/events` streams.
+Setting `remaining_percent` to `null` SHALL clear `remaining_updated_at` to `null` and broadcast inventory and shopping updates. Consuming an item SHALL preserve its stored `remaining_percent` and `remaining_updated_at` (ignored while consumed) so restoring the item recovers its prior partial level losslessly.
+
+#### Scenario: Updating remaining percentage on an opened item re-anchors to today
+- **WHEN** an opened item receives `PATCH /api/items/{id}` with `{"remaining_percent": 50}`
+- **THEN** the server persists `remaining_percent = 50` and `remaining_updated_at = today` (`YYYY-MM-DD`), recomputes its depletion forecast, broadcasts inventory and shopping SSE events, and returns HTTP 200 with the updated item
+
+#### Scenario: Setting remaining percentage on an unopened item auto-opens it today
+- **WHEN** an unopened item receives `PATCH /api/items/{id}` with `{"remaining_percent": 75}`
+- **THEN** the server sets `opened_on_date = today`, applies `default_due_days_on_open` when `disable_due_date` is `false`, persists `remaining_percent = 75` and `remaining_updated_at = today`, broadcasts inventory and shopping SSE events, and returns HTTP 200
+
+#### Scenario: Rejecting 0 or out-of-range remaining percentage
+- **WHEN** a client sends `PATCH /api/items/{id}` with `{"remaining_percent": 0}`, `{"remaining_percent": -5}`, or `{"remaining_percent": 101}`
+- **THEN** the server rejects the request with HTTP 422 Unprocessable Entity without mutating the item
+
+#### Scenario: Clearing remaining percentage clears its anchor date
+- **WHEN** a client sends `PATCH /api/items/{id}` with `{"remaining_percent": null}`
+- **THEN** the server clears both `remaining_percent` and `remaining_updated_at` to `null` and broadcasts inventory and shopping SSE events
+
+#### Scenario: Consuming and restoring preserves remaining percentage
+- **WHEN** a tracked opened item with `remaining_percent = 40` and `remaining_updated_at = "2026-12-20"` is consumed and later restored (`consumed_on_date: null`)
+- **THEN** the stored `remaining_percent` and `remaining_updated_at` remain intact and resume forecasting upon restore
+
+### Requirement: Historical consumption baseline and Option A depletion forecasting
+For products with `track_partial_stock = true`, the system SHALL compute a `depletion_forecast` (`estimated_remaining_percent`, `estimated_depletion_date`, `days_until_depletion`) on each opened unconsumed item and expose the soonest-depleting opened item's `depletion_forecast` on `Product` responses (returning `null` when `track_partial_stock` is `false` or when no opened item has a forecast). `Product` responses SHALL also include nullable `effective_stock_count` (a floating-point count equal to `unopened_count + sum(estimated_remaining_percent / 100)` across opened in-stock items, rounded to 2 decimal places; `null` when `track_partial_stock` is `false` or `in_stock_count` is `0`) while keeping integer `in_stock_count` unchanged.
+
+The product's historical baseline consumption rate SHALL be derived from past consumed items of that product where `consumed_reason = 'used'` and both `opened_on_date` and `consumed_on_date` are set with `consumed_on_date >= opened_on_date` (clamping same-day duration to `1` day, and excluding `spoiled` and `missing` items), including history recorded before `track_partial_stock` was enabled:
+- When the opened item has a positive effective measurement (`item -> variant -> product`) in dimension `D` and at least one eligible historical `used` item also has a positive effective measurement in dimension `D`, the system SHALL normalize matching historical items to canonical base units per day (`g`, `ml`, `m`, `ct`), take the median across recent eligible items (up to 10), and scale to the opened item's base-unit size as `baseline_pct_per_day`.
+- Otherwise, the system SHALL fall back to the median `100 / max(days, 1)` (`%/day`) across eligible historical `used` items (up to 10).
+
+For an opened tracked item anchored at `(anchor_date, anchor_percent)`—using `(remaining_updated_at, remaining_percent)` when `remaining_percent` is set (defaulting `anchor_date` to `opened_on_date` if null) or `(opened_on_date, 100)` when unset:
+- When `remaining_percent` is set, `< 100`, and `elapsed_days = days(opened_on_date -> anchor_date) >= 1`, the observed rate SHALL be `(100 - remaining_percent) / elapsed_days`.
+- When both baseline and observed rates exist, the blended rate SHALL be `w * observed + (1 - w) * baseline` with `w = (100 - remaining_percent) / 100`.
+- When only observed rate exists (cold start on a product with no eligible consumed history), the rate SHALL be `observed`.
+- When only baseline rate exists (no `%` update yet, same-day update, or `remaining_percent == 100`), the rate SHALL be `baseline`.
+- When a positive `rate` exists, `estimated_remaining_percent` SHALL be `clamp(round(anchor_percent - rate * max(days(anchor_date -> today), 0)), 0, 100)`, `estimated_depletion_date` SHALL be `anchor_date + round(anchor_percent / rate)` days, and `days_until_depletion` SHALL be `days(today -> estimated_depletion_date)`.
+- When no positive rate exists, `estimated_depletion_date` and `days_until_depletion` SHALL be `null` (with `estimated_remaining_percent` equal to `remaining_percent` or `100`).
+
+#### Scenario: Tracked product exposes fractional effective_stock_count alongside integer in_stock_count
+- **WHEN** a tracked product has `1` unopened item and `1` opened item with `estimated_remaining_percent: 50`
+- **THEN** `in_stock_count` remains `2` while `effective_stock_count` is `1.5`
+- **AND** an untracked product (or a tracked product with `in_stock_count: 0`) returns `effective_stock_count: null`
+
+#### Scenario: Hands-free forecasting uses existing open-to-consume history
+- **WHEN** a product with `track_partial_stock = true` has a past `used` 5 lb item consumed in 35 days (`1 lb/week`) and an opened 5 lb item opened 10 days ago with `remaining_percent = null`
+- **THEN** the opened item's `depletion_forecast` reports approximately `71%` remaining and `estimated_depletion_date` 25 days from today without requiring any manual `%` update
+
+#### Scenario: Cross-size measurement normalization excludes spoiled and missing items
+- **WHEN** a product has a past `used` 2 lb item finished in 14 days (`2/14 lb/day`), a `spoiled` 5 lb item discarded in 2 days, a `missing` 5 lb item, and a currently opened 5 lb item opened 7 days ago
+- **THEN** the baseline ignores the `spoiled` and `missing` items, normalizes the 2 lb `used` item to `lb/day` (`g/day`), and forecasts the 5 lb item to last 35 days total (`28` days left, `~80%` remaining)
+
+#### Scenario: Option A blended recalibration weights observed usage by fraction consumed
+- **WHEN** a product has a baseline rate of `35` days per unit (`~2.857%/day`), and an item opened 10 days ago is updated to `remaining_percent = 50` (`observed = 5.0%/day`, weight `w = 0.50`)
+- **THEN** the blended rate equals `0.50 * 5.0 + 0.50 * 2.857...`, re-anchoring `50%` at today and shifting `estimated_depletion_date` closer accordingly
+
+#### Scenario: Cold-start forecast works on the first unit once remaining percentage is updated
+- **WHEN** a tracked product has zero prior consumed items, and its first item was opened 10 days ago and updated today to `remaining_percent = 50`
+- **THEN** the observed rate of `5.0%/day` yields `estimated_remaining_percent: 50`, `days_until_depletion: 10`, and `estimated_depletion_date` 10 days from today
+
+#### Scenario: Untracked products omit depletion forecasts
+- **WHEN** a product has `track_partial_stock = false`
+- **THEN** product and item responses return `depletion_forecast: null`
+
+### Requirement: Backup-aware projected-stock auto-replenishment parity
+When a product has `track_partial_stock = true`, `replenish_lead_days != null`, and `minimum_value != null && minimum_value >= 1`, the system SHALL compute `projected_stock` at `horizon = today + replenish_lead_days` as the count of unopened in-stock items plus opened in-stock items whose `estimated_depletion_date` is `null` or strictly after `horizon`. `projected_shortage` SHALL be `max(0, minimum_value - projected_stock)`. Physical `low_stock` and `low_stock_amount` SHALL continue to reflect `in_stock_count < minimum_value`, while shopping-list membership (`on_shopping_list`), effective replenishment floor (`min_needed_quantity`), and `needed_quantity` SHALL use `projected_shortage` consistently across `GET /api/products`, `GET /api/shopping`, `GET /api/shopping-list`, `GET /api/summary`, and daily shopping-list digests. Raising `remaining_percent` so `estimated_depletion_date > horizon` SHALL reversibly drop the product off the shopping list when it is neither manually pinned, quantity-overridden, nor physically below `minimum_value`.
+
+#### Scenario: Last opened unit depleting within lead time triggers replenishment
+- **WHEN** a tracked product has `minimum_value = 1`, `replenish_lead_days = 7`, `in_stock_count = 1`, and its single opened item is forecasted to deplete in `5` days
+- **THEN** `projected_stock` is `0` (`< 1`), `projected_shortage` is `1`, `low_stock` remains `false`, `on_shopping_list` is `true`, and shopping-list endpoints include the product with `reason: "depleting"` and `needed_quantity: 1`
+
+#### Scenario: Unopened backup satisfies minimum_value of 1 but not 2
+- **WHEN** a tracked product has `replenish_lead_days = 7`, `1` opened item forecasted to deplete in `5` days, and `1` unopened backup (`in_stock_count = 2`)
+- **THEN** with `minimum_value = 1`, `projected_stock` is `1` (`>= 1`) and the product is not auto-added (`on_shopping_list: false`)
+- **AND** with `minimum_value = 2`, `projected_stock` is `1` (`< 2`) and the product is auto-added with `reason: "depleting"` and `needed_quantity: 1`
+
+#### Scenario: Updating remaining percentage upward reversibly clears shopping list membership
+- **WHEN** a non-manual tracked product (`minimum_value = 1`, `replenish_lead_days = 7`, `in_stock_count = 1`) is on the shopping list with `reason: "depleting"` and the user updates its `remaining_percent` so `estimated_depletion_date` moves to `12` days from today
+- **THEN** `projected_stock` becomes `1`, `projected_shortage` becomes `0`, and `on_shopping_list` becomes `false` across catalog, shopping, shopping-list, summary, and digest views
+
+### Requirement: Bulk product metadata updates
+The system SHALL provide `POST /api/products/bulk` accepting `action: "update"`, a non-empty `product_ids` array, and a non-empty `fields` JSON object to update core organization and rule settings across multiple products in a single atomic SQLite transaction, returning HTTP 200 with `{"processed": N}` (where `N` is the number of deduplicated existing products updated) and broadcasting inventory and shopping SSE updates once when `processed > 0`.
+
+Supported keys in `fields` SHALL be: `category_id`, `default_location_id`, `disable_due_date`, `use_average_for_due_date`, `default_due_days`, `default_due_days_on_open`, `default_due_days_on_freeze`, `default_due_days_on_thaw`, `minimum_value`, `track_partial_stock`, `replenish_lead_days`, and `label_print_mode`. Omitted keys SHALL remain unchanged on each product. Unknown keys (including `name`, measurement fields, `use_item_names`, `use_item_measurements`, and `custom_fields`), unsupported `action` values, empty `product_ids`, empty or non-object `fields`, invalid value types, missing or unknown `category_id` or `default_location_id`, invalid `label_print_mode`, non-positive due-day or `replenish_lead_days` values, or negative `minimum_value` values SHALL be rejected atomically with HTTP 422 Unprocessable Entity without mutating any product.
+
+Setting `disable_due_date: true` SHALL be non-destructive, preserving untouched stored `default_due_days`, `default_due_days_on_open`, `default_due_days_on_freeze`, `default_due_days_on_thaw`, `use_average_for_due_date`, and existing `items.due_on_date` values.
+
+When `replenish_lead_days` is explicitly provided as a non-null positive integer, every updated product's effective post-patch state MUST have `track_partial_stock = true` and `minimum_value >= 1`; otherwise the entire request SHALL fail with HTTP 422 Unprocessable Entity without mutating any product. When `replenish_lead_days` is omitted (or `null`) and a product's effective post-patch state has `track_partial_stock = false` or `minimum_value` unset/`< 1`, the system SHALL automatically clear `replenish_lead_days` to `null` for that product.
+
+Mirroring `POST /api/items/bulk`, `POST /api/products/bulk` (`action: "update"`) SHALL skip required category custom-field enforcement while preserving all existing stored product, variant, and item custom field values across category moves.
+
+#### Scenario: Atomically updating selected product fields while preserving omitted keys
+- **WHEN** an authenticated client sends `POST /api/products/bulk` with `action: "update"`, `product_ids: [1, 2, 1]`, and `fields: {"category_id": 5, "label_print_mode": "single"}`
+- **THEN** products `1` and `2` are updated once each in a single transaction with `category_id = 5` and `label_print_mode = "single"`, omitted fields (`default_location_id`, due-date rules, replenishment fields) remain unchanged on each product, inventory and shopping SSE events are broadcast once, and HTTP 200 returns `{"processed": 2}`
+
+#### Scenario: Disabling due dates in bulk is non-destructive
+- **WHEN** products with saved `default_due_days`, lifecycle day defaults, and `use_average_for_due_date = true` are updated via `POST /api/products/bulk` with `fields: {"disable_due_date": true}`
+- **THEN** each product persists `disable_due_date = true` while retaining its stored due-day defaults, `use_average_for_due_date`, and existing items' `due_on_date` values
+
+#### Scenario: Auto-clearing replenish_lead_days when prerequisites are removed
+- **WHEN** product A has `track_partial_stock = true`, `minimum_value = 2`, and `replenish_lead_days = 7`, and a client sends `POST /api/products/bulk` (`action: "update"`) with `fields: {"track_partial_stock": false}` (or `fields: {"minimum_value": null}` or `fields: {"minimum_value": 0}`) without specifying `replenish_lead_days`
+- **THEN** the update succeeds with HTTP 200 and clears product A's `replenish_lead_days` to `null`
+
+#### Scenario: Rejecting explicit replenish_lead_days when a selected product lacks prerequisites
+- **WHEN** a client sends `POST /api/products/bulk` (`action: "update"`) for products `[1, 2]` with `fields: {"replenish_lead_days": 5}` where product `1` has `track_partial_stock = true, minimum_value = 2` and product `2` has `track_partial_stock = false` (or `minimum_value = null`)
+- **THEN** the request fails with HTTP 422 Unprocessable Entity and neither product is modified
+
+#### Scenario: Recategorizing into a category with required custom fields succeeds and preserves stored values
+- **WHEN** a target category defines a `required: true` product-scoped custom field and selected products lack a value for that field (while retaining stored custom field values from their prior category)
+- **THEN** `POST /api/products/bulk` (`action: "update"`) with `fields: {"category_id": target_category_id}` succeeds with HTTP 200, updates `category_id`, and preserves all existing stored product, variant, and item custom field values
+
+#### Scenario: Atomic HTTP 422 rejection on invalid keys, references, or numeric bounds
+- **WHEN** a client sends `POST /api/products/bulk` (`action: "update"`) containing an unsupported key (such as `name`, `weight_value`, or `custom_fields`), an unknown `category_id` or `default_location_id`, an invalid `label_print_mode`, a non-positive due-day or `replenish_lead_days` value, a negative `minimum_value`, an empty `fields` object, or an empty `product_ids` array
+- **THEN** the system rejects the request with HTTP 422 Unprocessable Entity and leaves all products unchanged

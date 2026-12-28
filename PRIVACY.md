@@ -42,7 +42,7 @@ The update receiver is an open-source Cloudflare Worker backed by D1:
   ```
   When the UTC month rolls over, every instance produces a new, cryptographically unlinkable hash, preventing cross-month tracking.
 - **Same-day deduplication**: Check-ins are upserted on `(day, instance_hash)`, so repeated restarts on the same day update one row rather than double-counting.
-- **Public aggregate statistics**: Aggregate counts (`dau`, `mau`, and coarse breakdowns by `version`, `install_method`, `os`, and `arch`) are published without identifiers or hashes at `https://updates.itemizedapp.com/stats` (edge-cached for 5 minutes).
+- **Public aggregate statistics**: Aggregate counts (`dau` spanning today and yesterday UTC, `mau`, `new_2d` for instances first seen over the past 2 UTC days, `dropped_2d` for instances that stopped checking in after a 1-day grace buffer—both suppressed to `null` during UTC days 1–4 to preserve monthly unlinkability—and coarse breakdowns by `version`, `install_method`, `os`, and `arch`) are published without identifiers or hashes at `https://updates.itemizedapp.com/stats` (edge-cached for 5 minutes).
 
 ## Auditable source code
 

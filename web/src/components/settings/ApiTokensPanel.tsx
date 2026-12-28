@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
 import { Check, Copy, ExternalLink, HelpCircle, KeyRound, Trash2 } from "lucide-react";
 import { apiFetch, APIToken } from "../../api";
+import { formatLocalDateISO } from "../../utils/dueDate";
 import { useHelp } from "../HelpContext";
 import { CARD_CLASS, INLINE_INPUT_CLASS, LEARN_MORE_CLASS, SettingsFeedbackProps } from "./styles";
 
@@ -254,10 +255,10 @@ export const ApiTokensPanel: React.FC<ApiTokensPanelProps> = ({
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                     {t("settings.apiTokens.meta", {
-                      created: tok.created_at.slice(0, 10),
-                      lastUsed: tok.last_used_at ? tok.last_used_at.slice(0, 10) : t("settings.apiTokens.lastUsedNever"),
+                      created: formatLocalDateISO(tok.created_at),
+                      lastUsed: tok.last_used_at ? formatLocalDateISO(tok.last_used_at) : t("settings.apiTokens.lastUsedNever"),
                       expiry: tok.expires_at
-                        ? t("settings.apiTokens.expiresOn", { date: tok.expires_at.slice(0, 10) })
+                        ? t("settings.apiTokens.expiresOn", { date: formatLocalDateISO(tok.expires_at) })
                         : t("settings.apiTokens.neverExpires"),
                     })}
                   </div>

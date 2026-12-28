@@ -234,12 +234,42 @@ func TestEmbeddedIsolationAndPolicies(t *testing.T) {
 		t.Fatalf("OnNotificationPrefsChanged snapshots = %+v", snaps)
 	}
 
+	rec = doJSON(t, h, http.MethodPatch, "/api/notifications/preferences", map[string]any{
+		"expiration_enabled":        true,
+		"expiration_digest_time":    "08:30",
+		"expiration_days":           []int{1, 3, 5},
+		"shopping_list_enabled":     true,
+		"shopping_list_digest_time": "17:00",
+		"shopping_list_days":        []int{5, 6},
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH notification prefs = %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(snaps) != 2 {
+		t.Fatalf("expected 2 OnNotificationPrefsChanged snapshots, got %+v", snaps)
+	}
+	last := snaps[len(snaps)-1]
+	if last.Timezone != "America/Chicago" || last.ActiveUserCount != 1 || last.EarliestDigest != "08:30" {
+		t.Fatalf("unexpected callback snapshot: %+v", last)
+	}
+	if len(last.DigestSchedules) != 2 || last.DigestSchedules[0].Time != "08:30" || last.DigestSchedules[1].Time != "17:00" {
+		t.Fatalf("unexpected callback DigestSchedules: %+v", last.DigestSchedules)
+	}
+
 	schedule, err := inst.NotificationSchedule(context.Background())
 	if err != nil {
 		t.Fatalf("NotificationSchedule: %v", err)
 	}
-	if schedule.Timezone != "America/Chicago" {
-		t.Fatalf("schedule timezone = %q", schedule.Timezone)
+	if schedule.Timezone != "America/Chicago" || schedule.ActiveUserCount != 1 || schedule.EarliestDigest != "08:30" {
+		t.Fatalf("unexpected schedule: %+v", schedule)
+	}
+	if len(schedule.DigestTimes) != 2 || schedule.DigestTimes[0] != "08:30" || schedule.DigestTimes[1] != "17:00" {
+		t.Fatalf("unexpected DigestTimes: %+v", schedule.DigestTimes)
+	}
+	if len(schedule.DigestSchedules) != 2 ||
+		schedule.DigestSchedules[0].Time != "08:30" || len(schedule.DigestSchedules[0].Days) != 3 ||
+		schedule.DigestSchedules[1].Time != "17:00" || len(schedule.DigestSchedules[1].Days) != 2 {
+		t.Fatalf("unexpected DigestSchedules: %+v", schedule.DigestSchedules)
 	}
 
 	inst.RunNotifications(context.Background(), time.Now())

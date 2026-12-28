@@ -68,15 +68,20 @@ func RenderLabel(tmpl Template, payload LabelPayload, media MediaSpec) (*Rendere
 		hDots = 32
 	}
 
-	img := image.NewGray(image.Rect(0, 0, wDots, hDots))
+	canvasW, canvasH := wDots, hDots
+	if media.Rotation == 90 || media.Rotation == 270 {
+		canvasW, canvasH = hDots, wDots
+	}
+
+	img := image.NewGray(image.Rect(0, 0, canvasW, canvasH))
 	draw.Draw(img, img.Bounds(), &image.Uniform{C: color.Gray{Y: 255}}, image.Point{}, draw.Src)
 
 	pad := int(math.Round(tmpl.PaddingMM * float64(media.DPI) / 25.4))
-	maxPad := min(wDots, hDots) / 6
+	maxPad := min(canvasW, canvasH) / 6
 	if pad > maxPad {
 		pad = maxPad
 	}
-	inner := image.Rect(pad, pad, wDots-pad, hDots-pad)
+	inner := image.Rect(pad, pad, canvasW-pad, canvasH-pad)
 	gap := max(6, pad)
 
 	// 1. Collect active fields grouped by 3x3 anchor position.
@@ -131,6 +136,14 @@ func RenderLabel(tmpl Template, payload LabelPayload, media MediaSpec) (*Rendere
 	}
 
 	thresholdMonochrome(img)
+
+	if media.Rotation != 0 {
+		img = rotateGray(img, media.Rotation)
+		qrRect = rotateRect(qrRect, canvasW, canvasH, media.Rotation)
+		for k, rect := range elementRects {
+			elementRects[k] = rotateRect(rect, canvasW, canvasH, media.Rotation)
+		}
+	}
 
 	return &RenderedLabel{
 		Bitmap:       img,
@@ -751,6 +764,57 @@ func thresholdMonochrome(img *image.Gray) {
 		} else {
 			pix[i] = 255
 		}
+	}
+}
+
+func rotateGray(src *image.Gray, deg int) *image.Gray {
+	if deg == 0 {
+		return src
+	}
+	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
+	switch deg {
+	case 90:
+		dst := image.NewGray(image.Rect(0, 0, sh, sw))
+		for y := 0; y < sh; y++ {
+			for x := 0; x < sw; x++ {
+				dst.SetGray(sh-1-y, x, src.GrayAt(x, y))
+			}
+		}
+		return dst
+	case 180:
+		dst := image.NewGray(image.Rect(0, 0, sw, sh))
+		for y := 0; y < sh; y++ {
+			for x := 0; x < sw; x++ {
+				dst.SetGray(sw-1-x, sh-1-y, src.GrayAt(x, y))
+			}
+		}
+		return dst
+	case 270:
+		dst := image.NewGray(image.Rect(0, 0, sh, sw))
+		for y := 0; y < sh; y++ {
+			for x := 0; x < sw; x++ {
+				dst.SetGray(y, sw-1-x, src.GrayAt(x, y))
+			}
+		}
+		return dst
+	default:
+		return src
+	}
+}
+
+func rotateRect(r image.Rectangle, sw, sh, deg int) image.Rectangle {
+	if r.Empty() || deg == 0 {
+		return r
+	}
+	switch deg {
+	case 90:
+		return image.Rect(sh-r.Max.Y, r.Min.X, sh-r.Min.Y, r.Max.X)
+	case 180:
+		return image.Rect(sw-r.Max.X, sh-r.Max.Y, sw-r.Min.X, sh-r.Min.Y)
+	case 270:
+		return image.Rect(r.Min.Y, sw-r.Max.X, r.Max.Y, sw-r.Min.X)
+	default:
+		return r
 	}
 }
 

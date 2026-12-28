@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -77,6 +78,12 @@ type Variant struct {
 	UpdatedAt          string         `json:"updated_at"`
 }
 
+type ProductLocationCount struct {
+	LocationID   int64  `json:"location_id"`
+	LocationName string `json:"location_name"`
+	Count        int    `json:"count"`
+}
+
 type Product struct {
 	ID                          int64          `json:"id"`
 	LegacyUUID                  *string        `json:"legacy_uuid,omitempty"`
@@ -94,34 +101,48 @@ type Product struct {
 	DisableDueDate              bool           `json:"disable_due_date"`
 	UseItemNames                bool           `json:"use_item_names"`
 	UseItemMeasurements         bool           `json:"use_item_measurements"`
-	LabelPrintMode              string         `json:"label_print_mode"`
-	MinimumValue                *int           `json:"minimum_value"`
-	ManuallyAddedToShoppingList bool           `json:"manually_added_to_shopping_list"`
-	ShoppingListQuantity        *int           `json:"shopping_list_quantity"`
-	VolumeValue                 *float64       `json:"volume_value"`
-	VolumeUnit                  *string        `json:"volume_unit"`
-	WeightValue                 *float64       `json:"weight_value"`
-	WeightUnit                  *string        `json:"weight_unit"`
-	LengthValue                 *float64       `json:"length_value"`
-	LengthUnit                  *string        `json:"length_unit"`
-	CountValue                  *float64       `json:"count_value"`
-	CountUnit                   *string        `json:"count_unit"`
-	InStockCount                int            `json:"in_stock_count"`
-	UnopenedCount               int            `json:"unopened_count"`
-	NextDueOnDate               *string        `json:"next_due_on_date"`
-	NextLocationName            string         `json:"next_location_name,omitempty"`
-	NextItemID                  *int64         `json:"-"`
-	MatchedVariantNames         []string       `json:"matched_variant_names,omitempty"`
-	MatchedItemNames            []string       `json:"matched_item_names,omitempty"`
-	OnShoppingList              bool           `json:"on_shopping_list"`
-	LowStock                    bool           `json:"low_stock"`
-	LowStockAmount              *int           `json:"low_stock_amount"`
-	DueSoon                     bool           `json:"due_soon"`
-	Overdue                     bool           `json:"overdue"`
-	CustomFields                map[string]any `json:"custom_fields"`
-	SensitiveFieldsSet          []string       `json:"sensitive_fields_set,omitempty"`
-	CreatedAt                   string         `json:"created_at"`
-	UpdatedAt                   string         `json:"updated_at"`
+	LabelPrintMode              string                    `json:"label_print_mode"`
+	MinimumValue                *int                      `json:"minimum_value"`
+	ManuallyAddedToShoppingList bool                      `json:"manually_added_to_shopping_list"`
+	ShoppingListQuantity        *int                      `json:"shopping_list_quantity"`
+	TrackPartialStock           bool                      `json:"track_partial_stock"`
+	ReplenishLeadDays           *int                      `json:"replenish_lead_days"`
+	DepletionForecast           *domain.DepletionForecast `json:"depletion_forecast"`
+	EffectiveStockCount         *float64                  `json:"effective_stock_count"`
+	ProjectedShortage           int                       `json:"-"`
+	VolumeValue                 *float64                  `json:"volume_value"`
+	VolumeUnit                  *string                   `json:"volume_unit"`
+	WeightValue                 *float64                  `json:"weight_value"`
+	WeightUnit                  *string                   `json:"weight_unit"`
+	LengthValue                 *float64                  `json:"length_value"`
+	LengthUnit                  *string                   `json:"length_unit"`
+	CountValue                  *float64                  `json:"count_value"`
+	CountUnit                   *string                   `json:"count_unit"`
+	InStockCount                int                       `json:"in_stock_count"`
+	UnopenedCount               int                       `json:"unopened_count"`
+	NextDueOnDate               *string                   `json:"next_due_on_date"`
+	NextLocationName            string                    `json:"next_location_name,omitempty"`
+	LocationCounts              []ProductLocationCount    `json:"location_counts"`
+	NextItemID                  *int64                    `json:"-"`
+	MatchedVariantNames         []string                  `json:"matched_variant_names,omitempty"`
+	MatchedItemNames            []string                  `json:"matched_item_names,omitempty"`
+	OnShoppingList              bool                      `json:"on_shopping_list"`
+	LowStock                    bool                      `json:"low_stock"`
+	LowStockAmount              *int                      `json:"low_stock_amount"`
+	DueSoon                     bool                      `json:"due_soon"`
+	Overdue                     bool                      `json:"overdue"`
+	CustomFields                map[string]any            `json:"custom_fields"`
+	SensitiveFieldsSet          []string                  `json:"sensitive_fields_set,omitempty"`
+	CreatedAt                   string                    `json:"created_at"`
+	UpdatedAt                   string                    `json:"updated_at"`
+}
+
+func (p Product) effectiveShortage() int {
+	phys := domain.ShoppingListShortage(p.InStockCount, p.MinimumValue)
+	if p.ProjectedShortage > phys {
+		return p.ProjectedShortage
+	}
+	return phys
 }
 
 // --- Categories ---
@@ -779,6 +800,8 @@ type productInput struct {
 	LabelPrintMode              string         `json:"label_print_mode"`
 	MinimumValue                *int           `json:"minimum_value"`
 	ManuallyAddedToShoppingList bool           `json:"manually_added_to_shopping_list"`
+	TrackPartialStock           bool           `json:"track_partial_stock"`
+	ReplenishLeadDays           *int           `json:"replenish_lead_days"`
 	VolumeValue                 *float64       `json:"volume_value"`
 	VolumeUnit                  *string        `json:"volume_unit"`
 	WeightValue                 *float64       `json:"weight_value"`
@@ -791,6 +814,10 @@ type productInput struct {
 }
 
 func (p *productInput) validate() error {
+	return p.validateWithDefault("per_item")
+}
+
+func (p *productInput) validateWithDefault(defaultPrintMode string) error {
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
 		return errors.New("name is required")
@@ -802,10 +829,25 @@ func (p *productInput) validate() error {
 		return errors.New("default_location_id is required")
 	}
 	if p.LabelPrintMode == "" {
-		p.LabelPrintMode = "per_item"
+		if isValidLabelPrintMode(defaultPrintMode) {
+			p.LabelPrintMode = defaultPrintMode
+		} else {
+			p.LabelPrintMode = "per_item"
+		}
 	}
-	if p.LabelPrintMode != "none" && p.LabelPrintMode != "single" && p.LabelPrintMode != "per_item" {
+	if !isValidLabelPrintMode(p.LabelPrintMode) {
 		return errors.New("invalid label_print_mode")
+	}
+	if p.ReplenishLeadDays != nil {
+		if *p.ReplenishLeadDays <= 0 {
+			return errors.New("replenish_lead_days must be positive")
+		}
+		if !p.TrackPartialStock {
+			return errors.New("replenish_lead_days requires track_partial_stock to be enabled")
+		}
+		if p.MinimumValue == nil || *p.MinimumValue < 1 {
+			return errors.New("replenish_lead_days requires minimum_value of at least 1")
+		}
 	}
 	return domain.ValidateProductMeasurement(domain.Measurement{
 		VolumeValue: p.VolumeValue, VolumeUnit: p.VolumeUnit,
@@ -816,20 +858,37 @@ func (p *productInput) validate() error {
 }
 
 func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Product, error) {
+	products, _, err := s.loadProductsWithLocationScope(ctx, searchQuery, nil)
+	return products, err
+}
+
+func (s *Server) loadProductsWithLocationScope(ctx context.Context, searchQuery string, allowedLocs map[int64]bool) ([]Product, map[int64]bool, error) {
+	products, locMap, catMap, err := s.loadProductRows(ctx, searchQuery)
+	if err != nil {
+		return nil, nil, err
+	}
+	hasScopedItem, err := s.populateProductStats(ctx, products, catMap, locMap, allowedLocs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return products, hasScopedItem, nil
+}
+
+func (s *Server) loadProductRows(ctx context.Context, searchQuery string) ([]Product, map[int64]Location, map[int64]Category, error) {
 	_, catMap, err := s.listAllCategories(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	_, locMap, err := s.listAllLocations(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 
 	const selectProductCols = `
 			SELECT p.id, p.legacy_uuid, p.name, p.category_id, p.default_location_id,
 			       p.default_due_days, p.default_due_days_on_open, p.default_due_days_on_freeze, p.default_due_days_on_thaw,
 			       p.use_average_for_due_date, p.disable_due_date, p.use_item_names, p.use_item_measurements, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
-			       p.shopping_list_quantity,
+			       p.shopping_list_quantity, p.track_partial_stock, p.replenish_lead_days,
 			       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit, p.length_value, p.length_unit,
 			       p.count_value, p.count_unit,
 			       p.created_at, p.updated_at
@@ -859,21 +918,21 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			WHERE b.barcode IN (`+placeholders+`)
 		`, args...)
 		if bcErr != nil {
-			return nil, bcErr
+			return nil, nil, nil, bcErr
 		}
 		var matchedIDs []any
 		for bcRows.Next() {
 			var pid int64
 			if scanErr := bcRows.Scan(&pid); scanErr != nil {
 				bcRows.Close()
-				return nil, scanErr
+				return nil, nil, nil, scanErr
 			}
 			matchedIDs = append(matchedIDs, pid)
 		}
 		bcErr = bcRows.Err()
 		bcRows.Close()
 		if bcErr != nil {
-			return nil, bcErr
+			return nil, nil, nil, bcErr
 		}
 		if len(matchedIDs) > 0 {
 			idPlaceholders := strings.TrimRight(strings.Repeat("?,", len(matchedIDs)), ",")
@@ -893,21 +952,21 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			WHERE b.barcode = ?
 		`, q)
 		if exactErr != nil {
-			return nil, exactErr
+			return nil, nil, nil, exactErr
 		}
 		var exactMatchedIDs []any
 		for exactRows.Next() {
 			var pid int64
 			if scanErr := exactRows.Scan(&pid); scanErr != nil {
 				exactRows.Close()
-				return nil, scanErr
+				return nil, nil, nil, scanErr
 			}
 			exactMatchedIDs = append(exactMatchedIDs, pid)
 		}
 		exactErr = exactRows.Err()
 		exactRows.Close()
 		if exactErr != nil {
-			return nil, exactErr
+			return nil, nil, nil, exactErr
 		}
 		if len(exactMatchedIDs) > 0 {
 			idPlaceholders := strings.TrimRight(strings.Repeat("?,", len(exactMatchedIDs)), ",")
@@ -917,7 +976,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		} else {
 			cleanQ = domain.NormalizeSearchQuery(q)
 			if cleanQ == "" {
-				return []Product{}, nil
+				return []Product{}, nil, nil, nil
 			}
 			keywords = domain.SearchKeywords(cleanQ)
 			fuzzyFilter = true
@@ -928,20 +987,20 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 				WHERE name IS NOT NULL AND TRIM(name) != ''
 			`)
 			if vnErr != nil {
-				return nil, vnErr
+				return nil, nil, nil, vnErr
 			}
 			for vnRows.Next() {
 				var pid int64
 				var vname string
 				if scanErr := vnRows.Scan(&pid, &vname); scanErr != nil {
 					vnRows.Close()
-					return nil, scanErr
+					return nil, nil, nil, scanErr
 				}
 				variantNames[pid] = append(variantNames[pid], vname)
 			}
 			if err := vnRows.Err(); err != nil {
 				vnRows.Close()
-				return nil, err
+				return nil, nil, nil, err
 			}
 			vnRows.Close()
 			activeItemNames = make(map[int64][]string)
@@ -951,27 +1010,27 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 				WHERE consumed_on_date IS NULL AND name IS NOT NULL AND TRIM(name) != ''
 			`)
 			if inErr != nil {
-				return nil, inErr
+				return nil, nil, nil, inErr
 			}
 			for inRows.Next() {
 				var pid int64
 				var iname string
 				if scanErr := inRows.Scan(&pid, &iname); scanErr != nil {
 					inRows.Close()
-					return nil, scanErr
+					return nil, nil, nil, scanErr
 				}
 				activeItemNames[pid] = append(activeItemNames[pid], iname)
 			}
 			if err := inRows.Err(); err != nil {
 				inRows.Close()
-				return nil, err
+				return nil, nil, nil, err
 			}
 			inRows.Close()
 			rows, err = s.DB.QueryContext(ctx, selectProductCols+` ORDER BY p.name COLLATE NOCASE ASC`)
 		}
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 
@@ -984,7 +1043,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	for rows.Next() {
 		p, err := scanProduct(rows)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		if fuzzyFilter {
 			m := domain.MatchProductSearch(p.Name, cleanQ, keywords)
@@ -1056,7 +1115,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		products = append(products, p)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	if fuzzyFilter {
 		sort.SliceStable(scored, func(i, j int) bool {
@@ -1073,16 +1132,99 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 			products[i] = sp.product
 		}
 	}
+	return products, locMap, catMap, nil
+}
 
+func buildLocationCounts(locCounts map[int64]int, firstLocID *int64, locMap map[int64]Location) []ProductLocationCount {
+	if len(locCounts) == 0 {
+		return []ProductLocationCount{}
+	}
+	out := make([]ProductLocationCount, 0, len(locCounts))
+	for lid, count := range locCounts {
+		loc, ok := locMap[lid]
+		if !ok {
+			continue
+		}
+		out = append(out, ProductLocationCount{
+			LocationID:   lid,
+			LocationName: loc.HierarchyName,
+			Count:        count,
+		})
+	}
+	if len(out) == 0 {
+		return []ProductLocationCount{}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if firstLocID != nil {
+			iFirst := out[i].LocationID == *firstLocID
+			jFirst := out[j].LocationID == *firstLocID
+			if iFirst != jFirst {
+				return iFirst
+			}
+		}
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		ai := strings.ToLower(out[i].LocationName)
+		aj := strings.ToLower(out[j].LocationName)
+		if ai != aj {
+			return ai < aj
+		}
+		return out[i].LocationID < out[j].LocationID
+	})
+	return out
+}
+
+func (s *Server) populateProductStats(ctx context.Context, products []Product, catMap map[int64]Category, locMap map[int64]Location, allowedLocs map[int64]bool) (map[int64]bool, error) {
 	// Aggregate unconsumed item stats per product (ordered so first row per product is the next-due item, tie-broken by first entered).
 	type stockStat struct {
 		count         int
 		unopenedCount int
 		nextDue       *string
+		nextLocID     *int64
 		nextLocName   string
 		nextItemID    *int64
+		locCounts     map[int64]int
+		itemIDs       []int64
 	}
-	stats := make(map[int64]*stockStat)
+	record := func(m map[int64]*stockStat, pid, itemID int64, locID sql.NullInt64, due, opened sql.NullString) {
+		st, ok := m[pid]
+		if !ok {
+			st = &stockStat{locCounts: make(map[int64]int)}
+			nextID := itemID
+			st.nextItemID = &nextID
+			if due.Valid && due.String != "" {
+				v := due.String
+				st.nextDue = &v
+			}
+			if locID.Valid {
+				if l, exists := locMap[locID.Int64]; exists {
+					lid := locID.Int64
+					st.nextLocID = &lid
+					st.nextLocName = l.HierarchyName
+				}
+			}
+			m[pid] = st
+		}
+		st.count++
+		st.itemIDs = append(st.itemIDs, itemID)
+		if !opened.Valid || opened.String == "" {
+			st.unopenedCount++
+		}
+		if locID.Valid {
+			if _, exists := locMap[locID.Int64]; exists {
+				st.locCounts[locID.Int64]++
+			}
+		}
+	}
+
+	globalStats := make(map[int64]*stockStat)
+	var scopedStats map[int64]*stockStat
+	var hasScopedItem map[int64]bool
+	if allowedLocs != nil {
+		scopedStats = make(map[int64]*stockStat)
+		hasScopedItem = make(map[int64]bool)
+	}
 	statRows, err := s.DB.QueryContext(ctx, `
 		SELECT i.product_id, i.id, i.location_id, i.due_on_date, i.opened_on_date
 		FROM items i
@@ -1106,25 +1248,10 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 		if err := statRows.Scan(&pid, &itemID, &locID, &due, &opened); err != nil {
 			return nil, err
 		}
-		st, ok := stats[pid]
-		if !ok {
-			st = &stockStat{}
-			nextID := itemID
-			st.nextItemID = &nextID
-			if due.Valid && due.String != "" {
-				v := due.String
-				st.nextDue = &v
-			}
-			if locID.Valid {
-				if l, exists := locMap[locID.Int64]; exists {
-					st.nextLocName = l.HierarchyName
-				}
-			}
-			stats[pid] = st
-		}
-		st.count++
-		if !opened.Valid || opened.String == "" {
-			st.unopenedCount++
+		record(globalStats, pid, itemID, locID, due, opened)
+		if allowedLocs != nil && locID.Valid && allowedLocs[locID.Int64] {
+			hasScopedItem[pid] = true
+			record(scopedStats, pid, itemID, locID, due, opened)
 		}
 	}
 	if err := statRows.Err(); err != nil {
@@ -1132,26 +1259,79 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	}
 
 	today := todayUTC()
+	partialForecasts, err := db.LoadPartialStockForecasts(ctx, s.DB, nil, today)
+	if err != nil {
+		return nil, err
+	}
 	for i := range products {
 		p := &products[i]
-		if st, ok := stats[p.ID]; ok {
-			p.InStockCount = st.count
-			p.UnopenedCount = st.unopenedCount
-			if !p.DisableDueDate {
-				p.NextDueOnDate = st.nextDue
-			}
-			p.NextLocationName = st.nextLocName
-			p.NextItemID = st.nextItemID
+		globalCount := 0
+		if gst, ok := globalStats[p.ID]; ok {
+			globalCount = gst.count
 		}
-		p.LowStock = domain.IsLowStock(p.InStockCount, p.MinimumValue)
-		p.LowStockAmount = domain.LowStockAmount(p.InStockCount, p.MinimumValue)
-		p.OnShoppingList = domain.IsOnShoppingList(p.InStockCount, p.MinimumValue, p.ManuallyAddedToShoppingList, p.ShoppingListQuantity)
+		// Keep replenishment state household-wide even when filtering by location.
+		physShortage := domain.ShoppingListShortage(globalCount, p.MinimumValue)
+		p.ProjectedShortage = physShortage
+		pf := partialForecasts[p.ID]
+		if pf != nil && pf.ProjectedShortage > p.ProjectedShortage {
+			p.ProjectedShortage = pf.ProjectedShortage
+		}
+		p.LowStock = domain.IsLowStock(globalCount, p.MinimumValue)
+		p.LowStockAmount = domain.LowStockAmount(globalCount, p.MinimumValue)
+		p.OnShoppingList = domain.IsOnShoppingListWithShortage(p.ProjectedShortage, p.ManuallyAddedToShoppingList, p.ShoppingListQuantity)
+
+		displayStat := globalStats[p.ID]
+		if allowedLocs != nil {
+			displayStat = scopedStats[p.ID]
+		}
+		if displayStat != nil {
+			p.InStockCount = displayStat.count
+			p.UnopenedCount = displayStat.unopenedCount
+			if !p.DisableDueDate {
+				p.NextDueOnDate = displayStat.nextDue
+			}
+			p.NextLocationName = displayStat.nextLocName
+			p.NextItemID = displayStat.nextItemID
+			p.LocationCounts = buildLocationCounts(displayStat.locCounts, displayStat.nextLocID, locMap)
+		} else {
+			p.InStockCount = 0
+			p.UnopenedCount = 0
+			p.NextDueOnDate = nil
+			p.NextLocationName = ""
+			p.NextItemID = nil
+			p.LocationCounts = []ProductLocationCount{}
+		}
+
+		if pf != nil {
+			if allowedLocs == nil {
+				p.DepletionForecast = pf.ProductForecast
+				p.EffectiveStockCount = pf.EffectiveStockCount
+			} else if displayStat != nil && displayStat.count > 0 {
+				sum := 0.0
+				for _, itemID := range displayStat.itemIDs {
+					if f, ok := pf.ItemForecasts[itemID]; ok && f != nil {
+						sum += float64(f.EstimatedRemainingPercent) / 100.0
+					} else {
+						sum += 1.0
+					}
+				}
+				rounded := math.Round(sum*100) / 100
+				p.EffectiveStockCount = &rounded
+				p.DepletionForecast = domain.SoonestDepletionForecast(pf.ItemForecasts, displayStat.itemIDs)
+			} else {
+				p.EffectiveStockCount = nil
+				p.DepletionForecast = nil
+			}
+		}
+
 		if p.DisableDueDate {
 			p.NextDueOnDate = nil
 			p.DueSoon = false
 			p.Overdue = false
 			p.CalculatedDueDays = nil
 		} else {
+			p.DueSoon = false
+			p.Overdue = false
 			if p.NextDueOnDate != nil {
 				if t, err := domain.ParseDate(*p.NextDueOnDate); err == nil && t != nil {
 					p.DueSoon = domain.IsDueSoon(t, today, 7)
@@ -1166,7 +1346,7 @@ func (s *Server) loadProducts(ctx context.Context, searchQuery string) ([]Produc
 	if err := s.attachProductListCustomFields(ctx, products, catMap); err != nil {
 		return nil, err
 	}
-	return products, nil
+	return hasScopedItem, nil
 }
 
 type rowScanner interface {
@@ -1176,14 +1356,14 @@ type rowScanner interface {
 func scanProduct(r rowScanner) (Product, error) {
 	var p Product
 	var lu, volU, wtU, lenU, cntU sql.NullString
-	var defDue, openDue, frzDue, thawDue, minVal, shopQty sql.NullInt64
+	var defDue, openDue, frzDue, thawDue, minVal, shopQty, leadDays sql.NullInt64
 	var volV, wtV, lenV, cntV sql.NullFloat64
-	var useAvg, disableDue, useItemNames, useItemMeasurements, manShop int
+	var useAvg, disableDue, useItemNames, useItemMeasurements, manShop, trackPartial int
 	err := r.Scan(
 		&p.ID, &lu, &p.Name, &p.CategoryID, &p.DefaultLocationID,
 		&defDue, &openDue, &frzDue, &thawDue,
 		&useAvg, &disableDue, &useItemNames, &useItemMeasurements, &p.LabelPrintMode, &minVal, &manShop,
-		&shopQty,
+		&shopQty, &trackPartial, &leadDays,
 		&volV, &volU, &wtV, &wtU, &lenV, &lenU,
 		&cntV, &cntU,
 		&p.CreatedAt, &p.UpdatedAt,
@@ -1200,6 +1380,8 @@ func scanProduct(r rowScanner) (Product, error) {
 	p.DefaultDueDaysOnThaw = nullIntPtr(thawDue)
 	p.MinimumValue = nullIntPtr(minVal)
 	p.ShoppingListQuantity = nullIntPtr(shopQty)
+	p.TrackPartialStock = trackPartial != 0
+	p.ReplenishLeadDays = nullIntPtr(leadDays)
 	p.UseAverageForDueDate = useAvg != 0
 	p.DisableDueDate = disableDue != 0
 	p.UseItemNames = useItemNames != 0
@@ -1209,6 +1391,7 @@ func scanProduct(r rowScanner) (Product, error) {
 	p.WeightValue, p.WeightUnit = nullFloatPtr(wtV), nullStrPtr(wtU)
 	p.LengthValue, p.LengthUnit = nullFloatPtr(lenV), nullStrPtr(lenU)
 	p.CountValue, p.CountUnit = nullFloatPtr(cntV), nullStrPtr(cntU)
+	p.LocationCounts = []ProductLocationCount{}
 	p.CustomFields = map[string]any{}
 	return p, nil
 }
@@ -1221,12 +1404,6 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 		status = "in_stock"
 	}
 
-	allProducts, err := s.loadProducts(ctx, q)
-	if err != nil {
-		writeInternalError(w, "catalog internal error", err)
-		return
-	}
-
 	// Optional category / location hierarchy filters
 	var allowedCats map[int64]bool
 	if rawCat := r.URL.Query().Get("category_id"); rawCat != "" {
@@ -1236,25 +1413,18 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var allowedLocProducts map[int64]bool
 	var allowedLocs map[int64]bool
 	if rawLoc := r.URL.Query().Get("location_id"); rawLoc != "" {
 		if lid, err := strconv.ParseInt(rawLoc, 10, 64); err == nil {
 			locs, _, _ := s.listAllLocations(ctx)
 			allowedLocs = collectDescendantLocationIDs(lid, locs)
-			allowedLocProducts = make(map[int64]bool)
-			rows, _ := s.DB.QueryContext(ctx, `SELECT DISTINCT product_id, location_id FROM items WHERE consumed_on_date IS NULL`)
-			if rows != nil {
-				for rows.Next() {
-					var pid int64
-					var ilid sql.NullInt64
-					if rows.Scan(&pid, &ilid) == nil && ilid.Valid && allowedLocs[ilid.Int64] {
-						allowedLocProducts[pid] = true
-					}
-				}
-				rows.Close()
-			}
 		}
+	}
+
+	allProducts, allowedLocProducts, err := s.loadProductsWithLocationScope(ctx, q, allowedLocs)
+	if err != nil {
+		writeInternalError(w, "catalog internal error", err)
+		return
 	}
 
 	statusCounts := map[string]int{
@@ -1492,6 +1662,20 @@ func (s *Server) handleGetProduct(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "catalog internal error", err)
 		return
 	}
+	if p.TrackPartialStock {
+		if pfMap, pfErr := db.LoadPartialStockForecasts(r.Context(), s.DB, []int64{id}, todayUTC()); pfErr == nil {
+			if pf := pfMap[id]; pf != nil {
+				for i := range items {
+					if items[i].ConsumedOnDate == nil {
+						items[i].DepletionForecast = pf.ItemForecasts[items[i].ID]
+					}
+				}
+			}
+		} else {
+			writeInternalError(w, "catalog partial stock error", pfErr)
+			return
+		}
+	}
 	priceHistory, err := s.buildProductPriceHistory(r.Context(), p, variants)
 	if err != nil {
 		writeInternalError(w, "catalog internal error", err)
@@ -1552,7 +1736,7 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		req.DefaultLocationID = resolvedLocID
 	}
-	if err := req.validate(); err != nil {
+	if err := req.validateWithDefault(s.defaultLabelPrintMode(r.Context())); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -1629,13 +1813,15 @@ func (s *Server) insertProduct(ctx context.Context, exec sqlExecer, req productI
 			id, name, category_id, default_location_id,
 			default_due_days, default_due_days_on_open, default_due_days_on_freeze, default_due_days_on_thaw,
 			use_average_for_due_date, disable_due_date, use_item_names, use_item_measurements, label_print_mode, minimum_value, manually_added_to_shopping_list,
+			track_partial_stock, replenish_lead_days,
 			volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit,
 			count_value, count_unit,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, nextID, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
 		boolToInt(req.UseAverageForDueDate), boolToInt(req.DisableDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
+		boolToInt(req.TrackPartialStock), req.ReplenishLeadDays,
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
 		req.CountValue, req.CountUnit,
 		now, now)
@@ -2497,6 +2683,7 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 			name = ?, category_id = ?, default_location_id = ?,
 			default_due_days = ?, default_due_days_on_open = ?, default_due_days_on_freeze = ?, default_due_days_on_thaw = ?,
 			use_average_for_due_date = ?, disable_due_date = ?, use_item_names = ?, use_item_measurements = ?, label_print_mode = ?, minimum_value = ?, manually_added_to_shopping_list = ?,
+			track_partial_stock = ?, replenish_lead_days = ?,
 			volume_value = ?, volume_unit = ?, weight_value = ?, weight_unit = ?, length_value = ?, length_unit = ?,
 			count_value = ?, count_unit = ?,
 			updated_at = ?
@@ -2504,6 +2691,7 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 	`, req.Name, req.CategoryID, req.DefaultLocationID,
 		req.DefaultDueDays, req.DefaultDueDaysOnOpen, req.DefaultDueDaysOnFreeze, req.DefaultDueDaysOnThaw,
 		boolToInt(req.UseAverageForDueDate), boolToInt(req.DisableDueDate), boolToInt(req.UseItemNames), boolToInt(req.UseItemMeasurements), req.LabelPrintMode, req.MinimumValue, boolToInt(req.ManuallyAddedToShoppingList),
+		boolToInt(req.TrackPartialStock), req.ReplenishLeadDays,
 		req.VolumeValue, req.VolumeUnit, req.WeightValue, req.WeightUnit, req.LengthValue, req.LengthUnit,
 		req.CountValue, req.CountUnit,
 		now, id)
@@ -2543,7 +2731,340 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.attachProductDetailCustomFields(r.Context(), p, nil, nil, nil, false)
 	}
 	s.publishInventoryChanged()
+	s.publishShoppingChanged("shopping_updated")
 	writeJSON(w, http.StatusOK, map[string]any{"product": p})
+}
+
+var allowedBulkProductUpdateKeys = map[string]bool{
+	"category_id":                true,
+	"default_location_id":        true,
+	"disable_due_date":           true,
+	"use_average_for_due_date":   true,
+	"default_due_days":           true,
+	"default_due_days_on_open":   true,
+	"default_due_days_on_freeze": true,
+	"default_due_days_on_thaw":   true,
+	"minimum_value":              true,
+	"track_partial_stock":        true,
+	"replenish_lead_days":        true,
+	"label_print_mode":           true,
+}
+
+func parseOptionalBulkInt(fields map[string]any, key string, minVal int, errMsg string) (present bool, val *int, err error) {
+	raw, ok := fields[key]
+	if !ok {
+		return false, nil, nil
+	}
+	if raw == nil {
+		return true, nil, nil
+	}
+	f, ok := raw.(float64)
+	if !ok || math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) || f > math.MaxInt32 || f < float64(minVal) {
+		if errMsg != "" {
+			return true, nil, errors.New(errMsg)
+		}
+		return true, nil, fmt.Errorf("invalid %s", key)
+	}
+	v := int(f)
+	return true, &v, nil
+}
+
+func parseBulkBool(fields map[string]any, key string) (present bool, val bool, err error) {
+	raw, ok := fields[key]
+	if !ok {
+		return false, false, nil
+	}
+	b, ok := raw.(bool)
+	if !ok {
+		return true, false, fmt.Errorf("invalid %s", key)
+	}
+	return true, b, nil
+}
+
+func (s *Server) handleBulkProducts(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action     string          `json:"action"`
+		ProductIDs []int64         `json:"product_ids"`
+		Fields     json.RawMessage `json:"fields"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if len(req.ProductIDs) == 0 {
+		writeError(w, http.StatusUnprocessableEntity, "product_ids is required")
+		return
+	}
+	if req.Action != "update" {
+		writeError(w, http.StatusUnprocessableEntity, "unsupported bulk action")
+		return
+	}
+	s.handleBulkUpdateProducts(w, r, req.ProductIDs, req.Fields)
+}
+
+func (s *Server) handleBulkUpdateProducts(w http.ResponseWriter, r *http.Request, rawIDs []int64, rawFields json.RawMessage) {
+	trimmed := bytes.TrimSpace(rawFields)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		writeError(w, http.StatusUnprocessableEntity, "fields is required")
+		return
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(trimmed, &fields); err != nil || fields == nil || len(fields) == 0 {
+		writeError(w, http.StatusUnprocessableEntity, "fields must be a non-empty JSON object")
+		return
+	}
+	for k := range fields {
+		if !allowedBulkProductUpdateKeys[k] {
+			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("unsupported field: %s", k))
+			return
+		}
+	}
+
+	var hasCategoryID bool
+	var nextCategoryID int64
+	if rawCat, ok := fields["category_id"]; ok {
+		catID, err := parsePositiveJSONInt64(rawCat, "category_id")
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		_, catMap, err := s.listAllCategories(r.Context())
+		if err != nil {
+			writeInternalError(w, "bulk update products load categories", err)
+			return
+		}
+		if _, exists := catMap[catID]; !exists {
+			writeError(w, http.StatusUnprocessableEntity, "category_id not found")
+			return
+		}
+		hasCategoryID = true
+		nextCategoryID = catID
+	}
+
+	var hasLocationID bool
+	var nextLocationID int64
+	if rawLoc, ok := fields["default_location_id"]; ok {
+		locID, err := parsePositiveJSONInt64(rawLoc, "default_location_id")
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		_, locMap, err := s.listAllLocations(r.Context())
+		if err != nil {
+			writeInternalError(w, "bulk update products load locations", err)
+			return
+		}
+		if _, exists := locMap[locID]; !exists {
+			writeError(w, http.StatusUnprocessableEntity, "default_location_id not found")
+			return
+		}
+		hasLocationID = true
+		nextLocationID = locID
+	}
+
+	hasDisableDue, nextDisableDue, err := parseBulkBool(fields, "disable_due_date")
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	hasUseAvgDue, nextUseAvgDue, err := parseBulkBool(fields, "use_average_for_due_date")
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	hasTrackPartial, nextTrackPartial, err := parseBulkBool(fields, "track_partial_stock")
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	hasDueDays, nextDueDays, err := parseOptionalBulkInt(fields, "default_due_days", 1, "default_due_days must be positive")
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	hasOpenDays, nextOpenDays, err := parseOptionalBulkInt(fields, "default_due_days_on_open", 1, "default_due_days_on_open must be positive")
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	hasFreezeDays, nextFreezeDays, err := parseOptionalBulkInt(fields, "default_due_days_on_freeze", 1, "default_due_days_on_freeze must be positive")
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	hasThawDays, nextThawDays, err := parseOptionalBulkInt(fields, "default_due_days_on_thaw", 1, "default_due_days_on_thaw must be positive")
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	hasMinVal, nextMinVal, err := parseOptionalBulkInt(fields, "minimum_value", 0, "minimum_value must be non-negative")
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	hasLeadDays, nextLeadDays, err := parseOptionalBulkInt(fields, "replenish_lead_days", 1, "replenish_lead_days must be positive")
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	var hasLabelPrintMode bool
+	var nextLabelPrintMode string
+	if rawMode, ok := fields["label_print_mode"]; ok {
+		mode, ok := rawMode.(string)
+		if !ok || !isValidLabelPrintMode(mode) {
+			writeError(w, http.StatusUnprocessableEntity, "invalid label_print_mode")
+			return
+		}
+		hasLabelPrintMode = true
+		nextLabelPrintMode = mode
+	}
+
+	// Deduplicate product IDs while preserving order and load existing products.
+	seenIDs := make(map[int64]bool, len(rawIDs))
+	loaded := make([]Product, 0, len(rawIDs))
+	for _, id := range rawIDs {
+		if seenIDs[id] {
+			continue
+		}
+		seenIDs[id] = true
+		p, err := s.getProductByID(r.Context(), id)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			writeInternalError(w, "bulk update products load product", err)
+			return
+		}
+		loaded = append(loaded, *p)
+	}
+
+	type productPatch struct {
+		id              int64
+		categoryID      int64
+		locationID      int64
+		defaultDueDays  *int
+		openDays        *int
+		freezeDays      *int
+		thawDays        *int
+		useAvgDue       bool
+		disableDue      bool
+		labelPrintMode  string
+		minVal          *int
+		trackPartial    bool
+		replenishLead   *int
+	}
+
+	patches := make([]productPatch, 0, len(loaded))
+	for _, prev := range loaded {
+		patch := productPatch{
+			id:             prev.ID,
+			categoryID:     prev.CategoryID,
+			locationID:     prev.DefaultLocationID,
+			defaultDueDays: prev.DefaultDueDays,
+			openDays:       prev.DefaultDueDaysOnOpen,
+			freezeDays:     prev.DefaultDueDaysOnFreeze,
+			thawDays:       prev.DefaultDueDaysOnThaw,
+			useAvgDue:      prev.UseAverageForDueDate,
+			disableDue:     prev.DisableDueDate,
+			labelPrintMode: prev.LabelPrintMode,
+			minVal:         prev.MinimumValue,
+			trackPartial:   prev.TrackPartialStock,
+			replenishLead:  prev.ReplenishLeadDays,
+		}
+		if hasCategoryID {
+			patch.categoryID = nextCategoryID
+		}
+		if hasLocationID {
+			patch.locationID = nextLocationID
+		}
+		if hasDisableDue {
+			patch.disableDue = nextDisableDue
+		}
+		if hasUseAvgDue {
+			patch.useAvgDue = nextUseAvgDue
+		}
+		if hasDueDays {
+			patch.defaultDueDays = nextDueDays
+		}
+		if hasOpenDays {
+			patch.openDays = nextOpenDays
+		}
+		if hasFreezeDays {
+			patch.freezeDays = nextFreezeDays
+		}
+		if hasThawDays {
+			patch.thawDays = nextThawDays
+		}
+		if hasLabelPrintMode {
+			patch.labelPrintMode = nextLabelPrintMode
+		}
+		if hasMinVal {
+			patch.minVal = nextMinVal
+		}
+		if hasTrackPartial {
+			patch.trackPartial = nextTrackPartial
+		}
+		if hasLeadDays {
+			patch.replenishLead = nextLeadDays
+		}
+
+		if hasLeadDays && nextLeadDays != nil {
+			if !patch.trackPartial {
+				writeError(w, http.StatusUnprocessableEntity, "replenish_lead_days requires track_partial_stock to be enabled")
+				return
+			}
+			if patch.minVal == nil || *patch.minVal < 1 {
+				writeError(w, http.StatusUnprocessableEntity, "replenish_lead_days requires minimum_value of at least 1")
+				return
+			}
+		} else if !patch.trackPartial || patch.minVal == nil || *patch.minVal < 1 {
+			patch.replenishLead = nil
+		}
+
+		patches = append(patches, patch)
+	}
+
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeInternalError(w, "bulk update products begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+
+	now := db.NowUTC()
+	processed := 0
+	for _, patch := range patches {
+		if _, err := tx.ExecContext(r.Context(), `
+			UPDATE products SET
+				category_id = ?, default_location_id = ?,
+				default_due_days = ?, default_due_days_on_open = ?, default_due_days_on_freeze = ?, default_due_days_on_thaw = ?,
+				use_average_for_due_date = ?, disable_due_date = ?, label_print_mode = ?,
+				minimum_value = ?, track_partial_stock = ?, replenish_lead_days = ?,
+				updated_at = ?
+			WHERE id = ?
+		`, patch.categoryID, patch.locationID,
+			patch.defaultDueDays, patch.openDays, patch.freezeDays, patch.thawDays,
+			boolToInt(patch.useAvgDue), boolToInt(patch.disableDue), patch.labelPrintMode,
+			patch.minVal, boolToInt(patch.trackPartial), patch.replenishLead,
+			now, patch.id); err != nil {
+			writeInternalError(w, "bulk update products exec", err)
+			return
+		}
+		processed++
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeInternalError(w, "bulk update products commit", err)
+		return
+	}
+
+	if processed > 0 {
+		s.publishInventoryChanged()
+		s.publishShoppingChanged("shopping_updated")
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"processed": processed})
 }
 
 func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {

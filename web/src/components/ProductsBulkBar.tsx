@@ -8,6 +8,7 @@ import {
   PackageMinus,
   PackageOpen,
   PackageX,
+  Pencil,
   ShoppingBag,
   Sparkles,
   Trash2,
@@ -27,6 +28,7 @@ export type BulkBusyAction =
   | "mark_bought"
   | "add_to_list"
   | "remove_from_list"
+  | "edit"
   | "delete"
   | "merge"
   | "reclassify"
@@ -52,6 +54,7 @@ export interface ProductsBulkBarProps {
   onMarkBought: () => void;
   onAddToList: () => void;
   onRemoveFromList: () => void;
+  onEdit: () => void;
   onMerge: () => void;
   onReclassify: () => void;
   onDelete: () => void;
@@ -84,6 +87,7 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
   onMarkBought,
   onAddToList,
   onRemoveFromList,
+  onEdit,
   onMerge,
   onReclassify,
   onDelete,
@@ -221,7 +225,16 @@ export const ProductsBulkBar: React.FC<ProductsBulkBarProps> = ({
     });
   }
 
-  const catalogItems: BulkOverflowItem[] = [];
+  const catalogItems: BulkOverflowItem[] = [
+    {
+      key: "edit",
+      label: t("common.edit"),
+      busyLabel: t("common.saving"),
+      icon: Pencil,
+      isBusy: busyAction === "edit",
+      onClick: onEdit,
+    },
+  ];
   if (canMerge) {
     catalogItems.push({
       key: "merge",

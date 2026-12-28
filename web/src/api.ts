@@ -2,7 +2,16 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import { withBase } from "./basePath";
 
 export type ThemePreference = "system" | "light" | "dark";
+export type LabelPrintMode = "none" | "single" | "per_item";
 export type { LanguagePreference, SupportedLanguage } from "./i18n/languages";
+
+export interface AvailablePrinter {
+  id: number;
+  name: string;
+  driver: PrinterDriver;
+  label_width_mm: number;
+  label_height_mm: number;
+}
 
 export interface User {
   id: number;
@@ -11,6 +20,7 @@ export interface User {
   theme?: ThemePreference;
   quick_actions_enabled?: boolean;
   language?: string;
+  default_printer_id?: number | null;
   display_name?: string | null;
   username?: string | null;
   oidc_issuer?: string;
@@ -59,6 +69,9 @@ export interface AuthStatus {
   receipt_scan_enabled?: boolean;
   printers_enabled?: boolean;
   network_printers_enabled?: boolean;
+  default_label_print_mode?: LabelPrintMode;
+  default_printer_id?: number | null;
+  available_printers?: AvailablePrinter[];
   currency_code?: string;
   default_language?: string;
   audit_interval_days?: number;
@@ -227,6 +240,18 @@ export interface Variant {
   sensitive_fields_set?: string[];
 }
 
+export interface DepletionForecast {
+  estimated_remaining_percent: number;
+  estimated_depletion_date: string | null;
+  days_until_depletion: number | null;
+}
+
+export interface ProductLocationCount {
+  location_id: number;
+  location_name: string;
+  count: number;
+}
+
 export interface Product {
   id: number;
   legacy_uuid?: string;
@@ -247,6 +272,10 @@ export interface Product {
   label_print_mode: "none" | "single" | "per_item";
   minimum_value: number | null;
   manually_added_to_shopping_list: boolean;
+  track_partial_stock?: boolean;
+  replenish_lead_days?: number | null;
+  depletion_forecast?: DepletionForecast | null;
+  effective_stock_count?: number | null;
   volume_value: number | null;
   volume_unit: string | null;
   weight_value: number | null;
@@ -259,6 +288,7 @@ export interface Product {
   unopened_count: number;
   next_due_on_date: string | null;
   next_location_name?: string;
+  location_counts?: ProductLocationCount[];
   matched_variant_names?: string[];
   matched_item_names?: string[];
   on_shopping_list: boolean;
@@ -296,6 +326,9 @@ export interface Item {
   due_on_date: string | null;
   consumed_on_date: string | null;
   consumed_reason?: ConsumedReason | null;
+  remaining_percent?: number | null;
+  remaining_updated_at?: string | null;
+  depletion_forecast?: DepletionForecast | null;
   notes: string | null;
   custom_fields?: CustomFieldsMap;
   sensitive_fields_set?: string[];
@@ -478,6 +511,8 @@ export type PrinterDriver =
 
 export type PrinterMediaType = "die_cut" | "continuous";
 
+export type PrinterRotation = 0 | 90 | 180 | 270;
+
 export interface PrinterRecord {
   id: number;
   name: string;
@@ -490,6 +525,7 @@ export interface PrinterRecord {
   label_height_mm?: number;
   dpi?: number;
   media_type?: PrinterMediaType;
+  rotation?: PrinterRotation;
   auto_detect_media?: boolean;
 }
 
@@ -571,6 +607,8 @@ export interface AppSettings {
   default_language?: string;
   default_language_source?: "env" | "demo" | "db" | "auto";
   default_language_configured?: string;
+  default_label_print_mode?: LabelPrintMode;
+  default_printer_id?: number | null;
   audit_interval_days?: number;
   app_version?: string;
   update_check_enabled?: boolean;
@@ -607,9 +645,12 @@ export interface NotificationConfig {
 }
 
 export interface NotificationPreferences {
-  digest_time: string;
   expiration_enabled: boolean;
+  expiration_digest_time: string;
+  expiration_days: number[];
   shopping_list_enabled: boolean;
+  shopping_list_digest_time: string;
+  shopping_list_days: number[];
   timezone: string;
 }
 
@@ -666,7 +707,7 @@ export interface StoreLayout {
 }
 
 export interface ShoppingListItem extends Product {
-  reason: "manual" | "low_stock" | "pending" | null;
+  reason: "manual" | "low_stock" | "depleting" | "pending" | null;
   needed_quantity: number;
   pending_quantity: number;
   pending_purchased_on_date: string | null;
@@ -688,7 +729,7 @@ export interface ShoppingListAddResponse extends ShoppingListMutationResponse {
 export interface ShoppingListDeleteResponse {
   ok: boolean;
   still_on_list: boolean;
-  reason: "low_stock" | null;
+  reason: "low_stock" | "depleting" | null;
 }
 
 export interface ShoppingListPutAwayResponse {
@@ -733,7 +774,7 @@ export interface ShoppingListItemView {
   in_stock_count: number;
   minimum_value: number | null;
   manually_added_to_shopping_list: boolean;
-  reason: "manual" | "low_stock" | null;
+  reason: "manual" | "low_stock" | "depleting" | null;
   needed_quantity: number;
   min_needed_quantity: number;
   in_cart_quantity: number;
@@ -744,6 +785,7 @@ export interface ShoppingListItemView {
   disable_due_date?: boolean;
   label_print_mode: "none" | "single" | "per_item";
   price_hint?: ShoppingPriceHint | null;
+  depletion_forecast?: DepletionForecast | null;
 }
 
 export interface ShoppingCategoryGroup {
@@ -1000,6 +1042,18 @@ export function usePrintersEnabled(): boolean {
     queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
   });
   return Boolean(data?.printers_enabled);
+}
+
+export function useDefaultLabelPrintMode(): LabelPrintMode {
+  const { data } = useQuery({
+    queryKey: ["auth-status"],
+    queryFn: () => apiFetch<AuthStatus>("/api/auth/status"),
+  });
+  const mode = data?.default_label_print_mode;
+  if (mode === "none" || mode === "single" || mode === "per_item") {
+    return mode;
+  }
+  return "per_item";
 }
 
 export function useCurrencyCode(): string {

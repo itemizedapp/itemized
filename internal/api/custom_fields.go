@@ -910,7 +910,7 @@ func isLifecycleOnlyItemPatch(req map[string]any) bool {
 	}
 	for k := range req {
 		switch k {
-		case "consumed_on_date", "consumed_reason", "opened_on_date":
+		case "consumed_on_date", "consumed_reason", "opened_on_date", "remaining_percent", "remaining_updated_at":
 		default:
 			return false
 		}

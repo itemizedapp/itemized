@@ -284,7 +284,7 @@ func (s *Server) ListItems(ctx context.Context, params ListItemsParams) ([]Item,
 	query := `
 		SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
 		       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
-		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.notes,
+		       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.remaining_percent, i.remaining_updated_at, i.notes,
 		       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
 		       i.length_value, i.length_unit, i.count_value, i.count_unit,
 		       i.created_at, i.updated_at

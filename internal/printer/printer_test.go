@@ -880,3 +880,206 @@ func TestIPPDriverTransientRetryAndMalformedResponse(t *testing.T) {
 		t.Fatalf("expected decode ipp response error, got: %v", err)
 	}
 }
+
+func TestValidateMediaSpecRotation(t *testing.T) {
+	for _, deg := range []int{0, 90, 180, 270} {
+		m := MediaSpec{WidthMM: 62, HeightMM: 100, DPI: 300, MediaType: MediaTypeContinuous, Rotation: deg}
+		if err := ValidateMediaSpec(m); err != nil {
+			t.Fatalf("expected rotation %d valid, got: %v", deg, err)
+		}
+	}
+	for _, bad := range []int{45, -90, 360, 1} {
+		m := MediaSpec{WidthMM: 62, HeightMM: 100, DPI: 300, MediaType: MediaTypeContinuous, Rotation: bad}
+		if err := ValidateMediaSpec(m); err == nil {
+			t.Fatalf("expected rotation %d to be rejected", bad)
+		}
+	}
+}
+
+func TestRenderLabelRotation(t *testing.T) {
+	tmpl, err := DefaultTemplateStruct(EntityItem)
+	if err != nil {
+		t.Fatalf("DefaultTemplateStruct: %v", err)
+	}
+	payload := LabelPayload{
+		EntityType:  EntityItem,
+		ProductName: "Milk, Whole",
+		ItemName:    "Organic",
+		DueOnDate:   "2026-12-31",
+		Barcode:     "https://itemized.example/go/i/42",
+	}
+
+	const (
+		wMM  = 62.0
+		hMM  = 100.0
+		dpi  = 300
+		wantW = 732  // round(62 * 300 / 25.4)
+		wantH = 1181 // round(100 * 300 / 25.4)
+	)
+
+	var rot90Label *RenderedLabel
+	for _, deg := range []int{0, 90, 180, 270} {
+		media := MediaSpec{WidthMM: wMM, HeightMM: hMM, DPI: dpi, MediaType: MediaTypeContinuous, Rotation: deg}
+		r, err := RenderLabel(tmpl, payload, media)
+		if err != nil {
+			t.Fatalf("RenderLabel(rot=%d) failed: %v", deg, err)
+		}
+		if r.WidthDots != wantW || r.HeightDots != wantH {
+			t.Fatalf("rot=%d: got %dx%d, want %dx%d", deg, r.WidthDots, r.HeightDots, wantW, wantH)
+		}
+		if r.Bitmap.Bounds() != image.Rect(0, 0, wantW, wantH) {
+			t.Fatalf("rot=%d: bitmap bounds %v != (0,0)-(%d,%d)", deg, r.Bitmap.Bounds(), wantW, wantH)
+		}
+		if r.QRRect.Empty() || !r.QRRect.In(r.Bitmap.Bounds()) {
+			t.Fatalf("rot=%d: QRRect %v empty or outside %v", deg, r.QRRect, r.Bitmap.Bounds())
+		}
+		for k, rect := range r.ElementRects {
+			if rect.Empty() || !rect.In(r.Bitmap.Bounds()) {
+				t.Fatalf("rot=%d: ElementRects[%q]=%v empty or outside %v", deg, k, rect, r.Bitmap.Bounds())
+			}
+		}
+		assertDisjointRects(t, fmt.Sprintf("rot=%d", deg), r.ElementRects)
+
+		// Default item template anchors QR at middle_left on the layout canvas.
+		switch deg {
+		case 0:
+			if r.QRRect.Max.X >= wantW/2 {
+				t.Fatalf("rot=0: expected QR on left, got %v", r.QRRect)
+			}
+		case 90:
+			if r.QRRect.Max.Y >= wantH/2 {
+				t.Fatalf("rot=90 CW: expected QR on top, got %v", r.QRRect)
+			}
+			rot90Label = r
+		case 180:
+			if r.QRRect.Min.X <= wantW/2 {
+				t.Fatalf("rot=180: expected QR on right, got %v", r.QRRect)
+			}
+		case 270:
+			if r.QRRect.Min.Y <= wantH/2 {
+				t.Fatalf("rot=270 CW: expected QR on bottom, got %v", r.QRRect)
+			}
+		}
+	}
+
+	// Verify asymmetric corner rotation (top_left QR with no text) distinguishes 90 CW / 180 / 270 CW.
+	cornerTmpl := Template{
+		Version:   1,
+		PaddingMM: 2,
+		QR:        QRConfig{Enabled: true, Position: PosTopLeft, Size: QRSizeSmall},
+		Fields:    []TemplateField{{Field: FieldProductName, Enabled: false, Position: PosBottomRight}},
+	}
+	countDarkInQuadrant := func(img *image.Gray, qx, qy int) int {
+		b := img.Bounds()
+		midX, midY := b.Dx()/2, b.Dy()/2
+		x0, x1 := 0, midX
+		if qx == 1 {
+			x0, x1 = midX, b.Dx()
+		}
+		y0, y1 := 0, midY
+		if qy == 1 {
+			y0, y1 = midY, b.Dy()
+		}
+		n := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				if img.GrayAt(x, y).Y < 128 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	wantCorner := map[int][2]int{
+		0:   {0, 0}, // top-left
+		90:  {1, 0}, // top-right
+		180: {1, 1}, // bottom-right
+		270: {0, 1}, // bottom-left
+	}
+	for deg, q := range wantCorner {
+		r, err := RenderLabel(cornerTmpl, LabelPayload{Barcode: "https://itemized.example/go/i/1"}, MediaSpec{
+			WidthMM: wMM, HeightMM: hMM, DPI: dpi, MediaType: MediaTypeContinuous, Rotation: deg,
+		})
+		if err != nil {
+			t.Fatalf("corner render rot=%d: %v", deg, err)
+		}
+		for qy := 0; qy <= 1; qy++ {
+			for qx := 0; qx <= 1; qx++ {
+				dark := countDarkInQuadrant(r.Bitmap, qx, qy)
+				if qx == q[0] && qy == q[1] {
+					if dark == 0 {
+						t.Fatalf("rot=%d: expected dark QR pixels in quadrant (%d,%d)", deg, qx, qy)
+					}
+				} else if dark != 0 {
+					t.Fatalf("rot=%d: expected 0 dark pixels in quadrant (%d,%d), got %d", deg, qx, qy, dark)
+				}
+			}
+		}
+	}
+
+	// Verify all encoders succeed on 62 x 100 mm @ 90° and preserve physical dimensions.
+	bql, err := EncodeBrotherQL(rot90Label)
+	if err != nil || len(bql) == 0 {
+		t.Fatalf("EncodeBrotherQL failed on 62x100mm rot=90: err=%v len=%d", err, len(bql))
+	}
+	pdfBytes, err := rot90Label.PDF()
+	if err != nil {
+		t.Fatalf("PDF() failed on rot=90: %v", err)
+	}
+	wantMediaBox := fmt.Sprintf("/MediaBox [0 0 %.4f %.4f]", wMM*72.0/25.4, hMM*72.0/25.4)
+	if !strings.Contains(string(pdfBytes), wantMediaBox) {
+		t.Fatalf("expected physical MediaBox %q in PDF", wantMediaBox)
+	}
+	zpl := string(EncodeZPL(rot90Label))
+	if !strings.Contains(zpl, "^GFA,") || !strings.Contains(zpl, ":Z64:") {
+		t.Fatalf("expected valid ZPL :Z64: ^GFA output")
+	}
+	tspl := string(EncodeTSPL(rot90Label))
+	if !strings.Contains(tspl, fmt.Sprintf("SIZE %.2f mm, %.2f mm", wMM, hMM)) {
+		t.Fatalf("expected physical TSPL SIZE in output, got header: %.80s", tspl)
+	}
+}
+
+type capturePrintDriver struct {
+	lastLabel *RenderedLabel
+}
+
+func (c *capturePrintDriver) Print(_ context.Context, _ PrinterConfig, label *RenderedLabel) error {
+	c.lastLabel = label
+	return nil
+}
+
+func (c *capturePrintDriver) MediaReady(_ context.Context, _ string) (string, error) {
+	return "om_label_62x100mm", nil
+}
+
+func TestPrintBatchPreservesRotationWithAutoDetect(t *testing.T) {
+	svc := NewService()
+	drv := &capturePrintDriver{}
+	svc.RegisterDriver(DriverIPPPDF, drv)
+
+	errs := svc.PrintBatch(context.Background(), PrinterConfig{
+		Driver: DriverIPPPDF, Endpoint: "http://127.0.0.1:631/ipp/print", Enabled: true,
+		LabelWidthMM: 57.15, LabelHeightMM: 31.75, DPI: 300, MediaType: MediaTypeDieCut,
+		Rotation: 90, AutoDetectMedia: true,
+	}, []PrintJob{{
+		EntityType: EntityItem,
+		Payload: LabelPayload{
+			EntityType:  EntityItem,
+			ProductName: "Milk, Whole",
+			Barcode:     "https://itemized.example/go/i/1",
+		},
+	}})
+	if len(errs) != 0 {
+		t.Fatalf("unexpected PrintBatch errors: %v", errs)
+	}
+	if drv.lastLabel == nil {
+		t.Fatalf("expected captured label")
+	}
+	if drv.lastLabel.Media.Rotation != 90 {
+		t.Fatalf("expected rotation 90 preserved after auto_detect_media, got %d", drv.lastLabel.Media.Rotation)
+	}
+	if drv.lastLabel.Media.WidthMM != 62 || drv.lastLabel.Media.HeightMM != 100 {
+		t.Fatalf("expected auto-detected 62x100mm, got %vx%v", drv.lastLabel.Media.WidthMM, drv.lastLabel.Media.HeightMM)
+	}
+}

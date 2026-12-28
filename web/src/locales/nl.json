@@ -102,7 +102,13 @@
       "scannerCamera": "Scannercamera",
       "scannerCameraDescription": "Alleen voor dit apparaat. Kies Auto (mobiel aan, desktop uit), Aan (altijd aan) of Uit (altijd uit voor Bluetooth/USB-scanners). De cameraknop blijft beschikbaar.",
       "scannerCameraAriaLabel": "Scannercamera",
-      "scannerCameraSaved": "Voorkeur voor scannercamera opgeslagen voor dit apparaat."
+      "scannerCameraSaved": "Voorkeur voor scannercamera opgeslagen voor dit apparaat.",
+      "defaultPrinter": "Standaardprinter",
+      "defaultPrinterDescription": "Kies welke printer je labels afdrukt wanneer meerdere printers zijn ingesteld.",
+      "defaultPrinterHouseholdDefault": "Standaard voor huishouden ({{printer}})",
+      "defaultPrinterSaved": "Standaardprinter opgeslagen.",
+      "defaultPrinterDemoNotice": "Standaardprinter lokaal bijgewerkt voor deze sessie.",
+      "defaultPrinterSaveError": "Opslaan van standaardprinter mislukt"
     },
     "general": {
       "defaultLanguage": "Huishoudtaal",
@@ -285,7 +291,7 @@
       "groupsClaimPlaceholder": "groups",
       "adminGroupLabel": "Beheerdersgroep",
       "adminGroupPlaceholder": "itemized-admins",
-      "roleMappingHelp": "Gebruikers die exact tot deze groep behoren worden bij elke login beheerder en alle anderen lid. Toegangscontrole blijft bij je identiteitsprovider en de laatst overgebleven beheerder wordt nooit teruggezet.",
+      "roleMappingHelp": "Gebruikers die exact tot deze groep behoren worden bij elke login beheerder en alle andere OIDC-gebruikers lid. Toegangscontrole blijft bij je identiteitsprovider en de laatst overgebleven beheerder wordt nooit teruggezet.",
       "saveSettings": "OIDC-instellingen opslaan",
       "saved": "OIDC-instellingen opgeslagen.",
       "saveError": "OIDC-instellingen opslaan mislukt"
@@ -361,6 +367,8 @@
       "printerDpiAriaLabel": "Printer-DPI",
       "dpiOption": "{{dpi}} DPI",
       "mediaTypeAriaLabel": "Mediatype",
+      "rotationAriaLabel": "Labelrotatie",
+      "rotationOption": "{{degrees}}°",
       "mediaDieCut": "Gestanst",
       "mediaContinuous": "Doorlopend",
       "savePrinter": "Printer opslaan",
@@ -373,6 +381,17 @@
       "testFailed": "Testprint mislukt",
       "testPrint": "Testprint",
       "deletePrinterAriaLabel": "{{name}} verwijderen",
+      "defaultsTitle": "Standaardinstellingen voor labelprinten",
+      "defaultsDescription": "Stel de standaard labelmodus in voor nieuwe producten en de standaardprinter wanneer meerdere printers zijn ingesteld.",
+      "defaultLabelModeLabel": "Standaard labelmodus",
+      "defaultLabelModeDescription": "Alleen van toepassing op nieuwe producten. Bestaande producten behouden hun opgeslagen modus.",
+      "defaultLabelModeSaved": "Standaard labelmodus opgeslagen.",
+      "defaultLabelModeSaveError": "Opslaan van standaard labelmodus mislukt",
+      "defaultPrinterLabel": "Standaardprinter van huishouden",
+      "defaultPrinterDescription": "Gebruikt voor leden die geen persoonlijke standaardprinter hebben gekozen in Accountinstellingen.",
+      "defaultPrinterSaved": "Standaardprinter van huishouden opgeslagen.",
+      "defaultPrinterSaveError": "Opslaan van standaardprinter van huishouden mislukt",
+      "defaultBadge": "Standaard",
       "designerTitle": "Labelontwerper",
       "entityTypes": {
         "item": "artikel",
@@ -380,6 +399,7 @@
         "location": "locatie"
       },
       "livePreview": "Live voorbeeld ({{width}} × {{height}} mm @ {{dpi}} DPI)",
+      "livePreviewRotated": "Live voorbeeld ({{width}} × {{height}} mm @ {{dpi}} DPI · {{rotation}}°)",
       "previewLabelSizeAriaLabel": "Labelformaat voor voorbeeld",
       "configuredPrintersGroup": "Geconfigureerde printers",
       "sizePresetsGroup": "Formaatvoorinstellingen",
@@ -608,36 +628,9 @@
     "approve": "Goedkeuren"
   },
   "qr": {
-    "dueBadge": {
-      "none": "Geen houdbaarheidsdatum",
-      "overdue": "Verlopen ({{date}})",
-      "due": "Houdbaar tot {{date}}"
-    },
-    "alreadyConsumedNotice": "{{label}} was al verbruikt.",
-    "consumedUndo": "{{label}} verbruikt",
-    "consumeError": "Artikel verbruiken mislukt",
-    "markedSpoiledUndo": "Als bedorven gemarkeerd: {{label}}",
-    "markSpoiledError": "Artikel als bedorven markeren mislukt",
-    "openedUndo": "{{label}} geopend",
-    "printWarning": "Printwaarschuwing: {{warnings}}",
-    "printWarningSuffix": " (Printwaarschuwing: {{warnings}})",
-    "openError": "Artikel openen mislukt",
-    "restoredNotice": "{{label}} teruggezet op voorraad.",
-    "restoreError": "Artikel herstellen mislukt",
-    "undoneNotice": "Actie ongedaan gemaakt.",
-    "undoError": "Actie ongedaan maken mislukt",
-    "noteSavedNotice": "Notitie opgeslagen.",
-    "noteClearedNotice": "Notitie gewist.",
-    "saveNoteError": "Notitie opslaan mislukt",
-    "newLocation": "nieuwe locatie",
-    "movedNotice": "{{label}} verplaatst naar {{destination}}.{{warnSuffix}}",
-    "transferError": "Artikel verplaatsen mislukt",
-    "shoppingListError": "Boodschappenlijst bijwerken mislukt",
-    "quickAddNotice": "1 eenheid van {{name}} toegevoegd.{{warnSuffix}}",
-    "addItemError": "Artikel toevoegen mislukt",
+    "loading": "Snelle QR-acties laden...",
     "invalidLinkTitle": "Ongeldige QR-link",
     "invalidLinkDescription": "Deze QR-link verwijst niet naar een herkend artikel, product of locatie.",
-    "loading": "Snelle QR-acties laden...",
     "notFound": {
       "itemTitle": "Artikel niet gevonden",
       "productTitle": "Product niet gevonden",
@@ -645,54 +638,7 @@
       "itemDescription": "We konden geen bijbehorend artikel vinden voor deze QR-code. Mogelijk is het verwijderd.",
       "productDescription": "We konden geen bijbehorend product vinden voor deze QR-code. Mogelijk is het verwijderd.",
       "locationDescription": "We konden geen bijbehorende locatie vinden voor deze QR-code. Mogelijk is deze verwijderd."
-    },
-    "moveToLocation": "Verplaatsen naar locatie",
-    "selectDestinationPlaceholder": "Kies doellocatie...",
-    "destinationAriaLabel": "Doellocatie voor {{name}}",
-    "moving": "Verplaatsen...",
-    "confirmTransfer": "Verplaatsen bevestigen",
-    "itemQuickAction": "Snelle artikelactie",
-    "noLocation": "Geen locatie",
-    "openedOn": "Geopend {{date}}",
-    "notePlaceholder": "Voeg een notitie toe voor dit artikel...",
-    "itemNotesAriaLabel": "Artikelnotities",
-    "saveNote": "Notitie opslaan",
-    "editNote": "Notitie bewerken",
-    "addNote": "Notitie toevoegen",
-    "alreadyConsumedOn": "Al verbruikt op <date>{{date}}</date>",
-    "reasonSpoiled": "Bedorven",
-    "reasonMissing": "Vermist",
-    "restoring": "Herstellen...",
-    "restore": "Herstellen / Terugzetten",
-    "consuming": "Verbruiken...",
-    "consume": "Verbruiken",
-    "marking": "Markeren...",
-    "markSpoiled": "Als bedorven markeren",
-    "opening": "Openen...",
-    "open": "Openen",
-    "transfer": "Verplaatsen",
-    "onShoppingList": "Op boodschappenlijst",
-    "addToShoppingList": "Op boodschappenlijst zetten",
-    "viewFullProduct": "Volledig product bekijken",
-    "productQuickAction": "Snelle productactie",
-    "inStockCount": "{{count}} op voorraad",
-    "consumeNext": "Volgende verbruiken",
-    "dueInline": " · Houdbaar tot {{date}}",
-    "outOfStock": "Niet op voorraad — voeg hieronder een eenheid toe of zet het op je boodschappenlijst.",
-    "adding": "Toevoegen...",
-    "quickAdd": "Snel toevoegen (+1)",
-    "inStockItems": "Artikelen op voorraad",
-    "inStockItemsSoonest": "Artikelen op voorraad (eerst vervallend eerst)",
-    "locationQuickAction": "Snelle locatieactie",
-    "freezer": "Vriezer",
-    "itemCount_one": "{{count}} artikel",
-    "itemCount_other": "{{count}} artikelen",
-    "subLocations": "Sublocaties",
-    "filterItemsPlaceholder": "Filter artikelen op deze locatie...",
-    "filterItemsAriaLabel": "Filter artikelen op locatie",
-    "noItemsStored": "Hier zijn geen artikelen opgeslagen.",
-    "noItemsMatchFilter": "Geen artikelen komen overeen met je filter.",
-    "viewFullLocation": "Volledige locatie bekijken"
+    }
   },
   "quickSearch": {
     "moreMatchedNames": "{{names}} +{{count}} meer",
@@ -740,7 +686,11 @@
     "sheetTitle": "Acties voor {{count}} geselecteerde {{entity}}",
     "closeActions": "Bulkacties sluiten",
     "deselectAll": "Alles deselecteren",
-    "selectAllCount": "Alles selecteren ({{count}})"
+    "selectAllCount": "Alles selecteren ({{count}})",
+    "varies": "Varieert",
+    "willClear": "Wordt gewist",
+    "applyFieldAria": "{{label}} toepassen",
+    "selectValueError": "Selecteer een waarde voor {{field}}."
   },
   "hierarchy": {
     "selectPlaceholder": "Selecteren...",
@@ -837,7 +787,10 @@
       "dueWithDate": "Houdbaar tot {{date}}",
       "nextDueWithDate": "Vervalt: {{date}}",
       "needCount": "{{count}} nodig",
-      "shoppingList": "Boodschappenlijst"
+      "shoppingList": "Boodschappenlijst",
+      "partialLevelDays": "~{{percent}}% · {{days}} d",
+      "partialEmptyToday": "~{{percent}}% · vandaag",
+      "partialLevelOnly": "~{{percent}}%"
     },
     "onboarding": {
       "welcome": "Welkom bij itemized",
@@ -930,7 +883,9 @@
       "undo": "Ongedaan maken",
       "dismissErrorAria": "Foutmelding sluiten",
       "dismissToastAria": "Melding sluiten",
-      "dismissStatusAria": "Statusmelding sluiten"
+      "dismissStatusAria": "Statusmelding sluiten",
+      "productUpdated": "Product bijgewerkt.",
+      "productsUpdated": "{{count}} producten bijgewerkt."
     },
     "merge": {
       "title": "Producten samenvoegen",
@@ -993,8 +948,38 @@
       "consumeAllMultiDescription_one": "Alle {{count}} artikel verdeeld over {{productCount}} geselecteerde producten verbruiken?",
       "consumeAllMultiDescription_other": "Alle {{count}} artikelen verdeeld over {{productCount}} geselecteerde producten verbruiken?",
       "consumeAllConfirm": "Alles verbruiken",
-      "consumeAllBusy": "Verbruiken..."
-    }
+      "consumeAllBusy": "Verbruiken...",
+      "consumeAllSingleLocationDescription_one": "Alle {{count}} artikel in {{location}} voor 1 geselecteerd product ({{name}}) verbruiken?",
+      "consumeAllSingleLocationDescription_other": "Alle {{count}} artikelen in {{location}} voor 1 geselecteerd product ({{name}}) verbruiken?",
+      "consumeAllMultiLocationDescription_one": "Alle {{count}} artikel in {{location}} voor {{productCount}} geselecteerde producten verbruiken?",
+      "consumeAllMultiLocationDescription_other": "Alle {{count}} artikelen in {{location}} voor {{productCount}} geselecteerde producten verbruiken?"
+    },
+    "inStockCountFormatted": "{{count}} op voorraad",
+    "partialStockUnitsTitle": "{{count}} fysieke eenheid/eenheden op voorraad",
+    "editModal": {
+      "titleSingle": "Product bewerken",
+      "titleBulk": "{{count}} producten bewerken",
+      "bulkHint": "Vink de velden aan om bij te werken voor alle geselecteerde producten.",
+      "closeAria": "Bewerkingsvenster sluiten",
+      "clearFieldAria": "{{label}} wissen",
+      "duePolicyAria": "Beleid voor houdbaarheidsdatums",
+      "dueModeDisabled": "Houdbaarheidsdatums niet bijhouden",
+      "trackPartialStockAria": "Deelvoorraad bijhouden",
+      "partialStockEnabled": "Ingeschakeld",
+      "partialStockDisabled": "Uitgeschakeld",
+      "replenishLeadDaysDisabledHint": "Vereist ingeschakelde deelvoorraad en minimumvoorraad >= 1 voor alle geselecteerde producten.",
+      "selectCategoryError": "Selecteer een categorie.",
+      "selectLocationError": "Selecteer een standaardlocatie.",
+      "invalidDueDays": "Vul een positief geheel aantal dagen in.",
+      "invalidPositiveDays": "{{field}} moet een positief geheel getal zijn.",
+      "invalidMinimumValue": "Minimumvoorraad moet een niet-negatief geheel getal zijn.",
+      "invalidReplenishLeadDays": "Aanvultijd in dagen moet een positief geheel getal zijn.",
+      "failed": "Producten bijwerken mislukt.",
+      "saveChanges": "Wijzigingen opslaan",
+      "saveChangesBulk": "{{count}} producten bijwerken",
+      "duePolicyLabel": "Beleid"
+    },
+    "locationsMore": "+{{count}} meer"
   },
   "productDetail": {
     "loading": "Product laden...",
@@ -1123,7 +1108,17 @@
     "customFieldsHeading": "Aangepaste velden",
     "customFieldsOptionalHeading": "Aangepaste velden (optioneel)",
     "customFieldAriaPrefix": "Aangepast veld",
-    "revealSensitiveError": "Gevoelige waarden tonen mislukt"
+    "revealSensitiveError": "Gevoelige waarden tonen mislukt",
+    "trackPartialStock": "Gedeeltelijke voorraad bijhouden",
+    "trackPartialStockHint": "(schat resterend % en datum van opraken voor geopende eenheden)",
+    "replenishLeadDays": "Aanvultijd vooraf (dagen)",
+    "replenishLeadDaysPlaceholder": "bijv. 7",
+    "replenishLeadDaysRequiresMin": "Stel minimumvoorraad in op 1 of meer om automatisch toe te voegen voor opraken.",
+    "stockAndReplenishment": "Voorraad & aanvullen",
+    "trackPartialStockDescription": "Schat resterend % en datum van opraken voor geopende eenheden.",
+    "minStockShortLabel": "Minimale voorraad",
+    "minStockHint": "Drempel voor boodschappenlijst",
+    "replenishLeadDaysHint": "Dagen voor verwacht opraken toevoegen"
   },
   "items": {
     "noLocation": "Geen locatie",
@@ -1147,6 +1142,7 @@
     "colLocation": "Locatie",
     "colPurchase": "Aankoop",
     "colDue": "Houdbaar",
+    "colLevel": "Niveau",
     "reasons": {
       "spoiled": "Bedorven",
       "missing": "Vermist"
@@ -1178,11 +1174,9 @@
     "editModal": {
       "titleSingle": "Artikel bewerken",
       "titleBulk": "{{count}} artikelen bewerken",
-      "bulkHint": "Alleen velden die je wijzigt of wist worden bijgewerkt voor de geselecteerde artikelen.",
+      "bulkHint": "Vink de velden aan om bij te werken voor alle geselecteerde artikelen.",
       "closeAria": "Venster artikel bewerken sluiten",
       "failed": "Artikelwijzigingen opslaan mislukt",
-      "mixedUnchanged": "Meerdere waarden (ongewijzigd)",
-      "willBeCleared": "Wordt gewist",
       "itemNameLabel": "Artikelnaam (optioneel)",
       "clearItemNameAria": "Artikelnaam wissen",
       "editItemNameAria": "Artikelnaam bewerken",
@@ -1227,7 +1221,13 @@
       "customFieldsOptional": "Aangepaste velden (optioneel)",
       "customFieldAriaPrefix": "Aangepast veld bewerken",
       "saveChanges": "Wijzigingen opslaan",
-      "saveChangesBulk": "Wijzigingen opslaan ({{count}})"
+      "saveChangesBulk": "Wijzigingen opslaan ({{count}})",
+      "remainingPercent": "Resterend %",
+      "remainingPercentAria": "Schuifregelaar voor resterend percentage",
+      "remainingPercentInputAria": "Waarde resterend percentage",
+      "clearRemainingPercentAria": "Resterend percentage wissen",
+      "remainingPercentAutoOpenHint": "Een percentage instellen opent deze eenheid vandaag.",
+      "invalidRemainingPercent": "Resterend percentage moet een geheel getal van 1 tot 100 zijn."
     }
   },
   "variants": {
@@ -1452,6 +1452,8 @@
     },
     "list": {
       "empty": "Momenteel niets te kopen op je boodschappenlijst.",
+      "emptyAllInCart": "Alles op je boodschappenlijst zit in je winkelwagen.",
+      "viewInCart": "Winkelwagen bekijken",
       "scanItemToCart": "Artikel in winkelwagen scannen",
       "unordered": "Niet gesorteerd",
       "hideForNowAria": "{{name}} voorlopig verbergen",
@@ -1471,7 +1473,9 @@
       "quickAddTitle": "Klaarzetten met standaarden (mist details)",
       "addToCart": "In winkelwagen",
       "hiddenForNow": "Voorlopig verborgen ({{count}})",
-      "restore": "Herstellen"
+      "restore": "Herstellen",
+      "depletingToday": "Vandaag leeg · ~{{percent}}% over",
+      "depletingInDays": "Leeg over {{count}} d · ~{{percent}}% over"
     },
     "cart": {
       "clearCart": "Wagen legen",
@@ -1700,7 +1704,13 @@
       "variantCustomFieldAriaPrefix": "Aangepast variantveld",
       "itemDetails": "Artikeldetails",
       "itemDetailsOptional": "Artikeldetails (optioneel)",
-      "itemCustomFieldAriaPrefix": "Aangepast artikelveld"
+      "itemCustomFieldAriaPrefix": "Aangepast artikelveld",
+      "minStock": "Min. voorraad",
+      "minStockAria": "Drempel minimumvoorraad",
+      "trackPartialStock": "Gedeeltelijk bijhouden",
+      "leadDays": "Dagen vooraf",
+      "leadDaysAria": "Aanvultijd vooraf in dagen",
+      "leadDaysRequiresMin": "Stel min. voorraad in op 1 of meer om dagen vooraf in te schakelen."
     }
   },
   "stores": {
@@ -2176,6 +2186,7 @@
     "sending": "Verzenden...",
     "sendTest": "Testmelding verzenden",
     "noDevices": "Nog geen apparaten aangemeld.",
+    "noDevicesWarning": "Er zijn nog geen apparaten geregistreerd, dus er worden geen pushmeldingen verzonden totdat je <strong>Inschakelen op dit apparaat</strong> selecteert (of een ander apparaat registreert).",
     "defaultTargetLabel": "Web Push-apparaat",
     "targetAdded": "Toegevoegd op {{date}}",
     "targetAddedWithLastSent": "Toegevoegd op {{date}} · Laatst verzonden {{lastSent}}",
@@ -2184,7 +2195,10 @@
     "expiringDescription": "Dagelijks overzicht van artikelen die binnenkort vervallen of al verlopen zijn (overgeslagen als er geen zijn).",
     "shoppingListTitle": "Boodschappenlijst / Lage voorraad",
     "shoppingListDescription": "Aparte dagelijkse melding wanneer er producten op je boodschappenlijst staan (overgeslagen als deze leeg is).",
-    "dailySendTime": "Dagelijkse verzendtijd",
+    "expiringSendTime": "Verzendtijd voor verlopende artikelen",
+    "shoppingListSendTime": "Verzendtijd voor boodschappenlijst",
+    "expiringDaysLabel": "Dagen voor verlopende artikelen",
+    "shoppingListDaysLabel": "Dagen voor boodschappenlijst",
     "serverTimezone": "Servertijdzone: {{timezone}}",
     "saveDigestPreferences": "Overzichtsvoorkeuren opslaan"
   },
@@ -2199,5 +2213,18 @@
     "permissionNote": "Met goedkeuring krijgt deze client via MCP toegang tot je inventaris. Voor elke autorisatie is toestemming vereist.",
     "deny": "Weigeren",
     "approve": "Goedkeuren"
+  },
+  "partialStock": {
+    "estimatedLeft": "~{{percent}}% over",
+    "unopened": "Ongeopend",
+    "unopenedHint": "% instellen opent vandaag",
+    "emptyToday": "Naar verwachting vandaag leeg",
+    "emptyInDays": "Naar verwachting leeg over {{count}} d",
+    "noForecast": "Nog geen prognose",
+    "sliderAria": "Resterend percentage voor eenheid #{{id}}",
+    "setPercentAria": "Stel eenheid #{{id}} in op {{percent}}% over",
+    "openedAndSetToast": "Vandaag geopend met {{percent}}% over.",
+    "updatedToast": "Bijgewerkt naar {{percent}}% over.",
+    "updateError": "Kan resterend percentage niet bijwerken."
   }
 }

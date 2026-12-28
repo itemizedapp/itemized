@@ -102,7 +102,13 @@
       "scannerCamera": "Scanner Camera",
       "scannerCameraDescription": "This device only. Choose Auto (mobile on, desktop off), On (always on), or Off (always off for Bluetooth/USB hardware scanners). The Camera button remains available.",
       "scannerCameraAriaLabel": "Scanner camera",
-      "scannerCameraSaved": "Scanner camera preference saved for this device."
+      "scannerCameraSaved": "Scanner camera preference saved for this device.",
+      "defaultPrinter": "Default Printer",
+      "defaultPrinterDescription": "Choose which printer receives your label prints when multiple printers are configured.",
+      "defaultPrinterHouseholdDefault": "Household default ({{printer}})",
+      "defaultPrinterSaved": "Default printer saved.",
+      "defaultPrinterDemoNotice": "Default printer updated locally for this session.",
+      "defaultPrinterSaveError": "Failed to save default printer"
     },
     "general": {
       "defaultLanguage": "Household Language",
@@ -361,6 +367,8 @@
       "printerDpiAriaLabel": "Printer DPI",
       "dpiOption": "{{dpi}} DPI",
       "mediaTypeAriaLabel": "Media type",
+      "rotationAriaLabel": "Label rotation",
+      "rotationOption": "{{degrees}}°",
       "mediaDieCut": "Die-Cut",
       "mediaContinuous": "Continuous",
       "savePrinter": "Save Printer",
@@ -373,6 +381,17 @@
       "testFailed": "Test print failed",
       "testPrint": "Test Print",
       "deletePrinterAriaLabel": "Delete {{name}}",
+      "defaultsTitle": "Label Printing Defaults",
+      "defaultsDescription": "Set the household default label mode for newly created products and the default printer when multiple printers are configured.",
+      "defaultLabelModeLabel": "Default Label Print Mode",
+      "defaultLabelModeDescription": "Applied only to newly created products. Existing products keep their saved label mode.",
+      "defaultLabelModeSaved": "Default label print mode saved.",
+      "defaultLabelModeSaveError": "Failed to save default label print mode",
+      "defaultPrinterLabel": "Household Default Printer",
+      "defaultPrinterDescription": "Used for household members who have not chosen a personal default printer in Account settings.",
+      "defaultPrinterSaved": "Household default printer saved.",
+      "defaultPrinterSaveError": "Failed to save household default printer",
+      "defaultBadge": "Default",
       "designerTitle": "Label Designer",
       "entityTypes": {
         "item": "item",
@@ -380,6 +399,7 @@
         "location": "location"
       },
       "livePreview": "Live Preview ({{width}} × {{height}} mm @ {{dpi}} DPI)",
+      "livePreviewRotated": "Live Preview ({{width}} × {{height}} mm @ {{dpi}} DPI · {{rotation}}°)",
       "previewLabelSizeAriaLabel": "Preview label size",
       "configuredPrintersGroup": "Configured Printers",
       "sizePresetsGroup": "Size Presets",
@@ -608,36 +628,9 @@
     "approve": "Approve"
   },
   "qr": {
-    "dueBadge": {
-      "none": "No due date",
-      "overdue": "Overdue ({{date}})",
-      "due": "Due {{date}}"
-    },
-    "alreadyConsumedNotice": "{{label}} was already consumed.",
-    "consumedUndo": "Consumed {{label}}",
-    "consumeError": "Failed to consume item",
-    "markedSpoiledUndo": "Marked spoiled: {{label}}",
-    "markSpoiledError": "Failed to mark item spoiled",
-    "openedUndo": "Opened {{label}}",
-    "printWarning": "Print warning: {{warnings}}",
-    "printWarningSuffix": " (Print warning: {{warnings}})",
-    "openError": "Failed to open item",
-    "restoredNotice": "Restored {{label}} to in-stock.",
-    "restoreError": "Failed to restore item",
-    "undoneNotice": "Action undone.",
-    "undoError": "Failed to undo action",
-    "noteSavedNotice": "Note saved.",
-    "noteClearedNotice": "Note cleared.",
-    "saveNoteError": "Failed to save note",
-    "newLocation": "new location",
-    "movedNotice": "Moved {{label}} to {{destination}}.{{warnSuffix}}",
-    "transferError": "Failed to transfer item",
-    "shoppingListError": "Failed to update shopping list",
-    "quickAddNotice": "Added 1 unit of {{name}}.{{warnSuffix}}",
-    "addItemError": "Failed to add item",
+    "loading": "Loading QR quick actions...",
     "invalidLinkTitle": "Invalid QR link",
     "invalidLinkDescription": "This QR link is not a recognized item, product, or location address.",
-    "loading": "Loading QR quick actions...",
     "notFound": {
       "itemTitle": "Item not found",
       "productTitle": "Product not found",
@@ -645,54 +638,7 @@
       "itemDescription": "We couldn't find a matching item for this QR code. It may have been deleted.",
       "productDescription": "We couldn't find a matching product for this QR code. It may have been deleted.",
       "locationDescription": "We couldn't find a matching location for this QR code. It may have been deleted."
-    },
-    "moveToLocation": "Move to location",
-    "selectDestinationPlaceholder": "Select destination location...",
-    "destinationAriaLabel": "Destination location for {{name}}",
-    "moving": "Moving...",
-    "confirmTransfer": "Confirm Transfer",
-    "itemQuickAction": "Item Quick Action",
-    "noLocation": "No location",
-    "openedOn": "Opened {{date}}",
-    "notePlaceholder": "Add a note for this item...",
-    "itemNotesAriaLabel": "Item notes",
-    "saveNote": "Save Note",
-    "editNote": "Edit note",
-    "addNote": "Add note",
-    "alreadyConsumedOn": "Already consumed on <date>{{date}}</date>",
-    "reasonSpoiled": "Spoiled",
-    "reasonMissing": "Missing",
-    "restoring": "Restoring...",
-    "restore": "Restore / Unconsume",
-    "consuming": "Consuming...",
-    "consume": "Consume",
-    "marking": "Marking...",
-    "markSpoiled": "Mark Spoiled",
-    "opening": "Opening...",
-    "open": "Open",
-    "transfer": "Transfer",
-    "onShoppingList": "On Shopping List",
-    "addToShoppingList": "Add to Shopping List",
-    "viewFullProduct": "View Full Product",
-    "productQuickAction": "Product Quick Action",
-    "inStockCount": "{{count}} in stock",
-    "consumeNext": "Consume Next",
-    "dueInline": " · Due {{date}}",
-    "outOfStock": "Out of stock — add a unit below or put this on your shopping list.",
-    "adding": "Adding...",
-    "quickAdd": "Quick Add (+1)",
-    "inStockItems": "In-stock items",
-    "inStockItemsSoonest": "In-stock items (soonest due first)",
-    "locationQuickAction": "Location Quick Action",
-    "freezer": "Freezer",
-    "itemCount_one": "{{count}} item",
-    "itemCount_other": "{{count}} items",
-    "subLocations": "Sub-locations",
-    "filterItemsPlaceholder": "Filter items in this location...",
-    "filterItemsAriaLabel": "Filter items in location",
-    "noItemsStored": "No items stored here.",
-    "noItemsMatchFilter": "No items match your filter.",
-    "viewFullLocation": "View Full Location"
+    }
   },
   "quickSearch": {
     "moreMatchedNames": "{{names}} +{{count}} more",
@@ -740,7 +686,11 @@
     "sheetTitle": "Actions for {{count}} selected {{entity}}",
     "closeActions": "Close bulk actions",
     "deselectAll": "Deselect all",
-    "selectAllCount": "Select all ({{count}})"
+    "selectAllCount": "Select all ({{count}})",
+    "varies": "Varies",
+    "willClear": "Will clear",
+    "applyFieldAria": "Apply {{label}}",
+    "selectValueError": "Select a value for {{field}}."
   },
   "hierarchy": {
     "selectPlaceholder": "Select...",
@@ -837,7 +787,10 @@
       "dueWithDate": "Due {{date}}",
       "nextDueWithDate": "Next due: {{date}}",
       "needCount": "Need {{count}}",
-      "shoppingList": "Shopping List"
+      "shoppingList": "Shopping List",
+      "partialLevelDays": "~{{percent}}% · {{days}}d",
+      "partialEmptyToday": "~{{percent}}% · today",
+      "partialLevelOnly": "~{{percent}}%"
     },
     "onboarding": {
       "welcome": "Welcome to itemized",
@@ -930,7 +883,32 @@
       "undo": "Undo",
       "dismissErrorAria": "Dismiss error",
       "dismissToastAria": "Dismiss toast",
-      "dismissStatusAria": "Dismiss status toast"
+      "dismissStatusAria": "Dismiss status toast",
+      "productUpdated": "Product updated.",
+      "productsUpdated": "Updated {{count}} products."
+    },
+    "editModal": {
+      "titleSingle": "Edit Product",
+      "titleBulk": "Edit {{count}} Products",
+      "bulkHint": "Check fields to update across all selected products.",
+      "closeAria": "Close edit dialog",
+      "clearFieldAria": "Clear {{label}}",
+      "duePolicyAria": "Due Date Tracking policy",
+      "dueModeDisabled": "Don't track due dates",
+      "trackPartialStockAria": "Track partial stock",
+      "partialStockEnabled": "Enabled",
+      "partialStockDisabled": "Disabled",
+      "replenishLeadDaysDisabledHint": "Requires partial stock enabled and Minimum Stock >= 1 for all selected products.",
+      "selectCategoryError": "Select a category.",
+      "selectLocationError": "Select a default location.",
+      "invalidDueDays": "Enter a positive whole number of due days.",
+      "invalidPositiveDays": "{{field}} must be a positive whole number.",
+      "invalidMinimumValue": "Minimum stock must be a non-negative whole number.",
+      "invalidReplenishLeadDays": "Replenish lead days must be a positive whole number.",
+      "failed": "Failed to update products.",
+      "saveChanges": "Save Changes",
+      "saveChangesBulk": "Update {{count}} Products",
+      "duePolicyLabel": "Policy"
     },
     "merge": {
       "title": "Merge Products",
@@ -993,8 +971,15 @@
       "consumeAllMultiDescription_one": "Consume all {{count}} item across {{productCount}} selected products?",
       "consumeAllMultiDescription_other": "Consume all {{count}} items across {{productCount}} selected products?",
       "consumeAllConfirm": "Consume All",
-      "consumeAllBusy": "Consuming..."
-    }
+      "consumeAllBusy": "Consuming...",
+      "consumeAllSingleLocationDescription_one": "Consume all {{count}} item in {{location}} for 1 selected product ({{name}})?",
+      "consumeAllSingleLocationDescription_other": "Consume all {{count}} items in {{location}} for 1 selected product ({{name}})?",
+      "consumeAllMultiLocationDescription_one": "Consume all {{count}} item in {{location}} across {{productCount}} selected products?",
+      "consumeAllMultiLocationDescription_other": "Consume all {{count}} items in {{location}} across {{productCount}} selected products?"
+    },
+    "inStockCountFormatted": "{{count}} in stock",
+    "partialStockUnitsTitle": "{{count}} physical unit(s) in stock",
+    "locationsMore": "+{{count}} more"
   },
   "productDetail": {
     "loading": "Loading product...",
@@ -1123,7 +1108,17 @@
     "customFieldsHeading": "Custom Fields",
     "customFieldsOptionalHeading": "Custom Fields (Optional)",
     "customFieldAriaPrefix": "Custom field",
-    "revealSensitiveError": "Failed to reveal sensitive values"
+    "revealSensitiveError": "Failed to reveal sensitive values",
+    "trackPartialStock": "Track partial stock",
+    "trackPartialStockHint": "(estimate remaining % and depletion date on opened items)",
+    "replenishLeadDays": "Replenish lead days",
+    "replenishLeadDaysPlaceholder": "e.g. 7",
+    "replenishLeadDaysRequiresMin": "Set Minimum Stock to 1 or more to auto-add before running out.",
+    "stockAndReplenishment": "Stock & Replenishment",
+    "trackPartialStockDescription": "Estimate remaining % and depletion date on opened items.",
+    "minStockShortLabel": "Minimum Stock",
+    "minStockHint": "Shopping List threshold",
+    "replenishLeadDaysHint": "Days before est. empty to add"
   },
   "items": {
     "noLocation": "No location",
@@ -1147,6 +1142,7 @@
     "colLocation": "Location",
     "colPurchase": "Purchase",
     "colDue": "Due",
+    "colLevel": "Level",
     "reasons": {
       "spoiled": "Spoiled",
       "missing": "Missing"
@@ -1178,11 +1174,9 @@
     "editModal": {
       "titleSingle": "Edit Item",
       "titleBulk": "Edit {{count}} Items",
-      "bulkHint": "Only fields you change or clear will be updated across selected items.",
+      "bulkHint": "Check fields to update across all selected items.",
       "closeAria": "Close edit item modal",
       "failed": "Failed to save item changes",
-      "mixedUnchanged": "Multiple values (unchanged)",
-      "willBeCleared": "Will be cleared",
       "itemNameLabel": "Item Name (Optional)",
       "clearItemNameAria": "Clear Item Name",
       "editItemNameAria": "Edit item name",
@@ -1227,7 +1221,13 @@
       "customFieldsOptional": "Custom Fields (Optional)",
       "customFieldAriaPrefix": "Edit custom field",
       "saveChanges": "Save Changes",
-      "saveChangesBulk": "Save Changes ({{count}})"
+      "saveChangesBulk": "Save Changes ({{count}})",
+      "remainingPercent": "Remaining %",
+      "remainingPercentAria": "Remaining percentage slider",
+      "remainingPercentInputAria": "Remaining percentage value",
+      "clearRemainingPercentAria": "Clear remaining percentage",
+      "remainingPercentAutoOpenHint": "Setting a percentage opens this item today.",
+      "invalidRemainingPercent": "Remaining percentage must be a whole number from 1 to 100."
     }
   },
   "variants": {
@@ -1452,6 +1452,8 @@
     },
     "list": {
       "empty": "Nothing to buy on your shopping list right now.",
+      "emptyAllInCart": "Everything on your shopping list is in your cart.",
+      "viewInCart": "View In Cart",
       "scanItemToCart": "Scan Item to Cart",
       "unordered": "Unordered",
       "hideForNowAria": "Hide {{name}} for now",
@@ -1471,7 +1473,9 @@
       "quickAddTitle": "Stage with defaults (Needs details)",
       "addToCart": "Add to Cart",
       "hiddenForNow": "Hidden for now ({{count}})",
-      "restore": "Restore"
+      "restore": "Restore",
+      "depletingToday": "Est. empty today · ~{{percent}}% left",
+      "depletingInDays": "Est. empty in {{count}}d · ~{{percent}}% left"
     },
     "cart": {
       "clearCart": "Clear Cart",
@@ -1700,7 +1704,13 @@
       "variantCustomFieldAriaPrefix": "Variant custom field",
       "itemDetails": "Item Details",
       "itemDetailsOptional": "Item Details (Optional)",
-      "itemCustomFieldAriaPrefix": "Item custom field"
+      "itemCustomFieldAriaPrefix": "Item custom field",
+      "minStock": "Min stock",
+      "minStockAria": "Minimum stock threshold",
+      "trackPartialStock": "Track partial stock",
+      "leadDays": "Lead days",
+      "leadDaysAria": "Replenish lead days",
+      "leadDaysRequiresMin": "Set Min stock to 1 or more to enable Lead days."
     }
   },
   "stores": {
@@ -2176,6 +2186,7 @@
     "sending": "Sending...",
     "sendTest": "Send Test Notification",
     "noDevices": "No devices enrolled yet.",
+    "noDevicesWarning": "No devices are enrolled yet, so no push notifications will be sent until you select <strong>Enable on This Device</strong> (or enroll another device).",
     "defaultTargetLabel": "Web Push Device",
     "targetAdded": "Added {{date}}",
     "targetAddedWithLastSent": "Added {{date}} · Last sent {{lastSent}}",
@@ -2184,7 +2195,10 @@
     "expiringDescription": "Daily summary of items expiring soon or already overdue (skipped when none).",
     "shoppingListTitle": "Shopping List / Low Stock",
     "shoppingListDescription": "Separate daily notification when products are on your shopping list (skipped when empty).",
-    "dailySendTime": "Daily send time",
+    "expiringSendTime": "Expiring items send time",
+    "shoppingListSendTime": "Shopping list send time",
+    "expiringDaysLabel": "Expiring items days",
+    "shoppingListDaysLabel": "Shopping list days",
     "serverTimezone": "Server timezone: {{timezone}}",
     "saveDigestPreferences": "Save Digest Preferences"
   },
@@ -2199,5 +2213,18 @@
     "permissionNote": "Approval grants this client access to your inventory through MCP. Consent is required for every authorization.",
     "deny": "Deny",
     "approve": "Approve"
+  },
+  "partialStock": {
+    "estimatedLeft": "~{{percent}}% left",
+    "unopened": "Unopened",
+    "unopenedHint": "Setting % opens today",
+    "emptyToday": "Est. empty today",
+    "emptyInDays": "Est. empty in {{count}}d",
+    "noForecast": "No forecast yet",
+    "sliderAria": "Remaining percentage for item #{{id}}",
+    "setPercentAria": "Set item #{{id}} to {{percent}}% remaining",
+    "openedAndSetToast": "Opened today at {{percent}}% remaining.",
+    "updatedToast": "Updated to {{percent}}% remaining.",
+    "updateError": "Unable to update remaining percentage."
   }
 }

@@ -1081,4 +1081,170 @@ describe("ProductFormPage count measurement editing", () => {
     fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Dairy & Eggs" }));
     expect(screen.getByRole("button", { name: "Default Location" })).toHaveTextContent("Garage Storage");
   });
+
+  it("initializes new product Label Print Mode from household default while preserving manual edits and existing product values", async () => {
+    let savedBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              initialized: true,
+              oidc_enabled: false,
+              oidc_force: false,
+              printers_enabled: true,
+              default_label_print_mode: "none",
+              user: null,
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [{ id: 1, name: "Dairy", parent_id: null, hierarchy_name: "Dairy" }] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }] }), { status: 200 });
+        }
+        if (url === "/api/products" && init?.method === "POST") {
+          savedBody = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ product: { id: 50, ...savedBody } }), { status: 201 });
+        }
+        if (url === "/api/products/7") {
+          return new Response(
+            JSON.stringify({
+              product: {
+                id: 7,
+                name: "Milk, Whole",
+                category_id: 1,
+                default_location_id: 1,
+                use_average_for_due_date: false,
+                label_print_mode: "per_item",
+                manually_added_to_shopping_list: false,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/new"]}>
+          <Routes>
+            <Route path="/products/new" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Detail</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const labelSelect = await screen.findByLabelText("Label Print Mode");
+    await waitFor(() => expect(labelSelect).toHaveValue("none"));
+
+    // User override is preserved on submit.
+    fireEvent.change(labelSelect, { target: { value: "single" } });
+    fireEvent.change(screen.getByLabelText("Product Name"), { target: { value: "Oats, Rolled" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savedBody).not.toBeNull());
+    expect(savedBody).toMatchObject({ label_print_mode: "single" });
+
+    // Edit page preserves the existing product's stored label_print_mode.
+    unmount();
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/7/edit"]}>
+          <Routes>
+            <Route path="/products/:id/edit" element={<ProductFormPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const editLabelSelect = await screen.findByLabelText("Label Print Mode");
+    await waitFor(() => expect(editLabelSelect).toHaveValue("per_item"));
+  });
+
+  it("groups Minimum Stock and partial stock into Stock & Replenishment card and gates Replenish lead days", async () => {
+    let savedBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: true, user: null }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [{ id: 1, name: "Staples", parent_id: null, hierarchy_name: "Staples" }] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }] }), { status: 200 });
+        }
+        if (url === "/api/products" && init?.method === "POST") {
+          savedBody = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ product: { id: 99, ...savedBody } }), { status: 201 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/new"]}>
+          <Routes>
+            <Route path="/products/new" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Detail</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const nameInput = await screen.findByLabelText("Product Name");
+    const card = screen.getByTestId("stock-replenishment-card");
+    expect(within(card).getByRole("heading", { name: "Stock & Replenishment" })).toBeInTheDocument();
+    const trackCheckbox = within(card).getByLabelText("Track partial stock");
+    expect(trackCheckbox).not.toBeChecked();
+    expect(within(card).getByLabelText(/Minimum Stock/i)).toBeInTheDocument();
+    expect(within(card).getByText("Shopping List threshold")).toBeInTheDocument();
+    expect(within(card).queryByLabelText(/Replenish lead days/i)).not.toBeInTheDocument();
+
+    // Label Print Mode renders outside the Stock & Replenishment card.
+    const labelSelect = await screen.findByLabelText("Label Print Mode");
+    expect(card.contains(labelSelect)).toBe(false);
+
+    // Turning on tracking without minimum_value shows description and disables Replenish lead days.
+    fireEvent.click(trackCheckbox);
+    expect(within(card).getByText("Estimate remaining % and depletion date on opened items.")).toBeInTheDocument();
+    const leadInput = await within(card).findByLabelText(/Replenish lead days/i);
+    expect(leadInput).toBeDisabled();
+    expect(within(card).getByText(/Set Minimum Stock to 1 or more/i)).toBeInTheDocument();
+
+    // Setting minimum_value to 1 enables it and shows the lead days hint.
+    const minInput = within(card).getByLabelText(/^Minimum Stock/i);
+    fireEvent.change(minInput, { target: { value: "1" } });
+    expect(leadInput).not.toBeDisabled();
+    expect(within(card).getByText("Days before est. empty to add")).toBeInTheDocument();
+    fireEvent.change(leadInput, { target: { value: "7" } });
+
+    // Clearing minimum_value disables it again and submits null if left empty.
+    fireEvent.change(minInput, { target: { value: "" } });
+    expect(leadInput).toBeDisabled();
+    fireEvent.change(minInput, { target: { value: "1" } });
+    expect(leadInput).not.toBeDisabled();
+    fireEvent.change(leadInput, { target: { value: "7" } });
+
+    fireEvent.change(nameInput, { target: { value: "Flour" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savedBody).not.toBeNull());
+    expect(savedBody).toMatchObject({
+      track_partial_stock: true,
+      minimum_value: 1,
+      replenish_lead_days: 7,
+    });
+  });
 });

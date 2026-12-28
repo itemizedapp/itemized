@@ -1,4 +1,5 @@
 import path from "node:path";
+import { SUPPORTED_LANGUAGES } from "../../src/i18n/languages";
 import { ParsedDoc } from "./lib";
 
 interface ShowcaseShot {
@@ -183,6 +184,8 @@ ${showcaseCells[3]}
     configDoc.relPath
   );
 
+  const languagesList = SUPPORTED_LANGUAGES.map((l) => l.nativeName).join(" · ");
+
   return `<!-- Generated from docs/ by \`make docs-build\`. Do not edit by hand; update files under docs/ or web/scripts/docs/readme.ts instead. -->
 
 <p align="center">
@@ -222,6 +225,16 @@ ${showcaseCells[3]}
 Itemized is designed to make tracking everything in your pantry, fridge, freezers, and storage shelves fast and effortless—from your phone at the grocery store or a desktop with a USB barcode scanner.
 
 ${featureBullets}
+
+---
+
+## Languages
+
+Itemized ships with **${SUPPORTED_LANGUAGES.length} built-in languages** embedded directly in the binary (lazy-loaded on demand with no external CDN requests):
+
+${languagesList}
+
+Each household member can choose their own UI language or inherit browser auto-detection, while **Household Language** (\`DEFAULT_LANGUAGE\` or **Settings → General**) keeps OpenFoodFacts localized title lookups, optional AI product naming, and receipt matching consistent across your shared catalog. See [Settings overview](docs/configure/settings.md) and [Household language behavior](docs/configure/upc-and-ai.md#household-language-behavior).
 
 ---
 

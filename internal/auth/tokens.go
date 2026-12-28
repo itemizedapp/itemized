@@ -132,18 +132,19 @@ func (s *Service) validateAPIToken(ctx context.Context, rawToken string) (*User,
 	var lastUsed, expires sql.NullString
 	var u User
 	var quickActions int
+	var defaultPrinterID sql.NullInt64
 	var dn, un, iss, sub sql.NullString
 
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			t.id, t.last_used_at, t.expires_at,
-			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.language, u.display_name, u.username, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
+			u.id, u.email, u.role, u.theme, u.quick_actions_enabled, u.language, u.default_printer_id, u.display_name, u.username, u.oidc_issuer, u.oidc_subject, u.created_at, u.updated_at
 		FROM api_tokens t
 		JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = ?
 	`, HashToken(rawToken)).Scan(
 		&tokenID, &lastUsed, &expires,
-		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
+		&u.ID, &u.Email, &u.Role, &u.Theme, &quickActions, &u.Language, &defaultPrinterID, &dn, &un, &iss, &sub, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrUnauthorized
@@ -161,6 +162,10 @@ func (s *Service) validateAPIToken(ctx context.Context, rawToken string) (*User,
 	}
 
 	u.QuickActionsEnabled = quickActions != 0
+	if defaultPrinterID.Valid {
+		v := defaultPrinterID.Int64
+		u.DefaultPrinterID = &v
+	}
 	if dn.Valid {
 		u.DisplayName = &dn.String
 	}

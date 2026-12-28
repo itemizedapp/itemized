@@ -309,8 +309,9 @@ type ShoppingListItemView struct {
 	CalculatedDueDays           *int               `json:"calculated_due_days"`
 	DefaultDueDaysOnFreeze      *int               `json:"default_due_days_on_freeze"`
 	DisableDueDate              bool               `json:"disable_due_date"`
-	LabelPrintMode              string             `json:"label_print_mode"`
-	PriceHint                   *ShoppingPriceHint `json:"price_hint"`
+	LabelPrintMode              string                    `json:"label_print_mode"`
+	PriceHint                   *ShoppingPriceHint        `json:"price_hint"`
+	DepletionForecast           *domain.DepletionForecast `json:"depletion_forecast"`
 }
 
 type ShoppingCategoryGroup struct {
@@ -562,10 +563,20 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 	}
 	pRows.Close()
 
+	// Load partial-stock forecasts once for all opted-in products.
+	partialForecasts, err := db.LoadPartialStockForecasts(ctx, s.DB, nil, todayUTC())
+	if err != nil {
+		return nil, err
+	}
+
 	// Compute historical price hints for every product visible on the list or in the cart.
 	priceProductIDs := make(map[int64]struct{}, len(productRows)+len(cartItems))
 	for _, r := range productRows {
-		if domain.IsOnShoppingList(r.inStock, r.minVal, r.isManual, r.shopQty) {
+		effShortage := domain.ShoppingListShortage(r.inStock, r.minVal)
+		if pf := partialForecasts[r.pid]; pf != nil && pf.ProjectedShortage > effShortage {
+			effShortage = pf.ProjectedShortage
+		}
+		if domain.IsOnShoppingListWithShortage(effShortage, r.isManual, r.shopQty) {
 			priceProductIDs[r.pid] = struct{}{}
 		}
 	}
@@ -589,7 +600,17 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 	toBuyCount := 0
 
 	for _, r := range productRows {
-		onList := domain.IsOnShoppingList(r.inStock, r.minVal, r.isManual, r.shopQty)
+		physShortage := domain.ShoppingListShortage(r.inStock, r.minVal)
+		effShortage := physShortage
+		var prodForecast *domain.DepletionForecast
+		if pf := partialForecasts[r.pid]; pf != nil {
+			prodForecast = pf.ProductForecast
+			if pf.ProjectedShortage > effShortage {
+				effShortage = pf.ProjectedShortage
+			}
+		}
+
+		onList := domain.IsOnShoppingListWithShortage(effShortage, r.isManual, r.shopQty)
 		if !onList {
 			continue
 		}
@@ -601,6 +622,13 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 			if ok && resCat.Excluded {
 				continue
 			}
+		}
+
+		needed := domain.ShoppingListNeededQuantityForShortage(effShortage, r.isManual, r.shopQty)
+		inCart := inCartByProduct[r.pid]
+		captured := inCart >= needed
+		if captured {
+			continue
 		}
 
 		catName := ""
@@ -625,20 +653,22 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 			locFreezer = l.IsFreezer
 		}
 
-		needed := domain.ShoppingListNeededQuantity(r.inStock, r.minVal, r.isManual, r.shopQty)
-		minNeeded := domain.ShoppingListMinimumNeededQuantity(r.inStock, r.minVal)
-		inCart := inCartByProduct[r.pid]
-		captured := inCart >= needed
-		if !captured {
-			toBuyCount++
-		}
+		minNeeded := effShortage
+		toBuyCount++
 
 		var reason *string
-		if r.isManual {
+		switch {
+		case r.isManual:
 			s := "manual"
 			reason = &s
-		} else {
+		case physShortage > 0:
 			s := "low_stock"
+			reason = &s
+		case effShortage > physShortage:
+			s := "depleting"
+			reason = &s
+		default:
+			s := "manual"
 			reason = &s
 		}
 
@@ -669,6 +699,7 @@ func (s *Server) loadShoppingState(ctx context.Context, storeLayoutID *int64) (*
 			DisableDueDate:              r.disableDue,
 			LabelPrintMode:              r.printMode,
 			PriceHint:                   priceHints[r.pid],
+			DepletionForecast:           prodForecast,
 		}
 
 		grp, exists := groupMap[r.catID]
@@ -993,6 +1024,14 @@ func (s *Server) handleUpdateShoppingListNeededQuantity(w http.ResponseWriter, r
 	}
 
 	floor := domain.ShoppingListMinimumNeededQuantity(inStock, nullIntPtr(minVal))
+	if partialForecasts, pfErr := db.LoadPartialStockForecasts(ctx, tx, []int64{productID}, todayUTC()); pfErr == nil {
+		if pf := partialForecasts[productID]; pf != nil && pf.ProjectedShortage > floor {
+			floor = pf.ProjectedShortage
+		}
+	} else {
+		writeInternalError(w, "update list quantity load partial stock", pfErr)
+		return
+	}
 	if needed < floor {
 		writeError(w, http.StatusUnprocessableEntity, "needed_quantity must be at least the low-stock replenishment quantity")
 		return
@@ -1256,7 +1295,7 @@ func (s *Server) handleAddShoppingCartItem(w http.ResponseWriter, r *http.Reques
 			}
 			req.NewProduct.DefaultLocationID = resolvedLocID
 		}
-		if err := req.NewProduct.validate(); err != nil {
+		if err := req.NewProduct.validateWithDefault(s.defaultLabelPrintMode(r.Context())); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}

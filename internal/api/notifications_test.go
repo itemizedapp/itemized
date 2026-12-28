@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -120,22 +121,77 @@ func TestNotificationsAPIFlow(t *testing.T) {
 	}
 
 	// 2. Preferences validation & update
-	badPref := doReq("PATCH", "/api/notifications/preferences", `{"digest_time":"25:99"}`, adminCookies)
-	_ = badPref.Body.Close()
-	if badPref.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 for bad digest_time, got %d", badPref.StatusCode)
+	for _, badBody := range []string{
+		`{"expiration_digest_time":"25:99"}`,
+		`{"shopping_list_digest_time":"8:30 AM"}`,
+		`{"expiration_days":[-1]}`,
+		`{"shopping_list_days":[7]}`,
+	} {
+		badPref := doReq("PATCH", "/api/notifications/preferences", badBody, adminCookies)
+		_ = badPref.Body.Close()
+		if badPref.StatusCode != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422 for %s, got %d", badBody, badPref.StatusCode)
+		}
 	}
 
-	okPref := doReq("PATCH", "/api/notifications/preferences", `{"digest_time":"09:15","expiration_enabled":true,"shopping_list_enabled":true}`, adminCookies)
-	var prefOut struct {
-		DigestTime          string `json:"digest_time"`
-		ExpirationEnabled   bool   `json:"expiration_enabled"`
-		ShoppingListEnabled bool   `json:"shopping_list_enabled"`
+	type prefsResp struct {
+		ExpirationEnabled      bool   `json:"expiration_enabled"`
+		ExpirationDigestTime   string `json:"expiration_digest_time"`
+		ExpirationDays         []int  `json:"expiration_days"`
+		ShoppingListEnabled    bool   `json:"shopping_list_enabled"`
+		ShoppingListDigestTime string `json:"shopping_list_digest_time"`
+		ShoppingListDays       []int  `json:"shopping_list_days"`
 	}
+
+	okPref := doReq("PATCH", "/api/notifications/preferences", `{
+		"expiration_enabled":true,
+		"expiration_digest_time":"08:00",
+		"expiration_days":[0,1,2,3,4,5,6],
+		"shopping_list_enabled":true,
+		"shopping_list_digest_time":"17:30",
+		"shopping_list_days":[6,5,5]
+	}`, adminCookies)
+	var prefOut prefsResp
 	_ = json.NewDecoder(okPref.Body).Decode(&prefOut)
 	_ = okPref.Body.Close()
-	if okPref.StatusCode != http.StatusOK || prefOut.DigestTime != "09:15" || !prefOut.ExpirationEnabled || !prefOut.ShoppingListEnabled {
+	if okPref.StatusCode != http.StatusOK ||
+		!prefOut.ExpirationEnabled || prefOut.ExpirationDigestTime != "08:00" || !reflect.DeepEqual(prefOut.ExpirationDays, []int{0, 1, 2, 3, 4, 5, 6}) ||
+		!prefOut.ShoppingListEnabled || prefOut.ShoppingListDigestTime != "17:30" || !reflect.DeepEqual(prefOut.ShoppingListDays, []int{5, 6}) {
 		t.Fatalf("unexpected updated prefs: status=%d body=%+v", okPref.StatusCode, prefOut)
+	}
+
+	// Disable via toggle preserves days, re-enable restores them
+	disPref := doReq("PATCH", "/api/notifications/preferences", `{"shopping_list_enabled":false}`, adminCookies)
+	var disOut prefsResp
+	_ = json.NewDecoder(disPref.Body).Decode(&disOut)
+	_ = disPref.Body.Close()
+	if disOut.ShoppingListEnabled || !reflect.DeepEqual(disOut.ShoppingListDays, []int{5, 6}) {
+		t.Fatalf("expected shopping_list_days preserved on disable, got %+v", disOut)
+	}
+
+	rePref := doReq("PATCH", "/api/notifications/preferences", `{"shopping_list_enabled":true}`, adminCookies)
+	var reOut prefsResp
+	_ = json.NewDecoder(rePref.Body).Decode(&reOut)
+	_ = rePref.Body.Close()
+	if !reOut.ShoppingListEnabled || !reflect.DeepEqual(reOut.ShoppingListDays, []int{5, 6}) {
+		t.Fatalf("expected shopping_list_days restored on re-enable, got %+v", reOut)
+	}
+
+	// Empty days disables even when enabled=true is requested; re-enable restores all 7 days
+	emptyPref := doReq("PATCH", "/api/notifications/preferences", `{"shopping_list_days":[],"shopping_list_enabled":true}`, adminCookies)
+	var emptyOut prefsResp
+	_ = json.NewDecoder(emptyPref.Body).Decode(&emptyOut)
+	_ = emptyPref.Body.Close()
+	if emptyOut.ShoppingListEnabled || len(emptyOut.ShoppingListDays) != 0 {
+		t.Fatalf("expected empty days to disable digest, got %+v", emptyOut)
+	}
+
+	restorePref := doReq("PATCH", "/api/notifications/preferences", `{"shopping_list_enabled":true}`, adminCookies)
+	var restoreOut prefsResp
+	_ = json.NewDecoder(restorePref.Body).Decode(&restoreOut)
+	_ = restorePref.Body.Close()
+	if !restoreOut.ShoppingListEnabled || !reflect.DeepEqual(restoreOut.ShoppingListDays, []int{0, 1, 2, 3, 4, 5, 6}) {
+		t.Fatalf("expected all 7 days restored on re-enable from empty, got %+v", restoreOut)
 	}
 
 	// 3. Test notification with no targets -> 422

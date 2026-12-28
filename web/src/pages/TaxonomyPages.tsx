@@ -3,6 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Loader2, Pencil, Plus, Printer, Search, SlidersHorizontal, Snowflake, Sparkles, Trash2, X } from "lucide-react";
+import { resolveActiveLocale } from "../utils/numberFormat";
 import {
   apiFetch,
   Category,
@@ -17,6 +18,7 @@ import {
 import { i18n } from "../i18n";
 import { ActionMenu } from "../components/ActionMenu";
 import { ConfirmModal } from "../components/ConfirmModal";
+import { HierarchyPath } from "../components/HierarchyPath";
 import { useScannerControl } from "../components/Layout";
 import {
   CategoryCustomFieldsModal,
@@ -230,7 +232,7 @@ export const CategoriesPage: React.FC = () => {
                     data-testid={`category-default-location-${c.id}`}
                     className="hidden shrink-0 truncate rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400 sm:inline-block"
                   >
-                    {c.default_location_name}
+                    <HierarchyPath name={c.default_location_name} />
                   </span>
                 )}
               </div>
@@ -652,7 +654,8 @@ export const LocationsPage: React.FC = () => {
 };
 
 export const LocationDetailPage: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const activeLocale = resolveActiveLocale(i18n.resolvedLanguage || i18n.language);
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -696,7 +699,7 @@ export const LocationDetailPage: React.FC = () => {
   const parentBreadcrumb = parentPathBreadcrumb(data.location);
   const subLocations = allLocations
     .filter((l) => l.parent_id === data.location.id)
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    .sort((a, b) => a.name.localeCompare(b.name, activeLocale, { sensitivity: "base" }));
 
   const refreshLocations = () => {
     void qc.invalidateQueries({ queryKey: ["locations"] });

@@ -35,32 +35,33 @@ type ShoppingListItem struct {
 }
 
 func shoppingListBaseNeed(p Product) int {
-	return domain.ShoppingListNeededQuantity(p.InStockCount, p.MinimumValue, p.ManuallyAddedToShoppingList, p.ShoppingListQuantity)
+	return domain.ShoppingListNeededQuantityForShortage(p.effectiveShortage(), p.ManuallyAddedToShoppingList, p.ShoppingListQuantity)
 }
 
 // buildShoppingListItem derives the shopping-list fields from a product and its
-// aggregated cart rows, overwriting the embedded product's manual/low-stock-only
-// on_shopping_list value so single-item responses reflect in-cart state too.
+// aggregated cart rows, overwriting the embedded product's manual/low-stock/
+// depleting on_shopping_list value so single-item responses reflect in-cart state too.
 func buildShoppingListItem(p Product, pending shoppingListPending) ShoppingListItem {
-	shortage := 0
-	if p.MinimumValue != nil && p.InStockCount < *p.MinimumValue {
-		shortage = *p.MinimumValue - p.InStockCount
-	}
+	physShortage := domain.ShoppingListShortage(p.InStockCount, p.MinimumValue)
+	effShortage := p.effectiveShortage()
 
 	needed := shoppingListBaseNeed(p) - pending.Quantity
 	if needed < 0 {
 		needed = 0
 	}
 
-	onList := p.ManuallyAddedToShoppingList || shortage > 0 || pending.Quantity > 0
+	onList := p.ManuallyAddedToShoppingList || p.ShoppingListQuantity != nil || effShortage > 0 || pending.Quantity > 0
 
 	var reason *string
 	switch {
 	case p.ManuallyAddedToShoppingList:
 		r := "manual"
 		reason = &r
-	case shortage > 0:
+	case physShortage > 0:
 		r := "low_stock"
+		reason = &r
+	case effShortage > physShortage:
+		r := "depleting"
 		reason = &r
 	case pending.Quantity > 0:
 		r := "pending"
@@ -150,7 +151,7 @@ func (s *Server) handleListShoppingList(w http.ResponseWriter, r *http.Request) 
 	items := make([]ShoppingListItem, 0)
 	for _, p := range products {
 		pendingRow := pending[p.ID]
-		if !p.ManuallyAddedToShoppingList && !p.LowStock && pendingRow.Quantity == 0 {
+		if !p.OnShoppingList && pendingRow.Quantity == 0 {
 			continue
 		}
 		items = append(items, buildShoppingListItem(p, pendingRow))
@@ -436,6 +437,7 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 	}
 
 	ctx := r.Context()
+	defaultPrintMode := s.defaultLabelPrintMode(ctx)
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		writeInternalError(w, "shopping list add begin tx", err)
@@ -503,10 +505,10 @@ func (s *Server) handleAddShoppingListProduct(w http.ResponseWriter, r *http.Req
 				CategoryID:                  req.CategoryID,
 				DefaultLocationID:           resolvedLocID,
 				MinimumValue:                req.MinimumValue,
-				LabelPrintMode:              "per_item",
+				LabelPrintMode:              defaultPrintMode,
 				ManuallyAddedToShoppingList: true,
 			}
-			if err := product.validate(); err != nil {
+			if err := product.validateWithDefault(defaultPrintMode); err != nil {
 				writeError(w, http.StatusUnprocessableEntity, err.Error())
 				return
 			}

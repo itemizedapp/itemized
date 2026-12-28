@@ -81,9 +81,11 @@ The navigation sidebar SHALL provide inventory status views (`In Stock`, `Due So
 - **THEN** one `Shopping` link (`/shopping`) is rendered with live shopping badges instead of separate `Shopping List` and `Shopping Mode` links
 
 ### Requirement: Products list, sorting, and quick search
-The Products view SHALL display matching inventory list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location views) with stock counts, next-due item location, next due date, and status badges in a responsive table (desktop) / card layout (mobile with a padded checkbox tap target) with selection checkboxes, a mobile-only segmented status strip (`In Stock | Due Soon | Overdue | All`, using proportional tab widths without label truncation, matching Shopping Mode's tab height, and displaying responsive amber/rose indicator dots on narrow phones that upgrade to numeric count pills on wider mobile/tablet containers when counts `> 0`) and named removable Location/Category filter chips, bulk `Delete Product`, `Merge`, `Reclassify`, `Consume` (`amber`), `Consume All`, `Mark Spoiled`, `Add to List` (`indigo`), `Add to Cart` (`emerald`), and `Remove from List`, column/mobile sorting, filter/scroll/selection restoration across `/products/:id` drill-in, and a unified global Quick Search shared by the desktop/mobile modal and `/search`. `/?status=shopping_list` SHALL redirect to `/shopping`.
+The Products view SHALL display matching inventory list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location views) with stock counts, next-due item location (or multi-location breakdown when stock spans two or more locations), next due date, and status badges in a responsive table (desktop) / card layout (mobile with a padded checkbox tap target) with selection checkboxes, a mobile-only segmented status strip (`In Stock | Due Soon | Overdue | All`, using proportional tab widths without label truncation, matching Shopping Mode's tab height, and displaying responsive amber/rose indicator dots on narrow phones that upgrade to numeric count pills on wider mobile/tablet containers when counts `> 0`) and named removable Location/Category filter chips, bulk `Delete Product`, `Merge`, `Reclassify`, `Consume` (`amber`), `Consume All`, `Mark Spoiled`, `Add to List` (`indigo`), `Add to Cart` (`emerald`), and `Remove from List`, column/mobile sorting, filter/scroll/selection restoration across `/products/:id` drill-in, and a unified global Quick Search shared by the desktop/mobile modal and `/search`. `/?status=shopping_list` SHALL redirect to `/shopping`.
 
-The unified Quick Search presentation SHALL use modal/sheet chrome matching the application's dialogs (top-anchored with top safe-area spacing on mobile so results remain above soft keyboards, centered command-palette sizing on desktop with a keyboard hint footer), query `GET /api/products?status=all&q=...` as the user types, omit the results divider and empty-results message while the query is empty, render `"No products match this search."` when a non-empty query returns zero matches, preserve `>= 16px` mobile input font sizing, reflect products, variants, named items, barcodes, and QR codes in prompt/footer copy, and support `ArrowDown`, `ArrowUp`, `Enter` (opening the active result), and `Escape` (closing the modal even when focus is inside the search input). In modal mode, the header SHALL render a compact camera toggle button and a single trailing `X` button in a fixed slot that clears the input and retains input focus (`Clear search`) whenever the input is non-empty (`query.length > 0`) and dismisses the modal (`Close Quick Search`) when the input is empty, while `Escape` and backdrop clicks continue to dismiss the modal immediately. In `/search` page mode, the header SHALL also render the camera toggle button alongside the clear button when non-empty. Each product result row SHALL display the product name, matched variant names and/or matched active custom item names (`Product · Match Name`, combining `matched_variant_names` and `matched_item_names` with variants first, case-insensitively deduplicated, and summarizing additional matches when more than two match), category and location context (`next_location_name` falling back to `default_location_name`), stock count pill (`N in stock`), and `Overdue`, `Due`, and `Shopping List` / `Need N` status badges matching the inventory views, without selection checkboxes or merge controls. `/search` SHALL delegate to the same shared Quick Search presentation while keeping `?q=` URL syncing, deep-linking, and scroll/back-navigation restoration across `/products/:id`.
+When a product has `location_counts` spanning a single location, `ProductsPage` and `QuickSearch` SHALL render that location name without a redundant count suffix (matching prior behavior). When a product has `location_counts` spanning two or more locations, `ProductsPage` desktop table rows and mobile cards (placed on a dedicated block below Category) SHALL display stacked rows with a leading tabular count pill and hanging-indent location path (dimming hierarchical parent prefixes so the leaf name stands out), capped at 2 entries plus `+N more` when 3 or more locations exist (with a `title` tooltip listing every location and count). `QuickSearch` (`/search` and modal) SHALL display Category on its own line followed by a compact wrapped inline row of matching leading-count-pill entries capped at 2 plus `+N more` (with the same full-breakdown `title` tooltip). When `location_counts` is empty, `ProductsPage` SHALL render `—` in the desktop table and omit the location segment on mobile cards, while `QuickSearch` SHALL fall back to `default_location_name`.
+
+The unified Quick Search presentation SHALL use modal/sheet chrome matching the application's dialogs (top-anchored with top safe-area spacing on mobile so results remain above soft keyboards, centered command-palette sizing on desktop with a keyboard hint footer), query `GET /api/products?status=all&q=...` as the user types, omit the results divider and empty-results message while the query is empty, render `"No products match this search."` when a non-empty query returns zero matches, preserve `>= 16px` mobile input font sizing, reflect products, variants, named items, barcodes, and QR codes in prompt/footer copy, and support `ArrowDown`, `ArrowUp`, `Enter` (opening the active result), and `Escape` (closing the modal even when focus is inside the search input). In modal mode, the header SHALL render a compact camera toggle button and a single trailing `X` button in a fixed slot that clears the input and retains input focus (`Clear search`) whenever the input is non-empty (`query.length > 0`) and dismisses the modal (`Close Quick Search`) when the input is empty, while `Escape` and backdrop clicks continue to dismiss the modal immediately. In `/search` page mode, the header SHALL also render the camera toggle button alongside the clear button when non-empty. Each product result row SHALL display the product name, matched variant names and/or matched active custom item names (`Product · Match Name`, combining `matched_variant_names` and `matched_item_names` with variants first, case-insensitively deduplicated, and summarizing additional matches when more than two match), category and location context (using the shared `location_counts` breakdown falling back to `next_location_name` or `default_location_name`), stock count pill (`N in stock`), and `Overdue`, `Due`, and `Shopping List` / `Need N` status badges matching the inventory views, without selection checkboxes or merge controls. `/search` SHALL delegate to the same shared Quick Search presentation while keeping `?q=` URL syncing, deep-linking, and scroll/back-navigation restoration across `/products/:id`.
 
 Quick Search SHALL support scanning itemized QR codes, bare legacy UUIDs, and retail/custom barcodes via either hardware HID scanners or an optional live camera viewfinder, while leaving the inline `Filter products...` input on Inventory list views (`/`) unchanged as a plain list filter:
 - **Itemized QR URLs**: When the trimmed query matches an itemized QR path (`/go/{i,p,l}/{token}` on any hostname or subpath prefix), Quick Search SHALL skip calling `GET /api/products`, suppress any `"No products match this search."` state, and render a highlighted, keyboard-selectable top option labeling the action for the matched kind (`item`, `product`, or `location`) together with the extracted `/go/{i,p,l}/{token}` path. Pressing `Enter` (including trailing `Enter` from an HID scanner) or activating that option SHALL navigate straight to `/go/{i,p,l}/{token}` (closing Quick Search in modal mode). Typing or pasting a QR URL SHALL NOT auto-redirect on input change so manual edits are not hijacked and navigating back to `/search?q=...` does not trigger a redirect loop.
@@ -107,7 +109,19 @@ Quick Search SHALL support scanning itemized QR codes, bare legacy UUIDs, and re
 
 #### Scenario: Mobile viewports retain the single-column card view
 - **WHEN** a user views any list page (`In Stock`, `Due Soon`, `Overdue`, `All Items`, or a filtered category/location view) on a mobile viewport (`< 768px`)
-- **THEN** the desktop table is hidden and matching products render in the single-column card layout with a selection checkbox (with an expanded touch target) in the top-right corner of each card, displaying product name, stock count pill in the badge row, category, next-due item location, due-date status, and shopping-list indicator, and tapping the card outside interactive controls navigates to `/products/:id`
+- **THEN** the desktop table is hidden and matching products render in the single-column card layout with a selection checkbox (with an expanded touch target) in the top-right corner of each card, displaying product name, stock count pill in the badge row, category, next-due item location (or inline multi-location breakdown), due-date status, and shopping-list indicator, and tapping the card outside interactive controls navigates to `/products/:id`
+
+#### Scenario: Multi-location product renders stacked leading-count-pill breakdown on desktop and mobile
+- **WHEN** `Thai Basil` has `location_counts` `[{"location_id": 1, "location_name": "HWR", "count": 7}, {"location_id": 2, "location_name": "Guest Room", "count": 1}]`
+- **THEN** the desktop `ProductsPage` table `Location` cell and the mobile `ProductsPage` card (below Category) render stacked rows with leading count pills (`7` `HWR` and `1` `Guest Room`) and hanging indents, with `title="HWR (7), Guest Room (1)"`
+
+#### Scenario: Three or more locations cap at two entries with +N more and full tooltip
+- **WHEN** a product has `location_counts` across 4 locations (`HWR`: 5, `Guest Room`: 2, `Garage`: 1, `Cellar`: 1)
+- **THEN** the desktop `ProductsPage` table cell, mobile cards, and `QuickSearch` display the first 2 leading-count-pill entries (`5` `HWR`, `2` `Guest Room`) and `+2 more` with a `title` tooltip listing all 4 locations and counts
+
+#### Scenario: Single-location product displays unchanged without count suffix
+- **WHEN** a product has `location_counts` `[{"location_id": 1, "location_name": "HWR", "count": 8}]`
+- **THEN** `ProductsPage` (desktop and mobile) and `QuickSearch` display `HWR` without `(8)`
 
 #### Scenario: Selecting products and bulk deleting from the desktop table
 - **WHEN** a user selects one or more products using row checkboxes, card checkboxes, the desktop header select-all checkbox, or the mobile `Select all` option in any list view
@@ -122,7 +136,7 @@ Quick Search SHALL support scanning itemized QR codes, bare legacy UUIDs, and re
 
 #### Scenario: Bulk consuming selected in-stock products with batch Undo
 - **WHEN** a user selects one or more products that include in-stock units and activates `Consume` in the bulk action bar (or `More` menu)
-- **THEN** the application calls `POST /api/products/{id}/consume-next` for each selected product with `in_stock_count > 0`, clears the selection on full success (retaining only failed IDs on partial failure), refreshes the product list and sidebar counts, and displays a toast with an `Undo` action that restores all consumed items in the batch via `PATCH /api/items/{id}` with `{"consumed_on_date": null}`
+- **THEN** the application calls `POST /api/products/{id}/consume-next` (including `{ "location_id": <active> }` when a `location_id` filter is active) for each selected product with `in_stock_count > 0`, clears the selection on full success (retaining only failed IDs on partial failure), refreshes the product list and sidebar counts, and displays a toast with an `Undo` action that restores all consumed items in the batch via `PATCH /api/items/{id}` with `{"consumed_on_date": null}`
 
 #### Scenario: Bulk marking selected products as bought across list views
 - **WHEN** a user selects one or more products on any inventory list view and activates **`Add to Cart`** in the bulk action bar (or `More` menu/sheet)
@@ -191,7 +205,7 @@ Quick Search SHALL support scanning itemized QR codes, bare legacy UUIDs, and re
 
 #### Scenario: Quick Search renders rich product metadata, status badges, and matched custom item names
 - **WHEN** Quick Search displays matching products from `GET /api/products?status=all&q=...`
-- **THEN** each result row shows the product name, category and location context (`next_location_name` or `default_location_name`), stock count pill (`N in stock`), and applicable `Overdue`, `Due`, and `Shopping List` / `Need N` badges matching the inventory list
+- **THEN** each result row shows the product name, category and location context (inline `location_counts` breakdown when split across 2+ locations, single location when 1, or `default_location_name` when 0), stock count pill (`N in stock`), and applicable `Overdue`, `Due`, and `Shopping List` / `Need N` badges matching the inventory list
 - **AND** when a result includes `matched_item_names` (such as `["Chicken Tortilla Soup"]` for `"Leftovers"`), the row renders the matched custom item name(s) alongside the product name (e.g., `Leftovers · Chicken Tortilla Soup`)
 
 #### Scenario: Quick Search renders matched variant names and combines variant and item matches
@@ -828,14 +842,14 @@ All sortable column header buttons in the desktop Products table (`Product`, `Ca
 
 ### Requirement: Quick inline actions with undo toast on list views
 When `quick_actions_enabled` is enabled (default `true`), list views SHALL render one-tap inline quick actions on mobile cards (footer row) and in a trailing desktop action column:
-- On inventory lists: **`Open`** (`PackageOpen` icon, calling `POST /api/products/{id}/open-next`) to the left of **`Consume`** whenever `unopened_count > 0` (even when `default_due_days_on_open` is unset), omitted when `unopened_count === 0` so **`Consume`** stays vertically aligned across desktop rows; and **`Consume`** when `in_stock_count > 0` (calling `POST /api/products/{id}/consume-next`). On mobile cards, the inline quick-action group SHALL remain right-aligned even when the card footer wraps onto a second line on narrow viewports. Both buttons for a product SHALL be disabled while either inline action for that product is in flight.
+- On inventory lists: **`Open`** (`PackageOpen` icon, calling `POST /api/products/{id}/open-next`) to the left of **`Consume`** whenever `unopened_count > 0` (even when `default_due_days_on_open` is unset), omitted when `unopened_count === 0` so **`Consume`** stays vertically aligned across desktop rows; and **`Consume`** when `in_stock_count > 0` (calling `POST /api/products/{id}/consume-next`). When a `location_id` filter is active on `ProductsPage`, both actions SHALL include `{ "location_id": <active location_id> }` in the request body so only items in the filtered location subtree are targeted. On mobile cards, the inline quick-action group SHALL remain right-aligned even when the card footer wraps onto a second line on narrow viewports. Both buttons for a product SHALL be disabled while either inline action for that product is in flight.
 - On the unified Shopping `List` tab: **`Add to Cart`** (staging the needed quantity into `In Cart` with `details_confirmed = false`).
 
 Clicking **`Open`** on an inventory list SHALL keep the user on the list, open any returned `pdf_urls` for browser PDF printing, surface any `print_warnings` without dismissing the Undo toast, refresh inventory queries and sidebar counts, and display an 8-second Undo toast whose **`Undo`** button calls `PATCH /api/items/{id}` restoring `opened_on_date` and `due_on_date` from `previous`. Clicking **`Consume`** SHALL continue to show an 8-second Undo toast backed by `PATCH /api/items/{id}` with `{"consumed_on_date": null}`.
 
 #### Scenario: Quick consuming a product from mobile card or desktop row
 - **WHEN** a user with `quick_actions_enabled: true` clicks `Consume` on an in-stock product in an inventory list
-- **THEN** the browser remains on the inventory list (does not navigate to `/products/:id`), calls `POST /api/products/{id}/consume-next`, refreshes the product list and sidebar counts, and displays a toast naming the consumed product (and location when present) with an `Undo` button
+- **THEN** the browser remains on the inventory list (does not navigate to `/products/:id`), calls `POST /api/products/{id}/consume-next` (with `{ "location_id": <active> }` when filtered by location), refreshes the product list and sidebar counts, and displays a toast naming the consumed product (and location when present) with an `Undo` button
 
 #### Scenario: Undoing a quick consume restores the item
 - **WHEN** a user clicks `Undo` on the quick-consume toast
@@ -843,7 +857,7 @@ Clicking **`Open`** on an inventory list SHALL keep the user on the list, open a
 
 #### Scenario: Quick opening an unopened product from mobile card or desktop row
 - **WHEN** a user with `quick_actions_enabled: true` clicks `Open` on a product with `unopened_count > 0` in an inventory list (whether or not `default_due_days_on_open` is set)
-- **THEN** the browser remains on the inventory list (does not navigate to `/products/:id`), calls `POST /api/products/{id}/open-next`, refreshes the product list and sidebar counts, and displays an 8-second toast naming the opened product (and location when present) with an `Undo` button
+- **THEN** the browser remains on the inventory list (does not navigate to `/products/:id`), calls `POST /api/products/{id}/open-next` (with `{ "location_id": <active> }` when filtered by location), refreshes the product list and sidebar counts, and displays an 8-second toast naming the opened product (and location when present) with an `Undo` button
 
 #### Scenario: Undoing a quick open restores opened_on_date and due_on_date
 - **WHEN** a user clicks `Undo` on the quick-open toast after opening an item whose previous state had `opened_on_date: null` and `due_on_date: "2026-12-30"`
@@ -874,23 +888,27 @@ Clicking **`Open`** on an inventory list SHALL keep the user on the list, open a
 - **THEN** inline `Open` and `Consume` buttons are hidden across mobile product cards and the trailing action column is omitted from the desktop inventory table, while both actions remain accessible via selection checkboxes and the bulk action bar
 
 ### Requirement: Bulk Mark Spoiled action on inventory lists
-Inventory list views SHALL keep row quick-consume defaulting to `"used"` with a clean `Undo`-only toast, and SHALL provide **Mark Spoiled** inside the `ProductsBulkBar` `More` overflow menu when at least one selected product has `in_stock_count > 0`, consuming each selected product's next-due item with `{"reason": "spoiled"}` and showing the standard `Undo` toast.
+Inventory list views SHALL keep row quick-consume defaulting to `"used"` with a clean `Undo`-only toast, and SHALL provide **Mark Spoiled** inside the `ProductsBulkBar` `More` overflow menu when at least one selected product has `in_stock_count > 0`, consuming each selected product's next-due item with `{"reason": "spoiled"}` (plus `"location_id": <active>` when a `location_id` filter is active) and showing the standard `Undo` toast.
 
 #### Scenario: Marking selected inventory products spoiled from the bulk More menu
-- **WHEN** a user selects one or more in-stock products on an inventory list (such as `Overdue`), opens the `More` menu on the bulk action bar (or mobile bottom dock sheet), and selects **Mark Spoiled**
-- **THEN** the UI calls `POST /api/products/{id}/consume-next` with `{"reason": "spoiled"}` for each selected in-stock product, refreshes the list and sidebar counts, and displays a toast with `Undo`
+- **WHEN** a user selects one or more in-stock products on an inventory list (such as `Overdue` or a location-filtered list), opens the `More` menu on the bulk action bar (or mobile bottom dock sheet), and selects **Mark Spoiled**
+- **THEN** the UI calls `POST /api/products/{id}/consume-next` with `{"reason": "spoiled"}` (plus `"location_id": <active>` when filtered by location) for each selected in-stock product, refreshes the list and sidebar counts, and displays a toast with `Undo`
 
 #### Scenario: Mark Spoiled is hidden in bulk More menu when no selected products are in stock
 - **WHEN** a user selects only out-of-stock products (`in_stock_count === 0`) on `All Items` and opens `More`
 - **THEN** **Mark Spoiled** is not rendered in the `More` menu
 
 ### Requirement: Bulk Consume All action on product list views
-Product list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location product lists) SHALL provide a **Consume All** action inside the bulk action bar's `More` overflow menu on desktop (`>= 1024px`) and upward `More` sheet on mobile/tablet (`< 1024px`) whenever at least one selected product has `in_stock_count > 0`. Activating **Consume All** SHALL open the shared `ConfirmModal` with `variant="primary"` (indigo styling) and busy label `Consuming...` summarizing the selected in-stock product count and total in-stock units to consume (instead of a native browser dialog); canceling SHALL perform no API requests and preserve the current selection. Confirming SHALL mark all unconsumed items for each selected in-stock product as consumed (regardless of active list filters) via `POST /api/products/{id}/consume-all`, leaving already-consumed items untouched, clearing the selection on full success (or retaining only failed product IDs with an error notice on partial failure), refreshing inventory and product queries, and displaying an 8-second `Undo` toast containing all consumed item IDs so the batch can be restored via `PATCH /api/items/{id}` with `{"consumed_on_date": null}`. **Consume All** SHALL be hidden when no selected products have in-stock units, and SHALL NOT be rendered on product detail item bulk bars (`/products/:id`) or non-product-list views (`/search`, `/shopping`).
+Product list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location product lists) SHALL provide a **Consume All** action inside the bulk action bar's `More` overflow menu on desktop (`>= 1024px`) and upward `More` sheet on mobile/tablet (`< 1024px`) whenever at least one selected product has `in_stock_count > 0`. Activating **Consume All** SHALL open the shared `ConfirmModal` with `variant="primary"` (indigo styling) and busy label `Consuming...` summarizing the selected in-stock product count, total in-stock units to consume, and the active location filter name when one is applied (instead of a native browser dialog); canceling SHALL perform no API requests and preserve the current selection. Confirming SHALL mark matching unconsumed items for each selected in-stock product as consumed via `POST /api/products/{id}/consume-all` (passing `{ "location_id": <active> }` when a `location_id` filter is active so items in other locations are left untouched), leaving already-consumed items untouched, clearing the selection on full success (or retaining only failed product IDs with an error notice on partial failure), refreshing inventory and product queries, and displaying an 8-second `Undo` toast containing all consumed item IDs so the batch can be restored via `PATCH /api/items/{id}` with `{"consumed_on_date": null}`. **Consume All** SHALL be hidden when no selected products have in-stock units, and SHALL NOT be rendered on product detail item bulk bars (`/products/:id`) or non-product-list views (`/search`, `/shopping`).
 
 #### Scenario: Consuming all items for a selected product from the desktop More menu with Undo
 - **WHEN** a user selects a product with 3 in-stock items on an inventory product list view, opens `More` in the floating bulk bar, clicks `Consume All`, and confirms in the primary `ConfirmModal` showing the selected product and 3 units
 - **THEN** the application calls `POST /api/products/{id}/consume-all`, clears the selection, refreshes the product list and sidebar counts, and displays a toast (`Consumed all 3 <product name>`) with an `Undo` action
 - **AND** clicking `Undo` sends `PATCH /api/items/{id}` with `{"consumed_on_date": null}` for all 3 consumed items and restores them to active stock
+
+#### Scenario: Bulk consuming all items while filtered by location scopes confirmation and request
+- **WHEN** a user filters by `Guest Room` (where `Thai Basil` has 2 scoped units out of 8 globally), selects `Thai Basil`, clicks `Consume All`, and confirms in `ConfirmModal`
+- **THEN** the confirmation modal reflects the 2 units in `Guest Room` and confirming calls `POST /api/products/{id}/consume-all` with `{ "location_id": <Guest Room> }`, leaving items outside `Guest Room` untouched
 
 #### Scenario: Canceling Consume All confirmation leaves stock and selection unchanged
 - **WHEN** a user selects one or more in-stock products, clicks `Consume All` in the desktop `More` menu or mobile `More` sheet, and cancels the `ConfirmModal` (via Cancel, backdrop click, or `Escape`)
@@ -913,11 +931,11 @@ Product list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered
 - **THEN** `Consume All` is not rendered
 
 ### Requirement: Bulk Open action on product list views
-Product list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location product lists) SHALL provide an **`Open`** action (`PackageOpen` icon) at the top of the Stock group inside `ProductsBulkBar`'s `More` overflow menu (desktop popover and mobile upward sheet) whenever at least one selected product has `unopened_count > 0`. Activating **`Open`** SHALL call `POST /api/products/{id}/open-next` for each selected product with `unopened_count > 0` (skipping products with `unopened_count === 0`), open any returned `pdf_urls` for printing, surface any `print_warnings`, clear the selection on full success (or retain only failed product IDs and show a dismissible floating bottom error toast on partial failure), refresh inventory and product queries, and display an 8-second batch `Undo` toast that restores each opened item's previous `opened_on_date` and `due_on_date` via `PATCH /api/items/{id}`. **`Open`** SHALL be hidden in the `More` menu and mobile sheet when no selected products have `unopened_count > 0`, and SHALL remain accessible on product lists even when `quick_actions_enabled` is `false`.
+Product list views (`In Stock`, `Due Soon`, `Overdue`, `All Items`, and filtered category/location product lists) SHALL provide an **`Open`** action (`PackageOpen` icon) at the top of the Stock group inside `ProductsBulkBar`'s `More` overflow menu (desktop popover and mobile upward sheet) whenever at least one selected product has `unopened_count > 0`. Activating **`Open`** SHALL call `POST /api/products/{id}/open-next` (passing `{ "location_id": <active> }` when a `location_id` filter is active) for each selected product with `unopened_count > 0` (skipping products with `unopened_count === 0`), open any returned `pdf_urls` for printing, surface any `print_warnings`, clear the selection on full success (or retain only failed product IDs and show a dismissible floating bottom error toast on partial failure), refresh inventory and product queries, and display an 8-second batch `Undo` toast that restores each opened item's previous `opened_on_date` and `due_on_date` via `PATCH /api/items/{id}`. **`Open`** SHALL be hidden in the `More` menu and mobile sheet when no selected products have `unopened_count > 0`, and SHALL remain accessible on product lists even when `quick_actions_enabled` is `false`.
 
 #### Scenario: Bulk opening multiple selected products with batch Undo
 - **WHEN** a user selects two products with `unopened_count > 0` and one already-opened or out-of-stock product (`unopened_count === 0`), opens `More`, and selects `Open`
-- **THEN** the UI calls `POST /api/products/{id}/open-next` only for the two products with `unopened_count > 0`, clears the selection on success, refreshes inventory queries, and displays an 8-second Undo toast covering both opened items
+- **THEN** the UI calls `POST /api/products/{id}/open-next` (with `{ "location_id": <active> }` when filtered by location) only for the two products with `unopened_count > 0`, clears the selection on success, refreshes inventory queries, and displays an 8-second Undo toast covering both opened items
 - **AND** clicking `Undo` sends `PATCH /api/items/{id}` with each item's previous `opened_on_date` and `due_on_date`
 
 #### Scenario: Partial failure when bulk opening retains failed product IDs
@@ -1379,3 +1397,153 @@ All user-visible React UI text—navigation links, headers, page content, modals
 #### Scenario: Pre-auth and authenticated chrome render in active locale
 - **WHEN** the active locale is Spanish (`es`)
 - **THEN** the Login/Setup screens, sidebar/mobile navigation, page headings, buttons, modals, and accessible labels render from the Spanish catalog
+
+### Requirement: Label printing defaults in Settings
+**Settings → Admin → Label Printing** SHALL include a compact **Label Printing Defaults** card (auto-saving via `PATCH /api/settings` and invalidating `["settings"]` and `["auth-status"]`) containing:
+- A **Default Label Print Mode** selector (always visible) using the localized mode labels (`One label per item`, `Single product label`, `No label`).
+- A **Household Default Printer** selector (shown only when 2 or more enabled, policy-allowed printers exist), alongside a subtle `Default` badge on the effective household default printer row in the configured printers list.
+
+**Settings → Account** SHALL include a **Default Printer** selector (shown only when `available_printers.length >= 2`) offering `Household default (<printer name>)` (`null`) followed by each available printer. Changing it SHALL persist via `PATCH /api/auth/account` and update cached `["auth-status"]` (reverting on API failure, or updating local React Query state with a demo notice in Demo Mode). All new labels, options, badges, descriptions, and feedback notices SHALL be localized across `en`, `de`, `es`, `fr`, and `nl`.
+
+#### Scenario: Admin configures household defaults in Label Printing settings
+- **WHEN** an administrator changes **Default Label Print Mode** to `No label` or changes **Household Default Printer** in **Settings → Label Printing**
+- **THEN** the change saves immediately via `PATCH /api/settings`, invalidates `["settings"]` and `["auth-status"]`, displays a confirmation notice, and moves the `Default` badge to the selected printer row
+
+#### Scenario: Single-printer household hides printer default selectors
+- **WHEN** zero or one enabled, policy-allowed printer exists
+- **THEN** **Default Label Print Mode** remains visible in **Settings → Label Printing**, while **Household Default Printer** (and the `Default` badge) and **Settings → Account → Default Printer** are hidden
+
+#### Scenario: Multi-printer user selects a personal default printer in Account Preferences
+- **WHEN** 2 or more enabled, policy-allowed printers exist and a user (`admin` or `member`) opens **Settings → Account** and selects a printer in **Default Printer**
+- **THEN** the UI saves `{ "default_printer_id": <id> }` via `PATCH /api/auth/account`, updates cached `["auth-status"]`, displays a confirmation notice, and reverts the selector with an error message if the request fails
+
+#### Scenario: Adding or deleting a printer updates Settings defaults immediately
+- **WHEN** an administrator adds a second printer or deletes a printer in **Settings → Label Printing**
+- **THEN** cached `["settings"]` and `["auth-status"]` queries invalidate so the Household Default Printer selector, `Default` badge, and Account Default Printer options stay accurate without a page reload
+
+### Requirement: Partial stock tracking settings on product form
+The Product create and edit form (`/products/new` and `/products/:id/edit`) SHALL group **Minimum Stock**, the opt-in **Track partial stock** (`track_partial_stock`) toggle (right-aligned in the card header, OFF by default on new products), and **Replenish lead days** (`replenish_lead_days`) into a single **Stock & Replenishment** card matching the **Due Date Tracking** card layout. When **Track partial stock** is OFF, the card SHALL show **Minimum Stock** with its *Shopping List threshold* hint and omit **Replenish lead days**. When **Track partial stock** is ON, the card SHALL display a concise partial-stock description under the heading and arrange **Minimum Stock** and **Replenish lead days** side by side in a 2-column responsive grid, where **Replenish lead days** is enabled when `minimum_value >= 1` (showing *"Days before est. empty to add"*) and disabled when `minimum_value` is blank or `0` (showing helper text explaining that minimum stock must be at least 1 and submitting `null` on save). When printers are enabled, **Label Print Mode** SHALL render on its own row below the **Stock & Replenishment** card. Inline new-product creation in `Scan -> Purchase` (`Create Product & Add Items`) SHALL also provide a compact flex-wrap row leading with the `Track partial stock` checkbox on the left (vertically aligned with `Track due dates` and `Variable measurement per item`), followed by an always-editable `Min stock` input and a conditional `Lead days` input revealed when checked and disabled until `Min stock >= 1`, submitting `minimum_value`, `track_partial_stock`, and gated `replenish_lead_days` inside `new_product` on both `POST /api/workflows/purchase` and `POST /api/shopping/cart`. All UI labels and helper text SHALL be localized across all 18 supported locale files under `web/src/locales/`.
+
+#### Scenario: Creating a new product defaults Track partial stock OFF inside the unified card
+- **WHEN** a user opens `/products/new`
+- **THEN** the **Stock & Replenishment** card renders with `Track partial stock` unchecked in the card header, `Minimum Stock` visible with its *Shopping List threshold* hint, and `Replenish lead days` omitted
+- **AND** when printers are enabled, `Label Print Mode` renders below the **Stock & Replenishment** card rather than sharing a row with `Minimum Stock`
+
+#### Scenario: Enabling Track partial stock with minimum stock 1 unlocks side-by-side Replenish lead days
+- **WHEN** a user sets `Minimum Stock` to `1`, enables `Track partial stock`, enters `7` for `Replenish lead days` in the right column of the **Stock & Replenishment** card, and saves
+- **THEN** the card displays the partial-stock description under the heading and renders `Minimum Stock` and `Replenish lead days` side by side with *"Days before est. empty to add"*
+- **AND** the form submits `track_partial_stock: true`, `minimum_value: 1`, and `replenish_lead_days: 7`
+
+#### Scenario: Clearing minimum stock clears and disables Replenish lead days
+- **WHEN** a user edits a product with `track_partial_stock: true`, `minimum_value: 1`, and `replenish_lead_days: 7`, clears `Minimum Stock` (or sets it to `0`), and saves
+- **THEN** `Replenish lead days` becomes disabled in the right column with helper text explaining the prerequisite and the save payload sends `replenish_lead_days: null`
+
+#### Scenario: Inline new-product creation in Scan -> Purchase supports Min stock, Track partial stock, and gated Lead days
+- **WHEN** a user creates a new product inline inside `Scan -> Purchase` (`Create Product & Add Items`)
+- **THEN** `Track partial stock` renders first on the left (aligning the checkbox column with `Track due dates` and `Variable measurement per item`), followed by `Min stock` editable even when `Track partial stock` is unchecked (submitting `minimum_value` with `track_partial_stock: false` and `replenish_lead_days: null`)
+- **AND** checking `Track partial stock` reveals `Lead days` disabled until `Min stock >= 1`, and submitting sends `minimum_value`, `track_partial_stock`, and `replenish_lead_days` inside `new_product` for both `POST /api/workflows/purchase` and `POST /api/shopping/cart`
+
+### Requirement: Compact partial stock level indicator on products list
+On `/`, tracked products (`track_partial_stock = true`) with a non-null `effective_stock_count` SHALL display that fractional count formatted via `Intl.NumberFormat` (up to 2 decimal places, trailing zeros stripped; e.g., `1.5 in stock`, `0.75 in stock`, or `~0 in stock` with a tooltip showing physical count when estimated stock has decayed to `0` while units remain unconsumed) directly inside the existing stock pill on mobile cards and desktop table rows, without rendering a separate blue percentage/days badge next to the stock pill. The **Shopping List** status filter SHALL include products triggered by forecasted depletion (`on_shopping_list = true`). Untracked products SHALL remain unchanged.
+
+#### Scenario: Tracked product displays fractional stock inside existing stock pill on ProductsPage
+- **WHEN** a product has `track_partial_stock = true`, `in_stock_count = 2`, and `effective_stock_count = 1.5`
+- **THEN** mobile cards show `1.5 in stock` and desktop table rows show `1.5` inside the existing stock pill without an extra blue percentage/days pill next to it
+- **AND** when `in_stock_count = 1` and `effective_stock_count = 0` (decayed past projected empty), the stock pill renders `~0 in stock` (or `~0` on desktop) with a tooltip describing the physical unit count
+
+#### Scenario: Shopping List filter on ProductsPage includes depleting tracked products
+- **WHEN** a user selects the `Shopping List` filter on `/` and a tracked product is auto-added via projected-stock depletion
+- **THEN** the product appears in the filtered list and count badge
+
+### Requirement: Bulk product editing from the Products bulk action bar
+When one or more products are selected on an inventory list view, the Products bulk action bar SHALL display **`Edit`** (pencil icon) at the top of the **`Catalog`** group inside the **`More`** overflow menu (desktop) and upward sheet (mobile/tablet), immediately above `Merge` and `Reclassify`, without altering the two primary action slots.
+
+Activating **`Edit`** for either a single selected product (`N = 1`) or multiple selected products (`N > 1`) SHALL open a modal dialog (`ProductBulkEditModal`) on the Products list without navigating to `/products/:id/edit`. The modal SHALL support editing:
+- `Category` and `Default Location` (with inline create support; changing `Category` SHALL NOT silently overwrite `Default Location`)
+- `Due Date Tracking` policy (`"Varies"` when selected products disagree, `Rolling average`, `Fixed days` with a positive days input, `Manual only`, or `Don't track due dates`) and collapsible `Lifecycle rules` (`On open`, `On freeze`, `On thaw`, hidden when due dates are disabled)
+- `Stock & Replenishment`: `Track partial stock` (`"Varies"` when disagreeing, `Enabled`, `Disabled`), `Minimum stock`, and `Replenish lead days` (enabled only when the effective selection state guarantees `track_partial_stock` enabled and `minimum_value >= 1`)
+- `Label Print Mode` (shown only when printers are enabled)
+
+The modal SHALL detect consensus across selected products, showing the shared value when all selected products agree and `"Varies"` when they disagree. When editing multiple products (`N > 1`), each editable field SHALL render an iTunes-style layout with the label aligned above the control and an apply-checkbox directly to the left of the value control (with apply-checkboxes hidden when `N = 1`):
+- All apply-checkboxes SHALL start unchecked.
+- Editing or setting a field SHALL automatically check its apply-checkbox.
+- Unchecking an apply-checkbox SHALL exclude that field from the `POST /api/products/bulk` payload and restore its displayed value to the initial shared value or `"Varies"`.
+- Checking a nullable field while blank (or emptying it while checked) SHALL submit `null` to clear that field across all selected products and display a `"Will clear"` hint (omitting redundant per-field `Clear` links in bulk mode).
+- Manually checking a non-nullable field still showing `"Varies"` SHALL prompt for a concrete value on Save with an inline error.
+
+Submitting with no checked/modified fields SHALL close the modal without making an API request. Saving SHALL close the modal, clear the selection, refresh inventory and shopping queries, and show a confirmation status toast; API errors SHALL display inside the modal without clearing selection or discarding edits; changing list filters, status, or search query SHALL close the modal.
+
+#### Scenario: Edit appears at the top of Catalog inside More for one or more selected products
+- **WHEN** a user selects 1 product (or multiple products) on an inventory list view and opens `More` on either the desktop floating bulk bar or the mobile upward action sheet
+- **THEN** `Edit` appears at the top of the `Catalog` group (above `Merge` when `>= 2` are selected and `Reclassify` when LLM is enabled) while the two primary action slots remain unchanged
+
+#### Scenario: Single product selection opens the bulk edit modal in place without apply-checkboxes
+- **WHEN** a user selects exactly 1 product and activates `Edit` in `More`
+- **THEN** the `Edit Product` modal opens on the Products list pre-populated with that product's category, default location, due-date settings, stock/replenishment settings, and label print mode (when printers are enabled), without apply-checkboxes and without navigating to `/products/:id/edit`
+
+#### Scenario: Multi-product selection uses checkboxes beside values, Varies, auto-check, and uncheck restore
+- **WHEN** a user selects two products with different categories, identical default locations, and different `minimum_value` settings, and opens `Edit`
+- **THEN** all apply-checkboxes appear directly to the left of each value control (with labels aligned above the controls) and start unchecked, `Category` and `Minimum Stock` show `"Varies"`, and `Default Location` shows the shared location
+- **AND** changing `Default Location` automatically checks its apply-checkbox; editing `Category` and then unchecking its apply-checkbox restores `"Varies"` and excludes `category_id` from the request
+- **AND** checking `Minimum Stock` while blank displays `"Will clear"` and submits `minimum_value: null`
+- **AND** submitting sends `POST /api/products/bulk` with `action: "update"`, both `product_ids`, and `fields: {"default_location_id": <newId>, "minimum_value": null}` only (while submitting with no checked fields closes the modal without calling the API)
+
+#### Scenario: Coupled due-date policy and replenishment controls behave safely
+- **WHEN** a user opens `Edit` on selected products
+- **THEN** changing `Category` does not overwrite `Default Location`, inline creation is available for both `Category` and `Default Location`, selecting `Don't track due dates` hides the `Lifecycle rules` section, `Replenish lead days` is disabled unless the effective selection state guarantees `track_partial_stock = true` and `minimum_value >= 1`, and `Label Print Mode` is hidden when printers are disabled
+
+#### Scenario: Save feedback, error handling, and filter-change dismissal
+- **WHEN** a bulk product edit succeeds
+- **THEN** the modal closes, the selection is cleared, inventory and shopping queries are refreshed, and a confirmation toast is displayed
+- **AND** when `POST /api/products/bulk` returns an error, the error message renders inside the modal while keeping the user's edits and selection intact
+- **AND** changing active list filters, status, or search closes the modal
+
+### Requirement: Consistent checkbox-based bulk editing in ItemEditModal
+When editing multiple items (`N > 1`) via `ItemEditModal` on `/products/:id`, the modal SHALL reuse the same shared iTunes-style checkbox-to-the-left-of-value layout and `"Varies"` indicator as `ProductBulkEditModal` (with apply-checkboxes hidden when editing a single item `N = 1`). All apply-checkboxes SHALL start unchecked; shared values SHALL display directly while differing values display `"Varies"`; editing any field SHALL automatically check its apply-checkbox; unchecking an apply-checkbox SHALL exclude that field from `POST /api/items/bulk` (`action: "update"`) and restore its initial shared value or `"Varies"`; checking a nullable field while blank (or emptying it while checked) SHALL submit `null` to clear it across all selected items with a `"Will clear"` hint (omitting redundant bulk `Clear` links while retaining single-item `Clear` controls); and manually checking a non-nullable field still showing `"Varies"` SHALL validate with an inline error on Save.
+
+#### Scenario: Multi-item ItemEditModal displays Varies with checkboxes beside values
+- **WHEN** a user selects two or more items with differing stores and identical locations and opens `Edit` on `/products/:id`
+- **THEN** each editable field displays an unchecked apply-checkbox directly to the left of its value control (with the label aligned above the control), `Store` shows `"Varies"`, and `Location` shows the shared location
+- **AND** editing a field automatically checks its box, and unchecking it restores its initial value or `"Varies"` and omits that field from `POST /api/items/bulk`
+
+#### Scenario: Checking a blank nullable field clears it across selected items
+- **WHEN** a user selects multiple items in `ItemEditModal`, checks the apply-checkbox beside an empty nullable field (such as `Notes` or `Store`), and saves
+- **THEN** the modal shows `"Will clear"` for that field and submits `null` for that key inside `fields` to `POST /api/items/bulk` (`action: "update"`)
+
+#### Scenario: Single-item ItemEditModal hides apply-checkboxes and retains Clear controls
+- **WHEN** a user opens `ItemEditModal` for a single item (`N = 1`)
+- **THEN** no apply-checkboxes are rendered beside value controls and single-item `Clear` controls remain available
+
+### Requirement: Dimmed parent prefixes on hierarchical paths across high-impact views
+Whenever a `" > "`-delimited category or location hierarchy path is rendered in `ProductsPage` (desktop table and mobile cards), `QuickSearch` (modal and `/search`), `ProductDetailPage`, `ShoppingPage`, `ScannerDrawer`, `StoreLayoutEditorModal`, or the `CategoriesPage` default location badge, the leaf segment SHALL preserve the container's existing text color without brightening de-emphasized text, and the ancestor prefix including the trailing `" > "` separator SHALL be visually dimmed relative to the leaf while preserving the full `"Parent > Child"` text content for accessibility, tooltips, and copying. Single-segment names containing no `" > "` separator SHALL render without a dimmed prefix. Excluded (strikethrough) category rows in `StoreLayoutEditorModal` SHALL remain uniformly muted without brightening the leaf or stacking extra dimming on already-excluded text.
+
+#### Scenario: Leaf inherits container color on muted metadata and primary surfaces
+- **WHEN** a user views a nested path such as `Kitchen > Fridge > Top Shelf` on a muted metadata surface (`ProductDetailPage` category subtitle or item location, `ProductsPage` mobile card metadata, or `QuickSearch` result metadata) or a brighter primary surface (`ProductsPage` desktop table)
+- **THEN** the leaf segment (`Top Shelf`) retains the container's existing text color without brightening de-emphasized metadata
+- **AND** the ancestor prefix (`Kitchen > Fridge > `) is visually dimmed relative to the leaf
+- **AND** the element's accessible text content remains `Kitchen > Fridge > Top Shelf`
+
+#### Scenario: Quick Search styles single-location, fallback, and category paths consistently with multi-location breakdowns
+- **WHEN** `QuickSearch` (in modal mode or on `/search`) displays matching products with nested categories and either single, fallback (`default_location_name`), or multi-location breakdowns
+- **THEN** the category path, single/fallback location path, and every entry in the multi-location breakdown dim ancestor prefixes relative to each leaf segment while keeping the metadata row's existing text color on each leaf
+
+#### Scenario: Shopping Mode dims parent prefixes across List, Hidden, In Cart, and Put Away
+- **WHEN** a user views `/shopping` with nested categories or locations
+- **THEN** category section headers on the List tab, category names on Hidden/Dismissed rows, default locations on List and In Cart cards, and item/default locations on Put Away (single items, collapsed groups sharing one location, and expanded group rows) all dim ancestor prefixes relative to each leaf segment while preserving each row's existing text color
+
+#### Scenario: Scanner Drawer dims parent prefixes on search matches, staged transfers, and candidates
+- **WHEN** a user views matching products (Purchase, Consume, Open, or Transfer), staged transfer items, or action candidate items in `ScannerDrawer` with nested categories or locations
+- **THEN** each displayed category or location path dims its ancestor prefix relative to its leaf segment while preserving the row's existing text color
+
+#### Scenario: Store Layout Editor dims parents on active rows and leaves excluded rows uniformly muted
+- **WHEN** a user opens `StoreLayoutEditorModal` with nested categories where some rows are active and others are excluded (directly or inherited from an excluded parent)
+- **THEN** active rows render their ancestor prefix dimmed relative to the leaf segment
+- **AND** excluded strikethrough rows render uniformly muted without stacking extra dimming on the ancestor prefix or brightening the leaf segment
+
+#### Scenario: Categories page dims parent prefixes in default location badges
+- **WHEN** `CategoriesPage` displays a category row whose default location badge is a nested path (e.g., `Kitchen > Refrigerator`)
+- **THEN** `Kitchen > ` is dimmed relative to `Refrigerator` while preserving the badge's existing text color on `Refrigerator`
+
+#### Scenario: Single-level names render without a dimmed parent prefix
+- **WHEN** any high-impact surface renders a category or location name with no `" > "` separator (such as `Pantry`)
+- **THEN** the name renders with no dimmed parent span and preserves the container's existing text color

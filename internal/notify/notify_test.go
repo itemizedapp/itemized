@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -85,13 +86,21 @@ func TestResolveLocationPrecedence(t *testing.T) {
 	}
 }
 
+func boolPtr(b bool) *bool        { return &b }
+func intsPtr(s ...int) *[]int     { out := append([]int{}, s...); return &out }
+func emptyIntsPtr() *[]int        { out := []int{}; return &out }
+
 func TestSchedulerRunOnceAtHonorsHouseholdTimezone(t *testing.T) {
 	conn, u1, _ := openTestDB(t)
 	seedDigestInventory(t, conn, true, false)
 	store := notify.NewStore(conn)
 	ctx := context.Background()
 
-	if _, err := store.UpdatePreferences(ctx, u1, "08:30", true, false); err != nil {
+	if _, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ExpirationDigestTime: strPtr("08:30"),
+		ExpirationEnabled:    boolPtr(true),
+		ShoppingListEnabled:  boolPtr(false),
+	}); err != nil {
 		t.Fatalf("update prefs: %v", err)
 	}
 	if _, err := store.UpsertWebPushTarget(ctx, u1, "Phone", notify.WebPushConfig{
@@ -125,10 +134,22 @@ func TestNotificationScheduleSnapshot(t *testing.T) {
 	conn, u1, u2 := openTestDB(t)
 	store := notify.NewStore(conn)
 	ctx := context.Background()
-	if _, err := store.UpdatePreferences(ctx, u1, "09:45", true, false); err != nil {
+	if _, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ExpirationEnabled:      boolPtr(true),
+		ExpirationDigestTime:   strPtr("08:30"),
+		ExpirationDays:         intsPtr(1, 3, 5),
+		ShoppingListEnabled:    boolPtr(true),
+		ShoppingListDigestTime: strPtr("17:00"),
+		ShoppingListDays:       intsPtr(5, 6),
+	}); err != nil {
 		t.Fatalf("prefs u1: %v", err)
 	}
-	if _, err := store.UpdatePreferences(ctx, u2, "07:15", false, true); err != nil {
+	if _, err := store.UpdatePreferences(ctx, u2, notify.PreferencesUpdate{
+		ExpirationEnabled:      boolPtr(false),
+		ShoppingListEnabled:    boolPtr(true),
+		ShoppingListDigestTime: strPtr("17:00"),
+		ShoppingListDays:       intsPtr(0, 6),
+	}); err != nil {
 		t.Fatalf("prefs u2: %v", err)
 	}
 	if _, err := conn.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES ('timezone', 'Europe/Paris', ?)`, db.NowUTC()); err != nil {
@@ -138,11 +159,19 @@ func TestNotificationScheduleSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NotificationSchedule: %v", err)
 	}
-	if snap.Timezone != "Europe/Paris" || snap.ActiveUserCount != 2 || snap.EarliestDigest != "07:15" {
+	if snap.Timezone != "Europe/Paris" || snap.ActiveUserCount != 2 || snap.EarliestDigest != "08:30" {
 		t.Fatalf("unexpected snapshot: %+v", snap)
 	}
-	if len(snap.DigestTimes) != 2 {
-		t.Fatalf("digest times = %v, want 2 distinct", snap.DigestTimes)
+	wantTimes := []string{"08:30", "17:00"}
+	if !reflect.DeepEqual(snap.DigestTimes, wantTimes) {
+		t.Fatalf("digest times = %v, want %v", snap.DigestTimes, wantTimes)
+	}
+	wantSchedules := []notify.DigestSchedule{
+		{Time: "08:30", Days: []int{1, 3, 5}},
+		{Time: "17:00", Days: []int{0, 5, 6}},
+	}
+	if !reflect.DeepEqual(snap.DigestSchedules, wantSchedules) {
+		t.Fatalf("digest schedules = %+v, want %+v", snap.DigestSchedules, wantSchedules)
 	}
 }
 
@@ -270,28 +299,100 @@ func TestPreferencesDefaultsUpdateAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetPreferences default: %v", err)
 	}
-	if p1.DigestTime != notify.DefaultDigestTime || p1.ExpirationEnabled || p1.ShoppingListEnabled {
+	if p1.ExpirationDigestTime != notify.DefaultDigestTime ||
+		p1.ShoppingListDigestTime != notify.DefaultDigestTime ||
+		!reflect.DeepEqual(p1.ExpirationDays, notify.AllDigestDays()) ||
+		!reflect.DeepEqual(p1.ShoppingListDays, notify.AllDigestDays()) ||
+		p1.ExpirationEnabled || p1.ShoppingListEnabled {
 		t.Fatalf("unexpected defaults: %+v", p1)
 	}
 
-	if _, err := store.UpdatePreferences(ctx, u1, "25:99", true, false); !errors.Is(err, notify.ErrInvalidDigestTime) {
-		t.Fatalf("expected ErrInvalidDigestTime, got %v", err)
+	if _, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ExpirationDigestTime: strPtr("25:99"),
+	}); !errors.Is(err, notify.ErrInvalidDigestTime) {
+		t.Fatalf("expected ErrInvalidDigestTime for expiration, got %v", err)
+	}
+	if _, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ShoppingListDigestTime: strPtr("8:30 AM"),
+	}); !errors.Is(err, notify.ErrInvalidDigestTime) {
+		t.Fatalf("expected ErrInvalidDigestTime for shopping list, got %v", err)
+	}
+	for _, bad := range [][]int{{-1}, {7}, {0, 8}} {
+		if _, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+			ExpirationDays: intsPtr(bad...),
+		}); !errors.Is(err, notify.ErrInvalidDigestDays) {
+			t.Fatalf("expected ErrInvalidDigestDays for %v, got %v", bad, err)
+		}
 	}
 
-	updated, err := store.UpdatePreferences(ctx, u1, "09:15", true, true)
+	// Update with unsorted duplicates -> normalized sorted unique slice.
+	updated, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ExpirationEnabled:      boolPtr(true),
+		ExpirationDigestTime:   strPtr("08:00"),
+		ExpirationDays:         intsPtr(1, 3, 5),
+		ShoppingListEnabled:    boolPtr(true),
+		ShoppingListDigestTime: strPtr("17:30"),
+		ShoppingListDays:       intsPtr(6, 5, 5),
+	})
 	if err != nil {
 		t.Fatalf("UpdatePreferences: %v", err)
 	}
-	if updated.DigestTime != "09:15" || !updated.ExpirationEnabled || !updated.ShoppingListEnabled {
-		t.Fatalf("unexpected updated preferences: %+v", updated)
+	if !updated.ExpirationEnabled || updated.ExpirationDigestTime != "08:00" || !reflect.DeepEqual(updated.ExpirationDays, []int{1, 3, 5}) {
+		t.Fatalf("unexpected expiration preferences: %+v", updated)
+	}
+	if !updated.ShoppingListEnabled || updated.ShoppingListDigestTime != "17:30" || !reflect.DeepEqual(updated.ShoppingListDays, []int{5, 6}) {
+		t.Fatalf("unexpected shopping list preferences: %+v", updated)
 	}
 
-	// User 2 must remain unaffected
+	// Disabling via toggle preserves prior selected days across re-enable.
+	disabled, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ShoppingListEnabled: boolPtr(false),
+	})
+	if err != nil {
+		t.Fatalf("disable shopping list: %v", err)
+	}
+	if disabled.ShoppingListEnabled || !reflect.DeepEqual(disabled.ShoppingListDays, []int{5, 6}) {
+		t.Fatalf("expected days preserved on disable, got %+v", disabled)
+	}
+	reenabled, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ShoppingListEnabled: boolPtr(true),
+	})
+	if err != nil {
+		t.Fatalf("re-enable shopping list: %v", err)
+	}
+	if !reenabled.ShoppingListEnabled || !reflect.DeepEqual(reenabled.ShoppingListDays, []int{5, 6}) {
+		t.Fatalf("expected days restored on re-enable, got %+v", reenabled)
+	}
+
+	// Passing empty days forces enabled=false even when enabled=true is requested.
+	cleared, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ShoppingListEnabled: boolPtr(true),
+		ShoppingListDays:    emptyIntsPtr(),
+	})
+	if err != nil {
+		t.Fatalf("clear shopping list days: %v", err)
+	}
+	if cleared.ShoppingListEnabled || len(cleared.ShoppingListDays) != 0 {
+		t.Fatalf("expected empty days to disable digest, got %+v", cleared)
+	}
+
+	// Re-enabling from empty days restores all 7 days.
+	restored, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ShoppingListEnabled: boolPtr(true),
+	})
+	if err != nil {
+		t.Fatalf("restore from empty days: %v", err)
+	}
+	if !restored.ShoppingListEnabled || !reflect.DeepEqual(restored.ShoppingListDays, notify.AllDigestDays()) {
+		t.Fatalf("expected all 7 days restored, got %+v", restored)
+	}
+
+	// User 2 must remain unaffected.
 	p2, err := store.GetPreferences(ctx, u2)
 	if err != nil {
 		t.Fatalf("GetPreferences u2: %v", err)
 	}
-	if p2.DigestTime != notify.DefaultDigestTime || p2.ExpirationEnabled || p2.ShoppingListEnabled {
+	if p2.ExpirationDigestTime != notify.DefaultDigestTime || p2.ShoppingListDigestTime != notify.DefaultDigestTime || p2.ExpirationEnabled || p2.ShoppingListEnabled {
 		t.Fatalf("user 2 preferences unexpectedly changed: %+v", p2)
 	}
 }
@@ -471,7 +572,12 @@ func TestSchedulerSeparateDigestsDeduplicationAndSkipping(t *testing.T) {
 	ctx := context.Background()
 
 	// u1: both enabled + enrolled target
-	if _, err := store.UpdatePreferences(ctx, u1, "08:30", true, true); err != nil {
+	if _, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ExpirationEnabled:      boolPtr(true),
+		ExpirationDigestTime:   strPtr("08:30"),
+		ShoppingListEnabled:    boolPtr(true),
+		ShoppingListDigestTime: strPtr("08:30"),
+	}); err != nil {
 		t.Fatalf("update prefs u1: %v", err)
 	}
 	if _, err := store.UpsertWebPushTarget(ctx, u1, "Phone", notify.WebPushConfig{
@@ -483,7 +589,12 @@ func TestSchedulerSeparateDigestsDeduplicationAndSkipping(t *testing.T) {
 	}
 
 	// u2: enabled but zero targets -> skipped
-	if _, err := store.UpdatePreferences(ctx, u2, "08:30", true, true); err != nil {
+	if _, err := store.UpdatePreferences(ctx, u2, notify.PreferencesUpdate{
+		ExpirationEnabled:      boolPtr(true),
+		ExpirationDigestTime:   strPtr("08:30"),
+		ShoppingListEnabled:    boolPtr(true),
+		ShoppingListDigestTime: strPtr("08:30"),
+	}); err != nil {
 		t.Fatalf("update prefs u2: %v", err)
 	}
 
@@ -536,7 +647,12 @@ func TestSchedulerSkipsEmptyDigest(t *testing.T) {
 	store := notify.NewStore(conn)
 	store.DefaultTimezone = time.UTC
 	ctx := context.Background()
-	_, _ = store.UpdatePreferences(ctx, u1, "08:30", true, true)
+	_, _ = store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ExpirationEnabled:      boolPtr(true),
+		ExpirationDigestTime:   strPtr("08:30"),
+		ShoppingListEnabled:    boolPtr(true),
+		ShoppingListDigestTime: strPtr("08:30"),
+	})
 	_, _ = store.UpsertWebPushTarget(ctx, u1, "Phone", notify.WebPushConfig{
 		Endpoint: "https://push.example.com/u1",
 		P256DH:   "key",
@@ -551,6 +667,106 @@ func TestSchedulerSkipsEmptyDigest(t *testing.T) {
 	msgs := mock.messages()
 	if len(msgs) != 1 || msgs[0].Topic != notify.TopicShoppingList {
 		t.Fatalf("expected only shopping_list digest when expiration is empty, got %+v", msgs)
+	}
+}
+
+func TestSchedulerIndependentTimesAndWeekdayTimezoneBoundary(t *testing.T) {
+	conn, u1, _ := openTestDB(t)
+	seedDigestInventory(t, conn, true, true)
+
+	store := notify.NewStore(conn)
+	ctx := context.Background()
+	if _, err := conn.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES ('timezone', 'America/New_York', ?)`, db.NowUTC()); err != nil {
+		t.Fatalf("persist timezone: %v", err)
+	}
+	if _, err := store.UpsertWebPushTarget(ctx, u1, "Phone", notify.WebPushConfig{
+		Endpoint: "https://push.example.com/u1",
+		P256DH:   "key",
+		Auth:     "auth",
+	}); err != nil {
+		t.Fatalf("upsert target: %v", err)
+	}
+
+	// Expiration daily at 08:00 local; Shopping List Fridays only (5) at 20:00 local.
+	if _, err := store.UpdatePreferences(ctx, u1, notify.PreferencesUpdate{
+		ExpirationEnabled:      boolPtr(true),
+		ExpirationDigestTime:   strPtr("08:00"),
+		ExpirationDays:         intsPtr(0, 1, 2, 3, 4, 5, 6),
+		ShoppingListEnabled:    boolPtr(true),
+		ShoppingListDigestTime: strPtr("20:00"),
+		ShoppingListDays:       intsPtr(5),
+	}); err != nil {
+		t.Fatalf("update prefs: %v", err)
+	}
+
+	mock := &mockChannel{}
+	sched := notify.NewScheduler(store, notify.NewDispatcher(store, mock))
+
+	// Friday 2026-12-04 01:00 UTC is Thursday 2026-12-03 20:00 EST: shopping list must NOT fire.
+	sched.RunOnceAt(ctx, time.Date(2026, 12, 4, 1, 0, 0, 0, time.UTC))
+	if msgs := mock.messages(); len(msgs) != 0 {
+		t.Fatalf("expected 0 messages on Thursday 20:00 local (Friday UTC), got %+v", msgs)
+	}
+
+	// Friday 2026-12-04 13:00 UTC is Friday 2026-12-04 08:00 EST: only expiration fires.
+	sched.RunOnceAt(ctx, time.Date(2026, 12, 4, 13, 0, 0, 0, time.UTC))
+	msgs := mock.messages()
+	if len(msgs) != 1 || msgs[0].Topic != notify.TopicExpiration {
+		t.Fatalf("expected only expiration at 08:00 local, got %+v", msgs)
+	}
+
+	// Saturday 2026-12-05 01:00 UTC is Friday 2026-12-04 20:00 EST: only shopping list fires.
+	sched.RunOnceAt(ctx, time.Date(2026, 12, 5, 1, 0, 0, 0, time.UTC))
+	msgs = mock.messages()
+	if len(msgs) != 2 || msgs[1].Topic != notify.TopicShoppingList {
+		t.Fatalf("expected shopping list at Friday 20:00 local (Saturday UTC), got %+v", msgs)
+	}
+
+	// Re-running shortly after does not re-send either digest on the same local date.
+	sched.RunOnceAt(ctx, time.Date(2026, 12, 5, 1, 15, 0, 0, time.UTC))
+	if msgs := mock.messages(); len(msgs) != 2 {
+		t.Fatalf("expected same-day deduplication, got %d messages", len(msgs))
+	}
+}
+
+func TestSchedulerSkipsEmptyDaySet(t *testing.T) {
+	conn, u1, _ := openTestDB(t)
+	seedDigestInventory(t, conn, true, true)
+	store := notify.NewStore(conn)
+	store.DefaultTimezone = time.UTC
+	ctx := context.Background()
+
+	// Force a direct DB row with enabled=1 and empty days to verify scheduler/query guards.
+	now := db.NowUTC()
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO notification_preferences (
+			user_id, expiration_enabled, expiration_digest_time, expiration_days,
+			shopping_list_enabled, shopping_list_digest_time, shopping_list_days, updated_at
+		) VALUES (?, 1, '08:30', '[]', 1, '08:30', '[]', ?)
+	`, u1, now); err != nil {
+		t.Fatalf("insert prefs: %v", err)
+	}
+	if _, err := store.UpsertWebPushTarget(ctx, u1, "Phone", notify.WebPushConfig{
+		Endpoint: "https://push.example.com/u1",
+		P256DH:   "key",
+		Auth:     "auth",
+	}); err != nil {
+		t.Fatalf("upsert target: %v", err)
+	}
+
+	snap, err := store.NotificationSchedule(ctx)
+	if err != nil {
+		t.Fatalf("NotificationSchedule: %v", err)
+	}
+	if snap.ActiveUserCount != 0 || len(snap.DigestTimes) != 0 || len(snap.DigestSchedules) != 0 {
+		t.Fatalf("expected empty schedule for empty days, got %+v", snap)
+	}
+
+	mock := &mockChannel{}
+	sched := notify.NewScheduler(store, notify.NewDispatcher(store, mock))
+	sched.RunOnceAt(ctx, time.Date(2026, 11, 28, 8, 30, 0, 0, time.UTC))
+	if msgs := mock.messages(); len(msgs) != 0 {
+		t.Fatalf("expected 0 messages for empty day sets, got %+v", msgs)
 	}
 }
 
@@ -669,6 +885,52 @@ func TestLoadDigestSnapshotDisabledDueDate(t *testing.T) {
 	}
 	if len(snap.ShoppingList) != 1 || snap.ShoppingList[0].Name != "Paper Towels" {
 		t.Fatalf("expected disabled product still eligible for shopping list digest, got %+v", snap.ShoppingList)
+	}
+}
+
+func TestLoadDigestSnapshotDepletingTrackedProduct(t *testing.T) {
+	conn, _, _ := openTestDB(t)
+	now := db.NowUTC()
+	ctx := context.Background()
+
+	resCat, _ := conn.Exec(`INSERT INTO categories (name, created_at, updated_at) VALUES ('Staples', ?, ?)`, now, now)
+	catID, _ := resCat.LastInsertId()
+	resLoc, _ := conn.Exec(`INSERT INTO locations (name, created_at, updated_at) VALUES ('Pantry', ?, ?)`, now, now)
+	locID, _ := resLoc.LastInsertId()
+
+	resProd, err := conn.Exec(`
+		INSERT INTO products (
+			name, category_id, default_location_id, minimum_value,
+			track_partial_stock, replenish_lead_days, created_at, updated_at
+		) VALUES ('Flour', ?, ?, 1, 1, 7, ?, ?)
+	`, catID, locID, now, now)
+	if err != nil {
+		t.Fatalf("insert Flour: %v", err)
+	}
+	prodID, _ := resProd.LastInsertId()
+
+	// Historical 'used' item lasted 30d.
+	if _, err := conn.Exec(`
+		INSERT INTO items (product_id, location_id, opened_on_date, consumed_on_date, consumed_reason, created_at, updated_at)
+		VALUES (?, ?, '2026-10-01', '2026-10-31', 'used', ?, ?)
+	`, prodID, locID, now, now); err != nil {
+		t.Fatalf("insert historical item: %v", err)
+	}
+	// Opened item opened 25d ago -> 5d remaining (within 7d lead window).
+	if _, err := conn.Exec(`
+		INSERT INTO items (product_id, location_id, opened_on_date, created_at, updated_at)
+		VALUES (?, ?, '2026-12-01', ?, ?)
+	`, prodID, locID, now, now); err != nil {
+		t.Fatalf("insert opened item: %v", err)
+	}
+
+	today := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	snap, err := notify.LoadDigestSnapshot(ctx, conn, today)
+	if err != nil {
+		t.Fatalf("LoadDigestSnapshot: %v", err)
+	}
+	if len(snap.ShoppingList) != 1 || snap.ShoppingList[0].Name != "Flour" {
+		t.Fatalf("expected depleting Flour in shopping list digest, got %+v", snap.ShoppingList)
 	}
 }
 

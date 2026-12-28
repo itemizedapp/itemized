@@ -253,3 +253,19 @@ jobs:
             repos/itemizedapp/itemized-ha-app/dispatches \
             -f event_type=itemized-release \
             -f "client_payload[version]=${RELEASE_TAG#v}"
+
+      - name: Trigger Itemized Cloud submodule bump
+        if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.ITEMIZED_CLOUD_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::ITEMIZED_CLOUD_TOKEN is not set; skipping Itemized Cloud bump."
+            exit 0
+          fi
+          gh api \
+            --method POST \
+            repos/itemizedapp/itemized-cloud/dispatches \
+            -f event_type=itemized-release \
+            -f "client_payload[tag]=${RELEASE_TAG}"

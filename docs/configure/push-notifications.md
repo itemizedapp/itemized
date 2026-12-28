@@ -28,12 +28,12 @@ Itemized sends per-user daily digest push notifications directly to your phone o
 
 Each household member manages their own enrolled devices and can remove old devices anytime from **Settings → Notifications**. Stale browser subscriptions are pruned automatically.
 
-## Daily digest schedule
+## Digest schedule
 
-Under **Daily Digest Schedule**, configure what you want to receive and when:
+Under **Daily Digest Schedule**, configure each digest independently with its own send time and day-of-week selector (ordered Monday through Sunday):
 
-- **Expiring & Overdue Items**: Sends a daily summary when items are due soon or overdue, opening directly to **Due Soon** or **Overdue** when tapped. Items with an individual name are formatted as `Product Name (Item Name)` in the alert preview, while unnamed items show `Product Name`. Skipped automatically when nothing is expiring.
-- **Shopping List / Low Stock**: Sends a separate daily alert when products are on your shopping list, opening directly to **Shopping List** when tapped. Skipped when empty.
-- **Daily send time**: Choose a 24-hour send time (default `08:30`), evaluated in the household timezone. Set an IANA **Timezone** (for example `America/New_York`) under **Settings → General** to use a zone other than the server's local timezone; leaving it blank falls back to the container `TZ`.
+- **Expiring & Overdue Items**: Sends a summary on the selected days when items are due soon or overdue, opening directly to **Due Soon** or **Overdue** when tapped. Items with an individual name are formatted as `Product Name (Item Name)` in the alert preview, while unnamed items show `Product Name`. Skipped automatically when nothing is expiring.
+- **Shopping List / Low Stock**: Sends a separate alert on the selected days when products are on your shopping list, opening directly to **Shopping List** when tapped. Skipped when empty.
+- **Send time & days**: Each digest uses its own 24-hour send time (default `08:30`) and weekday toggles (defaulting to all 7 days), evaluated in the household timezone. Unchecking all 7 days disables that digest; re-enabling restores all 7 days (or your prior selection when turned off with the checkbox). Set an IANA **Timezone** (for example `America/New_York`) under **Settings → General** to use a zone other than the server's local timezone; leaving it blank falls back to the container `TZ`.
 
 Select **Save Digest Preferences** to apply changes. Push notifications are disabled in [demo mode](../get-started/demo-mode.md).

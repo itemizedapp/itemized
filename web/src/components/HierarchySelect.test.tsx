@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { collectDescendantIds, HierarchySelect, HierarchyItem } from "./HierarchySelect";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { buildHierarchyTree, collectDescendantIds, HierarchySelect, HierarchyItem } from "./HierarchySelect";
 
 const SAMPLE_LOCATIONS: HierarchyItem[] = [
   { id: 1, name: "Kitchen", parent_id: null, hierarchy_name: "Kitchen" },
@@ -77,8 +77,9 @@ describe("HierarchySelect (searchable hierarchical drill-down)", () => {
     const searchInput = screen.getByLabelText("Search Location");
     fireEvent.change(searchInput, { target: { value: "shelf" } });
 
-    expect(screen.getByText("Kitchen > Fridge > Top Shelf")).toBeInTheDocument();
-    expect(screen.getByText("Garage > Bottom Shelf")).toBeInTheDocument();
+    const searchResults = screen.getByTestId("hierarchy-portal-menu");
+    expect(within(searchResults).getByRole("button", { name: "Kitchen > Fridge > Top Shelf" })).toBeInTheDocument();
+    expect(within(searchResults).getByRole("button", { name: "Garage > Bottom Shelf" })).toBeInTheDocument();
 
     // Clearing search restores drilled-in Kitchen level
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
@@ -87,7 +88,7 @@ describe("HierarchySelect (searchable hierarchical drill-down)", () => {
 
     // Search again and select cross-branch match
     fireEvent.change(searchInput, { target: { value: "bottom" } });
-    fireEvent.click(screen.getByText("Garage > Bottom Shelf"));
+    fireEvent.click(screen.getByRole("button", { name: "Garage > Bottom Shelf" }));
     expect(onChange).toHaveBeenCalledWith(6);
   });
 
@@ -275,5 +276,67 @@ describe("HierarchySelect (searchable hierarchical drill-down)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Location" }));
     fireEvent.change(screen.getByLabelText("Search Location"), { target: { value: "Nonexistent" } });
     expect(screen.queryByRole("button", { name: /Create / })).not.toBeInTheDocument();
+  });
+
+  it("sorts hierarchy tree nodes using the supplied locale collation", () => {
+    const items = [
+      { id: 1, name: "Äpple", parent_id: null },
+      { id: 2, name: "Zebra", parent_id: null },
+    ];
+    expect(buildHierarchyTree(items, "en").map((n) => n.item.name)).toEqual(["Äpple", "Zebra"]);
+    expect(buildHierarchyTree(items, "sv").map((n) => n.item.name)).toEqual(["Zebra", "Äpple"]);
+  });
+
+  it("dims parent prefixes in trigger, unselected/selected search results, and drilled-in header", () => {
+    render(
+      <HierarchySelect
+        items={SAMPLE_LOCATIONS}
+        value={3}
+        onChange={vi.fn()}
+        ariaLabel="Location"
+      />
+    );
+
+    // Trigger value dims parent prefix while preserving full textContent
+    const trigger = screen.getByRole("button", { name: "Location" });
+    expect(trigger).toHaveTextContent("Kitchen > Fridge > Top Shelf");
+    const triggerDimmed = trigger.querySelector("span.opacity-60");
+    expect(triggerDimmed).not.toBeNull();
+    expect(triggerDimmed!.textContent).toBe("Kitchen > Fridge > ");
+
+    // Drill into Kitchen -> Fridge and check breadcrumb header
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "Kitchen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Fridge" }));
+    const menu = screen.getByTestId("hierarchy-portal-menu");
+    const headerDimmed = menu.querySelector("span.text-xs.font-semibold span.opacity-60");
+    expect(headerDimmed).not.toBeNull();
+    expect(headerDimmed!.textContent).toBe("Kitchen > ");
+
+    // Cross-hierarchy search checks unselected + indigo-selected rows
+    fireEvent.change(screen.getByLabelText("Search Location"), { target: { value: "shelf" } });
+    const unselectedBtn = screen.getByRole("button", { name: "Garage > Bottom Shelf" });
+    expect(unselectedBtn.querySelector("span.opacity-60")?.textContent).toBe("Garage > ");
+
+    const selectedBtn = screen.getByRole("button", { name: "Kitchen > Fridge > Top Shelf" });
+    expect(selectedBtn).toHaveClass("text-indigo-800");
+    const selectedDimmed = selectedBtn.querySelector("span.opacity-60");
+    expect(selectedDimmed).not.toBeNull();
+    expect(selectedDimmed!.className).not.toMatch(/text-slate-/);
+    expect(selectedDimmed!.textContent).toBe("Kitchen > Fridge > ");
+  });
+
+  it("renders top-level node without dimmed parent span", () => {
+    render(
+      <HierarchySelect
+        items={SAMPLE_LOCATIONS}
+        value={4}
+        onChange={vi.fn()}
+        ariaLabel="Location"
+      />
+    );
+    const trigger = screen.getByRole("button", { name: "Location" });
+    expect(trigger).toHaveTextContent("Pantry");
+    expect(trigger.querySelector("span.opacity-60")).toBeNull();
   });
 });

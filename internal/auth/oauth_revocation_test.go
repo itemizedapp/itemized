@@ -63,7 +63,7 @@ func TestOAuthTokensRevokedOnPasswordChangeAndReset(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.UpdateAccount(context.Background(), user.ID, session.ID, "", "password123", "newpassword456", "", nil, nil); err != nil {
+		if _, err := svc.UpdateAccount(context.Background(), user.ID, session.ID, "", "password123", "newpassword456", "", nil, nil, false, nil); err != nil {
 			t.Fatalf("UpdateAccount: %v", err)
 		}
 		if count := oauthGrantCount(t, conn, user.ID); count != 0 {

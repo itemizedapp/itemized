@@ -25,25 +25,55 @@ const Probe: React.FC = () => {
 };
 
 describe("language helpers", () => {
-  it("normalizes BCP-47 tags to Tier 1 primary subtags", () => {
+  it("normalizes BCP-47 tags, regional variants, scripts, and aliases canonically", () => {
     expect(normalizeLanguageCode("de-DE")).toBe("de");
     expect(normalizeLanguageCode("  NL_be ")).toBe("nl");
     expect(normalizeLanguageCode("es-MX")).toBe("es");
     expect(normalizeLanguageCode("fr")).toBe("fr");
-    expect(normalizeLanguageCode("ja-JP")).toBeNull();
+    expect(normalizeLanguageCode("it-CH")).toBe("it");
+    expect(normalizeLanguageCode("pt")).toBe("pt-BR");
+    expect(normalizeLanguageCode("pt-BR")).toBe("pt-BR");
+    expect(normalizeLanguageCode("pt_PT")).toBe("pt-BR");
+    expect(normalizeLanguageCode("pl-PL")).toBe("pl");
+    expect(normalizeLanguageCode("sv-SE")).toBe("sv");
+    expect(normalizeLanguageCode("nb")).toBe("nb");
+    expect(normalizeLanguageCode("nb-NO")).toBe("nb");
+    expect(normalizeLanguageCode("no")).toBe("nb");
+    expect(normalizeLanguageCode("no-NO")).toBe("nb");
+    expect(normalizeLanguageCode("nn-NO")).toBe("nb");
+    expect(normalizeLanguageCode("da-DK")).toBe("da");
+    expect(normalizeLanguageCode("fi-FI")).toBe("fi");
+    expect(normalizeLanguageCode("cs-CZ")).toBe("cs");
+    expect(normalizeLanguageCode("ja-JP")).toBe("ja");
+    expect(normalizeLanguageCode("zh")).toBe("zh-CN");
+    expect(normalizeLanguageCode("zh-CN")).toBe("zh-CN");
+    expect(normalizeLanguageCode("zh-SG")).toBe("zh-CN");
+    expect(normalizeLanguageCode("zh-Hans")).toBe("zh-CN");
+    expect(normalizeLanguageCode("zh-Hans-CN")).toBe("zh-CN");
+    expect(normalizeLanguageCode("zh-TW")).toBe("zh-TW");
+    expect(normalizeLanguageCode("zh-HK")).toBe("zh-TW");
+    expect(normalizeLanguageCode("zh-MO")).toBe("zh-TW");
+    expect(normalizeLanguageCode("zh-Hant")).toBe("zh-TW");
+    expect(normalizeLanguageCode("zh-Hant-HK")).toBe("zh-TW");
+    expect(normalizeLanguageCode("ko-KR")).toBe("ko");
+    expect(normalizeLanguageCode("tr-TR")).toBe("tr");
+    expect(normalizeLanguageCode("vi-VN")).toBeNull();
+    expect(normalizeLanguageCode("ar-SA")).toBeNull();
+    expect(normalizeLanguageCode("-de")).toBeNull();
     expect(normalizeLanguageCode("")).toBeNull();
   });
 
   it("detects first supported browser language and falls back to en", () => {
-    expect(detectBrowserLanguage(["pt-BR", "nl-BE", "en-US"])).toBe("nl");
-    expect(detectBrowserLanguage(["ja-JP", "zh-CN"])).toBe("en");
+    expect(detectBrowserLanguage(["vi-VN", "zh-Hant-HK", "en-US"])).toBe("zh-TW");
+    expect(detectBrowserLanguage(["vi-VN", "nl-BE", "en-US"])).toBe("nl");
+    expect(detectBrowserLanguage(["vi-VN", "ar-SA"])).toBe("en");
   });
 
   it("applies resolution precedence user > instance default > browser > en", () => {
     expect(resolveEffectiveLanguage("fr", "de", ["es-ES"])).toBe("fr");
     expect(resolveEffectiveLanguage("", "de", ["es-ES"])).toBe("de");
     expect(resolveEffectiveLanguage("", "", ["es-ES"])).toBe("es");
-    expect(resolveEffectiveLanguage("", "", ["ja-JP"])).toBe("en");
+    expect(resolveEffectiveLanguage("", "", ["vi-VN"])).toBe("en");
   });
 });
 

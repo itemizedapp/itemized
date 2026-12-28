@@ -80,10 +80,29 @@ func TestDefaultLanguageSettingsAndEnvPrecedence(t *testing.T) {
 		t.Fatalf("initial auth status default_language = %v, want empty", status["default_language"])
 	}
 
-	// Reject unsupported value on PATCH with 422.
+	// Reject unsupported value on PATCH with 422 and dynamic language list.
 	rec := doAPICall(t, h, http.MethodPatch, "/api/settings", map[string]any{"default_language": "zz"}, adminTok)
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("PATCH invalid default_language = %d, want 422: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "pt-BR") || !strings.Contains(rec.Body.String(), "zh-TW") {
+		t.Fatalf("422 error missing expanded locales: %s", rec.Body.String())
+	}
+
+	// Regional/script/alias tags normalize canonically on PATCH /api/settings.
+	for _, tc := range []struct{ in, want string }{
+		{"zh-Hant-HK", "zh-TW"},
+		{"no-NO", "nb"},
+		{"pt-PT", "pt-BR"},
+	} {
+		rec = doAPICall(t, h, http.MethodPatch, "/api/settings", map[string]any{"default_language": tc.in}, adminTok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PATCH %s = %d: %s", tc.in, rec.Code, rec.Body.String())
+		}
+		got := decodeMap(t, rec)["default_language"]
+		if got != tc.want {
+			t.Fatalf("PATCH %s normalized to %v, want %q", tc.in, got, tc.want)
+		}
 	}
 
 	// Save valid BCP-47 tag -> normalized "fr", source "db".

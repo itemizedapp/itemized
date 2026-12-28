@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PurchaseItemForm } from "./PurchaseItemForm";
 import { EMPTY_MEASUREMENT } from "../MeasurementFields";
@@ -460,5 +460,41 @@ describe("PurchaseItemForm", () => {
     expect(screen.queryByLabelText("Due Date")).not.toBeInTheDocument();
     expect(screen.getByText("Marks this item for freezer storage at checkout.")).toBeInTheDocument();
     expect(screen.queryByText(/freeze due days/i)).not.toBeInTheDocument();
+  });
+
+  it("allows setting Min stock independently and gates Lead days on Track partial stock + Min stock >= 1", () => {
+    const onMinStock = vi.fn();
+    const onTrack = vi.fn();
+    const onLead = vi.fn();
+    render(
+      <PurchaseItemForm
+        {...baseProps({
+          creatingNew: true,
+          onNewProdMinStockChange: onMinStock,
+          onNewProdTrackPartialStockChange: onTrack,
+          onNewProdReplenishLeadDaysChange: onLead,
+        })}
+      />
+    );
+
+    const row = screen.getByTestId("purchase-new-product-stock-settings");
+    const trackCheckbox = within(row).getByRole("checkbox", { name: "Track partial stock" });
+    const minInput = within(row).getByLabelText("Minimum stock threshold");
+    expect(Boolean(trackCheckbox.compareDocumentPosition(minInput) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(minInput).not.toBeDisabled();
+    expect(within(row).queryByLabelText("Replenish lead days")).not.toBeInTheDocument();
+
+    fireEvent.click(trackCheckbox);
+    expect(onTrack).toHaveBeenCalledWith(true);
+    const leadInput = within(row).getByLabelText("Replenish lead days");
+    expect(Boolean(minInput.compareDocumentPosition(leadInput) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(leadInput).toBeDisabled();
+
+    fireEvent.change(minInput, { target: { value: "2" } });
+    expect(onMinStock).toHaveBeenCalledWith("2");
+    expect(leadInput).not.toBeDisabled();
+
+    fireEvent.change(leadInput, { target: { value: "5" } });
+    expect(onLead).toHaveBeenCalledWith("5");
   });
 });

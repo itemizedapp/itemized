@@ -14,7 +14,11 @@ import {
 } from "../api";
 import i18n from "../i18n";
 import { downscaleImage } from "../utils/imageResize";
-import { formatCanonicalNumericStringForLocale, parseDecimalString } from "../utils/numberFormat";
+import {
+  formatCanonicalNumericStringForLocale,
+  formatDecimalNumber,
+  parseDecimalString,
+} from "../utils/numberFormat";
 import { OptionalNumberInput } from "./NumberInput";
 
 export type CustomFieldDraftMap = Record<string, string>;
@@ -137,14 +141,20 @@ export function serializeCustomFieldsDraft(
 
 const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
-function formatFileSizeLimit(bytes: number): string {
+export function formatFileSizeLimit(bytes: number): string {
   if (bytes >= 1_000_000) {
     const mb = bytes / 1_000_000;
-    return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
+    const formatted = Number.isInteger(mb)
+      ? String(mb)
+      : formatDecimalNumber(mb, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    return `${formatted} MB`;
   }
   if (bytes >= 1_000) {
     const kb = bytes / 1_000;
-    return `${Number.isInteger(kb) ? kb : kb.toFixed(1)} KB`;
+    const formatted = Number.isInteger(kb)
+      ? String(kb)
+      : formatDecimalNumber(kb, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    return `${formatted} KB`;
   }
   return i18n.t("customFields.sizeBytes", { count: bytes });
 }

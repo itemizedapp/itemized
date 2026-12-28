@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"itemized/internal/auth"
@@ -55,9 +56,12 @@ func TestNotificationPrefsCallbackOnPreferenceUpdate(t *testing.T) {
 	}
 
 	body, _ := json.Marshal(map[string]any{
-		"digest_time":           "07:15",
-		"expiration_enabled":    true,
-		"shopping_list_enabled": false,
+		"expiration_digest_time":    "07:15",
+		"expiration_days":           []int{1, 3, 5},
+		"expiration_enabled":        true,
+		"shopping_list_digest_time": "17:30",
+		"shopping_list_days":        []int{5, 6},
+		"shopping_list_enabled":     true,
 	})
 	req := httptest.NewRequest(http.MethodPatch, "/api/notifications/preferences", bytes.NewReader(body))
 	req = req.WithContext(auth.WithAuth(req.Context(), &auth.User{ID: uid}, nil))
@@ -69,7 +73,12 @@ func TestNotificationPrefsCallbackOnPreferenceUpdate(t *testing.T) {
 	if got == nil {
 		t.Fatalf("expected callback after preference update")
 	}
-	if got.ActiveUserCount != 1 || len(got.DigestTimes) != 1 || got.DigestTimes[0] != "07:15" {
+	wantTimes := []string{"07:15", "17:30"}
+	wantSchedules := []notify.DigestSchedule{
+		{Time: "07:15", Days: []int{1, 3, 5}},
+		{Time: "17:30", Days: []int{5, 6}},
+	}
+	if got.ActiveUserCount != 1 || got.EarliestDigest != "07:15" || !reflect.DeepEqual(got.DigestTimes, wantTimes) || !reflect.DeepEqual(got.DigestSchedules, wantSchedules) {
 		t.Fatalf("unexpected snapshot: %+v", *got)
 	}
 }

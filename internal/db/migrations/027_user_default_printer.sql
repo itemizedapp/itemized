@@ -1,0 +1,1 @@
+ALTER TABLE users ADD COLUMN default_printer_id INTEGER REFERENCES printers(id) ON DELETE SET NULL;

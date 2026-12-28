@@ -48,10 +48,13 @@ func (s *Server) handleGetNotificationPreferences(w http.ResponseWriter, r *http
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"digest_time":           prefs.DigestTime,
-		"expiration_enabled":    prefs.ExpirationEnabled,
-		"shopping_list_enabled": prefs.ShoppingListEnabled,
-		"timezone":              s.resolvedTimezone(r.Context()),
+		"expiration_enabled":        prefs.ExpirationEnabled,
+		"expiration_digest_time":    prefs.ExpirationDigestTime,
+		"expiration_days":           prefs.ExpirationDays,
+		"shopping_list_enabled":     prefs.ShoppingListEnabled,
+		"shopping_list_digest_time": prefs.ShoppingListDigestTime,
+		"shopping_list_days":        prefs.ShoppingListDays,
+		"timezone":                  s.resolvedTimezone(r.Context()),
 	})
 }
 
@@ -62,34 +65,26 @@ func (s *Server) handleUpdateNotificationPreferences(w http.ResponseWriter, r *h
 	}
 	user := auth.UserFromContext(r.Context())
 	var req struct {
-		DigestTime          *string `json:"digest_time"`
-		ExpirationEnabled   *bool   `json:"expiration_enabled"`
-		ShoppingListEnabled *bool   `json:"shopping_list_enabled"`
+		ExpirationEnabled      *bool   `json:"expiration_enabled"`
+		ExpirationDigestTime   *string `json:"expiration_digest_time"`
+		ExpirationDays         *[]int  `json:"expiration_days"`
+		ShoppingListEnabled    *bool   `json:"shopping_list_enabled"`
+		ShoppingListDigestTime *string `json:"shopping_list_digest_time"`
+		ShoppingListDays       *[]int  `json:"shopping_list_days"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 
-	current, err := s.NotifyStore.GetPreferences(r.Context(), user.ID)
-	if err != nil {
-		writeInternalError(w, "load notification preferences", err)
-		return
-	}
-	digestTime := current.DigestTime
-	if req.DigestTime != nil {
-		digestTime = *req.DigestTime
-	}
-	expEnabled := current.ExpirationEnabled
-	if req.ExpirationEnabled != nil {
-		expEnabled = *req.ExpirationEnabled
-	}
-	shopEnabled := current.ShoppingListEnabled
-	if req.ShoppingListEnabled != nil {
-		shopEnabled = *req.ShoppingListEnabled
-	}
-
-	updated, err := s.NotifyStore.UpdatePreferences(r.Context(), user.ID, digestTime, expEnabled, shopEnabled)
-	if errors.Is(err, notify.ErrInvalidDigestTime) {
+	updated, err := s.NotifyStore.UpdatePreferences(r.Context(), user.ID, notify.PreferencesUpdate{
+		ExpirationEnabled:      req.ExpirationEnabled,
+		ExpirationDigestTime:   req.ExpirationDigestTime,
+		ExpirationDays:         req.ExpirationDays,
+		ShoppingListEnabled:    req.ShoppingListEnabled,
+		ShoppingListDigestTime: req.ShoppingListDigestTime,
+		ShoppingListDays:       req.ShoppingListDays,
+	})
+	if errors.Is(err, notify.ErrInvalidDigestTime) || errors.Is(err, notify.ErrInvalidDigestDays) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -99,10 +94,13 @@ func (s *Server) handleUpdateNotificationPreferences(w http.ResponseWriter, r *h
 	}
 	s.notifyPrefsChanged(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"digest_time":           updated.DigestTime,
-		"expiration_enabled":    updated.ExpirationEnabled,
-		"shopping_list_enabled": updated.ShoppingListEnabled,
-		"timezone":              s.resolvedTimezone(r.Context()),
+		"expiration_enabled":        updated.ExpirationEnabled,
+		"expiration_digest_time":    updated.ExpirationDigestTime,
+		"expiration_days":           updated.ExpirationDays,
+		"shopping_list_enabled":     updated.ShoppingListEnabled,
+		"shopping_list_digest_time": updated.ShoppingListDigestTime,
+		"shopping_list_days":        updated.ShoppingListDays,
+		"timezone":                  s.resolvedTimezone(r.Context()),
 	})
 }
 

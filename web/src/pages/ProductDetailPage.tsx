@@ -26,12 +26,14 @@ import { BarcodeScanModal } from "../components/BarcodeScanModal";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { formatCustomFieldValue, SensitiveValueDisplay } from "../components/CustomFieldsInputs";
 import { CustomFieldImageValue } from "../components/CustomFieldImageDisplay";
+import { HierarchyPath } from "../components/HierarchyPath";
 import { HierarchyCreateInput } from "../components/HierarchySelect";
 import { ItemBulkBusyAction, ItemsBulkBar } from "../components/ItemsBulkBar";
 import { formatMeasurement, measurementFromEntity } from "../components/MeasurementFields";
 import { NumberInput } from "../components/NumberInput";
 import { AddItemModal } from "../components/products/AddItemModal";
 import { ItemEditModal } from "../components/products/ItemEditModal";
+import { PartialStockControl } from "../components/products/PartialStockControl";
 import { PriceHistorySection } from "../components/products/PriceHistorySection";
 import { VariantModal } from "../components/products/VariantModal";
 import { formatMinorUnits } from "../utils/currency";
@@ -108,7 +110,13 @@ export const ProductDetailPage: React.FC = () => {
       ? t("productDetail.alreadyConsumedNotice")
       : null
   );
-  const [undoToast, setUndoToast] = useState<{ itemIds: number[]; message: string; undoing?: boolean } | null>(null);
+  const [undoToast, setUndoToast] = useState<{
+    itemIds: number[];
+    message: string;
+    undoing?: boolean;
+    patchBody?: Record<string, unknown>;
+  } | null>(null);
+  const [updatingPartialIds, setUpdatingPartialIds] = useState<number[]>([]);
   const statusTimerRef = useRef<number | null>(null);
   const undoTimerRef = useRef<number | null>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
@@ -158,6 +166,22 @@ export const ProductDetailPage: React.FC = () => {
   }, [storesData?.store_layouts, createdStores]);
 
   const items = data?.items ?? [];
+  const recentConsumed = data?.recent_consumed ?? [];
+  const rawItemParam = searchParams.get("item");
+  const highlightedItemId = useMemo(() => {
+    if (!rawItemParam || !/^\d+$/.test(rawItemParam)) return null;
+    const parsed = Number(rawItemParam);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }, [rawItemParam]);
+  const isHighlightedInStock =
+    highlightedItemId !== null && items.some((it) => it.id === highlightedItemId);
+  const isHighlightedConsumed =
+    highlightedItemId !== null &&
+    !isHighlightedInStock &&
+    recentConsumed.some((it) => it.id === highlightedItemId);
+  const autoExpandedHighlightKeyRef = useRef<string | null>(null);
+  const scrolledHighlightKeyRef = useRef<string | null>(null);
+
   const itemIdSet = useMemo(() => new Set(items.map((it) => it.id)), [items]);
   const activeSelectedIds = useMemo(
     () => selectedIds.filter((itemId) => itemIdSet.has(itemId)),
@@ -176,6 +200,37 @@ export const ProductDetailPage: React.FC = () => {
       selectAllRef.current.indeterminate = someSelected;
     }
   }, [someSelected, items.length]);
+
+  useEffect(() => {
+    if (!id || highlightedItemId === null || !isHighlightedConsumed) return;
+    const key = `${id}:${highlightedItemId}`;
+    if (autoExpandedHighlightKeyRef.current === key) return;
+    autoExpandedHighlightKeyRef.current = key;
+    setConsumedHistoryOpen(true);
+  }, [id, highlightedItemId, isHighlightedConsumed]);
+
+  useEffect(() => {
+    if (!id || highlightedItemId === null) return;
+    const ready = isHighlightedInStock || (isHighlightedConsumed && consumedHistoryOpen);
+    if (!ready) return;
+    const key = `${id}:${highlightedItemId}`;
+    if (scrolledHighlightKeyRef.current === key) return;
+    const selectors = isHighlightedInStock
+      ? [
+          `[data-testid="item-desktop-row-${highlightedItemId}"]`,
+          `[data-testid="item-mobile-card-${highlightedItemId}"]`,
+        ]
+      : [`[data-testid="consumed-history-item-${highlightedItemId}"]`];
+    const candidates: HTMLElement[] = [];
+    for (const sel of selectors) {
+      const el = document.querySelector<HTMLElement>(sel);
+      if (el) candidates.push(el);
+    }
+    if (candidates.length === 0) return;
+    const target = candidates.find((el) => el.offsetParent !== null) ?? candidates[0];
+    scrolledHighlightKeyRef.current = key;
+    target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  }, [id, highlightedItemId, isHighlightedInStock, isHighlightedConsumed, consumedHistoryOpen]);
 
   useEffect(() => {
     if (searchParams.get("notice") === "item_already_consumed") {
@@ -219,12 +274,12 @@ export const ProductDetailPage: React.FC = () => {
     }, 8000);
   };
 
-  const showUndoToast = (itemIds: number[], message: string) => {
+  const showUndoToast = (itemIds: number[], message: string, patchBody?: Record<string, unknown>) => {
     dismissStatusToast();
     if (undoTimerRef.current) {
       window.clearTimeout(undoTimerRef.current);
     }
-    setUndoToast({ itemIds, message });
+    setUndoToast({ itemIds, message, patchBody });
     undoTimerRef.current = window.setTimeout(() => {
       setUndoToast(null);
       undoTimerRef.current = null;
@@ -274,7 +329,6 @@ export const ProductDetailPage: React.FC = () => {
     lowest_price: null,
     entries: [],
   };
-  const recentConsumed = data.recent_consumed ?? [];
   const allCategoryFields: CategoryCustomField[] =
     data.category_custom_fields ?? fallbackCatFields?.fields ?? [];
   const productCustomFields = allCategoryFields.filter((f) => f.scope === "product");
@@ -372,6 +426,7 @@ export const ProductDetailPage: React.FC = () => {
   const handleUndoConsume = async () => {
     if (!undoToast || undoToast.undoing) return;
     const itemIds = undoToast.itemIds;
+    const body = undoToast.patchBody ?? { consumed_on_date: null };
     setUndoToast((prev) => (prev ? { ...prev, undoing: true } : null));
     setErrorMsg(null);
     try {
@@ -379,7 +434,7 @@ export const ProductDetailPage: React.FC = () => {
         itemIds.map((itemId) =>
           apiFetch(`/api/items/${itemId}`, {
             method: "PATCH",
-            body: JSON.stringify({ consumed_on_date: null }),
+            body: JSON.stringify(body),
           })
         )
       );
@@ -422,6 +477,44 @@ export const ProductDetailPage: React.FC = () => {
       refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t("productDetail.toasts.openError"));
+    }
+  };
+
+  const handleUpdateRemainingPercent = async (item: Item, percent: number) => {
+    setErrorMsg(null);
+    setUpdatingPartialIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+    const wasUnopened = !item.opened_on_date;
+    try {
+      const res = await apiFetch<{ item: Item; pdf_urls?: string[]; print_warnings?: string[] }>(
+        `/api/items/${item.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ remaining_percent: percent }),
+        }
+      );
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
+      refresh();
+      showUndoToast(
+        [item.id],
+        wasUnopened
+          ? t("partialStock.openedAndSetToast", { percent })
+          : t("partialStock.updatedToast", { percent }),
+        {
+          opened_on_date: item.opened_on_date ?? null,
+          due_on_date: item.due_on_date ?? null,
+          remaining_percent: item.remaining_percent ?? null,
+          remaining_updated_at: item.remaining_updated_at ?? null,
+        }
+      );
+      if (res.print_warnings?.length) {
+        setErrorMsg(t("productDetail.printWarning", { warnings: res.print_warnings.join("; ") }));
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t("partialStock.updateError"));
+    } finally {
+      setUpdatingPartialIds((prev) => prev.filter((x) => x !== item.id));
     }
   };
 
@@ -730,7 +823,9 @@ export const ProductDetailPage: React.FC = () => {
           <div className="min-w-0">
             <h2 className="break-words text-lg font-bold text-slate-900 dark:text-white sm:text-xl">{product.name}</h2>
             {product.category_name && (
-              <p className="break-words text-xs text-slate-600 dark:text-slate-400">{product.category_name}</p>
+              <p className="break-words text-xs text-slate-600 dark:text-slate-400">
+                <HierarchyPath name={product.category_name} />
+              </p>
             )}
           </div>
         </div>
@@ -945,6 +1040,7 @@ export const ProductDetailPage: React.FC = () => {
               {items.map((it) => {
                 const showDueDate = !product.disable_due_date;
                 const checked = activeSelectedIds.includes(it.id);
+                const highlighted = highlightedItemId === it.id;
                 const measText = formatItemMeasurement(it);
                 const overdue = showDueDate && Boolean(it.due_on_date && it.due_on_date < localTodayISO());
                 const purchaseParts: string[] = [];
@@ -965,10 +1061,13 @@ export const ProductDetailPage: React.FC = () => {
                   <div
                     key={it.id}
                     data-testid={`item-mobile-card-${it.id}`}
+                    data-highlighted={highlighted ? "true" : undefined}
                     className={`rounded-xl border p-3 transition ${
-                      checked
-                        ? "border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-500/10"
-                        : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950"
+                      highlighted
+                        ? "border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/60 dark:border-indigo-400 dark:bg-indigo-500/15 dark:ring-indigo-400/60"
+                        : checked
+                          ? "border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-500/10"
+                          : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950"
                     }`}
                   >
                     <div
@@ -995,7 +1094,11 @@ export const ProductDetailPage: React.FC = () => {
                           </span>
                         )}
                         <div className="break-words text-xs text-slate-600 dark:text-slate-400">
-                          {it.location_name || t("items.noLocation")}
+                          {it.location_name ? (
+                            <HierarchyPath name={it.location_name} />
+                          ) : (
+                            t("items.noLocation")
+                          )}
                         </div>
                       </div>
                       <label className="-m-2 inline-flex shrink-0 cursor-pointer items-center justify-center p-2">
@@ -1022,6 +1125,13 @@ export const ProductDetailPage: React.FC = () => {
                       <div className="mt-2 rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-700 dark:bg-slate-900/80 dark:text-slate-300">
                         <p className="whitespace-pre-wrap break-words">{it.notes}</p>
                       </div>
+                    )}
+                    {product.track_partial_stock && (
+                      <PartialStockControl
+                        item={it}
+                        disabled={updatingPartialIds.includes(it.id)}
+                        onUpdatePercent={(target, pct) => void handleUpdateRemainingPercent(target, pct)}
+                      />
                     )}
                     {customFieldsNode && <div className="mt-2">{customFieldsNode}</div>}
 
@@ -1089,6 +1199,9 @@ export const ProductDetailPage: React.FC = () => {
                     {!product.disable_due_date && (
                       <th className="py-2 pr-3 font-semibold">{t("items.colDue")}</th>
                     )}
+                    {product.track_partial_stock && (
+                      <th className="py-2 pr-3 font-semibold">{t("items.colLevel")}</th>
+                    )}
                     <th className="py-2 text-right font-semibold">{t("common.actions")}</th>
                   </tr>
                 </thead>
@@ -1096,6 +1209,7 @@ export const ProductDetailPage: React.FC = () => {
                   {items.map((it) => {
                     const showDueDate = !product.disable_due_date;
                     const checked = activeSelectedIds.includes(it.id);
+                    const highlighted = highlightedItemId === it.id;
                     const measText = formatItemMeasurement(it);
                     const overdue = showDueDate && Boolean(it.due_on_date && it.due_on_date < localTodayISO());
                     const hasPurchaseFields = Boolean(it.store_name) || it.price_cents != null;
@@ -1110,7 +1224,14 @@ export const ProductDetailPage: React.FC = () => {
                       <tr
                         key={it.id}
                         data-testid={`item-desktop-row-${it.id}`}
-                        className={checked ? "bg-indigo-50/70 dark:bg-indigo-500/10" : ""}
+                        data-highlighted={highlighted ? "true" : undefined}
+                        className={
+                          highlighted
+                            ? "bg-indigo-50/80 ring-2 ring-inset ring-indigo-500/70 dark:bg-indigo-500/15 dark:ring-indigo-400/70"
+                            : checked
+                              ? "bg-indigo-50/70 dark:bg-indigo-500/10"
+                              : ""
+                        }
                       >
                         <td className="py-2.5 pr-2 align-top">
                           <input
@@ -1165,7 +1286,7 @@ export const ProductDetailPage: React.FC = () => {
                           {customFieldsNode && <div className="mt-1">{customFieldsNode}</div>}
                         </td>
                         <td className="py-2.5 pr-3 align-top text-xs text-slate-600 dark:text-slate-400">
-                          {it.location_name || "—"}
+                          {it.location_name ? <HierarchyPath name={it.location_name} /> : "—"}
                         </td>
                         <td className="py-2.5 pr-3 align-top text-xs">
                           {hasPurchaseFields || it.purchased_on_date ? (
@@ -1214,6 +1335,16 @@ export const ProductDetailPage: React.FC = () => {
                                 </span>
                               )}
                             </div>
+                          </td>
+                        )}
+                        {product.track_partial_stock && (
+                          <td className="py-2.5 pr-3 align-top">
+                            <PartialStockControl
+                              item={it}
+                              variant="compact"
+                              disabled={updatingPartialIds.includes(it.id)}
+                              onUpdatePercent={(target, pct) => void handleUpdateRemainingPercent(target, pct)}
+                            />
                           </td>
                         )}
                         <td className="whitespace-nowrap py-2.5 align-top text-right">
@@ -1427,11 +1558,18 @@ export const ProductDetailPage: React.FC = () => {
           </button>
           {consumedHistoryOpen && (
             <div className="mt-3 space-y-2">
-              {recentConsumed.map((it) => (
+              {recentConsumed.map((it) => {
+                const highlighted = highlightedItemId === it.id;
+                return (
                 <div
                   key={it.id}
                   data-testid={`consumed-history-item-${it.id}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2"
+                  data-highlighted={highlighted ? "true" : undefined}
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                    highlighted
+                      ? "border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/60 dark:border-indigo-400 dark:bg-indigo-500/15 dark:ring-indigo-400/60"
+                      : "border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950/60"
+                  }`}
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900 dark:text-white">
@@ -1461,7 +1599,11 @@ export const ProductDetailPage: React.FC = () => {
                       )}
                     </div>
                     <div className="text-xs text-slate-600 dark:text-slate-400">
-                      {it.location_name || t("items.noLocation")}
+                      {it.location_name ? (
+                        <HierarchyPath name={it.location_name} />
+                      ) : (
+                        t("items.noLocation")
+                      )}
                       {it.store_name ? ` · ${it.store_name}` : ""}
                     </div>
                   </div>
@@ -1474,7 +1616,8 @@ export const ProductDetailPage: React.FC = () => {
                     <RotateCcw className="h-3 w-3" /> {t("productDetail.restore")}
                   </button>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1535,6 +1678,7 @@ export const ProductDetailPage: React.FC = () => {
           useItemNames={Boolean(product.use_item_names)}
           useItemMeasurements={Boolean(product.use_item_measurements)}
           disableDueDate={Boolean(product.disable_due_date)}
+          trackPartialStock={Boolean(product.track_partial_stock)}
           defaultMeasurement={
             product.use_item_measurements ? measurementFromEntity(product) : undefined
           }

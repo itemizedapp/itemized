@@ -1,6 +1,6 @@
 ---
 title: Settings overview
-summary: Navigate Personal and Admin Settings panels for Account, Preferences, Notifications, API Tokens, General, Users & SSO, AI, and Label Printing.
+summary: Navigate Personal and Admin Settings panels for Account, Language & Preferences, Notifications, API Tokens, General, Users & SSO, AI, and Label Printing.
 audience: user
 entry_point: configure
 order: 4
