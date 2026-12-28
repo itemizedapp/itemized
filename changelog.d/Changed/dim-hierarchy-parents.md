@@ -1,1 +1,0 @@
-- **Consistent hierarchy path dimming across the app.** Dim parent prefixes in nested category and location paths across Quick Search, Product Detail, Shopping Mode, dropdown selectors, Scanner Drawer, Store Layout Editor, and Categories while preserving each surface's existing leaf text color.
