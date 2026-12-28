@@ -142,6 +142,13 @@ function utcDayAndMonth(now: Date): { day: string; month: string } {
   };
 }
 
+function utcDayAndMonthOffset(now: Date, deltaDays: number): { day: string; month: string } {
+  const shifted = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + deltaDays)
+  );
+  return utcDayAndMonth(shifted);
+}
+
 async function recordCheckin(
   env: Env,
   checkin: CheckinHeaders,
@@ -268,9 +275,51 @@ async function handleStats(request: Request, env: Env, ctx: ExecutionContext, no
   }
 
   const { day, month } = utcDayAndMonth(now);
-  const dauRow = await env.DB.prepare(`SELECT COUNT(*) AS count FROM checkins WHERE day = ?`)
-    .bind(day)
-    .first<{ count: number }>();
+  const yesterday = utcDayAndMonthOffset(now, -1);
+
+  let dau: number;
+  if (yesterday.month === month) {
+    const dauRow = await env.DB.prepare(
+      `SELECT COUNT(DISTINCT instance_hash) AS count FROM checkins WHERE day IN (?, ?)`
+    )
+      .bind(yesterday.day, day)
+      .first<{ count: number }>();
+    dau = Number(dauRow?.count ?? 0);
+  } else {
+    // On UTC day 1, yesterday uses the prior month's salt; take max to avoid ~2x double-counting.
+    const [todayRow, yesterdayRow] = await Promise.all([
+      env.DB.prepare(`SELECT COUNT(*) AS count FROM checkins WHERE day = ?`)
+        .bind(day)
+        .first<{ count: number }>(),
+      env.DB.prepare(`SELECT COUNT(*) AS count FROM checkins WHERE day = ?`)
+        .bind(yesterday.day)
+        .first<{ count: number }>(),
+    ]);
+    dau = Math.max(Number(todayRow?.count ?? 0), Number(yesterdayRow?.count ?? 0));
+  }
+
+  let new_2d: number | null = null;
+  let dropped_2d: number | null = null;
+  if (now.getUTCDate() >= 5) {
+    const d3 = utcDayAndMonthOffset(now, -3);
+    const d4 = utcDayAndMonthOffset(now, -4);
+    const churnRow = await env.DB.prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN first_day IN (?, ?) THEN 1 ELSE 0 END), 0) AS new_2d,
+         COALESCE(SUM(CASE WHEN last_day IN (?, ?) THEN 1 ELSE 0 END), 0) AS dropped_2d
+       FROM (
+         SELECT instance_hash, MIN(day) AS first_day, MAX(day) AS last_day
+         FROM checkins
+         WHERE month = ?
+         GROUP BY instance_hash
+       )`
+    )
+      .bind(yesterday.day, day, d4.day, d3.day, month)
+      .first<{ new_2d: number; dropped_2d: number }>();
+    new_2d = Number(churnRow?.new_2d ?? 0);
+    dropped_2d = Number(churnRow?.dropped_2d ?? 0);
+  }
+
   const mauRow = await env.DB.prepare(`SELECT COUNT(DISTINCT instance_hash) AS count FROM checkins WHERE month = ?`)
     .bind(month)
     .first<{ count: number }>();
@@ -287,8 +336,10 @@ async function handleStats(request: Request, env: Env, ctx: ExecutionContext, no
       generated_at: now.toISOString(),
       day,
       month,
-      dau: Number(dauRow?.count ?? 0),
+      dau,
       mau: Number(mauRow?.count ?? 0),
+      new_2d,
+      dropped_2d,
       breakdowns: {
         versions,
         install_methods,

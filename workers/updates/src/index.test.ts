@@ -70,6 +70,40 @@ function createMockD1() {
                     }
                   : null) as T | null;
               }
+              if (normalized.includes("COUNT(DISTINCT instance_hash) AS count FROM checkins WHERE day IN (?, ?)")) {
+                const dA = String(params[0]);
+                const dB = String(params[1]);
+                const seen = new Set<string>();
+                for (const row of checkins.values()) {
+                  if (row.day === dA || row.day === dB) seen.add(row.instance_hash);
+                }
+                return { count: seen.size } as T;
+              }
+              if (normalized.includes("AS new_2d") && normalized.includes("AS dropped_2d")) {
+                const newA = String(params[0]);
+                const newB = String(params[1]);
+                const dropA = String(params[2]);
+                const dropB = String(params[3]);
+                const month = String(params[4]);
+                const bounds = new Map<string, { first: string; last: string }>();
+                for (const row of checkins.values()) {
+                  if (row.month !== month) continue;
+                  const cur = bounds.get(row.instance_hash);
+                  if (!cur) {
+                    bounds.set(row.instance_hash, { first: row.day, last: row.day });
+                  } else {
+                    if (row.day < cur.first) cur.first = row.day;
+                    if (row.day > cur.last) cur.last = row.day;
+                  }
+                }
+                let new_2d = 0;
+                let dropped_2d = 0;
+                for (const { first, last } of bounds.values()) {
+                  if (first === newA || first === newB) new_2d++;
+                  if (last === dropA || last === dropB) dropped_2d++;
+                }
+                return { new_2d, dropped_2d } as T;
+              }
               if (normalized.includes("COUNT(*) AS count FROM checkins WHERE day = ?")) {
                 const day = String(params[0]);
                 let count = 0;
@@ -405,11 +439,180 @@ describe("itemized-updates worker", () => {
       expect(statsText).not.toContain(h);
     }
     const stats = JSON.parse(statsText);
-    expect(stats.dau).toBe(1);
+    expect(stats.dau).toBe(2);
     expect(stats.mau).toBe(2);
+    expect(stats.new_2d).toBe(2);
+    expect(stats.dropped_2d).toBe(0);
     expect(stats.breakdowns.versions).toEqual({ "1.17.0": 1, "1.18.0": 1 });
     expect(stats.breakdowns.install_methods).toEqual({ docker: 1, ha_app: 1 });
     expect(stats.breakdowns.os).toEqual({ linux: 2 });
     expect(stats.breakdowns.arch).toEqual({ amd64: 1, arm64: 1 });
+  });
+
+  async function seedCheckin(
+    env: Env,
+    instanceId: string,
+    isoDate: string,
+    version = "1.18.0"
+  ) {
+    const { ctx, flush } = createMockCtx();
+    await handleRequest(
+      new Request("https://updates.itemizedapp.com/latest.json", {
+        headers: {
+          "X-Itemized-Instance-Id": instanceId,
+          "X-Itemized-Version": version,
+          "X-Itemized-OS": "linux",
+          "X-Itemized-Arch": "amd64",
+          "X-Itemized-Install-Method": "docker",
+        },
+      }),
+      env,
+      ctx,
+      new Date(`${isoDate}T12:00:00Z`)
+    );
+    await flush();
+  }
+
+  function makeUuid(n: number): string {
+    return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  }
+
+  it("computes 2-day DAU deduplicating repeated instances across today and yesterday", async () => {
+    const mock = createMockD1();
+    const env: Env = { DB: mock.db, SECRET_SALT: SALT, RELEASE_PUBLISH_TOKEN: PUBLISH_TOKEN };
+
+    await seedCheckin(env, UUID_1, "2026-12-18");
+    await seedCheckin(env, UUID_1, "2026-12-19");
+    await seedCheckin(env, UUID_2, "2026-12-18");
+
+    const { ctx } = createMockCtx();
+    const res = await handleRequest(
+      new Request("https://updates.itemizedapp.com/stats"),
+      env,
+      ctx,
+      new Date("2026-12-19T12:00:00Z")
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("public, max-age=300");
+    const stats = JSON.parse(await res.text());
+    expect(stats.dau).toBe(2);
+    expect(stats.mau).toBe(2);
+  });
+
+  it("uses max(today, yesterday) for DAU on UTC day 1 to avoid cross-month double-counting", async () => {
+    const mock = createMockD1();
+    const env: Env = { DB: mock.db, SECRET_SALT: SALT, RELEASE_PUBLISH_TOKEN: PUBLISH_TOKEN };
+    const UUID_3 = makeUuid(3);
+
+    await seedCheckin(env, UUID_1, "2026-12-31");
+    await seedCheckin(env, UUID_2, "2026-12-31");
+    await seedCheckin(env, UUID_1, "2027-01-01");
+
+    const ctx1 = createMockCtx();
+    const res1 = await handleRequest(
+      new Request("https://updates.itemizedapp.com/stats"),
+      env,
+      ctx1.ctx,
+      new Date("2027-01-01T06:00:00Z")
+    );
+    const stats1 = JSON.parse(await res1.text());
+    expect(stats1.dau).toBe(2);
+    expect(stats1.new_2d).toBeNull();
+    expect(stats1.dropped_2d).toBeNull();
+
+    // Once day 1 surpasses yesterday, DAU reflects today's higher count.
+    await seedCheckin(env, UUID_2, "2027-01-01");
+    await seedCheckin(env, UUID_3, "2027-01-01");
+
+    const ctx2 = createMockCtx();
+    const res2 = await handleRequest(
+      new Request("https://updates.itemizedapp.com/stats"),
+      env,
+      ctx2.ctx,
+      new Date("2027-01-01T18:00:00Z")
+    );
+    const stats2 = JSON.parse(await res2.text());
+    expect(stats2.dau).toBe(3);
+    expect(stats2.new_2d).toBeNull();
+    expect(stats2.dropped_2d).toBeNull();
+  });
+
+  it("computes new_2d and grace-buffered dropped_2d with no identifiers or hashes", async () => {
+    const mock = createMockD1();
+    const env: Env = { DB: mock.db, SECRET_SALT: SALT, RELEASE_PUBLISH_TOKEN: PUBLISH_TOKEN };
+
+    const continuing = makeUuid(10); // 2026-12-10 .. 2026-12-27
+    const graceDay = makeUuid(11); // 2026-12-10 .. 2026-12-25 (D-2, excluded)
+    const droppedD3 = makeUuid(12); // 2026-12-10 .. 2026-12-24 (D-3, included)
+    const droppedD4 = makeUuid(13); // 2026-12-10 .. 2026-12-23 (D-4, included)
+    const olderChurned = makeUuid(14); // 2026-12-10 .. 2026-12-22 (D-5, excluded)
+    const newD1 = makeUuid(15); // 2026-12-26 (D-1, included)
+    const newD0 = makeUuid(16); // 2026-12-27 (D, included)
+
+    await seedCheckin(env, continuing, "2026-12-10");
+    await seedCheckin(env, continuing, "2026-12-27");
+    await seedCheckin(env, graceDay, "2026-12-10");
+    await seedCheckin(env, graceDay, "2026-12-25");
+    await seedCheckin(env, droppedD3, "2026-12-10");
+    await seedCheckin(env, droppedD3, "2026-12-24");
+    await seedCheckin(env, droppedD4, "2026-12-10");
+    await seedCheckin(env, droppedD4, "2026-12-23");
+    await seedCheckin(env, olderChurned, "2026-12-10");
+    await seedCheckin(env, olderChurned, "2026-12-22");
+    await seedCheckin(env, newD1, "2026-12-26");
+    await seedCheckin(env, newD0, "2026-12-27");
+
+    const { ctx } = createMockCtx();
+    const res = await handleRequest(
+      new Request("https://updates.itemizedapp.com/stats"),
+      env,
+      ctx,
+      new Date("2026-12-27T12:00:00Z")
+    );
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    for (const id of [continuing, graceDay, droppedD3, droppedD4, olderChurned, newD1, newD0]) {
+      expect(text).not.toContain(id);
+    }
+    for (const row of mock.checkins.values()) {
+      expect(text).not.toContain(row.instance_hash);
+    }
+    const stats = JSON.parse(text);
+    expect(stats.new_2d).toBe(2);
+    expect(stats.dropped_2d).toBe(2);
+    expect(stats.dau).toBe(3); // continuing + newD1 + newD0
+    expect(stats.mau).toBe(7);
+  });
+
+  it("returns null for new_2d and dropped_2d on UTC days 1 through 4 and numbers on day 5", async () => {
+    const mock = createMockD1();
+    const env: Env = { DB: mock.db, SECRET_SALT: SALT, RELEASE_PUBLISH_TOKEN: PUBLISH_TOKEN };
+
+    await seedCheckin(env, UUID_1, "2027-01-01");
+    await seedCheckin(env, UUID_2, "2027-01-04");
+
+    for (const day of ["2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04"]) {
+      const { ctx } = createMockCtx();
+      const res = await handleRequest(
+        new Request("https://updates.itemizedapp.com/stats"),
+        env,
+        ctx,
+        new Date(`${day}T12:00:00Z`)
+      );
+      const stats = JSON.parse(await res.text());
+      expect(stats.new_2d).toBeNull();
+      expect(stats.dropped_2d).toBeNull();
+    }
+
+    const day5Ctx = createMockCtx();
+    const day5Res = await handleRequest(
+      new Request("https://updates.itemizedapp.com/stats"),
+      env,
+      day5Ctx.ctx,
+      new Date("2027-01-05T12:00:00Z")
+    );
+    const day5Stats = JSON.parse(await day5Res.text());
+    expect(day5Stats.new_2d).toBe(1); // UUID_2 first seen on 2027-01-04 (D-1)
+    expect(day5Stats.dropped_2d).toBe(1); // UUID_1 last seen on 2027-01-01 (D-4)
   });
 });
