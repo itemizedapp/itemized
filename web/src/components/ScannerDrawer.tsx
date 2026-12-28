@@ -29,6 +29,7 @@ import {
   validateRequiredCustomFieldsDraft,
 } from "./CustomFieldsInputs";
 import { useHelp } from "./HelpContext";
+import { HierarchyPath } from "./HierarchyPath";
 import { HierarchyCreateInput, HierarchySelect } from "./HierarchySelect";
 import { ModalSheet } from "./ModalBackdrop";
 import { NumberInput } from "./NumberInput";
@@ -2216,7 +2217,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                       className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-left text-sm hover:border-indigo-500"
                     >
                       <span className="font-medium text-slate-900 dark:text-slate-100">{p.name}</span>
-                      <span className="text-xs text-slate-600 dark:text-slate-400">{p.category_name}</span>
+                      <span className="text-xs text-slate-600 dark:text-slate-400">
+                        {p.category_name ? <HierarchyPath name={p.category_name} /> : null}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -2495,7 +2498,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                   className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-left text-sm hover:border-indigo-500"
                 >
                   <span className="font-medium text-slate-900 dark:text-slate-100">{p.name}</span>
-                  <span className="text-xs text-slate-600 dark:text-slate-400">{p.category_name}</span>
+                  <span className="text-xs text-slate-600 dark:text-slate-400">
+                    {p.category_name ? <HierarchyPath name={p.category_name} /> : null}
+                  </span>
                 </button>
               ))}
             </div>
@@ -2541,7 +2546,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                             ) : null}
                           </div>
                           <div className="text-xs text-slate-600 dark:text-slate-400">
-                            {it.location_name || t("scanner.transfer.noLocation")}{" "}
+                            {it.location_name ? (
+                              <HierarchyPath name={it.location_name} />
+                            ) : (
+                              t("scanner.transfer.noLocation")
+                            )}{" "}
                             {it.due_on_date ? t("scanner.transfer.due", { date: it.due_on_date }) : ""}
                           </div>
                         </div>
@@ -2651,7 +2660,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                           ) : null}
                         </div>
                         <div className="text-xs text-slate-600 dark:text-slate-400">
-                          {it.location_name || t("scanner.candidates.noLocation")}{" "}
+                          {it.location_name ? (
+                            <HierarchyPath name={it.location_name} />
+                          ) : (
+                            t("scanner.candidates.noLocation")
+                          )}{" "}
                           {it.due_on_date ? t("scanner.transfer.due", { date: it.due_on_date }) : ""}
                         </div>
                       </div>

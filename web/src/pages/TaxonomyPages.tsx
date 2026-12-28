@@ -18,6 +18,7 @@ import {
 import { i18n } from "../i18n";
 import { ActionMenu } from "../components/ActionMenu";
 import { ConfirmModal } from "../components/ConfirmModal";
+import { HierarchyPath } from "../components/HierarchyPath";
 import { useScannerControl } from "../components/Layout";
 import {
   CategoryCustomFieldsModal,
@@ -231,7 +232,7 @@ export const CategoriesPage: React.FC = () => {
                     data-testid={`category-default-location-${c.id}`}
                     className="hidden shrink-0 truncate rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400 sm:inline-block"
                   >
-                    {c.default_location_name}
+                    <HierarchyPath name={c.default_location_name} />
                   </span>
                 )}
               </div>

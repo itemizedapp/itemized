@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Plus, Search, Snowflake, X } from "lucide-react";
 import { resolveActiveLocale } from "../utils/numberFormat";
+import { HierarchyPath } from "./HierarchyPath";
 
 export interface HierarchyCreateInput {
   name: string;
@@ -353,7 +354,9 @@ export function HierarchySelect<T extends HierarchyItem>({
                   }`}
                 >
                   <span className="flex items-center gap-1.5 truncate">
-                    <span className="truncate">{item.hierarchy_name || item.name}</span>
+                    <span className="truncate">
+                      <HierarchyPath name={item.hierarchy_name || item.name} />
+                    </span>
                     {item.is_freezer && (
                       <Snowflake className={`h-3.5 w-3.5 shrink-0 ${isSelected ? "text-indigo-600 dark:text-indigo-400" : "text-slate-400 dark:text-slate-500"}`} />
                     )}
@@ -377,7 +380,7 @@ export function HierarchySelect<T extends HierarchyItem>({
                     <ChevronLeft className="h-4 w-4" />
                   </button>
                   <span className="truncate text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    {currentParent.hierarchy_name || currentParent.name}
+                    <HierarchyPath name={currentParent.hierarchy_name || currentParent.name} />
                   </span>
                 </div>
 
@@ -519,7 +522,13 @@ export function HierarchySelect<T extends HierarchyItem>({
         }`}
       >
         <span className={`truncate ${selectedItem ? "text-slate-900 dark:text-white" : "text-slate-500 dark:text-slate-400"}`}>
-          {selectedItem ? selectedItem.hierarchy_name || selectedItem.name : allowEmpty ? resolvedEmptyLabel : resolvedPlaceholder}
+          {selectedItem ? (
+            <HierarchyPath name={selectedItem.hierarchy_name || selectedItem.name} />
+          ) : allowEmpty ? (
+            resolvedEmptyLabel
+          ) : (
+            resolvedPlaceholder
+          )}
         </span>
         <ChevronDown className={`shrink-0 text-slate-400 ${size === "sm" ? "h-3.5 w-3.5" : "h-4 w-4"}`} />
       </button>

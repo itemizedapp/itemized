@@ -1,31 +1,9 @@
 import React from "react";
 import { LocationSummary } from "../utils/locationCounts";
+import { HierarchyPath, splitHierarchyPath } from "./HierarchyPath";
 
-export function splitLocationHierarchy(name: string): { parent: string | null; leaf: string } {
-  const sep = " > ";
-  const idx = name.lastIndexOf(sep);
-  if (idx === -1) {
-    return { parent: null, leaf: name };
-  }
-  return {
-    parent: name.slice(0, idx),
-    leaf: name.slice(idx + sep.length),
-  };
-}
-
-export const HierarchyPath: React.FC<{ name: string }> = ({ name }) => {
-  const { parent, leaf } = splitLocationHierarchy(name);
-  if (parent === null) {
-    return <span className="text-slate-700 dark:text-slate-300">{leaf}</span>;
-  }
-  return (
-    <span>
-      <span className="text-slate-400 dark:text-slate-500">{parent} &gt; </span>
-      <span className="text-slate-700 dark:text-slate-300">{leaf}</span>
-    </span>
-  );
-};
-
+export { HierarchyPath };
+export const splitLocationHierarchy = splitHierarchyPath;
 export const LocationPath = HierarchyPath;
 
 interface LocationBreakdownListProps {

@@ -320,4 +320,49 @@ describe("StoreLayoutsPage", () => {
     expect(deleteAttempts).toBe(1);
     expect(screen.getByRole("dialog", { name: "Delete Store" })).toBeInTheDocument();
   });
+
+  it("dims parent prefixes on active nested category rows and keeps excluded rows uniformly muted", async () => {
+    const nestedCategories = [
+      { id: 10, name: "Food", parent_id: null, hierarchy_name: "Food", created_at: "", updated_at: "" },
+      { id: 11, name: "Dairy", parent_id: 10, hierarchy_name: "Food > Dairy", created_at: "", updated_at: "" },
+      { id: 12, name: "Home", parent_id: null, hierarchy_name: "Home", created_at: "", updated_at: "" },
+      { id: 13, name: "Cleaning", parent_id: 12, hierarchy_name: "Home > Cleaning", created_at: "", updated_at: "" },
+    ];
+    const layout: StoreLayout = {
+      id: 9,
+      name: "Nested Store",
+      categories: [
+        { category_id: 10, sort_order: 1, excluded: false },
+        { category_id: 11, sort_order: 2, excluded: false },
+        { category_id: 12, sort_order: 3, excluded: true },
+        { category_id: 13, sort_order: 4, excluded: false },
+      ],
+      created_at: "",
+      updated_at: "",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: [layout] });
+        if (url === "/api/categories") return jsonResponse({ categories: nestedCategories });
+        return jsonResponse({});
+      })
+    );
+
+    renderStoreLayoutsPage();
+    expect(await screen.findByText("Nested Store")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Nested Store" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+    const editDialog = await screen.findByRole("dialog", { name: "Edit Store" });
+
+    const activeRow = within(editDialog).getByTestId("store-layout-category-row-11");
+    expect(activeRow).toHaveTextContent("Food > Dairy");
+    expect(activeRow.querySelector("span.opacity-60")?.textContent).toBe("Food > ");
+
+    // Inherited-excluded child row stays uniformly muted with no dimmed parent span
+    const excludedRow = within(editDialog).getByTestId("store-layout-category-row-13");
+    expect(excludedRow).toHaveTextContent("Home > Cleaning");
+    expect(excludedRow.querySelector("span.opacity-60")).toBeNull();
+  });
 });

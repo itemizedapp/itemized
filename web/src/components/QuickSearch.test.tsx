@@ -670,4 +670,73 @@ describe("QuickSearch", () => {
     ).toHaveTextContent("5HWR2Guest Room+2 more");
     expect(options[3]).toHaveTextContent("Misc • Cupboard");
   });
+
+  it("dims parent prefixes on category, single/fallback location, and multi-location results", async () => {
+    const products = [
+      makeProduct({
+        id: 60,
+        name: "Single Nested",
+        category_name: "Food > Dairy",
+        in_stock_count: 1,
+        next_location_name: "Kitchen > Fridge > Top Shelf",
+        location_counts: [
+          { location_id: 1, location_name: "Kitchen > Fridge > Top Shelf", count: 1 },
+        ],
+      }),
+      makeProduct({
+        id: 61,
+        name: "Multi Nested",
+        category_name: "Food > Pantry",
+        in_stock_count: 3,
+        location_counts: [
+          { location_id: 1, location_name: "Kitchen > Fridge", count: 2 },
+          { location_id: 2, location_name: "Garage > Rack", count: 1 },
+        ],
+      }),
+      makeProduct({
+        id: 62,
+        name: "Fallback Nested",
+        category_name: "Food > Dry",
+        in_stock_count: 0,
+        next_location_name: "",
+        default_location_name: "Kitchen > Cupboard",
+        location_counts: [],
+      }),
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ products }), { status: 200 }))
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <QuickSearchModal open={true} onClose={vi.fn()} onSelectProduct={vi.fn()} />
+      </QueryClientProvider>
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("Search products..."), {
+      target: { value: "nested" },
+    });
+
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(3);
+
+    const singleDimmed = Array.from(options[0].querySelectorAll("span.opacity-60")).map(
+      (el) => el.textContent
+    );
+    expect(singleDimmed).toEqual(["Food > ", "Kitchen > Fridge > "]);
+    expect(options[0]).toHaveTextContent("Food > Dairy • Kitchen > Fridge > Top Shelf");
+
+    const multiDimmed = Array.from(options[1].querySelectorAll("span.opacity-60")).map(
+      (el) => el.textContent
+    );
+    expect(multiDimmed).toEqual(["Food > ", "Kitchen > ", "Garage > "]);
+
+    const fallbackDimmed = Array.from(options[2].querySelectorAll("span.opacity-60")).map(
+      (el) => el.textContent
+    );
+    expect(fallbackDimmed).toEqual(["Food > ", "Kitchen > "]);
+  });
 });

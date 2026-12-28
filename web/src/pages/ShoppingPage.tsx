@@ -52,6 +52,7 @@ import { formatMinorUnits } from "../utils/currency";
 import { formatMeasurement } from "../components/MeasurementFields";
 import { BarcodeScanner } from "../components/BarcodeScanner";
 import { shouldAutoStartCamera } from "../utils/scannerPreferences";
+import { HierarchyPath } from "../components/HierarchyPath";
 import { HierarchySelect } from "../components/HierarchySelect";
 import { useMobileDock, useScannerControl } from "../components/Layout";
 import { ModalSheet } from "../components/ModalBackdrop";
@@ -1331,7 +1332,7 @@ export const ShoppingPage: React.FC = () => {
                 <section key={group.category_id} className="space-y-2.5">
                   <div className="flex items-center justify-between px-1">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                      {group.category_name}
+                      <HierarchyPath name={group.category_name} />
                     </h3>
                     {group.unordered && activeStoreLayout && (
                       <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
@@ -1378,7 +1379,7 @@ export const ShoppingPage: React.FC = () => {
                             <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                               {t("shopping.list.inStock", { count: item.in_stock_count })}
                               {item.default_location_name ? (
-                                <> &bull; {item.default_location_name}</>
+                                <> &bull; <HierarchyPath name={item.default_location_name} /></>
                               ) : null}
                             </div>
                             {item.price_hint && (
@@ -1540,7 +1541,7 @@ export const ShoppingPage: React.FC = () => {
                           {d.name}
                         </span>
                         <span className="ml-2 text-xs text-slate-500 dark:text-slate-400">
-                          {d.category_name}
+                          <HierarchyPath name={d.category_name} />
                         </span>
                       </div>
                       <button
@@ -1705,7 +1706,10 @@ export const ShoppingPage: React.FC = () => {
                             {t("shopping.cart.defaultDue", {
                               date: formatShortDate(item.effective_due_on_date),
                             })}{" "}
-                            &bull; {item.default_location_name}
+                            &bull;{" "}
+                            {item.default_location_name ? (
+                              <HierarchyPath name={item.default_location_name} />
+                            ) : null}
                           </div>
                         </div>
 
@@ -1970,7 +1974,7 @@ export const ShoppingPage: React.FC = () => {
                         </div>
                         <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                           {t("shopping.cart.due", { date: formatShortDate(item.due_on_date) })}{" "}
-                          &bull; {locLabel}
+                          &bull; {locLabel ? <HierarchyPath name={locLabel} /> : ""}
                         </div>
                       </div>
 
@@ -2071,7 +2075,16 @@ export const ShoppingPage: React.FC = () => {
                           )}
                         </div>
                         <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                          {t("shopping.cart.due", { date: dueSummary })} &bull; {locSummary}
+                          {t("shopping.cart.due", { date: dueSummary })} &bull;{" "}
+                          {uniqueLocations.length === 1 ? (
+                            uniqueLocations[0] ? (
+                              <HierarchyPath name={uniqueLocations[0]} />
+                            ) : (
+                              ""
+                            )
+                          ) : (
+                            locSummary
+                          )}
                         </div>
                       </button>
 
@@ -2132,7 +2145,7 @@ export const ShoppingPage: React.FC = () => {
                                     {t("shopping.cart.due", {
                                       date: formatShortDate(item.due_on_date),
                                     })}{" "}
-                                    &bull; {locLabel}
+                                    &bull; {locLabel ? <HierarchyPath name={locLabel} /> : ""}
                                   </div>
                                 </div>
 

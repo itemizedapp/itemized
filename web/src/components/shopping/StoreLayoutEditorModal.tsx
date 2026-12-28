@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Trash2, X } from "lucide-react";
 import { apiFetch, Category, StoreLayout, StoreLayoutCategoryRule } from "../../api";
 import { arrayMove, usePointerSortable } from "../../hooks/usePointerSortable";
+import { HierarchyPath } from "../HierarchyPath";
 import { buildHierarchyTree, flattenHierarchyTree } from "../HierarchySelect";
 import { ModalSheet } from "../ModalBackdrop";
 
@@ -274,7 +275,7 @@ export const StoreLayoutEditorModal: React.FC<StoreLayoutEditorModalProps> = ({
                           </button>
                           <div className="min-w-0 flex-1">
                             <div className={`truncate font-medium ${effectivelyExcluded ? "line-through" : ""}`}>
-                              {row.hierarchyName}
+                              <HierarchyPath name={row.hierarchyName} dimParents={!effectivelyExcluded} />
                             </div>
                             {inheritedExcl && !row.excluded && (
                               <div className="text-[11px] text-slate-400 dark:text-slate-500">

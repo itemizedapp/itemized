@@ -2705,4 +2705,169 @@ describe("ShoppingPage unified workspace", () => {
     const badge = await screen.findByTestId("shopping-depletion-badge-42");
     expect(badge).toHaveTextContent("Est. empty in 5d · ~20% left");
   });
+
+  it("dims parent prefixes across List, Hidden, In Cart, and Put Away", async () => {
+    const state = makeShoppingState({
+      groups: [
+        {
+          category_id: 1,
+          category_name: "Food > Dairy",
+          unordered: false,
+          items: [
+            {
+              product_id: 5,
+              name: "Whole Milk",
+              category_id: 1,
+              category_name: "Food > Dairy",
+              default_location_id: 10,
+              default_location_name: "Kitchen > Fridge",
+              default_location_is_freezer: false,
+              in_stock_count: 0,
+              minimum_value: 1,
+              manually_added_to_shopping_list: false,
+              reason: "low_stock",
+              needed_quantity: 1,
+              min_needed_quantity: 1,
+              in_cart_quantity: 0,
+              captured: false,
+              default_due_days: 7,
+              calculated_due_days: null,
+              default_due_days_on_freeze: null,
+              label_print_mode: "per_item",
+            },
+          ],
+        },
+      ],
+      dismissed_items: [
+        { product_id: 99, name: "Coffee Beans", category_id: 3, category_name: "Food > Pantry" },
+      ],
+      cart_items: [
+        {
+          id: 50,
+          product_id: 5,
+          product_name: "Whole Milk",
+          category_name: "Food > Dairy",
+          variant_id: null,
+          variant_name: "",
+          default_location_id: 10,
+          default_location_name: "Kitchen > Fridge",
+          default_location_is_freezer: false,
+          default_due_days: 7,
+          calculated_due_days: null,
+          default_due_days_on_freeze: null,
+          quantity: 1,
+          purchased_on_date: null,
+          due_on_date: null,
+          effective_due_on_date: "2027-01-10",
+          going_to_freezer: false,
+          notes: null,
+          label_print_mode: "per_item",
+          details_confirmed: false,
+          added_by_user_id: null,
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+      put_away_items: [
+        {
+          item_id: 101,
+          product_id: 10,
+          product_name: "Butter",
+          variant_id: null,
+          variant_name: "Default",
+          location_id: 12,
+          location_name: "Kitchen > Fridge > Door",
+          default_location_id: 10,
+          default_location_name: "Kitchen > Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2027-02-01",
+          going_to_freezer: false,
+          notes: null,
+        },
+        {
+          item_id: 102,
+          product_id: 20,
+          product_name: "Yogurt",
+          variant_id: null,
+          variant_name: "Default",
+          location_id: 13,
+          location_name: "Kitchen > Fridge > Shelf",
+          default_location_id: 10,
+          default_location_name: "Kitchen > Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2027-02-02",
+          going_to_freezer: false,
+          notes: null,
+        },
+        {
+          item_id: 103,
+          product_id: 20,
+          product_name: "Yogurt",
+          variant_id: null,
+          variant_name: "Default",
+          location_id: 13,
+          location_name: "Kitchen > Fridge > Shelf",
+          default_location_id: 10,
+          default_location_name: "Kitchen > Fridge",
+          default_location_is_freezer: false,
+          due_on_date: "2027-02-03",
+          going_to_freezer: false,
+          notes: null,
+        },
+      ],
+      counts: { to_buy: 1, in_cart: 1, needs_details: 1, put_away: 3 },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/status") return jsonResponse({ printers_enabled: false });
+        if (url === "/api/store-layouts") return jsonResponse({ store_layouts: [] });
+        if (url === "/api/categories") return jsonResponse({ categories: mockCategories });
+        if (url === "/api/locations") return jsonResponse({ locations: mockLocations });
+        if (url.startsWith("/api/shopping")) return jsonResponse({ shopping: state });
+        return jsonResponse({});
+      })
+    );
+
+    const { container } = renderShopping("/shopping");
+    await screen.findByText("Whole Milk");
+    // List tab category header + item default location
+    expect(Array.from(container.querySelectorAll("h3 span.opacity-60")).map((e) => e.textContent)).toEqual([
+      "Food > ",
+    ]);
+    expect(Array.from(container.querySelectorAll("span.opacity-60")).map((e) => e.textContent)).toContain(
+      "Kitchen > "
+    );
+
+    // Hidden items section
+    const hiddenBtn = screen.getByRole("button", { name: /Hidden/i });
+    fireEvent.click(hiddenBtn);
+    await screen.findByText("Coffee Beans");
+    expect(Array.from(container.querySelectorAll("li span.opacity-60")).map((e) => e.textContent)).toEqual([
+      "Food > ",
+    ]);
+
+    // In Cart tab (Needs details card displays default_location_name)
+    fireEvent.click(screen.getByRole("tab", { name: /In Cart/i }));
+    await screen.findByText("Whole Milk");
+    expect(Array.from(container.querySelectorAll("span.opacity-60")).map((e) => e.textContent)).toContain(
+      "Kitchen > "
+    );
+
+    // Put Away tab: single item, collapsed uniform group, and expanded group rows
+    fireEvent.click(screen.getByRole("tab", { name: /Put Away/i }));
+    await screen.findByText("Butter");
+    expect(Array.from(container.querySelectorAll("span.opacity-60")).map((e) => e.textContent)).toEqual([
+      "Kitchen > Fridge > ",
+      "Kitchen > Fridge > ",
+    ]);
+    const group = screen.getByTestId("put-away-group-20");
+    fireEvent.click(within(group).getByRole("button", { name: /Yogurt/i }));
+    expect(Array.from(group.querySelectorAll("span.opacity-60")).map((e) => e.textContent)).toEqual([
+      "Kitchen > Fridge > ",
+      "Kitchen > Fridge > ",
+      "Kitchen > Fridge > ",
+    ]);
+  });
 });

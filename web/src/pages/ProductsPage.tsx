@@ -11,7 +11,8 @@ import { useScannerControl } from "../components/Layout";
 import { ModalBackdrop } from "../components/ModalBackdrop";
 import { ProductBulkEditModal } from "../components/products/ProductBulkEditModal";
 import { BulkBusyAction, ProductsBulkBar } from "../components/ProductsBulkBar";
-import { HierarchyPath, LocationBreakdownList } from "../components/LocationBreakdown";
+import { HierarchyPath } from "../components/HierarchyPath";
+import { LocationBreakdownList } from "../components/LocationBreakdown";
 import { clearListSelection, consumeListSelection, restoreMainScrollPosition, saveListSelection, saveMainScrollPosition } from "../scrollRestore";
 import { summarizeLocationCounts } from "../utils/locationCounts";
 
@@ -1838,7 +1839,7 @@ export const ProductsPage: React.FC = () => {
                               summary={locSummary}
                               layout="stacked"
                               moreLabel={t("products.locationsMore", { count: locSummary.hiddenCount })}
-                              className="mt-1.5 text-xs"
+                              className="mt-1.5 text-xs text-slate-600 dark:text-slate-400"
                             />
                           </>
                         );
@@ -2089,7 +2090,7 @@ export const ProductsPage: React.FC = () => {
                       <td className="py-2.5 pr-4 text-slate-700 dark:text-slate-300">
                         {p.category_name ? <HierarchyPath name={p.category_name} /> : null}
                       </td>
-                      <td className="py-2.5 pr-4 text-slate-600 dark:text-slate-400">
+                      <td className="py-2.5 pr-4 text-slate-700 dark:text-slate-300">
                         {(() => {
                           const locSummary = summarizeLocationCounts(
                             p.location_counts,

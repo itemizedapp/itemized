@@ -26,6 +26,7 @@ import { BarcodeScanModal } from "../components/BarcodeScanModal";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { formatCustomFieldValue, SensitiveValueDisplay } from "../components/CustomFieldsInputs";
 import { CustomFieldImageValue } from "../components/CustomFieldImageDisplay";
+import { HierarchyPath } from "../components/HierarchyPath";
 import { HierarchyCreateInput } from "../components/HierarchySelect";
 import { ItemBulkBusyAction, ItemsBulkBar } from "../components/ItemsBulkBar";
 import { formatMeasurement, measurementFromEntity } from "../components/MeasurementFields";
@@ -822,7 +823,9 @@ export const ProductDetailPage: React.FC = () => {
           <div className="min-w-0">
             <h2 className="break-words text-lg font-bold text-slate-900 dark:text-white sm:text-xl">{product.name}</h2>
             {product.category_name && (
-              <p className="break-words text-xs text-slate-600 dark:text-slate-400">{product.category_name}</p>
+              <p className="break-words text-xs text-slate-600 dark:text-slate-400">
+                <HierarchyPath name={product.category_name} />
+              </p>
             )}
           </div>
         </div>
@@ -1091,7 +1094,11 @@ export const ProductDetailPage: React.FC = () => {
                           </span>
                         )}
                         <div className="break-words text-xs text-slate-600 dark:text-slate-400">
-                          {it.location_name || t("items.noLocation")}
+                          {it.location_name ? (
+                            <HierarchyPath name={it.location_name} />
+                          ) : (
+                            t("items.noLocation")
+                          )}
                         </div>
                       </div>
                       <label className="-m-2 inline-flex shrink-0 cursor-pointer items-center justify-center p-2">
@@ -1279,7 +1286,7 @@ export const ProductDetailPage: React.FC = () => {
                           {customFieldsNode && <div className="mt-1">{customFieldsNode}</div>}
                         </td>
                         <td className="py-2.5 pr-3 align-top text-xs text-slate-600 dark:text-slate-400">
-                          {it.location_name || "—"}
+                          {it.location_name ? <HierarchyPath name={it.location_name} /> : "—"}
                         </td>
                         <td className="py-2.5 pr-3 align-top text-xs">
                           {hasPurchaseFields || it.purchased_on_date ? (
@@ -1592,7 +1599,11 @@ export const ProductDetailPage: React.FC = () => {
                       )}
                     </div>
                     <div className="text-xs text-slate-600 dark:text-slate-400">
-                      {it.location_name || t("items.noLocation")}
+                      {it.location_name ? (
+                        <HierarchyPath name={it.location_name} />
+                      ) : (
+                        t("items.noLocation")
+                      )}
                       {it.store_name ? ` · ${it.store_name}` : ""}
                     </div>
                   </div>

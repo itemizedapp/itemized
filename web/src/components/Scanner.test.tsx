@@ -1746,7 +1746,9 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     // Multi-match in Consume shows clickable Matching Products list
     search("Bagel");
     await waitFor(() => expect(screen.getByText("Matching Products")).toBeInTheDocument());
-    expect(screen.getByRole("button", { name: /Bagel\s+Groceries > Baked Goods/i })).toBeInTheDocument();
+    const bagelHitBtn = screen.getByRole("button", { name: /Bagel\s+Groceries > Baked Goods/i });
+    expect(bagelHitBtn).toBeInTheDocument();
+    expect(bagelHitBtn.querySelector("span.opacity-60")?.textContent).toBe("Groceries > ");
     const pretzelBtn = screen.getByRole("button", { name: /Bagel, Pretzel/i });
     fireEvent.click(pretzelBtn);
 

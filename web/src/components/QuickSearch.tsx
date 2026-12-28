@@ -10,8 +10,9 @@ import {
   qrPathFromScanResolution,
   type ItemizedQrKind,
 } from "../utils/qrNavigation";
-import { formatInlineLocationSummary, summarizeLocationCounts } from "../utils/locationCounts";
+import { summarizeLocationCounts } from "../utils/locationCounts";
 import { BarcodeCameraViewfinder } from "./BarcodeScanner";
+import { HierarchyPath } from "./HierarchyPath";
 import { LocationBreakdownList } from "./LocationBreakdown";
 import { ModalBackdrop } from "./ModalBackdrop";
 
@@ -541,10 +542,12 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
                     p.location_counts,
                     p.next_location_name || p.default_location_name
                   );
-                  const locationText = formatInlineLocationSummary(locSummary, (count) =>
-                    t("products.locationsMore", { count })
-                  );
-                  const metadata = [p.category_name, locationText].filter(Boolean).join(" • ");
+                  const singleOrFallback =
+                    locSummary.kind === "single"
+                      ? locSummary.label
+                      : locSummary.kind === "empty"
+                        ? locSummary.fallback
+                        : "";
                   const hasBadges = Boolean(p.overdue || p.due_soon || p.on_shopping_list);
 
                   return (
@@ -597,20 +600,22 @@ export const QuickSearchContent: React.FC<QuickSearchContentProps> = ({
                         <>
                           {p.category_name && (
                             <div className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-400">
-                              {p.category_name}
+                              <HierarchyPath name={p.category_name} />
                             </div>
                           )}
                           <LocationBreakdownList
                             summary={locSummary}
                             layout="inline"
                             moreLabel={t("products.locationsMore", { count: locSummary.hiddenCount })}
-                            className="mt-1 text-xs"
+                            className="mt-1 text-xs text-slate-600 dark:text-slate-400"
                           />
                         </>
                       ) : (
-                        metadata && (
+                        (p.category_name || singleOrFallback) && (
                           <div className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-400">
-                            {metadata}
+                            {p.category_name ? <HierarchyPath name={p.category_name} /> : null}
+                            {p.category_name && singleOrFallback ? " • " : null}
+                            {singleOrFallback ? <HierarchyPath name={singleOrFallback} /> : null}
                           </div>
                         )
                       )}

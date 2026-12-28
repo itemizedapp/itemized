@@ -4254,4 +4254,98 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
       })
     );
   });
+
+  it("dims parent prefixes on header category, item locations, and recently consumed locations", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/products/9") {
+          return new Response(
+            JSON.stringify({
+              product: {
+                id: 9,
+                name: "Yogurt",
+                category_id: 2,
+                category_name: "Food > Dairy",
+                default_location_id: 3,
+                default_location_name: "Kitchen > Fridge",
+                default_due_days: 7,
+                use_average_for_due_date: false,
+                minimum_value: 1,
+                label_print_mode: "none",
+                in_stock_count: 1,
+                unopened_count: 1,
+                on_shopping_list: false,
+                manually_added_to_shopping_list: false,
+                disable_due_date: false,
+              },
+              items: [
+                {
+                  id: 901,
+                  product_id: 9,
+                  location_id: 3,
+                  location_name: "Kitchen > Fridge > Top Shelf",
+                  due_on_date: "2099-01-01",
+                },
+              ],
+              recent_consumed: [
+                {
+                  id: 902,
+                  product_id: 9,
+                  location_id: 4,
+                  location_name: "Kitchen > Fridge > Door",
+                  consumed_on_date: "2026-12-20",
+                  consumed_reason: "used",
+                },
+              ],
+              variants: [],
+              barcodes: [],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/auth/status") {
+          return new Response(JSON.stringify({ printers_enabled: false }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        if (url.includes("/price-history")) {
+          return new Response(JSON.stringify({ entries: [] }), { status: 200 });
+        }
+        if (url.includes("/custom-fields")) {
+          return new Response(JSON.stringify({ fields: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/9"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Yogurt");
+    const header = screen.getByTestId("product-detail-header");
+    expect(header.querySelector("span.opacity-60")?.textContent).toBe("Food > ");
+
+    const mobileCard = screen.getByTestId("item-mobile-card-901");
+    expect(mobileCard.querySelector("span.opacity-60")?.textContent).toBe("Kitchen > Fridge > ");
+
+    const desktopRow = screen.getByTestId("item-desktop-row-901");
+    expect(desktopRow.querySelector("span.opacity-60")?.textContent).toBe("Kitchen > Fridge > ");
+
+    const consumedSection = screen.getByTestId("consumed-history-section");
+    fireEvent.click(within(consumedSection).getByRole("button"));
+    expect(consumedSection.querySelector("span.opacity-60")?.textContent).toBe("Kitchen > Fridge > ");
+  });
 });
