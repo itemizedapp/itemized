@@ -663,8 +663,15 @@ func (s *Server) WarnShadowedBaseURL(ctx context.Context) {
 }
 
 func (s *Server) dueDateAverageCount(ctx context.Context) int {
-	raw := s.getSetting(ctx, "due_date_average_count", "", "3")
-	n, err := strconv.Atoi(raw)
+	return s.dueDateAverageCountWith(ctx, s.DB)
+}
+
+func (s *Server) dueDateAverageCountWith(ctx context.Context, q sqlQuerier) int {
+	var raw string
+	if err := q.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'due_date_average_count'`).Scan(&raw); err != nil {
+		return 3
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
 	if err != nil || n <= 0 {
 		return 3
 	}

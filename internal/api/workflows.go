@@ -481,9 +481,15 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 	purchStr := purchDate.Format(domain.DateLayout)
 
 	itemName := trimOptionalString(req.Name)
+	effectiveDue := req.DueOnDate
+	if effectiveDue == nil || *effectiveDue == "" {
+		if prodForDue, err := s.getProductByIDWith(r.Context(), tx, productID); err == nil && prodForDue != nil && !prodForDue.DisableDueDate {
+			effectiveDue = s.computeProductDueDateWith(r.Context(), tx, prodForDue, purchDate)
+		}
+	}
 	var createdIDs []int64
 	for i := 0; i < req.Quantity; i++ {
-		insertArgs := append([]any{productID, itemName, variantID, locID, req.StoreID, req.PriceCents, purchStr, req.DueOnDate, trimOptionalString(req.Notes)}, measurementArgs(itemMeasurement)...)
+		insertArgs := append([]any{productID, itemName, variantID, locID, req.StoreID, req.PriceCents, purchStr, effectiveDue, trimOptionalString(req.Notes)}, measurementArgs(itemMeasurement)...)
 		insertArgs = append(insertArgs, now, now)
 		res, err := tx.ExecContext(r.Context(), `
 			INSERT INTO items (product_id, name, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes,
@@ -530,14 +536,6 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 	s.publishInventoryChanged()
 
 	p, _ := s.getProductByID(r.Context(), productID)
-	// Fill auto due date if none was supplied explicitly.
-	if (req.DueOnDate == nil || *req.DueOnDate == "") && p != nil && !p.DisableDueDate {
-		if autoDue := s.computeProductDueDate(r.Context(), p, purchDate); autoDue != nil {
-			for _, id := range createdIDs {
-				_, _ = s.DB.ExecContext(r.Context(), `UPDATE items SET due_on_date = ? WHERE id = ?`, *autoDue, id)
-			}
-		}
-	}
 
 	var created []Item
 	for _, id := range createdIDs {
@@ -816,7 +814,17 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	_, locMap, err := s.listAllLocations(ctx)
+	today := todayUTC()
+	todayStr := today.Format(domain.DateLayout)
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		writeInternalError(w, "inventory apply begin tx", err)
+		return
+	}
+	defer tx.Rollback()
+
+	_, locMap, err := s.listAllLocationsWith(ctx, tx)
 	if err != nil {
 		writeInternalError(w, "inventory apply list locations", err)
 		return
@@ -827,10 +835,7 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	today := todayUTC()
-	todayStr := today.Format(domain.DateLayout)
-
-	// Pre-compute transfer due dates (freeze/thaw) and create auto due dates before transaction.
+	// Compute transfer due dates (freeze/thaw) and create auto due dates inside the transaction.
 	type transferPlan struct {
 		itemID  int64
 		prevDue *string
@@ -839,11 +844,11 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 	}
 	var transferPlans []transferPlan
 	for _, id := range req.TransferItemIDs {
-		prev, err := s.getItemByID(ctx, id)
+		prev, err := s.getItemByIDWith(ctx, tx, id)
 		if err != nil || prev.ConsumedOnDate != nil {
 			continue
 		}
-		prod, err := s.getProductByID(ctx, prev.ProductID)
+		prod, err := s.getProductByIDWith(ctx, tx, prev.ProductID)
 		if err != nil {
 			continue
 		}
@@ -874,18 +879,11 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 		if c.DueOnDate != nil && *c.DueOnDate != "" {
 			createDueDates[i] = c.DueOnDate
 		} else if c.ProductID > 0 {
-			if p, err := s.getProductByID(ctx, c.ProductID); err == nil {
-				createDueDates[i] = s.computeProductDueDate(ctx, p, today)
+			if p, err := s.getProductByIDWith(ctx, tx, c.ProductID); err == nil {
+				createDueDates[i] = s.computeProductDueDateWith(ctx, tx, p, today)
 			}
 		}
 	}
-
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		writeInternalError(w, "inventory apply begin tx", err)
-		return
-	}
-	defer tx.Rollback()
 
 	now := db.NowUTC()
 
@@ -901,6 +899,12 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	type applyReprint struct {
+		prod    *Product
+		prevDue *string
+		updated *Item
+	}
+	var reprints []applyReprint
 	transferredCount := 0
 	for _, tp := range transferPlans {
 		res, err := tx.ExecContext(ctx, `UPDATE items SET location_id = ?, due_on_date = ?, updated_at = ? WHERE id = ? AND consumed_on_date IS NULL`, req.LocationID, tp.nextDue, now, tp.itemID)
@@ -910,6 +914,11 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
 			transferredCount++
+			if dueDateChanged(tp.prevDue, tp.nextDue) {
+				if updated, err := s.getItemByIDWith(ctx, tx, tp.itemID); err == nil {
+					reprints = append(reprints, applyReprint{prod: tp.product, prevDue: tp.prevDue, updated: updated})
+				}
+			}
 		}
 	}
 
@@ -942,10 +951,8 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 	s.publishInventoryChanged()
 
 	var warnings []string
-	for _, tp := range transferPlans {
-		if updated, err := s.getItemByID(ctx, tp.itemID); err == nil {
-			warnings = append(warnings, s.reprintIfDueDateChanged(ctx, r, tp.product, tp.prevDue, updated)...)
-		}
+	for _, rp := range reprints {
+		warnings = append(warnings, s.reprintIfDueDateChanged(ctx, r, rp.prod, rp.prevDue, rp.updated)...)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{

@@ -495,11 +495,14 @@ func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 // --- Locations ---
 
 func (s *Server) listAllLocations(ctx context.Context) ([]Location, map[int64]Location, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, legacy_uuid, name, parent_id, is_freezer, last_audited_at, created_at, updated_at FROM locations ORDER BY name COLLATE NOCASE ASC`)
+	return s.listAllLocationsWith(ctx, s.DB)
+}
+
+func (s *Server) listAllLocationsWith(ctx context.Context, q sqlQuerier) ([]Location, map[int64]Location, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, legacy_uuid, name, parent_id, is_freezer, last_audited_at, created_at, updated_at FROM locations ORDER BY name COLLATE NOCASE ASC`)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
 
 	var list []Location
 	byID := make(map[int64]Location)
@@ -510,6 +513,7 @@ func (s *Server) listAllLocations(ctx context.Context) ([]Location, map[int64]Lo
 		var lastAudited sql.NullString
 		var freezer int
 		if err := rows.Scan(&l.ID, &lu, &l.Name, &pid, &freezer, &lastAudited, &l.CreatedAt, &l.UpdatedAt); err != nil {
+			rows.Close()
 			return nil, nil, err
 		}
 		if pid.Valid {
@@ -528,13 +532,16 @@ func (s *Server) listAllLocations(ctx context.Context) ([]Location, map[int64]Lo
 		byID[l.ID] = l
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return nil, nil, err
 	}
+	// Close before issuing the next query on q (required for single-connection *sql.Tx).
+	rows.Close()
 
 	// Attach direct in-stock item counts per location.
 	if len(list) > 0 {
 		counts := make(map[int64]int)
-		countRows, err := s.DB.QueryContext(ctx, `
+		countRows, err := q.QueryContext(ctx, `
 			SELECT location_id, COUNT(*)
 			FROM items
 			WHERE consumed_on_date IS NULL AND location_id IS NOT NULL
@@ -567,7 +574,7 @@ func (s *Server) listAllLocations(ctx context.Context) ([]Location, map[int64]Lo
 		list[i].HierarchyName = buildLocationPath(list[i].ID, byID)
 		byID[list[i].ID] = list[i]
 	}
-	return list, byID, rows.Err()
+	return list, byID, nil
 }
 
 func buildLocationPath(id int64, byID map[int64]Location) string {
@@ -1572,6 +1579,25 @@ func (s *Server) getProductByID(ctx context.Context, id int64) (*Product, error)
 		}
 	}
 	return nil, sql.ErrNoRows
+}
+
+func (s *Server) getProductByIDWith(ctx context.Context, q sqlQuerier, id int64) (*Product, error) {
+	row := q.QueryRowContext(ctx, `
+		SELECT p.id, p.legacy_uuid, p.name, p.category_id, p.default_location_id,
+		       p.default_due_days, p.default_due_days_on_open, p.default_due_days_on_freeze, p.default_due_days_on_thaw,
+		       p.use_average_for_due_date, p.disable_due_date, p.use_item_names, p.use_item_measurements, p.label_print_mode, p.minimum_value, p.manually_added_to_shopping_list,
+		       p.shopping_list_quantity, p.track_partial_stock, p.replenish_lead_days,
+		       p.volume_value, p.volume_unit, p.weight_value, p.weight_unit, p.length_value, p.length_unit,
+		       p.count_value, p.count_unit,
+		       p.created_at, p.updated_at
+		FROM products p
+		WHERE p.id = ?
+	`, id)
+	p, err := scanProduct(row)
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
 }
 
 func (s *Server) listVariantsWithBarcodes(ctx context.Context, productID int64) ([]Variant, error) {
