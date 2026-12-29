@@ -14,6 +14,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// Both 024_category_default_location.sql (v1.19.0+) and 024_user_language.sql
+// (v1.20.0+) share the 024_ prefix historically and must not be renamed:
+// schema_migrations keys on full filenames, so renaming either breaks upgrades
+// for existing databases.
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 

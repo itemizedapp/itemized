@@ -2,8 +2,10 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -2124,4 +2126,121 @@ func TestMigration029PartialStockTracking(t *testing.T) {
 			t.Fatalf("expected CHECK violation for remaining_percent=%d", badPct)
 		}
 	}
+}
+
+var migrationFilenameRE = regexp.MustCompile(`^[0-9]{3}_[a-z0-9_]+\.sql$`)
+
+var grandfatheredMigrationDuplicates = map[string]map[string]bool{
+	"024": {
+		"024_category_default_location.sql": true,
+		"024_user_language.sql":             true,
+	},
+}
+
+func validateMigrationFilenames(names []string) error {
+	if len(names) == 0 {
+		return fmt.Errorf("no migration files found")
+	}
+	seenFiles := make(map[string]bool, len(names))
+	seenPrefixes := make(map[string]string, len(names))
+
+	for _, name := range names {
+		if !migrationFilenameRE.MatchString(name) {
+			return fmt.Errorf("invalid migration filename %q: must match %s", name, migrationFilenameRE.String())
+		}
+		if seenFiles[name] {
+			return fmt.Errorf("duplicate migration filename %q", name)
+		}
+		seenFiles[name] = true
+
+		prefix := name[:3]
+		if allowlist, ok := grandfatheredMigrationDuplicates[prefix]; ok {
+			if !allowlist[name] {
+				return fmt.Errorf("unexpected migration %q using grandfathered prefix %s", name, prefix)
+			}
+			continue
+		}
+		if prev, exists := seenPrefixes[prefix]; exists {
+			return fmt.Errorf("duplicate migration prefix %s: %q and %q", prefix, prev, name)
+		}
+		seenPrefixes[prefix] = name
+	}
+	return nil
+}
+
+func TestMigrationFilenamesAndUniquePrefixes(t *testing.T) {
+	t.Run("embedded migrations", func(t *testing.T) {
+		entries, err := fs.ReadDir(migrationsFS, "migrations")
+		if err != nil {
+			t.Fatalf("read embedded migrations: %v", err)
+		}
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if e.IsDir() {
+				t.Fatalf("unexpected directory %q inside internal/db/migrations", e.Name())
+			}
+			names = append(names, e.Name())
+		}
+		if err := validateMigrationFilenames(names); err != nil {
+			t.Fatalf("migration validation failed: %v", err)
+		}
+	})
+
+	t.Run("valid unique list with grandfathered 024 pair", func(t *testing.T) {
+		err := validateMigrationFilenames([]string{
+			"023_prev.sql",
+			"024_category_default_location.sql",
+			"024_user_language.sql",
+			"025_next.sql",
+		})
+		if err != nil {
+			t.Fatalf("expected valid list, got error: %v", err)
+		}
+	})
+
+	t.Run("rejects duplicate non-024 prefix", func(t *testing.T) {
+		err := validateMigrationFilenames([]string{
+			"030_first.sql",
+			"030_second.sql",
+		})
+		if err == nil {
+			t.Fatalf("expected error for duplicate prefix 030")
+		}
+	})
+
+	t.Run("rejects third 024 file", func(t *testing.T) {
+		err := validateMigrationFilenames([]string{
+			"024_category_default_location.sql",
+			"024_user_language.sql",
+			"024_extra.sql",
+		})
+		if err == nil {
+			t.Fatalf("expected error for third 024_ migration")
+		}
+	})
+
+	t.Run("rejects renamed 024 file", func(t *testing.T) {
+		for _, names := range [][]string{
+			{"024_category_default_location.sql", "024_renamed.sql"},
+			{"024_renamed.sql"},
+		} {
+			if err := validateMigrationFilenames(names); err == nil {
+				t.Fatalf("expected error for renamed 024_ migration list %v", names)
+			}
+		}
+	})
+
+	t.Run("rejects invalid filenames", func(t *testing.T) {
+		for _, bad := range []string{
+			"24_short.sql",
+			"030_Upper.sql",
+			"030_bad-dash.sql",
+			"030_notes.txt",
+			"README.md",
+		} {
+			if err := validateMigrationFilenames([]string{bad}); err == nil {
+				t.Fatalf("expected error for invalid filename %q", bad)
+			}
+		}
+	})
 }
