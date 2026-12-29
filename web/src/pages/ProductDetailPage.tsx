@@ -1016,8 +1016,8 @@ export const ProductDetailPage: React.FC = () => {
         );
       })()}
 
-      {/* Items in Stock: Cards on mobile (md:hidden), Table on desktop (hidden md:block) */}
-      <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4">
+      {/* Items in Stock: Cards below nav:@[740px], Table at nav:@[740px]+ */}
+      <div className="@container space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold text-slate-900 dark:text-white">
             {t("productDetail.itemsInStockHeading", { count: items.length })}
@@ -1036,7 +1036,7 @@ export const ProductDetailPage: React.FC = () => {
         ) : (
           <>
             {/* Mobile stacked cards (no horizontal scroll) */}
-            <div className="space-y-2.5 md:hidden" data-testid="items-mobile-list">
+            <div className="space-y-2.5 nav:@[740px]:hidden" data-testid="items-mobile-list">
               {items.map((it) => {
                 const showDueDate = !product.disable_due_date;
                 const checked = activeSelectedIds.includes(it.id);
@@ -1179,7 +1179,7 @@ export const ProductDetailPage: React.FC = () => {
             </div>
 
             {/* Desktop table */}
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto nav:@[740px]:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold uppercase text-slate-600 dark:text-slate-400">
                   <tr>
@@ -1797,7 +1797,7 @@ export const ProductDetailPage: React.FC = () => {
         <div
           role="alert"
           data-testid="product-detail-error-toast"
-          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 shadow-2xl dark:border-rose-500/40 dark:bg-rose-950/95 dark:text-rose-200 lg:bottom-6"
+          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 shadow-2xl dark:border-rose-500/40 dark:bg-rose-950/95 dark:text-rose-200 nav:bottom-6"
         >
           <span>{errorMsg}</span>
           <button
@@ -1815,7 +1815,7 @@ export const ProductDetailPage: React.FC = () => {
         <div
           role="status"
           data-testid="consume-undo-toast"
-          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 lg:bottom-6"
+          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 nav:bottom-6"
         >
           <span className="truncate font-medium">{undoToast.message}</span>
           <div className="flex shrink-0 items-center gap-2">
@@ -1844,7 +1844,7 @@ export const ProductDetailPage: React.FC = () => {
         <div
           role="status"
           data-testid="product-detail-status-toast"
-          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 lg:bottom-6"
+          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 nav:bottom-6"
         >
           <span className="truncate font-medium">{statusToast}</span>
           <button

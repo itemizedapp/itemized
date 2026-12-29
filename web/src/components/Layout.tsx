@@ -346,7 +346,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
           <BrandLogo className="h-8 w-8 shrink-0" />
           <span>itemized</span>
         </Link>
-        <button type="button" onClick={() => setMobileMenuOpen(false)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white lg:hidden">
+        <button type="button" onClick={() => setMobileMenuOpen(false)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white nav:hidden">
           <X className="h-5 w-5" />
         </button>
       </div>
@@ -390,7 +390,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
           <button
             type="button"
             onClick={() => openScanner()}
-            className="hidden w-full items-center gap-2.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 lg:flex"
+            className="hidden w-full items-center gap-2.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:hover:bg-indigo-500 nav:flex"
           >
             <ScanBarcode className="h-4 w-4" /> {t("nav.scan")}
           </button>
@@ -419,7 +419,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="hidden w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white lg:flex"
+            className="hidden w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white nav:flex"
           >
             <Search className="h-4 w-4" /> {t("nav.quickSearch")}
           </button>
@@ -503,7 +503,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
         </div>
       </nav>
 
-      <div className="space-y-1 border-t border-slate-200 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] dark:border-slate-800 lg:pb-3">
+      <div className="space-y-1 border-t border-slate-200 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] dark:border-slate-800 nav:pb-3">
         {showSidebarUpdate && updateAvailable && (
           <div
             data-testid="sidebar-update-indicator"
@@ -579,7 +579,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
         <div
           role="status"
           data-testid="demo-banner"
-          className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 pb-1.5 pt-[calc(0.375rem+env(safe-area-inset-top))] text-xs font-medium text-amber-900 lg:pt-1.5 dark:border-amber-500/30 dark:bg-amber-950 dark:text-amber-200"
+          className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 pb-1.5 pt-[calc(0.375rem+env(safe-area-inset-top))] text-xs font-medium text-amber-900 nav:pt-1.5 dark:border-amber-500/30 dark:bg-amber-950 dark:text-amber-200"
         >
           <RefreshCw className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
           <span>
@@ -589,11 +589,11 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
       )}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
       {/* Desktop persistent sidebar */}
-      <aside className="hidden w-64 shrink-0 lg:block">{sidebarContent}</aside>
+      <aside className="hidden w-64 shrink-0 nav:block">{sidebarContent}</aside>
 
       {/* Mobile slide-out drawer */}
       {mobileMenuOpen && (
-        <div className={`${demoMode ? "absolute" : "fixed"} inset-0 z-50 flex lg:hidden`}>
+        <div className={`${demoMode ? "absolute" : "fixed"} inset-0 z-50 flex nav:hidden`}>
           <div className="w-72 max-w-[85vw]">{sidebarContent}</div>
           <div className="flex-1 bg-slate-950/50 dark:bg-black/60" onClick={() => setMobileMenuOpen(false)} />
         </div>
@@ -615,25 +615,25 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
 
         return (
           <>
-            <div className={`flex min-w-0 flex-1 flex-col overflow-hidden ${demoMode ? "" : "pt-[calc(4rem+env(safe-area-inset-top))] lg:pt-0"}`}>
-              <header className={`flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 dark:border-slate-800 dark:bg-slate-900 ${demoMode ? "static h-16" : "fixed inset-x-0 top-0 z-30 h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] lg:static"}`}>
+            <div className={`flex min-w-0 flex-1 flex-col overflow-hidden ${demoMode ? "" : "pt-[calc(4rem+env(safe-area-inset-top))] nav:pt-0"}`}>
+              <header className={`flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 dark:border-slate-800 dark:bg-slate-900 ${demoMode ? "static h-16" : "fixed inset-x-0 top-0 z-30 h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] nav:static"}`}>
                 <div className="flex h-full min-w-0 items-center gap-3">
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(true)}
                     aria-label={t("nav.openNavigation")}
-                    className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 lg:hidden"
+                    className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 nav:hidden"
                   >
                     <Menu className="h-5 w-5" />
                   </button>
                   {showWorkspaceHeaderTabs ? (
                     <>
-                      <h1 className="hidden truncate text-lg font-semibold text-slate-900 dark:text-white lg:block">
+                      <h1 className="hidden truncate text-lg font-semibold text-slate-900 dark:text-white nav:block">
                         {title}
                       </h1>
                       <nav
                         aria-label={t("nav.workspaceNavigation")}
-                        className="flex h-full items-stretch gap-5 lg:hidden"
+                        className="flex h-full items-stretch gap-5 nav:hidden"
                       >
                         <Link
                           to={loc.pathname === "/" ? `${loc.pathname}${loc.search}` : getLastInventoryUrl()}
@@ -679,7 +679,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                     onClick={() => setSearchOpen(true)}
                     aria-label={t("nav.quickSearch")}
                     title={t("nav.quickSearch")}
-                    className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white lg:hidden"
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white nav:hidden"
                   >
                     <Search className="h-4 w-4 text-slate-600 dark:text-slate-300" />
                   </button>
@@ -705,8 +705,8 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
                   hideMobileBottomDock
                     ? "pb-[calc(1rem+env(safe-area-inset-bottom))]"
                     : "pb-[calc(5rem+env(safe-area-inset-bottom))]"
-                } lg:pb-6 ${
-                  splitPane ? "md:overflow-hidden md:p-0 lg:pb-0" : "[scrollbar-gutter:stable]"
+                } nav:pb-6 ${
+                  splitPane ? "lg:overflow-hidden lg:p-0 lg:pb-0" : "[scrollbar-gutter:stable]"
                 }`}
               >
                 <ScannerControlContext.Provider value={scannerControlValue}>
@@ -721,7 +721,7 @@ export const Layout: React.FC<LayoutProps> = ({ user, onLogout, title, demoMode 
             {!hideMobileBottomDock && (
               <nav
                 aria-label={t("nav.mobileNavigation")}
-                className="fixed inset-x-0 bottom-0 z-40 grid h-[calc(4rem+env(safe-area-inset-bottom))] grid-cols-1 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden"
+                className="fixed inset-x-0 bottom-0 z-40 grid h-[calc(4rem+env(safe-area-inset-bottom))] grid-cols-1 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 nav:hidden"
               >
                 {mobileDock ? (
                   mobileDock

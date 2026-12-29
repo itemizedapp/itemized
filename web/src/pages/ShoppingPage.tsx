@@ -1595,7 +1595,7 @@ export const ShoppingPage: React.FC = () => {
               )}
             </div>
 
-            <div className="hidden items-center gap-2 lg:flex">
+            <div className="hidden items-center gap-2 nav:flex">
               <button
                 type="button"
                 onClick={() =>
@@ -1895,7 +1895,7 @@ export const ShoppingPage: React.FC = () => {
             </div>
 
             {putAwayItems.length > 0 && (
-              <div className="hidden items-center gap-2 lg:flex">
+              <div className="hidden items-center gap-2 nav:flex">
                 <button
                   type="button"
                   disabled={transferring || selectedPutAwayIds.length === 0}
@@ -2366,7 +2366,7 @@ export const ShoppingPage: React.FC = () => {
       {pageError && (
         <div
           role="alert"
-          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 shadow-2xl dark:border-rose-500/40 dark:bg-rose-950/95 dark:text-rose-200 lg:bottom-6"
+          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 shadow-2xl dark:border-rose-500/40 dark:bg-rose-950/95 dark:text-rose-200 nav:bottom-6"
         >
           <span>{pageError}</span>
           <button
@@ -2384,7 +2384,7 @@ export const ShoppingPage: React.FC = () => {
         <div
           role="status"
           data-testid="shopping-status-toast"
-          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 lg:bottom-6"
+          className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-xs text-slate-800 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100 nav:bottom-6"
         >
           <span className="truncate font-medium">{statusNotice}</span>
           <button

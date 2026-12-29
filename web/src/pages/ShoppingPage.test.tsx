@@ -471,7 +471,7 @@ describe("ShoppingPage unified workspace", () => {
     const setLocationBtns = screen.getAllByRole("button", { name: "Set Location" });
     expect(setLocationBtns.length).toBe(2);
     expect(setLocationBtns[0].parentElement?.className).toContain("hidden");
-    expect(setLocationBtns[0].parentElement?.className).toContain("lg:flex");
+    expect(setLocationBtns[0].parentElement?.className).toContain("nav:flex");
 
     const reprintBtn = screen.getByRole("button", { name: "Reprint Labels" });
     expect(reprintBtn.className).toContain("min-h-[38px]");

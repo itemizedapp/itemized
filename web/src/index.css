@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme {
+  --breakpoint-nav: 56rem;
+}
+
 @layer base {
   :root {
     color-scheme: light;

@@ -46,6 +46,7 @@ describe("In-app Help and Contextual Help", () => {
 
     // Desktop left sub-nav highlights active guide and navigates directly between guides and Overview
     const helpNav = screen.getByRole("navigation", { name: "User Guide navigation" });
+    expect(helpNav).toHaveClass("hidden", "lg:block");
     expect(within(helpNav).getByRole("button", { name: "Label printing and visual label designer" })).toHaveAttribute(
       "aria-current",
       "page"
@@ -57,6 +58,7 @@ describe("In-app Help and Contextual Help", () => {
 
     // Mobile custom grouped dropdown preserves entry-point hierarchy and navigates back to Overview
     const mobileTrigger = screen.getByRole("button", { name: /^User Guide:/ });
+    expect(mobileTrigger.parentElement).toHaveClass("lg:hidden");
     fireEvent.click(mobileTrigger);
     const mobileMenu = screen.getByRole("menu", { name: "User Guide" });
     expect(within(mobileMenu).getByText("Get started")).toBeInTheDocument();
@@ -131,7 +133,7 @@ describe("In-app Help and Contextual Help", () => {
 
     const drawer = await screen.findByTestId("contextual-help-drawer");
     expect(drawer.className).toContain("pb-[env(safe-area-inset-bottom)]");
-    expect(drawer.className).toContain("lg:pb-0");
+    expect(drawer.className).toContain("nav:pb-0");
     await waitFor(() => {
       expect(drawer.textContent).toContain("Label printing and visual label designer");
     });

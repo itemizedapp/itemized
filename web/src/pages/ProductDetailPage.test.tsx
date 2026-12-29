@@ -3527,6 +3527,15 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
     expect(summaries).toHaveClass("sm:grid-cols-2", "lg:grid-cols-3");
 
     const table = within(section).getByRole("table");
+    const ledgerTableWrapper = table.parentElement!;
+    expect(ledgerTableWrapper).toHaveClass("hidden", "nav:@[680px]:block");
+    expect(ledgerTableWrapper.parentElement).toHaveClass("@container");
+    expect(ledgerTableWrapper.previousElementSibling).toHaveClass("nav:@[680px]:hidden");
+
+    const itemsMobileList = screen.getByTestId("items-mobile-list");
+    expect(itemsMobileList).toHaveClass("nav:@[740px]:hidden");
+    expect(itemsMobileList.parentElement).toHaveClass("@container");
+    expect(itemsMobileList.nextElementSibling).toHaveClass("hidden", "nav:@[740px]:block");
     expect(within(table).getAllByRole("row")).toHaveLength(6);
     const showAllBtn = within(section).getByRole("button", { name: "Show all 13 purchases" });
     expect(showAllBtn).toHaveAttribute("aria-expanded", "false");

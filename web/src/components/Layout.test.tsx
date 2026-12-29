@@ -86,13 +86,13 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     expect(header.className).toContain("inset-x-0");
     expect(header.className).toContain("top-0");
     expect(header.className).toContain("z-30");
-    expect(header.className).toContain("lg:static");
+    expect(header.className).toContain("nav:static");
     expect(header.className).toContain("pt-[env(safe-area-inset-top)]");
     expect(header.className).toContain("bg-slate-900");
     expect(header.className).not.toContain("backdrop-blur");
     expect(header.className).not.toContain("bg-slate-900/70");
     expect(header.parentElement?.className).toContain("pt-[calc(4rem+env(safe-area-inset-top))]");
-    expect(header.parentElement?.className).toContain("lg:pt-0");
+    expect(header.parentElement?.className).toContain("nav:pt-0");
     expect(header.closest("div.h-dvh")).not.toBeNull();
     const main = screen.getByRole("main");
     expect(main.className).toContain("overflow-x-hidden");
@@ -881,7 +881,7 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
 
       const header = screen.getByRole("banner");
       const mobileSearchBtn = within(header).getByRole("button", { name: "Quick Search" });
-      expect(mobileSearchBtn.className).toContain("lg:hidden");
+      expect(mobileSearchBtn.className).toContain("nav:hidden");
 
       fireEvent.click(mobileSearchBtn);
       expect(screen.getByRole("dialog", { name: "Quick Search" })).toBeInTheDocument();
@@ -1128,5 +1128,28 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
       </QueryClientProvider>
     );
     expect(screen.getByTestId("sidebar-update-indicator")).toHaveTextContent("v1.19.0 available");
+  });
+
+  it("defers splitPane overflow-hidden and p-0 to lg (1024px) while keeping nav bottom padding at 896px", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/settings"]}>
+          <Layout
+            user={{ id: 1, email: "a@b.com", role: "admin", created_at: "", updated_at: "" }}
+            onLogout={() => {}}
+            title="Settings"
+            splitPane
+          >
+            <div>Settings Content</div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const main = screen.getByRole("main");
+    expect(main).toHaveClass("nav:pb-6", "lg:overflow-hidden", "lg:p-0", "lg:pb-0");
+    expect(main.className).not.toContain("md:overflow-hidden");
+    expect(main.className).not.toContain("md:p-0");
   });
 });

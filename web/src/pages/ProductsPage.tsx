@@ -1368,7 +1368,7 @@ export const ProductsPage: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="@container lg:hidden">
+      <div className="@container nav:hidden">
         <div
           data-testid="products-mobile-status-tabs"
           role="tablist"
@@ -1443,7 +1443,7 @@ export const ProductsPage: React.FC = () => {
             />
           </div>
 
-          <div data-testid="products-mobile-sort" className="contents md:hidden">
+          <div data-testid="products-mobile-sort" className="contents @[912px]:hidden">
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value)}
@@ -1524,7 +1524,7 @@ export const ProductsPage: React.FC = () => {
         </div>
 
         {(activeLocation || activeCategory) && (
-          <div data-testid="products-mobile-filter-chips" className="mt-2 flex flex-wrap items-center gap-1.5 lg:hidden">
+          <div data-testid="products-mobile-filter-chips" className="mt-2 flex flex-wrap items-center gap-1.5 nav:hidden">
             {activeLocation && (
               <button
                 type="button"
@@ -1782,9 +1782,9 @@ export const ProductsPage: React.FC = () => {
           </div>
         )
       ) : (
-        <>
-          {/* Mobile single-column card list with selection checkboxes */}
-          <div data-testid="products-card-list" className="grid grid-cols-1 gap-3 md:hidden">
+        <div className="@container">
+          {/* Single-column card list with selection checkboxes */}
+          <div data-testid="products-card-list" className="grid grid-cols-1 gap-3 @[912px]:hidden">
             {products.map((p) => {
               const checked = activeSelectedIds.includes(p.id);
               return (
@@ -1946,7 +1946,7 @@ export const ProductsPage: React.FC = () => {
           {/* Desktop compact table view with selection checkboxes */}
           <div
             data-testid="products-table"
-            className="hidden overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 md:block"
+            className="hidden overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 @[912px]:block"
           >
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold uppercase text-slate-600 dark:text-slate-400">
@@ -2210,7 +2210,7 @@ export const ProductsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
-        </>
+        </div>
       )}
 
       <ProductsBulkBar
@@ -2634,7 +2634,7 @@ export const ProductsPage: React.FC = () => {
       )}
 
       {(bulkError || quickConsumeError || undoToast || statusToast) && (
-        <div className="pointer-events-none fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md flex-col gap-2 lg:bottom-6">
+        <div className="pointer-events-none fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md flex-col gap-2 nav:bottom-6">
           {(bulkError || quickConsumeError) && (
             <div
               role="alert"

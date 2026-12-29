@@ -53,8 +53,9 @@ describe("ProductsBulkBar", () => {
     fireEvent.click(bar.querySelector('button[aria-haspopup="menu"]')!);
     const menu = screen.getByTestId("bulk-more-menu");
     expect(menu).toHaveClass("w-48");
-    // 4 non-empty groups (Stock | Shopping | Catalog | Destructive) -> 3 dividers
-    expect(menu.querySelectorAll(".border-t")).toHaveLength(3);
+    // 1 divider after Select all + 3 dividers between 4 non-empty groups (Stock | Shopping | Catalog | Destructive) = 4
+    expect(menu.querySelectorAll(".border-t")).toHaveLength(4);
+    expect(within(menu).getByRole("menuitem", { name: "Select all (4)" })).toBeInTheDocument();
 
     const desktopOpen = within(menu).getByRole("menuitem", { name: "Open" });
     const desktopConsumeAll = within(menu).getByRole("menuitem", { name: "Consume All" });

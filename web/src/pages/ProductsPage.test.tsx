@@ -349,9 +349,9 @@ describe("ProductsPage responsive index toolbar", () => {
     const row = screen.getByTestId("products-toolbar-row");
     expect(row).toHaveClass("flex-nowrap");
 
-    // Both toolbar sort controls are wrapped in a mobile-only container hidden on desktop (md:hidden)
+    // Both toolbar sort controls are wrapped in a container-scoped block hidden when the table is shown (@[912px]:hidden)
     const mobileSortWrapper = screen.getByTestId("products-mobile-sort");
-    expect(mobileSortWrapper).toHaveClass("contents", "md:hidden");
+    expect(mobileSortWrapper).toHaveClass("contents", "@[912px]:hidden");
 
     // Full sort select is hidden below @[540px] and shown at @[540px]: (only on mobile)
     const fullSelect = screen.getByRole("combobox", { name: "Sort products" }) as HTMLSelectElement;
@@ -459,7 +459,7 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     clearListSelection();
   });
 
-  it("renders a desktop table (hidden md:block) with columns and badges and a mobile card list (md:hidden) with top-right selection checkboxes", async () => {
+  it("renders a desktop table (hidden @[912px]:block) with columns and badges and a single-column card list (@[912px]:hidden) with top-right selection checkboxes", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ products: RICH_MOCK_PRODUCTS }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -468,8 +468,9 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     const tableContainer = await screen.findByTestId("products-table");
     const cardContainer = screen.getByTestId("products-card-list");
 
-    expect(tableContainer).toHaveClass("hidden", "md:block");
-    expect(cardContainer).toHaveClass("md:hidden");
+    expect(tableContainer.parentElement).toHaveClass("@container");
+    expect(tableContainer).toHaveClass("hidden", "@[912px]:block");
+    expect(cardContainer).toHaveClass("grid-cols-1", "@[912px]:hidden");
     expect(within(cardContainer).getAllByRole("checkbox")).toHaveLength(3);
     const milkCardCheckbox = within(cardContainer).getByRole("checkbox", { name: "Select Milk" });
     expect(milkCardCheckbox).not.toBeChecked();
@@ -621,7 +622,7 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
     fireEvent.click(selectAll);
 
     const bulkBar = screen.getByTestId("products-bulk-bar");
-    expect(bulkBar).toHaveClass("sticky", "bottom-4", "z-20", "hidden", "lg:flex");
+    expect(bulkBar).toHaveClass("sticky", "bottom-4", "z-20", "hidden", "nav:flex");
     expect(within(bulkBar).getByText("3 selected:")).toBeInTheDocument();
 
     // Canceling confirmation makes no DELETE requests
@@ -1844,7 +1845,7 @@ describe("ProductsPage desktop table view, sorting, and bulk deletion", () => {
 
     const statusTabs = await screen.findByTestId("products-mobile-status-tabs");
     expect(statusTabs.parentElement?.className).toContain("@container");
-    expect(statusTabs.parentElement?.className).toContain("lg:hidden");
+    expect(statusTabs.parentElement?.className).toContain("nav:hidden");
     expect(statusTabs.className).toContain("flex");
     expect(statusTabs.className).not.toContain("grid-cols-4");
 

@@ -74,6 +74,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     renderSettings(MEMBER_USER, { initialEntry: "/settings?tab=printing" });
 
     const nav = getDesktopNav();
+    expect(nav).toHaveClass("hidden", "lg:block");
     expect(within(nav).getByText("Personal")).toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "Account & Preferences" })).toHaveAttribute("aria-current", "page");
     expect(within(nav).getByRole("button", { name: "Notifications" })).toBeInTheDocument();
@@ -152,6 +153,7 @@ describe("SettingsPage role-based visibility and navigation", () => {
     renderSettings(ADMIN_USER);
 
     const nav = getDesktopNav();
+    expect(nav).toHaveClass("hidden", "lg:block");
     expect(within(nav).getByText("Personal")).toBeInTheDocument();
     expect(within(nav).getByText("Admin")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Account" })).toBeInTheDocument();

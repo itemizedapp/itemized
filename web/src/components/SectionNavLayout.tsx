@@ -79,9 +79,9 @@ export const SectionNavLayout: React.FC<SectionNavLayoutProps> = ({
   const ActiveIcon = activeEntry?.item.icon;
 
   return (
-    <div className="w-full md:flex md:h-full md:min-h-0 md:overflow-hidden">
+    <div className="w-full lg:flex lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Mobile custom styled grouped dropdown */}
-      <div ref={dropdownRef} className="relative mb-4 md:hidden">
+      <div ref={dropdownRef} className="relative mb-4 lg:hidden">
         <button
           type="button"
           aria-haspopup="menu"
@@ -159,7 +159,7 @@ export const SectionNavLayout: React.FC<SectionNavLayoutProps> = ({
       {/* Desktop independently scrollable left vertical sub-navigation */}
       <nav
         aria-label={navAriaLabel}
-        className="hidden md:block md:w-60 md:shrink-0 md:overflow-y-auto md:border-r md:border-slate-200 md:p-4 dark:md:border-slate-800"
+        className="hidden lg:block lg:w-60 lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-slate-200 lg:p-4 dark:lg:border-slate-800"
       >
         <div className="space-y-5">
           {groups.map((group) => (
@@ -197,7 +197,7 @@ export const SectionNavLayout: React.FC<SectionNavLayoutProps> = ({
       </nav>
 
       {/* Desktop independently scrollable right content pane */}
-      <div ref={contentRef} className="min-w-0 md:flex-1 md:overflow-x-hidden md:overflow-y-auto md:p-6">
+      <div ref={contentRef} className="min-w-0 lg:flex-1 lg:overflow-x-hidden lg:overflow-y-auto lg:p-6">
         <div className="max-w-4xl space-y-6">{children}</div>
       </div>
     </div>

@@ -62,8 +62,9 @@ describe("ItemsBulkBar", () => {
     const menu = screen.getByTestId("items-bulk-more-menu");
     expect(menu).toBeInTheDocument();
     expect(menu).toHaveClass("w-48");
-    // 3 non-empty groups (Stock | Labels | Destructive) -> 2 dividers
-    expect(menu.querySelectorAll(".border-t")).toHaveLength(2);
+    // 1 divider after Select all + 2 dividers between 3 non-empty groups (Stock | Labels | Destructive) = 3
+    expect(menu.querySelectorAll(".border-t")).toHaveLength(3);
+    expect(screen.getByRole("menuitem", { name: "Select all (4)" })).toBeInTheDocument();
 
     const openBtn = screen.getByRole("menuitem", { name: "Open" });
     const spoilBtn = screen.getByRole("menuitem", { name: "Mark Spoiled" });
@@ -88,8 +89,8 @@ describe("ItemsBulkBar", () => {
     const menu = screen.getByTestId("items-bulk-more-menu");
     expect(screen.getByRole("menuitem", { name: "Mark Spoiled" })).toBeInTheDocument();
     expect(menu).not.toHaveTextContent("Open");
-    // Only 1 divider between Mark Spoiled and Delete Item
-    expect(menu.querySelectorAll(".border-t")).toHaveLength(1);
+    // 1 divider after Select all + 1 divider between Mark Spoiled and Delete Item = 2
+    expect(menu.querySelectorAll(".border-t")).toHaveLength(2);
   });
 
   it("renders mobile dock takeover and upward More sheet with Select all", () => {

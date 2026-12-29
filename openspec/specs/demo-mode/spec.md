@@ -100,7 +100,7 @@ When demo mode is active, `POST /api/upc/lookup` SHALL remain enabled and SHALL 
 When `GET /api/auth/status` indicates `demo_mode: true`, the web UI SHALL display a full-width top-of-window banner above the `itemized` logo and header on desktop and mobile (including above the open mobile drawer and absorbing `env(safe-area-inset-top)` on mobile), hide Logout, and keep Settings AI inputs read-only without exposing any API key.
 
 #### Scenario: Demo banner displays reset countdown
-- **WHEN** the web UI loads with `demo_mode: true` and a `demo_reset_at` timestamp on either a desktop (`>= 1024px`) or mobile (`< 1024px`) viewport
+- **WHEN** the web UI loads with `demo_mode: true` and a `demo_reset_at` timestamp on either a desktop (`>= 896px`) or mobile (`< 896px`) viewport
 - **THEN** a full-width top banner is visible across all pages at the very top of the window above both the `itemized` brand logo and `<header>` (remaining above the `itemized` logo when the mobile navigation drawer is open), displaying demo mode status and a live countdown (and/or reset time) until `demo_reset_at`
 
 #### Scenario: Non-demo mode preserves fixed mobile header layout

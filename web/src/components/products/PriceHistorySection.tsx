@@ -558,8 +558,9 @@ export const PriceHistorySection: React.FC<PriceHistorySectionProps> = ({
             </div>
           )}
 
+          <div className="@container">
           {/* Mobile stacked purchase rows */}
-          <div className="space-y-2 md:hidden">
+          <div className="space-y-2 nav:@[680px]:hidden">
             {visibleEntries.map((entry, idx) => (
               <div
                 key={`${entry.purchased_on_date}-${entry.store_id ?? "none"}-${entry.variant_id ?? "none"}-${entry.price_cents ?? "none"}-${idx}`}
@@ -598,7 +599,7 @@ export const PriceHistorySection: React.FC<PriceHistorySectionProps> = ({
           </div>
 
           {/* Desktop table */}
-          <div className="hidden overflow-x-auto md:block">
+          <div className="hidden overflow-x-auto nav:@[680px]:block">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 dark:border-slate-800 font-semibold uppercase text-slate-600 dark:text-slate-400">
                 <tr>
@@ -645,6 +646,7 @@ export const PriceHistorySection: React.FC<PriceHistorySectionProps> = ({
                 ))}
               </tbody>
             </table>
+          </div>
           </div>
 
           {effectiveData.entries.length > 5 && (

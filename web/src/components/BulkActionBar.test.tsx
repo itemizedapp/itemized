@@ -90,8 +90,13 @@ describe("BulkActionBar", () => {
 
     const menu = screen.getByTestId("test-more-menu");
     expect(menu).toHaveClass("w-48");
-    // Only 1 divider should render between stock and destructive (empty group skipped).
-    expect(menu.querySelectorAll(".border-t")).toHaveLength(1);
+    // 1 divider after Select all + 1 divider between stock and destructive (empty group skipped).
+    expect(menu.querySelectorAll(".border-t")).toHaveLength(2);
+
+    const selectAllBtn = within(menu).getByRole("menuitem", { name: "Select all (5)" });
+    expect(selectAllBtn.querySelector("svg")).toHaveClass("text-slate-500");
+    fireEvent.click(selectAllBtn);
+    expect(props.onToggleSelectAll).toHaveBeenCalledTimes(1);
 
     const spoilBtn = within(menu).getByRole("menuitem", { name: "Mark Spoiled" });
     expect(spoilBtn.querySelector("svg")).toHaveClass("text-slate-500");
@@ -128,7 +133,11 @@ describe("BulkActionBar", () => {
     expect(screen.queryByTestId("test-mobile-sheet")).not.toBeInTheDocument();
     unmount();
 
-    renderBar({ selectedCount: 3 });
+    renderBar({ selectedCount: 3, allSelected: true });
+    fireEvent.click(screen.getByTestId("test-bar").querySelector('button[aria-haspopup="menu"]')!);
+    expect(within(screen.getByTestId("test-more-menu")).getByRole("menuitem", { name: "Deselect all" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+
     fireEvent.click(screen.getByTestId("test-mobile-dock").querySelector('button[aria-label="More bulk actions"]')!);
     const sheet = screen.getByTestId("test-mobile-sheet");
     expect(sheet).toHaveTextContent("Actions for 3 selected widgets");

@@ -129,7 +129,7 @@ export const ActionMenuSheet: React.FC<ActionMenuSheetProps> = ({
   const resolvedCloseAriaLabel = closeAriaLabel ?? t("actionMenu.closeActions");
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs lg:hidden"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs nav:hidden"
       onClick={onClose}
     >
       <div
@@ -355,7 +355,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
       {open &&
         createPortal(
           <>
-            <div className="hidden lg:block">
+            <div className="hidden nav:block">
               <div
                 ref={menuRef}
                 role="menu"
