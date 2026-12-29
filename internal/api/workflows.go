@@ -904,12 +904,12 @@ func (s *Server) handleInventoryApply(w http.ResponseWriter, r *http.Request) {
 
 	consumedCount := 0
 	for _, id := range req.ConsumeItemIDs {
-		res, err := tx.ExecContext(ctx, `UPDATE items SET consumed_on_date = ?, consumed_reason = 'missing', updated_at = ? WHERE id = ? AND consumed_on_date IS NULL`, todayStr, now, id)
+		consumed, err := consumeItemTx(ctx, tx, id, todayStr, "missing", now)
 		if err != nil {
 			writeInternalError(w, "inventory apply consume", err)
 			return
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
+		if consumed {
 			consumedCount++
 		}
 	}

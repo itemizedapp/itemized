@@ -17,10 +17,27 @@ import (
 	webpush "github.com/SherClockHolmes/webpush-go"
 )
 
+var nonPublicIPPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),       // "This" network (RFC 1122)
+	netip.MustParsePrefix("100.64.0.0/10"),   // Shared address space / CGNAT / Tailscale (RFC 6598)
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments (RFC 6890)
+	netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1 (RFC 5737)
+	netip.MustParsePrefix("198.18.0.0/15"),   // Benchmarking (RFC 2544)
+	netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2 (RFC 5737)
+	netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3 (RFC 5737)
+	netip.MustParsePrefix("240.0.0.0/4"),     // Reserved (RFC 1112)
+	netip.MustParsePrefix("100::/64"),        // Discard-only (RFC 6666)
+	netip.MustParsePrefix("2001:db8::/32"),   // Documentation (RFC 3849)
+	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64 well-known prefix (RFC 6052)
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // NAT64 local-use prefix (RFC 8215)
+}
+
 // ValidatePublicIP reports whether ip is a public unicast address safe for
 // outbound Web Push delivery. IPv4-mapped IPv6 addresses are unmapped before
 // evaluation so loopback, RFC1918/ULA private, link-local (including cloud
-// metadata 169.254.169.254), unspecified, and multicast addresses are rejected.
+// metadata 169.254.169.254), RFC 6598 shared address space (100.64.0.0/10,
+// e.g. CGNAT/Tailscale), IANA special-purpose non-public ranges, unspecified,
+// and multicast addresses are rejected.
 func ValidatePublicIP(ip net.IP) error {
 	addr, ok := netip.AddrFromSlice(ip)
 	if !ok {
@@ -36,6 +53,11 @@ func ValidatePublicIP(ip net.IP) error {
 		addr.IsMulticast() ||
 		addr.IsUnspecified() {
 		return fmt.Errorf("push endpoint IP %s is not allowed", addr)
+	}
+	for _, prefix := range nonPublicIPPrefixes {
+		if prefix.Contains(addr) {
+			return fmt.Errorf("push endpoint IP %s is not allowed", addr)
+		}
 	}
 	return nil
 }
@@ -140,19 +162,59 @@ func safeWebPushDialContext(ctx context.Context, network, addr string) (net.Conn
 	return nil, lastErr
 }
 
-func newWebPushHTTPClient() *http.Client {
-	var transport *http.Transport
+func cloneDefaultTransport() *http.Transport {
 	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
-		transport = base.Clone()
-	} else {
-		transport = &http.Transport{}
+		return base.Clone()
 	}
-	transport.DialContext = safeWebPushDialContext
+	return &http.Transport{}
+}
+
+// webPushRoundTripper routes direct Web Push requests through directTransport
+// (which validates and dials only public unicast IPs) and routes requests that
+// match an operator-configured proxy through proxyTransport (which can dial a
+// private-IP egress proxy).
+type webPushRoundTripper struct {
+	proxyFunc       func(*http.Request) (*url.URL, error)
+	directTransport *http.Transport
+	proxyTransport  *http.Transport
+}
+
+func (rt *webPushRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if rt.proxyFunc != nil {
+		proxyURL, err := rt.proxyFunc(req)
+		if err != nil {
+			return nil, err
+		}
+		if proxyURL != nil {
+			return rt.proxyTransport.RoundTrip(req)
+		}
+	}
+	return rt.directTransport.RoundTrip(req)
+}
+
+func newWebPushHTTPClientWithProxy(proxyFunc func(*http.Request) (*url.URL, error)) *http.Client {
+	directTransport := cloneDefaultTransport()
+	directTransport.Proxy = nil
+	directTransport.DialContext = safeWebPushDialContext
+
+	proxyTransport := cloneDefaultTransport()
+	proxyTransport.Proxy = proxyFunc
+	proxyDialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	proxyTransport.DialContext = proxyDialer.DialContext
+
 	return &http.Client{
-		Timeout:       15 * time.Second,
-		Transport:     transport,
+		Timeout: 15 * time.Second,
+		Transport: &webPushRoundTripper{
+			proxyFunc:       proxyFunc,
+			directTransport: directTransport,
+			proxyTransport:  proxyTransport,
+		},
 		CheckRedirect: rejectWebPushRedirect,
 	}
+}
+
+func newWebPushHTTPClient() *http.Client {
+	return newWebPushHTTPClientWithProxy(http.ProxyFromEnvironment)
 }
 
 // WebPushChannel delivers notifications via the Web Push protocol (RFC 8291/8292).

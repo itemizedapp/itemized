@@ -42,34 +42,7 @@ func newLoginRateLimiter(limit int, window time.Duration) *loginRateLimiter {
 }
 
 func (l *loginRateLimiter) Allow(key string) bool {
-	if l == nil || key == "" {
-		return true
-	}
-	now := l.nowFunc()
-	cutoff := now.Add(-l.window)
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	if now.Sub(l.lastCleanup) >= l.window {
-		for k, times := range l.entries {
-			kept := pruneTimes(times, cutoff)
-			if len(kept) == 0 {
-				delete(l.entries, k)
-			} else {
-				l.entries[k] = kept
-			}
-		}
-		l.lastCleanup = now
-	}
-
-	kept := pruneTimes(l.entries[key], cutoff)
-	if len(kept) >= l.limit {
-		l.entries[key] = kept
-		return false
-	}
-	l.entries[key] = append(kept, now)
-	return true
+	return l.AllowN(key, 1)
 }
 
 // AllowN charges n tokens against the same window in one atomic check. It is

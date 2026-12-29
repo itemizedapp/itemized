@@ -28,6 +28,8 @@ services:
     environment:
       BASE_URL: https://itemized.example.com
       TRUST_PROXY: "true"
+      # Recommended when behind a reverse proxy (replace with your proxy IP/CIDR):
+      # TRUSTED_PROXIES: "172.18.0.2/32"
       TZ: America/New_York
 ```
 

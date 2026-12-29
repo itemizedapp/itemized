@@ -23,6 +23,8 @@ docker run -d \
   ghcr.io/itemizedapp/itemized:latest
 ```
 
+When running behind a reverse proxy and port `8080` is reachable on the LAN, also pass `-e TRUSTED_PROXIES=<proxy-ip>/32` (for example `172.18.0.2/32`) so only your proxy's forwarding headers are trusted.
+
 ## Verify
 
 ```bash

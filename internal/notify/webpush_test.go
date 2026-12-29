@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -44,7 +45,7 @@ func TestValidateWebPushEndpoint(t *testing.T) {
 		"https://fcm.googleapis.com/fcm/send/abc123",
 		"https://web.push.apple.com/sub/xyz",
 		"https://updates.push.services.mozilla.com/wpush/v2/token",
-		"https://198.51.100.10:8443/push",
+		"https://93.184.216.34:8443/push",
 	}
 	for _, ep := range valid {
 		got, err := ValidateWebPushEndpoint(ep)
@@ -70,6 +71,14 @@ func TestValidateWebPushEndpoint(t *testing.T) {
 		"https://192.168.1.10/push",
 		"https://172.16.0.1/push",
 		"https://169.254.169.254/latest/meta-data",
+		"https://100.64.0.1/push",
+		"https://100.100.100.100/push",
+		"https://[::ffff:100.64.0.1]/push",
+		"https://192.0.2.1/push",
+		"https://198.18.0.1/push",
+		"https://198.51.100.10:8443/push",
+		"https://203.0.113.5/push",
+		"https://240.0.0.1/push",
 		"https://[::1]/push",
 		"https://[::ffff:127.0.0.1]/push",
 		"https://[::ffff:169.254.169.254]/push",
@@ -77,6 +86,9 @@ func TestValidateWebPushEndpoint(t *testing.T) {
 		"https://224.0.0.1/push",
 		"https://[fc00::1]/push",
 		"https://[fe80::1]/push",
+		"https://[100::1]/push",
+		"https://[2001:db8::1]/push",
+		"https://[64:ff9b::10.0.0.1]/push",
 		"https://user:pass@fcm.googleapis.com/push",
 		"https://fcm.googleapis.com/push#frag",
 		"https://fcm.googleapis.com:99999/push",
@@ -119,6 +131,12 @@ func TestSafeWebPushDialContextBlocksNonPublicIPs(t *testing.T) {
 		"169.254.169.254:80",
 		"10.0.0.1:443",
 		"192.168.1.1:443",
+		"100.64.0.1:443",
+		"100.100.100.100:443",
+		"[::ffff:100.64.0.1]:443",
+		"198.18.0.1:443",
+		"[2001:db8::1]:443",
+		"[64:ff9b::10.0.0.1]:443",
 		"[::1]:443",
 		"[::ffff:127.0.0.1]:443",
 		"[::ffff:169.254.169.254]:443",
@@ -272,4 +290,138 @@ func TestWebPushChannelSanitizesNon2xxErrorBody(t *testing.T) {
 	if strings.Contains(*summaries[0].LastError, secretBody) {
 		t.Fatalf("LastError leaked upstream response body: %q", *summaries[0].LastError)
 	}
+}
+
+func TestWebPushHTTPClientProxyRouting(t *testing.T) {
+	t.Run("direct mode blocks CGNAT and loopback", func(t *testing.T) {
+		client := newWebPushHTTPClientWithProxy(func(*http.Request) (*url.URL, error) {
+			return nil, nil
+		})
+		for _, target := range []string{"http://100.64.0.1/push", "http://127.0.0.1:1/push"} {
+			req, err := http.NewRequest(http.MethodPost, target, nil)
+			if err != nil {
+				t.Fatalf("new request: %v", err)
+			}
+			resp, err := client.Do(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "not allowed") {
+				t.Fatalf("direct Do(%q) err = %v, want error containing 'not allowed'", target, err)
+			}
+		}
+	})
+
+	t.Run("proxied HTTP request dials private-IP proxy", func(t *testing.T) {
+		var seenTarget atomic.Value
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seenTarget.Store(r.URL.String())
+			w.WriteHeader(http.StatusCreated)
+		}))
+		t.Cleanup(proxy.Close)
+
+		proxyURL, err := url.Parse(proxy.URL)
+		if err != nil {
+			t.Fatalf("parse proxy url: %v", err)
+		}
+		client := newWebPushHTTPClientWithProxy(func(*http.Request) (*url.URL, error) {
+			return proxyURL, nil
+		})
+
+		req, err := http.NewRequest(http.MethodPost, "http://push.example.test/send", nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("proxied HTTP Do failed: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusCreated)
+		}
+		if got, _ := seenTarget.Load().(string); got != "http://push.example.test/send" {
+			t.Fatalf("proxy saw URL %q, want %q", got, "http://push.example.test/send")
+		}
+	})
+
+	t.Run("proxied HTTPS CONNECT dials private-IP proxy", func(t *testing.T) {
+		var connectHit atomic.Bool
+		var connectHost atomic.Value
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodConnect {
+				connectHit.Store(true)
+				connectHost.Store(r.Host)
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+		}))
+		t.Cleanup(proxy.Close)
+
+		proxyURL, err := url.Parse(proxy.URL)
+		if err != nil {
+			t.Fatalf("parse proxy url: %v", err)
+		}
+		client := newWebPushHTTPClientWithProxy(func(*http.Request) (*url.URL, error) {
+			return proxyURL, nil
+		})
+
+		req, err := http.NewRequest(http.MethodPost, "https://fcm.googleapis.com/fcm/send/test", nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		resp, err := client.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if err == nil {
+			t.Fatalf("expected error from 502 CONNECT response, got nil")
+		}
+		if strings.Contains(err.Error(), "not allowed") {
+			t.Fatalf("proxy dial was unexpectedly rejected by ValidatePublicIP: %v", err)
+		}
+		if !connectHit.Load() {
+			t.Fatalf("expected proxy to receive HTTP CONNECT request")
+		}
+		if got, _ := connectHost.Load().(string); got != "fcm.googleapis.com:443" {
+			t.Fatalf("CONNECT host = %q, want %q", got, "fcm.googleapis.com:443")
+		}
+	})
+
+	t.Run("redirect over proxy is rejected", func(t *testing.T) {
+		var secondHit atomic.Bool
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "secret") {
+				secondHit.Store(true)
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			http.Redirect(w, r, "http://push.example.test/secret", http.StatusFound)
+		}))
+		t.Cleanup(proxy.Close)
+
+		proxyURL, err := url.Parse(proxy.URL)
+		if err != nil {
+			t.Fatalf("parse proxy url: %v", err)
+		}
+		client := newWebPushHTTPClientWithProxy(func(*http.Request) (*url.URL, error) {
+			return proxyURL, nil
+		})
+
+		req, err := http.NewRequest(http.MethodPost, "http://push.example.test/start", nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		resp, err := client.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "web push redirects are not allowed") {
+			t.Fatalf("redirect err = %v, want 'web push redirects are not allowed'", err)
+		}
+		if secondHit.Load() {
+			t.Fatalf("redirect target was contacted over proxy")
+		}
+	})
 }

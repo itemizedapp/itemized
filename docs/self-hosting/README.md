@@ -35,7 +35,7 @@ Itemized ships as a single Go binary with an embedded React SPA and a single SQL
 
 > **Important**: Modern mobile browsers (including iOS Safari and Chrome/Firefox on iOS) disable camera access (`navigator.mediaDevices`) on plain `http://` LAN URLs. Serve itemized over **HTTPS** to use live camera barcode scanning on phones.
 
-Set `TRUST_PROXY=true` and `BASE_URL=https://itemized.example.com` whenever running behind a reverse proxy. `BASE_URL` is authoritative: it overrides the Base URL stored in Settings (the Settings field becomes read-only), so container environment changes take effect on the next restart.
+Set `TRUST_PROXY=true`, `TRUSTED_PROXIES=<proxy-ip-or-cidr>` (for example `127.0.0.1/32` or `172.18.0.2/32`), and `BASE_URL=https://itemized.example.com` whenever running behind a reverse proxy. `TRUST_PROXY=true` alone trusts forwarding headers from any private or loopback peer, so if port `8080` is reachable directly on the LAN a client can still spoof `X-Forwarded-For` to bypass per-IP rate limiting; setting `TRUSTED_PROXIES` restricts header trust strictly to your proxy. `BASE_URL` is authoritative: it overrides the Base URL stored in Settings (the Settings field becomes read-only), so container environment changes take effect on the next restart.
 
 ### Caddy
 
@@ -190,6 +190,7 @@ Standalone instances check `https://updates.itemizedapp.com/latest.json` once ev
 
 - Serve itemized exclusively over HTTPS behind a reverse proxy.
 - Set `TRUST_PROXY=true` only when a trusted reverse proxy sets `X-Forwarded-For` / `X-Real-IP`. Without `TRUSTED_PROXIES`, itemized trusts forwarding headers only from private or loopback peers and uses the rightmost valid `X-Forwarded-For` hop (single-hop proxy). For multi-hop proxy chains (such as Cloudflare -> Caddy/nginx) or deployments reachable directly on the LAN alongside a proxy, set `TRUSTED_PROXIES` to the comma-separated proxy IP/CIDR list.
+- If you configure `HTTPS_PROXY` or `HTTP_PROXY` for outbound Web Push notifications, that egress proxy performs target DNS resolution and TCP dialing, so configure private-network egress ACLs on the proxy itself. Itemized still validates push URLs and blocks redirects.
 - Run the container as a non-root `PUID`/`PGID` (default `1000:1000`; `99:100` on Unraid).
 - Restrict LAN/firewall access if itemized does not need to be exposed to the public internet (e.g., use Tailscale or VPN).
 - Consider enabling [OIDC SSO](../configure/accounts-and-sso.md) with `OIDC_FORCE=true` if you already run an identity provider.

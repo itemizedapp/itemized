@@ -27,6 +27,7 @@ DB_PATH=/var/lib/itemized/itemized.db \
 PORT=8080 \
 BASE_URL=https://itemized.example.com \
 TRUST_PROXY=true \
+TRUSTED_PROXIES=127.0.0.1/32 \
 ./itemized
 ```
 
@@ -44,6 +45,8 @@ Environment=PORT=8080
 Environment=DB_PATH=/var/lib/itemized/itemized.db
 Environment=BASE_URL=https://itemized.example.com
 Environment=TRUST_PROXY=true
+# Recommended when behind a reverse proxy (replace with your proxy IP/CIDR):
+# Environment=TRUSTED_PROXIES=127.0.0.1/32
 ExecStart=/usr/local/bin/itemized
 Restart=on-failure
 

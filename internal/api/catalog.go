@@ -557,10 +557,7 @@ func (s *Server) populateProductStats(ctx context.Context, products []Product, c
 		WHERE i.consumed_on_date IS NULL
 		ORDER BY
 			i.product_id ASC,
-			CASE WHEN p.disable_due_date != 0 OR i.due_on_date IS NULL OR i.due_on_date = '' THEN 1 ELSE 0 END ASC,
-			CASE WHEN p.disable_due_date != 0 THEN '' ELSE COALESCE(i.due_on_date, '') END ASC,
-			i.id ASC
-	`)
+			` + itemDueDateOrderExpr)
 	if err != nil {
 		return nil, err
 	}
