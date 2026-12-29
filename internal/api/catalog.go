@@ -2299,7 +2299,7 @@ func (s *Server) handleReclassifySuggest(w http.ResponseWriter, r *http.Request)
 	// single call cannot fan out into unbounded paid work in demo mode.
 	if s.DemoMode && s.DemoLLMLimiter != nil {
 		batches := (len(ids) + llm.MaxReclassifyBatchSize - 1) / llm.MaxReclassifyBatchSize
-		if !s.DemoLLMLimiter.AllowN("ip:"+clientIP(r, s.TrustProxy), batches) {
+		if !s.DemoLLMLimiter.AllowN("ip:"+s.clientIP(r), batches) {
 			writeError(w, http.StatusTooManyRequests, "LLM rate limit exceeded (5 per minute in demo mode)")
 			return
 		}

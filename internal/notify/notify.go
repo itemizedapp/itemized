@@ -247,6 +247,9 @@ type Store struct {
 	// DefaultTimezone is the configured instance timezone used when the
 	// household has not persisted a settings.timezone override.
 	DefaultTimezone *time.Location
+	// AllowInsecureEndpointsForTest disables strict public-HTTPS validation
+	// for unit tests backed by httptest.NewServer. Never set in production.
+	AllowInsecureEndpointsForTest bool
 }
 
 // NewStore creates a Store backed by conn.
@@ -517,8 +520,16 @@ func (s *Store) UpsertWebPushTarget(ctx context.Context, userID int64, label str
 	if cfg.Endpoint == "" || cfg.P256DH == "" || cfg.Auth == "" {
 		return TargetSummary{}, fmt.Errorf("%w: endpoint, p256dh, and auth are required", ErrInvalidTarget)
 	}
-	if !strings.HasPrefix(cfg.Endpoint, "https://") && !strings.HasPrefix(cfg.Endpoint, "http://127.0.0.1") && !strings.HasPrefix(cfg.Endpoint, "http://localhost") {
-		return TargetSummary{}, fmt.Errorf("%w: endpoint must use https", ErrInvalidTarget)
+	if s.AllowInsecureEndpointsForTest {
+		if _, err := validateTestWebPushEndpoint(cfg.Endpoint); err != nil {
+			return TargetSummary{}, fmt.Errorf("%w: %v", ErrInvalidTarget, err)
+		}
+	} else {
+		cleanEndpoint, err := ValidateWebPushEndpoint(cfg.Endpoint)
+		if err != nil {
+			return TargetSummary{}, fmt.Errorf("%w: %v", ErrInvalidTarget, err)
+		}
+		cfg.Endpoint = cleanEndpoint
 	}
 	if len(label) > 100 {
 		label = label[:100]

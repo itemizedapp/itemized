@@ -242,6 +242,22 @@ func TestNotificationsAPIFlow(t *testing.T) {
 	if testResp.StatusCode != http.StatusOK || testOut.Sent != 1 || stub.sent != 1 {
 		t.Fatalf("unexpected test notification result: status=%d out=%+v stub=%d", testResp.StatusCode, testOut, stub.sent)
 	}
+
+	// Unsafe / spoofed push endpoints are rejected with 422
+	for _, badEndpoint := range []string{
+		"http://127.0.0.1.evil.com/push",
+		"http://localhost:8080/push",
+		"http://127.0.0.1/push",
+		"https://169.254.169.254/latest/meta-data",
+		"https://10.0.0.1/push",
+		"https://[::ffff:127.0.0.1]/push",
+	} {
+		badResp := doReq("POST", "/api/notifications/targets", `{"channel":"web_push","label":"Bad","endpoint":"`+badEndpoint+`","p256dh":"pub","auth":"sec"}`, memberCookies)
+		_ = badResp.Body.Close()
+		if badResp.StatusCode != http.StatusUnprocessableEntity {
+			t.Fatalf("POST /api/notifications/targets with %q expected 422, got %d", badEndpoint, badResp.StatusCode)
+		}
+	}
 }
 
 func TestNotificationsBlockedInDemoMode(t *testing.T) {

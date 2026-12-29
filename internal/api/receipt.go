@@ -77,7 +77,7 @@ func (s *Server) handleMatchReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.DemoMode && s.DemoLLMLimiter != nil {
-		if !s.DemoLLMLimiter.Allow("ip:" + clientIP(r, s.TrustProxy)) {
+		if !s.DemoLLMLimiter.Allow("ip:" + s.clientIP(r)) {
 			writeError(w, http.StatusTooManyRequests, "LLM rate limit exceeded (5 per minute in demo mode)")
 			return
 		}

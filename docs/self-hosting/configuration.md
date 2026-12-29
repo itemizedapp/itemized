@@ -28,6 +28,7 @@ Settings marked **Editable in UI** can be changed anytime under the **Admin** pa
 | `PGID` | `1000` | `100` | No | [Unraid Community Apps](unraid.md) |
 | `BASE_URL` | *(request host)* | `https://itemized.example.com` | Only when unset | [Reverse proxy and TLS](README.md#3-reverse-proxy-and-tls) |
 | `TRUST_PROXY` | `false` | `true` | No | [Reverse proxy and TLS](README.md#3-reverse-proxy-and-tls) |
+| `TRUSTED_PROXIES` | *(empty)* | `172.18.0.2/32,10.0.0.10/32` | No | [Reverse proxy and TLS](README.md#3-reverse-proxy-and-tls) |
 | `BASE_PATH` | `/` | `/itemized` | No | [Subpath and Home Assistant Ingress](README.md#subpath-and-home-assistant-ingress) |
 | `TRUST_INGRESS_HEADER` | `false` | `true` | No | [Subpath and Home Assistant Ingress](README.md#subpath-and-home-assistant-ingress) |
 | `AUTH_MODE` | `local` | `home_assistant` | No | [Home Assistant mode](README.md#home-assistant-mode) |
@@ -60,5 +61,7 @@ Settings marked **Editable in UI** can be changed anytime under the **Admin** pa
 When `DEMO_MODE=true`, LLM configuration is read exclusively from the `LLM_*` environment variables; any `llm_*` values stored in the database are ignored, and visitors cannot change these settings through the UI or `PATCH /api/settings`. `LLM_API_KEY` is never returned by the API, `LLM_BASE_URL` is redacted to an empty string in demo mode, and AI endpoints share a 5-requests-per-minute per-IP rate limit. Leaving `LLM_PROVIDER` unset keeps all LLM features disabled.
 
 `BASE_URL` must be a stable public URL, never a rotating `/api/hassio_ingress/<token>` address. Itemized rejects Base URL values containing `/api/hassio_ingress/`, and an automatic migration removes such values previously saved in Settings.
+
+`TRUSTED_PROXIES` accepts an optional comma-separated list of reverse-proxy IP addresses or CIDR prefixes used to verify the direct TCP peer and peel trusted `X-Forwarded-For` hops for rate limiting. Invalid entries fail fast on startup. When `TRUSTED_PROXIES` is unset and `TRUST_PROXY=true`, itemized trusts forwarding headers only from private or loopback peers and uses the rightmost valid `X-Forwarded-For` IP (single-hop proxy default).
 
 `AUTH_MODE=home_assistant` is an opt-in deployment mode for the `itemized-ha-app` add-on. It trusts `X-Remote-User-*` and `X-Ingress-Path` only from the direct peers in `HA_TRUSTED_PROXIES`, accepts only `itm_...` Personal API Tokens as Bearer credentials, and honors `X-Forwarded-Proto`/`X-Forwarded-Host` for QR/base URLs only from those trusted peers. It disables local/OIDC sign-in and user management, and derives QR label URLs from `HA_APP_SLUG`. Leave `AUTH_MODE` unset or `local` for every other deployment.

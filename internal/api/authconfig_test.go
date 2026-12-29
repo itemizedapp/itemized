@@ -40,3 +40,30 @@ func TestParseHAConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestParseOptionalTrustedProxies(t *testing.T) {
+	prefixes, err := ParseOptionalTrustedProxies("")
+	if err != nil {
+		t.Fatalf("empty: %v", err)
+	}
+	if prefixes != nil {
+		t.Fatalf("expected nil for empty input, got %v", prefixes)
+	}
+
+	prefixes, err = ParseOptionalTrustedProxies("172.18.0.2, 10.0.0.0/8, 2001:db8::1")
+	if err != nil {
+		t.Fatalf("valid list: %v", err)
+	}
+	if len(prefixes) != 3 {
+		t.Fatalf("expected 3 prefixes, got %d: %v", len(prefixes), prefixes)
+	}
+	if prefixes[0].String() != "172.18.0.2/32" || prefixes[1].String() != "10.0.0.0/8" || prefixes[2].String() != "2001:db8::1/128" {
+		t.Fatalf("unexpected prefixes: %v", prefixes)
+	}
+
+	for _, bad := range []string{"not-a-cidr", " , , "} {
+		if _, err := ParseOptionalTrustedProxies(bad); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
+	}
+}

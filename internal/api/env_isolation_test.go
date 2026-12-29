@@ -20,6 +20,7 @@ func TestDisableEnvFallbackIsolation(t *testing.T) {
 	t.Setenv("LLM_PROVIDER", "openai")
 	t.Setenv("LLM_API_KEY", "env-secret")
 	t.Setenv("TRUST_PROXY", "true")
+	t.Setenv("TRUSTED_PROXIES", "10.0.0.1/32")
 
 	conn, err := db.Open(":memory:")
 	if err != nil {
@@ -56,6 +57,9 @@ func TestDisableEnvFallbackIsolation(t *testing.T) {
 	}
 	if srv.TrustProxy {
 		t.Fatalf("TRUST_PROXY env leaked into isolated server")
+	}
+	if len(srv.TrustedProxies) != 0 {
+		t.Fatalf("TRUSTED_PROXIES env leaked into isolated server: %v", srv.TrustedProxies)
 	}
 
 	// Differing base_url updates are rejected with 409.

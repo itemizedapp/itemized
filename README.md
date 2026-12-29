@@ -172,6 +172,7 @@ See [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls)
 | `PGID` | `1000` | `100` | No | [Unraid Community Apps](docs/self-hosting/unraid.md) |
 | `BASE_URL` | *(request host)* | `https://itemized.example.com` | Only when unset | [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls) |
 | `TRUST_PROXY` | `false` | `true` | No | [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls) |
+| `TRUSTED_PROXIES` | *(empty)* | `172.18.0.2/32,10.0.0.10/32` | No | [Reverse proxy and TLS](docs/self-hosting/README.md#3-reverse-proxy-and-tls) |
 | `BASE_PATH` | `/` | `/itemized` | No | [Subpath and Home Assistant Ingress](docs/self-hosting/README.md#subpath-and-home-assistant-ingress) |
 | `TRUST_INGRESS_HEADER` | `false` | `true` | No | [Subpath and Home Assistant Ingress](docs/self-hosting/README.md#subpath-and-home-assistant-ingress) |
 | `AUTH_MODE` | `local` | `home_assistant` | No | [Home Assistant mode](docs/self-hosting/README.md#home-assistant-mode) |

@@ -72,6 +72,11 @@ func main() {
 	}
 	srv.BasePath = basePath
 	srv.TrustIngressHeader = strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_INGRESS_HEADER")), "true")
+	trustedProxies, err := api.ParseOptionalTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
+	if err != nil {
+		log.Fatalf("invalid TRUSTED_PROXIES configuration: %v", err)
+	}
+	srv.TrustedProxies = trustedProxies
 	haConfig, err := api.ParseHAConfig(os.Getenv("AUTH_MODE"), os.Getenv("HA_TRUSTED_PROXIES"), os.Getenv("HA_APP_SLUG"))
 	if err != nil {
 		log.Fatalf("invalid Home Assistant auth configuration: %v", err)

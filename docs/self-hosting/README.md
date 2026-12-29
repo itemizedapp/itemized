@@ -189,7 +189,7 @@ Standalone instances check `https://updates.itemizedapp.com/latest.json` once ev
 ## 7. Hardening
 
 - Serve itemized exclusively over HTTPS behind a reverse proxy.
-- Set `TRUST_PROXY=true` only when a trusted reverse proxy sets `X-Forwarded-For` / `X-Real-IP`.
+- Set `TRUST_PROXY=true` only when a trusted reverse proxy sets `X-Forwarded-For` / `X-Real-IP`. Without `TRUSTED_PROXIES`, itemized trusts forwarding headers only from private or loopback peers and uses the rightmost valid `X-Forwarded-For` hop (single-hop proxy). For multi-hop proxy chains (such as Cloudflare -> Caddy/nginx) or deployments reachable directly on the LAN alongside a proxy, set `TRUSTED_PROXIES` to the comma-separated proxy IP/CIDR list.
 - Run the container as a non-root `PUID`/`PGID` (default `1000:1000`; `99:100` on Unraid).
 - Restrict LAN/firewall access if itemized does not need to be exposed to the public internet (e.g., use Tailscale or VPN).
 - Consider enabling [OIDC SSO](../configure/accounts-and-sso.md) with `OIDC_FORCE=true` if you already run an identity provider.

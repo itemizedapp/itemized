@@ -47,4 +47,4 @@ Areas of particular interest include:
 Please note:
 
 - **Demo Mode (`DEMO_MODE=true`)** intentionally bypasses authentication as a demo admin and resets sample data periodically; unauthenticated access in demo mode is expected behavior.
-- **Reverse Proxy Configuration:** Only enable `TRUST_PROXY=true` when itemized is deployed behind a trusted reverse proxy that strips or overwrites `X-Forwarded-For` and `X-Real-IP` headers.
+- **Reverse Proxy Configuration:** Only enable `TRUST_PROXY=true` when itemized is deployed behind a trusted reverse proxy that strips or overwrites `X-Forwarded-For` and `X-Real-IP` headers. For multi-hop proxy chains or deployments also reachable directly on the LAN, configure `TRUSTED_PROXIES` with the exact comma-separated IP addresses or CIDRs of your trusted proxies so rate limits cannot be bypassed with spoofed forwarding headers.

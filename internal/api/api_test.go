@@ -984,6 +984,95 @@ func TestSecuritySessionRevocationAndLoginRateLimiting(t *testing.T) {
 	if code := sendLogin("10.0.0.2:443", "198.51.100.22", "victim@home.local"); code != http.StatusTooManyRequests {
 		t.Fatalf("email attempt 3 expected 429, got %d", code)
 	}
+
+	// LAN client behind a single appending proxy cannot spoof public XFF when TRUST_PROXY=true
+	srv.LoginLimiter = newLoginRateLimiter(2, 60*1e9)
+	if code := sendLogin("10.0.0.2:443", "198.51.100.1, 192.168.1.50", "lan1@home.local"); code != http.StatusUnauthorized {
+		t.Fatalf("lan spoof 1 expected 401, got %d", code)
+	}
+	if code := sendLogin("10.0.0.2:443", "198.51.100.2, 192.168.1.50", "lan2@home.local"); code != http.StatusUnauthorized {
+		t.Fatalf("lan spoof 2 expected 401, got %d", code)
+	}
+	if code := sendLogin("10.0.0.2:443", "198.51.100.3, 192.168.1.50", "lan3@home.local"); code != http.StatusTooManyRequests {
+		t.Fatalf("lan spoof 3 expected 429, got %d", code)
+	}
+
+	// With TRUSTED_PROXIES set, an untrusted direct LAN peer cannot spoof XFF
+	trusted, err := ParseOptionalTrustedProxies("172.18.0.2/32")
+	if err != nil {
+		t.Fatalf("parse trusted proxies: %v", err)
+	}
+	srv.TrustedProxies = trusted
+	srv.LoginLimiter = newLoginRateLimiter(2, 60*1e9)
+	if code := sendLogin("192.168.1.99:1234", "198.51.100.31", "d1@home.local"); code != http.StatusUnauthorized {
+		t.Fatalf("untrusted lan 1 expected 401, got %d", code)
+	}
+	if code := sendLogin("192.168.1.99:1234", "198.51.100.32", "d2@home.local"); code != http.StatusUnauthorized {
+		t.Fatalf("untrusted lan 2 expected 401, got %d", code)
+	}
+	if code := sendLogin("192.168.1.99:1234", "198.51.100.33", "d3@home.local"); code != http.StatusTooManyRequests {
+		t.Fatalf("untrusted lan 3 expected 429, got %d", code)
+	}
+}
+
+func TestSecurityHeadersAndSPACSP(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	spaHTML := `<!doctype html><html><head><script src="./theme-init.js"></script></head><body>itemized-spa</body></html>`
+	srv := NewServer(conn, fstest.MapFS{
+		"index.html":    {Data: []byte(spaHTML)},
+		"theme-init.js": {Data: []byte("/* theme */")},
+	})
+	srv.BasePath = "/itemized"
+	srv.TrustIngressHeader = true
+	h := srv.Handler()
+
+	checkBaseline := func(t *testing.T, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+		}
+		if got := rec.Header().Get("Referrer-Policy"); got != "strict-origin-when-cross-origin" {
+			t.Errorf("Referrer-Policy = %q, want strict-origin-when-cross-origin", got)
+		}
+		if got := rec.Header().Get("X-Frame-Options"); got != "SAMEORIGIN" {
+			t.Errorf("X-Frame-Options = %q, want SAMEORIGIN", got)
+		}
+	}
+
+	// Health endpoint gets baseline headers
+	upRec := httptest.NewRecorder()
+	h.ServeHTTP(upRec, httptest.NewRequest(http.MethodGet, "/up", nil))
+	checkBaseline(t, upRec)
+
+	// Subpath SPA shell gets CSP (no script unsafe-inline) and rewritten theme-init.js
+	spaRec := httptest.NewRecorder()
+	h.ServeHTTP(spaRec, httptest.NewRequest(http.MethodGet, "/itemized/", nil))
+	checkBaseline(t, spaRec)
+	csp := spaRec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "frame-ancestors 'self'") || !strings.Contains(csp, "'wasm-unsafe-eval'") {
+		t.Fatalf("unexpected SPA CSP: %q", csp)
+	}
+	if strings.Contains(csp, "script-src 'self' 'unsafe-inline'") || !strings.Contains(csp, "script-src 'self' 'wasm-unsafe-eval'") {
+		t.Fatalf("script-src should allow wasm-unsafe-eval without unsafe-inline: %q", csp)
+	}
+	if !strings.Contains(spaRec.Body.String(), `src="/itemized/theme-init.js"`) {
+		t.Fatalf("expected rewritten theme-init.js src, got: %s", spaRec.Body.String())
+	}
+
+	// Trusted ingress prefix rewrites theme-init.js and preserves CSP
+	ingReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	ingReq.Header.Set("X-Ingress-Path", "/api/hassio_ingress/tok123")
+	ingRec := httptest.NewRecorder()
+	h.ServeHTTP(ingRec, ingReq)
+	checkBaseline(t, ingRec)
+	if !strings.Contains(ingRec.Body.String(), `src="/api/hassio_ingress/tok123/theme-init.js"`) {
+		t.Fatalf("expected ingress-rewritten theme-init.js src, got: %s", ingRec.Body.String())
+	}
 }
 
 func TestSecurityBodyLimitAndQuantityCaps(t *testing.T) {

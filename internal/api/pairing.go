@@ -371,8 +371,10 @@ func (ps *pairingStore) Poll(pollSecret string) (pairingPollResult, error) {
 }
 
 func (s *Server) pairingRateLimitIP(r *http.Request) string {
-	trustForwarded := s.TrustProxy && (!s.isHomeAssistantMode() || s.peerTrustedByHA(r))
-	return clientIP(r, trustForwarded)
+	if s.isHomeAssistantMode() && !s.peerTrustedByHA(r) {
+		return clientIP(r, false, nil)
+	}
+	return s.clientIP(r)
 }
 
 func (s *Server) handleStartPairing(w http.ResponseWriter, r *http.Request) {

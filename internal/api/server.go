@@ -42,6 +42,8 @@ const (
 
 	defaultAuditIntervalDays = 90
 	maxAuditIntervalDays     = 3650
+
+	spaContentSecurityPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
 )
 
 type Server struct {
@@ -73,6 +75,7 @@ type Server struct {
 	DisableNetworkPrinters bool
 	BasePath               string
 	TrustIngressHeader     bool
+	TrustedProxies         []netip.Prefix
 	AuthMode               string
 	HATrustedProxies       []netip.Prefix
 	HAAppSlug              string
@@ -318,11 +321,28 @@ func (s *Server) Handler() http.Handler {
 		allowIngressPeer = s.peerTrustedByHA
 	}
 
+	var h http.Handler = mux
 	if s.DemoMode && s.DemoManager != nil {
-		return basepath.MiddlewareWithTrust(s.demoResetMiddleware(mux), s.BasePath, s.TrustIngressHeader, allowIngressPeer)
+		h = s.demoResetMiddleware(mux)
 	}
 
-	return basepath.MiddlewareWithTrust(mux, s.BasePath, s.TrustIngressHeader, allowIngressPeer)
+	return securityHeadersMiddleware(basepath.MiddlewareWithTrust(h, s.BasePath, s.TrustIngressHeader, allowIngressPeer))
+}
+
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		if h.Get("X-Content-Type-Options") == "" {
+			h.Set("X-Content-Type-Options", "nosniff")
+		}
+		if h.Get("Referrer-Policy") == "" {
+			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		}
+		if h.Get("X-Frame-Options") == "" {
+			h.Set("X-Frame-Options", "SAMEORIGIN")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) demoResetMiddleware(next http.Handler) http.Handler {
@@ -412,6 +432,7 @@ func (s *Server) spaHandler() http.Handler {
 		}
 		shell := s.transformSPAShell(string(indexBytes), basepath.BasePathFromContext(r.Context()))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", spaContentSecurityPolicy)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Vary", "X-Ingress-Path")
 		_, _ = w.Write([]byte(shell))
@@ -959,7 +980,7 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	raw, _, err := s.Auth.CreateSession(r.Context(), user.ID, auth.SessionKindCookie, r.UserAgent(), clientIP(r, s.TrustProxy), auth.DefaultSessionTTL)
+	raw, _, err := s.Auth.CreateSession(r.Context(), user.ID, auth.SessionKindCookie, r.UserAgent(), s.clientIP(r), auth.DefaultSessionTTL)
 	if err != nil {
 		writeInternalError(w, "setup create session", err)
 		return
@@ -981,7 +1002,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "local password login is disabled; sign in with OIDC")
 		return
 	}
-	ip := clientIP(r, s.TrustProxy)
+	ip := s.clientIP(r)
 	if s.LoginLimiter != nil && !s.LoginLimiter.Allow("ip:"+ip) {
 		writeError(w, http.StatusTooManyRequests, "too many login attempts, please try again later")
 		return
@@ -1109,7 +1130,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if userRes.RoleDemotionSkipped {
 		log.Printf("oidc: skipped demoting last admin user %s (not in admin group %q)", user.Email, strings.TrimSpace(cfg.AdminGroup))
 	}
-	raw, _, err := s.Auth.CreateSession(r.Context(), user.ID, res.SessionKind, r.UserAgent(), clientIP(r, s.TrustProxy), auth.DefaultSessionTTL)
+	raw, _, err := s.Auth.CreateSession(r.Context(), user.ID, res.SessionKind, r.UserAgent(), s.clientIP(r), auth.DefaultSessionTTL)
 	if err != nil {
 		writeInternalError(w, "oidc create session", err)
 		return

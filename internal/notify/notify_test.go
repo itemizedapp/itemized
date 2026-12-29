@@ -234,6 +234,7 @@ func TestGetBaseURLIsolationForEmbeddedStores(t *testing.T) {
 func TestGetBaseURLPrefersEnvForVAPIDSubscriber(t *testing.T) {
 	conn, u1, _ := openTestDB(t)
 	store := notify.NewStore(conn)
+	store.AllowInsecureEndpointsForTest = true
 	ctx := context.Background()
 
 	t.Setenv("BASE_URL", "https://pantry.example.com/")
@@ -265,6 +266,7 @@ func TestGetBaseURLPrefersEnvForVAPIDSubscriber(t *testing.T) {
 
 	ch := notify.NewWebPushChannel(store)
 	ch.HTTPClient = ts.Client()
+	ch.AllowInsecureEndpointsForTest = true
 	if err := ch.Send(ctx, targets[0], notify.Message{
 		Topic: notify.TopicTest, Title: "Test", Body: "Hello", URL: "/",
 	}); err != nil {
@@ -443,6 +445,7 @@ func TestTargetsUpsertIdempotencyAndUserScoping(t *testing.T) {
 func TestWebPushChannelAndDispatcherPruning(t *testing.T) {
 	conn, u1, _ := openTestDB(t)
 	store := notify.NewStore(conn)
+	store.AllowInsecureEndpointsForTest = true
 	ctx := context.Background()
 
 	var mu sync.Mutex
@@ -485,6 +488,7 @@ func TestWebPushChannelAndDispatcherPruning(t *testing.T) {
 
 	ch := notify.NewWebPushChannel(store)
 	ch.HTTPClient = ts.Client()
+	ch.AllowInsecureEndpointsForTest = true
 	disp := notify.NewDispatcher(store, ch)
 
 	res, err := disp.SendToUser(ctx, u1, notify.Message{

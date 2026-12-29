@@ -13,19 +13,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
     <link rel="manifest" href="./manifest.json" />
     <title>itemized</title>
-    <script>
-      (function () {
-        try {
-          var pref = localStorage.getItem("itemized_theme") || "system";
-          var isDark =
-            pref === "dark" ||
-            (pref !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-          document.documentElement.classList.toggle("dark", isDark);
-          var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute("content", isDark ? "#0f172a" : "#ffffff");
-        } catch (e) {}
-      })();
-    </script>
+    <script src="./theme-init.js"></script>
   </head>
   <body class="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100 antialiased">
     <div id="root"></div>

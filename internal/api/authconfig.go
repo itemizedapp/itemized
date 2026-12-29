@@ -64,16 +64,9 @@ func ParseHAAppSlug(raw string) (string, error) {
 	return slug, nil
 }
 
-// ParseTrustedProxies parses a comma-separated list of CIDR prefixes or bare
-// IP addresses. A bare IPv4 address becomes a /32 and a bare IPv6 address a
-// /128.
-func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
-	value := strings.TrimSpace(raw)
-	if value == "" {
-		value = DefaultHATrustedProxies
-	}
+func parseCIDRList(envName, raw string) ([]netip.Prefix, error) {
 	var prefixes []netip.Prefix
-	for _, part := range strings.Split(value, ",") {
+	for _, part := range strings.Split(raw, ",") {
 		entry := strings.TrimSpace(part)
 		if entry == "" {
 			continue
@@ -84,15 +77,37 @@ func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
 		}
 		addr, err := netip.ParseAddr(entry)
 		if err != nil {
-			return nil, fmt.Errorf("invalid HA_TRUSTED_PROXIES entry %q: %v", entry, err)
+			return nil, fmt.Errorf("invalid %s entry %q: %v", envName, entry, err)
 		}
 		addr = addr.Unmap()
 		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
 	}
 	if len(prefixes) == 0 {
-		return nil, fmt.Errorf("invalid HA_TRUSTED_PROXIES %q: no entries", raw)
+		return nil, fmt.Errorf("invalid %s %q: no entries", envName, raw)
 	}
 	return prefixes, nil
+}
+
+// ParseTrustedProxies parses a comma-separated list of CIDR prefixes or bare
+// IP addresses for HA_TRUSTED_PROXIES, defaulting empty input to
+// DefaultHATrustedProxies. A bare IPv4 address becomes a /32 and a bare IPv6
+// address a /128.
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		value = DefaultHATrustedProxies
+	}
+	return parseCIDRList("HA_TRUSTED_PROXIES", value)
+}
+
+// ParseOptionalTrustedProxies parses an optional comma-separated list of CIDR
+// prefixes or bare IP addresses for TRUSTED_PROXIES. Empty input returns
+// (nil, nil).
+func ParseOptionalTrustedProxies(raw string) ([]netip.Prefix, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	return parseCIDRList("TRUSTED_PROXIES", raw)
 }
 
 func (s *Server) isHomeAssistantMode() bool {

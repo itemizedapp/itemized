@@ -124,33 +124,63 @@ func pruneTimes(times []time.Time, cutoff time.Time) []time.Time {
 }
 
 // clientIP extracts the client IP for rate limiting.
-// When trustProxy is false, only r.RemoteAddr is used so spoofed forwarding headers
-// cannot bypass rate limiting. When trustProxy is true, X-Forwarded-For is scanned
-// right-to-left for the rightmost non-private IP (falling back to the leftmost valid IP,
-// then X-Real-IP, then r.RemoteAddr).
-func clientIP(r *http.Request, trustProxy bool) string {
+//   - When trustedProxies is non-empty, forwarding headers are honored only if
+//     r.RemoteAddr matches one of those prefixes; X-Forwarded-For is peeled
+//     right-to-left skipping only trusted proxy hops, falling back to X-Real-IP
+//     and then r.RemoteAddr.
+//   - When trustProxy is true without trustedProxies, forwarding headers are
+//     honored only if r.RemoteAddr is private or loopback, and the rightmost
+//     valid X-Forwarded-For entry is returned (single-hop proxy default, with
+//     no private-IP skipping so LAN clients cannot spoof public IPs behind an
+//     appending proxy), falling back to X-Real-IP and then r.RemoteAddr.
+//   - Otherwise, r.RemoteAddr is returned directly.
+func clientIP(r *http.Request, trustProxy bool, trustedProxies []netip.Prefix) string {
 	remote := stripPort(r.RemoteAddr)
-	if !trustProxy {
+	remoteAddr, remoteErr := netip.ParseAddr(remote)
+	remoteOK := remoteErr == nil
+	if remoteOK {
+		remoteAddr = remoteAddr.Unmap()
+	}
+
+	if len(trustedProxies) > 0 {
+		if !remoteOK || !addrInPrefixes(remoteAddr, trustedProxies) {
+			return remote
+		}
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				cand := stripPort(strings.TrimSpace(parts[i]))
+				addr, err := netip.ParseAddr(cand)
+				if err != nil {
+					continue
+				}
+				addr = addr.Unmap()
+				if !addrInPrefixes(addr, trustedProxies) {
+					return addr.String()
+				}
+			}
+		}
+		if xri := stripPort(strings.TrimSpace(r.Header.Get("X-Real-IP"))); xri != "" {
+			if addr, err := netip.ParseAddr(xri); err == nil {
+				return addr.Unmap().String()
+			}
+		}
+		return remote
+	}
+
+	if !trustProxy || !remoteOK || !isPrivateOrLocal(remoteAddr) {
 		return remote
 	}
 
 	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
 		parts := strings.Split(xff, ",")
-		var leftmostValid string
 		for i := len(parts) - 1; i >= 0; i-- {
 			cand := stripPort(strings.TrimSpace(parts[i]))
 			addr, err := netip.ParseAddr(cand)
 			if err != nil {
 				continue
 			}
-			addr = addr.Unmap()
-			leftmostValid = addr.String()
-			if !isPrivateOrLocal(addr) {
-				return addr.String()
-			}
-		}
-		if leftmostValid != "" {
-			return leftmostValid
+			return addr.Unmap().String()
 		}
 	}
 
@@ -161,6 +191,19 @@ func clientIP(r *http.Request, trustProxy bool) string {
 	}
 
 	return remote
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	return clientIP(r, s.TrustProxy, s.TrustedProxies)
+}
+
+func addrInPrefixes(addr netip.Addr, prefixes []netip.Prefix) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func stripPort(addr string) string {

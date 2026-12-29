@@ -54,6 +54,14 @@ describe("iOS PWA full-screen configuration and input auto-zoom prevention", () 
     const bodyClass = doc.body.getAttribute("class") ?? "";
     expect(bodyClass).toContain("bg-white");
     expect(bodyClass).toContain("dark:bg-slate-900");
+
+    const scripts = Array.from(doc.querySelectorAll("script"));
+    for (const s of scripts) {
+      expect(s.textContent?.trim() ?? "").toBe("");
+    }
+    expect(doc.querySelector('script[src="./theme-init.js"]')).not.toBeNull();
+    const themeInit = await readWebFile("public/theme-init.js");
+    expect(themeInit).toContain("itemized_theme");
   });
 
   it("defines unlayered 16px font-size rules for form controls on iOS and coarse touch devices", async () => {
