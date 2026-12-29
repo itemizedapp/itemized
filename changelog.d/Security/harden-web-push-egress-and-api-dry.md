@@ -1,1 +1,0 @@
-- **Web Push SSRF and proxy egress hardening.** Outbound Web Push validation now also blocks RFC 6598 shared address space (`100.64.0.0/10`, such as Tailscale/CGNAT) and IANA non-public special-purpose IP ranges, while honoring operator-configured `HTTPS_PROXY`/`HTTP_PROXY` egress proxies without failing private-IP dial checks.

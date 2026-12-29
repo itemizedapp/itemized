@@ -1,1 +1,0 @@
-- **Atomic inventory transactions.** Wrapped item consume, open, transfer, bulk action, update, inventory audit apply, and purchase automatic due-date calculations in single SQLite transactions with conditional state guards and `RowsAffected` checks so concurrent taps cannot double-consume, double-open, double-reprint, or lose updates.
