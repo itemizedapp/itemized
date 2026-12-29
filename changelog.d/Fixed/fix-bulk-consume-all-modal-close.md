@@ -1,0 +1,1 @@
+- **Bulk Consume All confirmation dialog.** Close the confirmation modal automatically once bulk **Consume All** finishes instead of leaving it open as a duplicate prompt.

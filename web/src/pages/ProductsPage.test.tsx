@@ -2053,6 +2053,7 @@ describe("ProductsPage bulk Consume All", () => {
     expect(toast).toHaveTextContent("Consumed all 2 Milk");
     expect(consumeAllCalls).toEqual(["/api/products/1/consume-all"]);
     await waitFor(() => expect(screen.queryByTestId("products-bulk-bar")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Consume All Items" })).not.toBeInTheDocument());
 
     fireEvent.click(within(toast).getByRole("button", { name: /Undo/i }));
     await waitFor(() => {
@@ -2106,6 +2107,7 @@ describe("ProductsPage bulk Consume All", () => {
       "/api/products/1/consume-all",
       "/api/products/2/consume-all",
     ]);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Consume All Items" })).not.toBeInTheDocument());
 
     fireEvent.click(within(toast).getByRole("button", { name: /Undo/i }));
     await waitFor(() => expect(undoCalls).toHaveLength(6));
@@ -2131,6 +2133,7 @@ describe("ProductsPage bulk Consume All", () => {
       "/api/products/1/consume-all",
       "/api/products/2/consume-all",
     ]);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Consume All Items" })).not.toBeInTheDocument());
     expect(screen.getByTestId("products-bulk-bar")).toHaveTextContent("1 selected:");
     expect(within(table).getByRole("checkbox", { name: "Select Yogurt" })).toBeChecked();
     expect(within(table).getByRole("checkbox", { name: "Select Milk" })).not.toBeChecked();
@@ -3015,5 +3018,6 @@ describe("ProductsPage bulk Consume All", () => {
       expect(calls.some((c) => c.url === "/api/products/401/consume-all")).toBe(true)
     );
     expect(calls[calls.length - 1].body).toEqual({ location_id: 2 });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Consume All Items" })).not.toBeInTheDocument());
   });
 });

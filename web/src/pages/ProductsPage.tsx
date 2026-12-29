@@ -763,6 +763,7 @@ export const ProductsPage: React.FC = () => {
       void qc.invalidateQueries({ queryKey: ["product"] });
     } finally {
       setBulkAction(null);
+      setBulkConfirm(null);
     }
   };
 
@@ -952,7 +953,6 @@ export const ProductsPage: React.FC = () => {
       invalidateInventoryQueries(qc);
     } finally {
       setBulkAction(null);
-      setBulkConfirm(null);
     }
   };
 
