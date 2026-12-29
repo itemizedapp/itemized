@@ -242,64 +242,59 @@ func (s *Server) resolveLocationByToken(ctx context.Context, token string) (*Loc
 
 // --- Purchase Workflow ---
 
-func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ProductID            *int64         `json:"product_id"`
-		NewProduct           *productInput  `json:"new_product"`
-		Name                 *string        `json:"name"`
-		VariantID            *int64         `json:"variant_id"`
-		VariantName          string         `json:"variant_name"`
-		VariantVolumeValue   *float64       `json:"variant_volume_value"`
-		VariantVolumeUnit    *string        `json:"variant_volume_unit"`
-		VariantWeightValue   *float64       `json:"variant_weight_value"`
-		VariantWeightUnit    *string        `json:"variant_weight_unit"`
-		VariantLengthValue   *float64       `json:"variant_length_value"`
-		VariantLengthUnit    *string        `json:"variant_length_unit"`
-		VariantCountValue    *float64       `json:"variant_count_value"`
-		VariantCountUnit     *string        `json:"variant_count_unit"`
-		Barcode              string         `json:"barcode"`
-		BarcodeQuantity      int            `json:"barcode_quantity"`
-		SecondBarcode        string         `json:"second_barcode"`
-		SecondBarcodeQty     int            `json:"second_barcode_quantity"`
-		LocationID           *int64         `json:"location_id"`
-		SetAsDefaultLocation bool           `json:"set_as_default_location"`
-		StoreID              *int64         `json:"store_id"`
-		PriceCents           *int64         `json:"price_cents"`
-		PurchasedOnDate      *string        `json:"purchased_on_date"`
-		DueOnDate            *string        `json:"due_on_date"`
-		Quantity             int            `json:"quantity"`
-		Notes                *string        `json:"notes"`
-		VolumeValue          *float64       `json:"volume_value"`
-		VolumeUnit           *string        `json:"volume_unit"`
-		WeightValue          *float64       `json:"weight_value"`
-		WeightUnit           *string        `json:"weight_unit"`
-		LengthValue          *float64       `json:"length_value"`
-		LengthUnit           *string        `json:"length_unit"`
-		CountValue           *float64       `json:"count_value"`
-		CountUnit            *string        `json:"count_unit"`
-		CustomFields         map[string]any `json:"custom_fields,omitempty"`
-		VariantCustomFields  map[string]any `json:"variant_custom_fields,omitempty"`
-		LabelPrintMode       string         `json:"label_print_mode"`
-	}
-	if !decodeJSON(w, r, &req) {
-		return
-	}
+type purchaseWorkflowRequest struct {
+	ProductID            *int64         `json:"product_id"`
+	NewProduct           *productInput  `json:"new_product"`
+	Name                 *string        `json:"name"`
+	VariantID            *int64         `json:"variant_id"`
+	VariantName          string         `json:"variant_name"`
+	VariantVolumeValue   *float64       `json:"variant_volume_value"`
+	VariantVolumeUnit    *string        `json:"variant_volume_unit"`
+	VariantWeightValue   *float64       `json:"variant_weight_value"`
+	VariantWeightUnit    *string        `json:"variant_weight_unit"`
+	VariantLengthValue   *float64       `json:"variant_length_value"`
+	VariantLengthUnit    *string        `json:"variant_length_unit"`
+	VariantCountValue    *float64       `json:"variant_count_value"`
+	VariantCountUnit     *string        `json:"variant_count_unit"`
+	Barcode              string         `json:"barcode"`
+	BarcodeQuantity      int            `json:"barcode_quantity"`
+	SecondBarcode        string         `json:"second_barcode"`
+	SecondBarcodeQty     int            `json:"second_barcode_quantity"`
+	LocationID           *int64         `json:"location_id"`
+	SetAsDefaultLocation bool           `json:"set_as_default_location"`
+	StoreID              *int64         `json:"store_id"`
+	PriceCents           *int64         `json:"price_cents"`
+	PurchasedOnDate      *string        `json:"purchased_on_date"`
+	DueOnDate            *string        `json:"due_on_date"`
+	Quantity             int            `json:"quantity"`
+	Notes                *string        `json:"notes"`
+	VolumeValue          *float64       `json:"volume_value"`
+	VolumeUnit           *string        `json:"volume_unit"`
+	WeightValue          *float64       `json:"weight_value"`
+	WeightUnit           *string        `json:"weight_unit"`
+	LengthValue          *float64       `json:"length_value"`
+	LengthUnit           *string        `json:"length_unit"`
+	CountValue           *float64       `json:"count_value"`
+	CountUnit            *string        `json:"count_unit"`
+	CustomFields         map[string]any `json:"custom_fields,omitempty"`
+	VariantCustomFields  map[string]any `json:"variant_custom_fields,omitempty"`
+	LabelPrintMode       string         `json:"label_print_mode"`
+}
+
+func (s *Server) validatePurchaseWorkflowRequest(ctx context.Context, req *purchaseWorkflowRequest) (domain.Measurement, error) {
 	if req.ProductID == nil && req.NewProduct == nil {
-		writeError(w, http.StatusUnprocessableEntity, "product_id or new_product is required")
-		return
+		return domain.Measurement{}, errors.New("product_id or new_product is required")
 	}
 	if req.NewProduct != nil {
 		if req.NewProduct.CategoryID > 0 || req.NewProduct.DefaultLocationID < 0 {
-			resolvedLocID, err := resolveProductDefaultLocationTx(r.Context(), s.DB, req.NewProduct.CategoryID, req.NewProduct.DefaultLocationID)
+			resolvedLocID, err := resolveProductDefaultLocationTx(ctx, s.DB, req.NewProduct.CategoryID, req.NewProduct.DefaultLocationID)
 			if err != nil {
-				writeError(w, http.StatusUnprocessableEntity, err.Error())
-				return
+				return domain.Measurement{}, err
 			}
 			req.NewProduct.DefaultLocationID = resolvedLocID
 		}
-		if err := req.NewProduct.validateWithDefault(s.defaultLabelPrintMode(r.Context())); err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err.Error())
-			return
+		if err := req.NewProduct.validateWithDefault(s.defaultLabelPrintMode(ctx)); err != nil {
+			return domain.Measurement{}, err
 		}
 	}
 	itemMeasurement := domain.Measurement{
@@ -313,8 +308,7 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		CountUnit:   req.CountUnit,
 	}
 	if err := domain.ValidateMeasurement(itemMeasurement); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
+		return domain.Measurement{}, err
 	}
 	variantMeasurement := domain.Measurement{
 		VolumeValue: req.VariantVolumeValue,
@@ -327,17 +321,123 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		CountUnit:   req.VariantCountUnit,
 	}
 	if err := domain.ValidateMeasurement(variantMeasurement); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
+		return domain.Measurement{}, err
 	}
 	if req.Quantity <= 0 {
 		req.Quantity = 1
 	}
 	if req.Quantity > maxBatchQuantity {
-		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("quantity cannot exceed %d", maxBatchQuantity))
+		return domain.Measurement{}, fmt.Errorf("quantity cannot exceed %d", maxBatchQuantity)
+	}
+	if err := validateOptionalStoreAndPrice(ctx, s.DB, req.StoreID, req.PriceCents); err != nil {
+		return domain.Measurement{}, err
+	}
+	return itemMeasurement, nil
+}
+
+func (s *Server) resolveOrCreatePurchaseProductTx(ctx context.Context, tx *sql.Tx, req *purchaseWorkflowRequest, now string) (int64, int64, map[string]any, int, string) {
+	if req.ProductID != nil && *req.ProductID > 0 {
+		productID := *req.ProductID
+		var prodCatID int64
+		if err := tx.QueryRowContext(ctx, `SELECT category_id FROM products WHERE id = ?`, productID).Scan(&prodCatID); err != nil {
+			return 0, 0, nil, http.StatusNotFound, "product not found"
+		}
+		return productID, prodCatID, nil, 0, ""
+	}
+	prodCatID := req.NewProduct.CategoryID
+	prodCFOps, err := s.prepareCustomFieldOps(ctx, tx, prodCatID, "product_custom_field_values", "product_id", 0, customFieldScopeProduct, req.NewProduct.CustomFields)
+	if err != nil {
+		return 0, 0, nil, http.StatusUnprocessableEntity, err.Error()
+	}
+	if err := s.validateRequiredCustomFields(ctx, tx, prodCatID, "product_custom_field_values", "product_id", 0, 0, customFieldScopeProduct, prodCFOps); err != nil {
+		return 0, 0, nil, http.StatusUnprocessableEntity, err.Error()
+	}
+	if existingID, existingName, found, err := s.findProductByNormalizedName(ctx, tx, req.NewProduct.Name, 0); err != nil {
+		return 0, 0, nil, http.StatusInternalServerError, err.Error()
+	} else if found {
+		return 0, 0, map[string]any{
+			"error": fmt.Sprintf("A product named %q already exists.", existingName),
+			"existing_product": map[string]any{
+				"id":   existingID,
+				"name": existingName,
+			},
+		}, http.StatusConflict, ""
+	}
+	productID, err := s.insertProduct(ctx, tx, *req.NewProduct)
+	if err != nil {
+		return 0, 0, nil, http.StatusUnprocessableEntity, "unable to create product"
+	}
+	if len(prodCFOps) > 0 {
+		if _, err := applyCustomFieldOpsTx(ctx, tx, "product_custom_field_values", "product_id", productID, prodCFOps, now); err != nil {
+			return 0, 0, nil, http.StatusUnprocessableEntity, err.Error()
+		}
+	}
+	return productID, prodCatID, nil, 0, ""
+}
+
+func (s *Server) insertPurchasedItemsTx(ctx context.Context, tx *sql.Tx, productID int64, variantID *int64, req *purchaseWorkflowRequest, itemMeasurement domain.Measurement, itemCFOps []customFieldOp, purchDate time.Time, now string) ([]int64, string, int, string) {
+	var defaultLocID int64
+	var defaultPrintMode string
+	if err := tx.QueryRowContext(ctx, `SELECT default_location_id, label_print_mode FROM products WHERE id = ?`, productID).Scan(&defaultLocID, &defaultPrintMode); err != nil {
+		return nil, "", http.StatusNotFound, "product not found"
+	}
+	locID := defaultLocID
+	if req.LocationID != nil && *req.LocationID > 0 {
+		locID = *req.LocationID
+	}
+
+	purchStr := purchDate.Format(domain.DateLayout)
+	itemName := trimOptionalString(req.Name)
+	effectiveDue := req.DueOnDate
+	if effectiveDue == nil || *effectiveDue == "" {
+		if prodForDue, err := s.getProductByIDWith(ctx, tx, productID); err == nil && prodForDue != nil && !prodForDue.DisableDueDate {
+			effectiveDue = s.computeProductDueDateWith(ctx, tx, prodForDue, purchDate)
+		}
+	}
+
+	var createdIDs []int64
+	for i := 0; i < req.Quantity; i++ {
+		insertArgs := append([]any{productID, itemName, variantID, locID, req.StoreID, req.PriceCents, purchStr, effectiveDue, trimOptionalString(req.Notes)}, measurementArgs(itemMeasurement)...)
+		insertArgs = append(insertArgs, now, now)
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO items (product_id, name, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes,
+				volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit,
+				created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, insertArgs...)
+		if err != nil {
+			return nil, "", http.StatusUnprocessableEntity, "unable to create item"
+		}
+		id, _ := res.LastInsertId()
+		if len(itemCFOps) > 0 {
+			if _, err := applyCustomFieldOpsTx(ctx, tx, "item_custom_field_values", "item_id", id, itemCFOps, now); err != nil {
+				return nil, "", http.StatusUnprocessableEntity, err.Error()
+			}
+		}
+		createdIDs = append(createdIDs, id)
+	}
+
+	if req.SetAsDefaultLocation && req.ProductID != nil && *req.ProductID > 0 && req.LocationID != nil && locID != defaultLocID {
+		if _, err := tx.ExecContext(ctx, `UPDATE products SET default_location_id = ?, updated_at = ? WHERE id = ? AND default_location_id != ?`, locID, now, productID, locID); err != nil {
+			return nil, "", http.StatusInternalServerError, err.Error()
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE products SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ? WHERE id = ? AND (manually_added_to_shopping_list != 0 OR shopping_list_quantity IS NOT NULL)`, now, productID); err != nil {
+		return nil, "", http.StatusInternalServerError, err.Error()
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM shopping_cart_items WHERE product_id = ?`, productID); err != nil {
+		return nil, "", http.StatusInternalServerError, err.Error()
+	}
+	return createdIDs, defaultPrintMode, 0, ""
+}
+
+func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) {
+	var req purchaseWorkflowRequest
+	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := validateOptionalStoreAndPrice(r.Context(), s.DB, req.StoreID, req.PriceCents); err != nil {
+	itemMeasurement, err := s.validatePurchaseWorkflowRequest(r.Context(), &req)
+	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -350,53 +450,20 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 	defer tx.Rollback()
 
 	now := db.NowUTC()
-	var productID int64
-	var prodCatID int64
-	var prodCFOps []customFieldOp
-	var detachedImages []string
-	if req.ProductID != nil && *req.ProductID > 0 {
-		productID = *req.ProductID
-		if err := tx.QueryRowContext(r.Context(), `SELECT category_id FROM products WHERE id = ?`, productID).Scan(&prodCatID); err != nil {
-			writeError(w, http.StatusNotFound, "product not found")
-			return
+	productID, prodCatID, conflictResp, status, msg := s.resolveOrCreatePurchaseProductTx(r.Context(), tx, &req, now)
+	if status != 0 {
+		switch {
+		case conflictResp != nil:
+			writeJSON(w, status, conflictResp)
+		case status == http.StatusInternalServerError:
+			writeInternalError(w, "purchase resolve product", errors.New(msg))
+		default:
+			writeError(w, status, msg)
 		}
-	} else {
-		prodCatID = req.NewProduct.CategoryID
-		prodCFOps, err = s.prepareCustomFieldOps(r.Context(), tx, prodCatID, "product_custom_field_values", "product_id", 0, customFieldScopeProduct, req.NewProduct.CustomFields)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err.Error())
-			return
-		}
-		if err := s.validateRequiredCustomFields(r.Context(), tx, prodCatID, "product_custom_field_values", "product_id", 0, 0, customFieldScopeProduct, prodCFOps); err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err.Error())
-			return
-		}
-		if existingID, existingName, found, err := s.findProductByNormalizedName(r.Context(), tx, req.NewProduct.Name, 0); err != nil {
-			writeInternalError(w, "purchase duplicate product check", err)
-			return
-		} else if found {
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error": fmt.Sprintf("A product named %q already exists.", existingName),
-				"existing_product": map[string]any{
-					"id":   existingID,
-					"name": existingName,
-				},
-			})
-			return
-		}
-		productID, err = s.insertProduct(r.Context(), tx, *req.NewProduct)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "unable to create product")
-			return
-		}
-		if len(prodCFOps) > 0 {
-			if _, err := applyCustomFieldOpsTx(r.Context(), tx, "product_custom_field_values", "product_id", productID, prodCFOps, now); err != nil {
-				writeError(w, http.StatusUnprocessableEntity, err.Error())
-				return
-			}
-		}
+		return
 	}
 
+	var detachedImages []string
 	itemCFOps, err := s.prepareCustomFieldOps(r.Context(), tx, prodCatID, "item_custom_field_values", "item_id", 0, customFieldScopeItem, req.CustomFields)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -460,70 +527,19 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 		detachedImages = append(detachedImages, detached...)
 	}
 
-	// Determine location and dates
-	var defaultLocID int64
-	var defaultPrintMode string
-	if err := tx.QueryRowContext(r.Context(), `SELECT default_location_id, label_print_mode FROM products WHERE id = ?`, productID).Scan(&defaultLocID, &defaultPrintMode); err != nil {
-		writeError(w, http.StatusNotFound, "product not found")
-		return
-	}
-	locID := defaultLocID
-	if req.LocationID != nil && *req.LocationID > 0 {
-		locID = *req.LocationID
-	}
-
 	purchDate := todayUTC()
 	if req.PurchasedOnDate != nil && *req.PurchasedOnDate != "" {
 		if parsed, err := domain.ParseDate(*req.PurchasedOnDate); err == nil && parsed != nil {
 			purchDate = *parsed
 		}
 	}
-	purchStr := purchDate.Format(domain.DateLayout)
-
-	itemName := trimOptionalString(req.Name)
-	effectiveDue := req.DueOnDate
-	if effectiveDue == nil || *effectiveDue == "" {
-		if prodForDue, err := s.getProductByIDWith(r.Context(), tx, productID); err == nil && prodForDue != nil && !prodForDue.DisableDueDate {
-			effectiveDue = s.computeProductDueDateWith(r.Context(), tx, prodForDue, purchDate)
+	createdIDs, defaultPrintMode, status, msg := s.insertPurchasedItemsTx(r.Context(), tx, productID, variantID, &req, itemMeasurement, itemCFOps, purchDate, now)
+	if status != 0 {
+		if status == http.StatusInternalServerError {
+			writeInternalError(w, "purchase insert items", errors.New(msg))
+		} else {
+			writeError(w, status, msg)
 		}
-	}
-	var createdIDs []int64
-	for i := 0; i < req.Quantity; i++ {
-		insertArgs := append([]any{productID, itemName, variantID, locID, req.StoreID, req.PriceCents, purchStr, effectiveDue, trimOptionalString(req.Notes)}, measurementArgs(itemMeasurement)...)
-		insertArgs = append(insertArgs, now, now)
-		res, err := tx.ExecContext(r.Context(), `
-			INSERT INTO items (product_id, name, variant_id, location_id, store_id, price_cents, purchased_on_date, due_on_date, notes,
-				volume_value, volume_unit, weight_value, weight_unit, length_value, length_unit, count_value, count_unit,
-				created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, insertArgs...)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "unable to create item")
-			return
-		}
-		id, _ := res.LastInsertId()
-		if len(itemCFOps) > 0 {
-			if _, err := applyCustomFieldOpsTx(r.Context(), tx, "item_custom_field_values", "item_id", id, itemCFOps, now); err != nil {
-				writeError(w, http.StatusUnprocessableEntity, err.Error())
-				return
-			}
-		}
-		createdIDs = append(createdIDs, id)
-	}
-
-	if req.SetAsDefaultLocation && req.ProductID != nil && *req.ProductID > 0 && req.LocationID != nil && locID != defaultLocID {
-		if _, err := tx.ExecContext(r.Context(), `UPDATE products SET default_location_id = ?, updated_at = ? WHERE id = ? AND default_location_id != ?`, locID, now, productID, locID); err != nil {
-			writeInternalError(w, "purchase update default location", err)
-			return
-		}
-	}
-
-	if _, err := tx.ExecContext(r.Context(), `UPDATE products SET manually_added_to_shopping_list = 0, shopping_list_quantity = NULL, updated_at = ? WHERE id = ? AND (manually_added_to_shopping_list != 0 OR shopping_list_quantity IS NOT NULL)`, now, productID); err != nil {
-		writeInternalError(w, "purchase clear shopping list", err)
-		return
-	}
-	if _, err := tx.ExecContext(r.Context(), `DELETE FROM shopping_cart_items WHERE product_id = ?`, productID); err != nil {
-		writeInternalError(w, "purchase clear cart shopping list", err)
 		return
 	}
 
@@ -536,7 +552,6 @@ func (s *Server) handlePurchaseWorkflow(w http.ResponseWriter, r *http.Request) 
 	s.publishInventoryChanged()
 
 	p, _ := s.getProductByID(r.Context(), productID)
-
 	var created []Item
 	for _, id := range createdIDs {
 		if it, err := s.getItemByID(r.Context(), id); err == nil {
