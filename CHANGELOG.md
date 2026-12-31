@@ -7,6 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Unreleased changes live as fragments in [`changelog.d/`](changelog.d/). Do not add entries here by hand; `make release-prepare` assembles this section on release.
 
+## [1.27.0] - 2026-12-30
+
+1.27.0 streamlines the **Scan** modal by consolidating top-level scanning workflows into four underline tabs (**Purchase**, **Consume**, **Transfer**, and **Audit**) and folding **Open** and partial-stock level updates together under **Consume**. Scanning an unopened item QR code in **Open** continues to open it in one step with **Undo**, while scanning an already-opened tracked item—or a tracked product or location—lets you adjust its remaining percentage right from the scanner or enable partial stock tracking in one tap. Saved legacy `open` scan preferences migrate automatically to **Consume**.
+
+### Upgrade notes
+
+- **No manual migration steps or new required environment variables.** Pull the new image or replace the binary and restart.
+- **No Home Assistant App contract changes.** No changes to `AUTH_MODE`, `HA_APP_SLUG`, `HA_TRUSTED_PROXIES`, `TRUST_INGRESS_HEADER`, `TRUST_PROXY`, `BASE_URL`, `/up`, Ingress behavior, or `/data/itemized.db`; no wrapper action is required.
+
+### Changed
+
+- **Cleaner Scan tabs and merged Open + level updates.** The **Scan** modal now uses four underline mode tabs (`Purchase`, `Consume`, `Transfer`, `Audit`) matching the mobile header navigation with sub-controls tucked below the divider, consolidating `Consume` into **Used**, **Open**, and **Spoiled** (migrating saved `open` preferences to **Consume**). Scanning an unopened item QR in **Open** still opens it in one step with **Undo**, while scanning an already-opened tracked item (or a tracked product/location) lets you adjust its remaining percentage right there—or enable partial stock tracking in one tap for already-opened non-tracked items.
+
 ## [1.26.0] - 2026-12-28
 
 1.26.0 adds defense-in-depth security hardening for Web Push egress, HTTP security headers, and reverse-proxy IP trust. Outbound Web Push requests now enforce strict public HTTPS validation, DNS-rebinding-safe dialing, redirect refusal, and RFC 6598/IANA special-purpose IP blocking while respecting configured `HTTPS_PROXY`/`HTTP_PROXY` proxies, and the server now sends baseline security headers and a SPA Content Security Policy. This release also wraps inventory mutations in atomic SQLite transactions to prevent concurrent double-actions, refines responsive navigation and table breakpoints so tables no longer clip beside the sidebar, and fixes the bulk **Consume All** confirmation dialog staying open after completion.
@@ -811,7 +824,8 @@ This is a maintenance release to update our release process.
 
 * trigger Cloudflare Pages rebuild on release and pass secrets to workflow ([f4bd8a6](https://github.com/itemizedapp/itemized/commit/f4bd8a63fe16019ecdfb965b5bf7b31c31c2ec13))
 
-[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.26.0...HEAD
+[Unreleased]: https://github.com/itemizedapp/itemized/compare/v1.27.0...HEAD
+[1.27.0]: https://github.com/itemizedapp/itemized/compare/v1.26.0...v1.27.0
 [1.26.0]: https://github.com/itemizedapp/itemized/compare/v1.25.0...v1.26.0
 [1.25.0]: https://github.com/itemizedapp/itemized/compare/v1.24.0...v1.25.0
 [1.24.0]: https://github.com/itemizedapp/itemized/compare/v1.23.0...v1.24.0
