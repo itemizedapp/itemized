@@ -2027,7 +2027,9 @@
     "toast": {
       "markedSpoiled": "廃棄済みにしました：{{item}}",
       "consumed": "消費しました：{{item}}",
-      "opened": "開封しました：{{item}}"
+      "opened": "開封しました：{{item}}",
+      "levelOpenedAndSet": "{{item}} を本日開封し、残量 {{percent}}% に設定しました。",
+      "levelUpdated": "{{item}} の残量を {{percent}}% に更新しました。"
     },
     "footer": {
       "adding": "追加中...",
@@ -2080,6 +2082,15 @@
       "fromLocation": "{{location}} から",
       "confirmed": "確認済み ({{count}})",
       "createNew": "新規作成 ({{count}})"
+    },
+    "consumeActionAria": "消費アクション",
+    "enablePartialStock": "残量追跡を有効にする",
+    "enablingPartialStock": "有効化中...",
+    "openItemAria": "{{item}} を開封",
+    "openHeading": {
+      "product": "開封または残量調整: {{name}}",
+      "variant": "開封または残量調整: {{product}} ({{variant}})",
+      "location": "{{name}} の在庫アイテム"
     }
   },
   "notifications": {

@@ -1985,9 +1985,13 @@
     "purchaseDestinationAria": "Purchase destination",
     "putAwayImmediately": "Put Away Immediately",
     "addToCart": "Add to Cart",
+    "consumeActionAria": "Consume action",
     "consumeDispositionAria": "Consume disposition",
     "used": "Used",
     "spoiled": "Spoiled",
+    "enablePartialStock": "Enable partial stock tracking",
+    "enablingPartialStock": "Enabling...",
+    "openItemAria": "Open {{item}}",
     "undo": "Undo",
     "actionUndone": "Action undone.",
     "undoFailed": "Undo failed",
@@ -2059,7 +2063,9 @@
     "toast": {
       "markedSpoiled": "Marked spoiled {{item}}",
       "consumed": "Consumed {{item}}",
-      "opened": "Opened {{item}}"
+      "opened": "Opened {{item}}",
+      "levelOpenedAndSet": "Opened {{item}} today at {{percent}}% remaining.",
+      "levelUpdated": "Updated {{item}} to {{percent}}% remaining."
     },
     "footer": {
       "adding": "Adding...",
@@ -2086,6 +2092,11 @@
       "placeholder": "Search product name...",
       "find": "Find",
       "link": "Link"
+    },
+    "openHeading": {
+      "product": "Open or adjust level: {{name}}",
+      "variant": "Open or adjust level: {{product}} ({{variant}})",
+      "location": "Items in {{name}}"
     },
     "candidates": {
       "selectItemsOf": "Select items of {{name}}",

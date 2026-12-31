@@ -2059,7 +2059,9 @@
     "toast": {
       "markedSpoiled": "Markerade {{item}} som förstörd",
       "consumed": "Förbrukade {{item}}",
-      "opened": "Öppnade {{item}}"
+      "opened": "Öppnade {{item}}",
+      "levelOpenedAndSet": "Öppnade {{item}} idag med {{percent}} % kvar.",
+      "levelUpdated": "Uppdaterade {{item}} till {{percent}} % kvar."
     },
     "footer": {
       "adding": "Lägger till...",
@@ -2112,6 +2114,15 @@
       "fromLocation": "från {{location}}",
       "confirmed": "Bekräftade ({{count}})",
       "createNew": "Skapa nya ({{count}})"
+    },
+    "consumeActionAria": "Förbrukningsåtgärd",
+    "enablePartialStock": "Aktivera spårning av dellager",
+    "enablingPartialStock": "Aktiverar...",
+    "openItemAria": "Öppna {{item}}",
+    "openHeading": {
+      "product": "Öppna eller justera nivå: {{name}}",
+      "variant": "Öppna eller justera nivå: {{product}} ({{variant}})",
+      "location": "Artiklar i {{name}}"
     }
   },
   "notifications": {

@@ -2059,7 +2059,9 @@
     "toast": {
       "markedSpoiled": "{{item}} als verdorben markiert",
       "consumed": "{{item}} verbraucht",
-      "opened": "{{item}} geöffnet"
+      "opened": "{{item}} geöffnet",
+      "levelOpenedAndSet": "{{item}} heute mit {{percent}} % Restbestand geöffnet.",
+      "levelUpdated": "{{item}} auf {{percent}} % Restbestand aktualisiert."
     },
     "footer": {
       "adding": "Fügt hinzu...",
@@ -2112,6 +2114,15 @@
       "fromLocation": "von {{location}}",
       "confirmed": "Bestätigt ({{count}})",
       "createNew": "Neu anlegen ({{count}})"
+    },
+    "consumeActionAria": "Verbrauchsaktion",
+    "enablePartialStock": "Teilbestand-Verfolgung aktivieren",
+    "enablingPartialStock": "Aktiviere...",
+    "openItemAria": "{{item}} öffnen",
+    "openHeading": {
+      "product": "Öffnen oder Füllstand anpassen: {{name}}",
+      "variant": "Öffnen oder Füllstand anpassen: {{product}} ({{variant}})",
+      "location": "Artikel in {{name}}"
     }
   },
   "notifications": {

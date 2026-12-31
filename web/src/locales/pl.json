@@ -2123,7 +2123,9 @@
     "toast": {
       "markedSpoiled": "Oznaczono jako zepsute: {{item}}",
       "consumed": "Zużyto {{item}}",
-      "opened": "Otwarto {{item}}"
+      "opened": "Otwarto {{item}}",
+      "levelOpenedAndSet": "Otwarto {{item}} dzisiaj z {{percent}}% zawartości.",
+      "levelUpdated": "Zaktualizowano {{item}} do {{percent}}% zawartości."
     },
     "footer": {
       "adding": "Dodawanie...",
@@ -2176,6 +2178,15 @@
       "fromLocation": "z {{location}}",
       "confirmed": "Potwierdzone ({{count}})",
       "createNew": "Utwórz nowe ({{count}})"
+    },
+    "consumeActionAria": "Akcja zużycia",
+    "enablePartialStock": "Włącz śledzenie częściowych zapasów",
+    "enablingPartialStock": "Włączanie...",
+    "openItemAria": "Otwórz {{item}}",
+    "openHeading": {
+      "product": "Otwórz lub dostosuj poziom: {{name}}",
+      "variant": "Otwórz lub dostosuj poziom: {{product}} ({{variant}})",
+      "location": "Artykuły w {{name}}"
     }
   },
   "notifications": {

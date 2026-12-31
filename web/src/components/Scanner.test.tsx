@@ -1115,7 +1115,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     );
 
     // Still in Transfer mode, but destination is reset to empty placeholder
-    expect(screen.getByRole("button", { name: "Transfer" }).className).toContain("bg-indigo-600");
+    expect(screen.getByRole("button", { name: "Transfer" }).className).toContain("border-indigo-600");
     expect(screen.getByRole("button", { name: "Destination location" })).toHaveTextContent("-- Choose destination --");
   });
 
@@ -1177,28 +1177,28 @@ describe("BarcodeScanner and ScannerDrawer", () => {
   it("persists chosen scan mode in localStorage across remounts and falls back to Purchase on invalid or unavailable storage", () => {
     const qc = new QueryClient();
 
-    // Invalid stored value falls back to Purchase (emerald active tab; inactive tabs muted slate)
+    // Invalid stored value falls back to Purchase (emerald underline tab; inactive tabs muted slate)
     window.localStorage.setItem(SCAN_MODE_STORAGE_KEY, "invalid-mode");
     const { unmount } = render(
       <QueryClientProvider client={qc}>
         <ScannerDrawer open={true} onClose={() => {}} categories={[]} locations={[]} />
       </QueryClientProvider>
     );
-    expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("bg-emerald-600");
-    expect(screen.getByRole("button", { name: "Consume" }).className).not.toContain("bg-amber-600");
+    expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("border-emerald-600");
+    expect(screen.getByRole("button", { name: "Consume" }).className).not.toContain("border-amber-600");
 
-    // Switch to Consume -> amber active tab and persisted to localStorage
+    // Switch to Consume -> amber underline tab and persisted to localStorage
     fireEvent.click(screen.getByRole("button", { name: "Consume" }));
     expect(window.localStorage.getItem(SCAN_MODE_STORAGE_KEY)).toBe("consume");
     unmount();
 
-    // Fresh mount (simulating browser reload) opens directly in Consume (amber)
+    // Fresh mount (simulating browser reload) opens directly in Consume (amber underline)
     const remounted = render(
       <QueryClientProvider client={qc}>
         <ScannerDrawer open={true} onClose={() => {}} categories={[]} locations={[]} />
       </QueryClientProvider>
     );
-    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("bg-amber-600");
+    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("border-amber-600");
     remounted.unmount();
 
     // Storage methods throwing fall back safely to Purchase without crashing on mode switch
@@ -1226,9 +1226,11 @@ describe("BarcodeScanner and ScannerDrawer", () => {
           <ScannerDrawer open={true} onClose={() => {}} categories={[]} locations={[]} />
         </QueryClientProvider>
       );
-      expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("bg-emerald-600");
-      fireEvent.click(screen.getByRole("button", { name: "Open" }));
-      expect(screen.getByRole("button", { name: "Open" }).className).toContain("bg-amber-600");
+      expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("border-emerald-600");
+      fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+      expect(screen.getByRole("button", { name: "Consume" }).className).toContain("border-amber-600");
+      fireEvent.click(screen.getByRole("radio", { name: "Open" }));
+      expect(screen.getByRole("radio", { name: "Open" })).toHaveAttribute("aria-checked", "true");
       throwingMethodsRender.unmount();
 
       // Accessing window.localStorage itself throwing (e.g. restricted private browsing) also falls back safely
@@ -1244,9 +1246,11 @@ describe("BarcodeScanner and ScannerDrawer", () => {
           <ScannerDrawer open={true} onClose={() => {}} categories={[]} locations={[]} />
         </QueryClientProvider>
       );
-      expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("bg-emerald-600");
-      fireEvent.click(screen.getByRole("button", { name: "Open" }));
-      expect(screen.getByRole("button", { name: "Open" }).className).toContain("bg-amber-600");
+      expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("border-emerald-600");
+      fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+      expect(screen.getByRole("button", { name: "Consume" }).className).toContain("border-amber-600");
+      fireEvent.click(screen.getByRole("radio", { name: "Open" }));
+      expect(screen.getByRole("radio", { name: "Open" })).toHaveAttribute("aria-checked", "true");
     } finally {
       if (originalLocalStorage) {
         Object.defineProperty(window, "localStorage", originalLocalStorage);
@@ -1296,17 +1300,20 @@ describe("BarcodeScanner and ScannerDrawer", () => {
 
     const body = screen.getByTestId("scanner-body");
 
-    // Idle Purchase renders only BarcodeScanner (no empty sibling wrapper adding space-y-4 margin)
-    expect(body.children.length).toBe(1);
+    // Idle Purchase renders destination radiogroup + BarcodeScanner (no empty sibling wrapper)
+    expect(body.children.length).toBe(2);
 
-    // Idle Consume and Open match idle Purchase's compact single-child body
+    // Idle Consume (across all sub-actions) matches idle Purchase's compact two-child body
     fireEvent.click(screen.getByRole("button", { name: "Consume" }));
-    expect(body.children.length).toBe(1);
+    expect(body.children.length).toBe(2);
 
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
-    expect(body.children.length).toBe(1);
+    fireEvent.click(screen.getByRole("radio", { name: "Spoiled" }));
+    expect(body.children.length).toBe(2);
 
-    // Transfer and Audit render their default location picker controls
+    fireEvent.click(screen.getByRole("radio", { name: "Open" }));
+    expect(body.children.length).toBe(2);
+
+    // Transfer and Audit render BarcodeScanner + their default location picker controls
     fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
     expect(body.children.length).toBe(2);
     expect(screen.getByText(/Destination Location/i)).toBeInTheDocument();
@@ -1317,14 +1324,14 @@ describe("BarcodeScanner and ScannerDrawer", () => {
 
     // Switching back to Purchase stays compact until Purchase content becomes active
     fireEvent.click(screen.getByRole("button", { name: "Purchase" }));
-    expect(body.children.length).toBe(1);
+    expect(body.children.length).toBe(2);
 
     const input = screen.getByLabelText("Barcode or search input");
     fireEvent.change(input, { target: { value: "milk" } });
     fireEvent.submit(input.closest("form")!);
 
     await waitFor(() => expect(screen.getByText("Matching Products")).toBeInTheDocument());
-    expect(body.children.length).toBe(2);
+    expect(body.children.length).toBe(3);
   });
 
   it("triggers clean bar check icon swap and center-reticle fallback across camera-on and camera-off scans and clears automatically", async () => {
@@ -1759,8 +1766,8 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     await waitFor(() => expect(screen.getByText("Updated 1 item(s).")).toBeInTheDocument());
     expect(bulkCalls[0]).toEqual({ action: "consume", item_ids: [501], location_id: undefined, reason: "used" });
 
-    // Switch to Open mode: single match auto-loads items directly
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    // Switch to Open sub-action: single match auto-loads items directly
+    fireEvent.click(screen.getByRole("radio", { name: "Open" }));
     search("Milk");
     await waitFor(() => expect(screen.getByText("Select items of Milk, Whole")).toBeInTheDocument());
     expect(screen.queryByText("Matching Products")).not.toBeInTheDocument();
@@ -2964,10 +2971,17 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       await waitFor(() => expect(readBarcodesMock).toHaveBeenCalled(), { timeout: 2000 });
       expect((readBarcodesMock.mock.calls.at(-1)?.[1] as { formats?: string[] })?.formats).not.toContain("QRCode");
 
-      // Consume, Open, Transfer, Audit modes: include QRCode
-      for (const label of ["Consume", "Open", "Transfer", "Audit"]) {
+      // Consume (including Spoiled and Open sub-actions), Transfer, and Audit modes: include QRCode
+      for (const label of ["Consume", "Transfer", "Audit"]) {
         readBarcodesMock.mockClear();
         fireEvent.click(screen.getByRole("button", { name: label }));
+        await waitFor(() => expect(readBarcodesMock).toHaveBeenCalled(), { timeout: 2000 });
+        expect((readBarcodesMock.mock.calls.at(-1)?.[1] as { formats?: string[] })?.formats).toContain("QRCode");
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+      for (const sub of ["Spoiled", "Open"]) {
+        readBarcodesMock.mockClear();
+        fireEvent.click(screen.getByRole("radio", { name: sub }));
         await waitFor(() => expect(readBarcodesMock).toHaveBeenCalled(), { timeout: 2000 });
         expect((readBarcodesMock.mock.calls.at(-1)?.[1] as { formats?: string[] })?.formats).toContain("QRCode");
       }
@@ -3016,13 +3030,14 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       <QueryClientProvider client={qc}>
         <ScannerDrawer
           open={true}
-          initialMode="open"
+          initialMode="consume"
           onClose={() => {}}
           categories={[{ id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry" }]}
           locations={[{ id: 1, name: "Shelf", parent_id: null, is_freezer: false, hierarchy_name: "Shelf" }]}
         />
       </QueryClientProvider>
     );
+    fireEvent.click(screen.getByRole("radio", { name: "Open" }));
 
     const input = screen.getByLabelText("Barcode or search input");
     fireEvent.change(input, { target: { value: "https://my.itemizedapp.com/go/i/77" } });
@@ -3098,13 +3113,14 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       <QueryClientProvider client={qc}>
         <ScannerDrawer
           open={true}
-          initialMode="open"
+          initialMode="consume"
           onClose={() => {}}
           categories={[{ id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry" }]}
           locations={[{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }]}
         />
       </QueryClientProvider>
     );
+    fireEvent.click(screen.getByRole("radio", { name: "Open" }));
 
     const input = screen.getByLabelText("Barcode or search input");
 
@@ -3246,13 +3262,14 @@ describe("BarcodeScanner and ScannerDrawer", () => {
         <QueryClientProvider client={qc}>
           <ScannerDrawer
             open={true}
-            initialMode="open"
+            initialMode="consume"
             onClose={() => {}}
             categories={[{ id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry" }]}
             locations={[{ id: 1, name: "Fridge", parent_id: null, is_freezer: false, hierarchy_name: "Fridge" }]}
           />
         </QueryClientProvider>
       );
+      fireEvent.click(screen.getByRole("radio", { name: "Open" }));
 
       const input = screen.getByLabelText("Barcode or search input");
       fireEvent.change(input, { target: { value: "https://my.itemizedapp.com/go/i/42" } });
@@ -4326,7 +4343,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Consume" }));
     expect(screen.queryByTestId("purchase-quick-add")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Open" }));
     expect(screen.queryByTestId("purchase-quick-add")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
@@ -4362,7 +4379,7 @@ describe("BarcodeScanner and ScannerDrawer", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("purchase-quick-add")).not.toBeInTheDocument()
     );
-    expect(screen.getByTestId("scanner-body").children.length).toBe(1);
+    expect(screen.getByTestId("scanner-body").children.length).toBe(2);
   });
 
   it("opens PurchaseItemForm from a standard shortcut chip (pausing/resuming active camera) and auto-switches use_item_names shortcuts to Put Away Immediately with Item Name focused", async () => {
@@ -5675,6 +5692,578 @@ describe("BarcodeScanner and ScannerDrawer", () => {
           replenish_lead_days: null,
         },
       });
+    });
+  });
+
+  describe("Style B underline tabs and merged Consume -> Open workflow", () => {
+    it("renders underline top tabs, places segmented controls in the body, migrates legacy 'open', and resets to Used on reopen", () => {
+      window.localStorage.setItem(SCAN_MODE_STORAGE_KEY, "open");
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { rerender } = render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer open={true} onClose={() => {}} categories={[]} locations={[]} />
+        </QueryClientProvider>
+      );
+
+      // 4 top underline tabs only: Purchase, Consume, Transfer, Audit
+      const consumeTab = screen.getByRole("button", { name: "Consume" });
+      expect(consumeTab.className).toContain("border-amber-600");
+      expect(consumeTab).toHaveAttribute("aria-current", "page");
+      expect(screen.queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
+
+      // 3-way sub-action bar sits inside scanner-body in order: Used | Open | Spoiled
+      const body = screen.getByTestId("scanner-body");
+      const group = within(body).getByRole("radiogroup", { name: "Consume action" });
+      const radios = within(group).getAllByRole("radio");
+      expect(radios.map((r) => r.textContent?.trim())).toEqual(["Used", "Open", "Spoiled"]);
+      expect(radios[0]).toHaveAttribute("aria-checked", "true");
+      expect(radios[0].className).toContain("text-amber-700");
+
+      // Switch to Open (amber) and Spoiled (rose)
+      fireEvent.click(radios[1]);
+      expect(radios[1].className).toContain("text-amber-700");
+      fireEvent.click(radios[2]);
+      expect(radios[2].className).toContain("text-rose-700");
+
+      // Purchase places its destination toggle inside scanner-body too
+      fireEvent.click(screen.getByRole("button", { name: "Purchase" }));
+      expect(screen.getByRole("button", { name: "Purchase" }).className).toContain("border-emerald-600");
+      expect(within(body).getByRole("radiogroup", { name: "Purchase destination" })).toBeInTheDocument();
+
+      // Closing and reopening resets Consume sub-action back to Used
+      fireEvent.click(screen.getByRole("button", { name: "Consume" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Open" }));
+      rerender(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer open={false} onClose={() => {}} categories={[]} locations={[]} />
+        </QueryClientProvider>
+      );
+      rerender(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer open={true} onClose={() => {}} categories={[]} locations={[]} />
+        </QueryClientProvider>
+      );
+      expect(screen.getByRole("radio", { name: "Used" })).toHaveAttribute("aria-checked", "true");
+    });
+
+    it("zero-tap opens unopened tracked Item QR with clean toast, adjusts already-opened tracked Item QR with Undo, and guards consumed items", async () => {
+      const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+      const openCalls: string[] = [];
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/scan/resolve") {
+          const body = JSON.parse(String(init?.body || "{}"));
+          if (body.input === "/go/i/10") {
+            return new Response(
+              JSON.stringify({
+                kind: "item",
+                product: { id: 1, name: "Whole Milk", track_partial_stock: true },
+                item: {
+                  id: 10,
+                  product_id: 1,
+                  product_name: "Whole Milk",
+                  name: "Jug A",
+                  variant_name: "1 gal",
+                  location_name: "Fridge",
+                  opened_on_date: "2026-12-20",
+                  due_on_date: "2027-01-05",
+                  consumed_on_date: null,
+                  remaining_percent: 50,
+                  remaining_updated_at: "2026-12-25",
+                  track_partial_stock: true,
+                  depletion_forecast: {
+                    estimated_remaining_percent: 45,
+                    estimated_depletion_date: "2027-01-03",
+                    days_until_depletion: 4,
+                  },
+                },
+              }),
+              { status: 200 }
+            );
+          }
+          if (body.input === "/go/i/11") {
+            return new Response(
+              JSON.stringify({
+                kind: "item",
+                product: { id: 1, name: "Whole Milk", track_partial_stock: true },
+                item: {
+                  id: 11,
+                  product_id: 1,
+                  product_name: "Whole Milk",
+                  location_name: "Fridge",
+                  opened_on_date: null,
+                  due_on_date: "2027-01-12",
+                  consumed_on_date: null,
+                  remaining_percent: null,
+                  remaining_updated_at: null,
+                  track_partial_stock: true,
+                },
+              }),
+              { status: 200 }
+            );
+          }
+          if (body.input === "/go/i/12") {
+            return new Response(
+              JSON.stringify({
+                kind: "item",
+                product: { id: 1, name: "Whole Milk", track_partial_stock: true },
+                item: {
+                  id: 12,
+                  product_id: 1,
+                  product_name: "Whole Milk",
+                  consumed_on_date: "2026-12-28",
+                  track_partial_stock: true,
+                },
+              }),
+              { status: 200 }
+            );
+          }
+        }
+        if (url.endsWith("/open") && init?.method === "POST") {
+          openCalls.push(url);
+          return new Response(
+            JSON.stringify({
+              item: { id: 11, product_id: 1, product_name: "Whole Milk", opened_on_date: "2026-12-30" },
+              previous: { id: 11, product_id: 1, product_name: "Whole Milk", opened_on_date: null, due_on_date: "2027-01-12" },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/items/") && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body || "{}"));
+          patchCalls.push({ url, body });
+          return new Response(
+            JSON.stringify({ item: { id: Number(url.split("/").pop()), product_name: "Whole Milk" } }),
+            { status: 200 }
+          );
+        }
+        return new Response("{}", { status: 200 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer open={true} initialMode="consume" onClose={() => {}} categories={[]} locations={[]} />
+        </QueryClientProvider>
+      );
+      fireEvent.click(screen.getByRole("radio", { name: "Open" }));
+      const input = screen.getByLabelText("Barcode or search input");
+
+      // 1. Unopened tracked Item QR opens immediately with clean Undo toast (no % pills on toast)
+      fireEvent.change(input, { target: { value: "/go/i/11" } });
+      fireEvent.submit(input.closest("form")!);
+      await waitFor(() => expect(openCalls).toEqual(["/api/items/11/open"]));
+      expect(screen.getByText("Opened Whole Milk")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "75%" })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("scanner-open-level-list")).not.toBeInTheDocument();
+
+      // 2. Already-opened tracked Item QR does NOT call /open, displays live forecast ~45% left
+      fireEvent.change(input, { target: { value: "/go/i/10" } });
+      fireEvent.submit(input.closest("form")!);
+      const card = await screen.findByTestId("scanner-level-item-10");
+      expect(openCalls).toHaveLength(1);
+      expect(card).toHaveTextContent("Whole Milk");
+      expect(card).toHaveTextContent("Jug A");
+      expect(card).toHaveTextContent("~45% left");
+      expect(card).toHaveTextContent("Est. empty in 4d");
+      expect(screen.queryByTestId("scanner-modal-footer")).not.toBeInTheDocument();
+
+      // Clicking 25% saves immediately, clears card, returns focus to input, and shows Undo toast
+      fireEvent.click(screen.getByRole("button", { name: /Set item #10 to 25% remaining/i }));
+      await waitFor(() => expect(patchCalls).toHaveLength(1));
+      expect(patchCalls[0]).toEqual({ url: "/api/items/10", body: { remaining_percent: 25 } });
+      expect(screen.queryByTestId("scanner-open-level-list")).not.toBeInTheDocument();
+      expect(screen.getByText(/Updated Whole Milk — Jug A to 25% remaining\./)).toBeInTheDocument();
+      await waitFor(() => expect(input).toHaveFocus());
+
+      // Undo restores all prior fields
+      fireEvent.click(screen.getByRole("button", { name: /Undo/i }));
+      await waitFor(() => expect(patchCalls).toHaveLength(2));
+      expect(patchCalls[1]).toEqual({
+        url: "/api/items/10",
+        body: {
+          opened_on_date: "2026-12-20",
+          due_on_date: "2027-01-05",
+          remaining_percent: 50,
+          remaining_updated_at: "2026-12-25",
+        },
+      });
+
+      // 3. Already-consumed item shows error and no level control
+      fireEvent.change(input, { target: { value: "/go/i/12" } });
+      fireEvent.submit(input.closest("form")!);
+      await waitFor(() =>
+        expect(screen.getByText(/Whole Milk was already consumed \(2026-12-28\)\./)).toBeInTheDocument()
+      );
+      expect(screen.queryByTestId("scanner-open-level-list")).not.toBeInTheDocument();
+    });
+
+    it("orders opened items before unopened on tracked product/location scans with inline Open + level controls", async () => {
+      const openCalls: string[] = [];
+      const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/scan/resolve") {
+          const body = JSON.parse(String(init?.body || "{}"));
+          if (body.input === "/go/p/1" || body.input === "/go/p/2") {
+            return new Response(
+              JSON.stringify({
+                kind: "product",
+                product: { id: 1, name: "Whole Milk", track_partial_stock: true },
+                items: [
+                  { id: 201, product_id: 1, product_name: "Whole Milk", location_name: "Fridge", opened_on_date: null, due_on_date: "2027-01-01", track_partial_stock: true },
+                  { id: 202, product_id: 1, product_name: "Whole Milk", location_name: "Fridge", opened_on_date: "2026-12-20", due_on_date: "2027-01-05", remaining_percent: 40, track_partial_stock: true },
+                  { id: 203, product_id: 1, product_name: "Whole Milk", location_name: "Fridge", opened_on_date: null, due_on_date: "2027-01-10", track_partial_stock: true },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (body.input === "/go/l/5") {
+            return new Response(
+              JSON.stringify({
+                kind: "location",
+                location: { id: 5, name: "Fridge", hierarchy_name: "Fridge" },
+                items: [
+                  { id: 301, product_id: 2, product_name: "Carrots", location_name: "Fridge", opened_on_date: "2026-12-18", track_partial_stock: false },
+                  { id: 302, product_id: 1, product_name: "Whole Milk", location_name: "Fridge", opened_on_date: "2026-12-20", remaining_percent: 60, track_partial_stock: true },
+                  { id: 303, product_id: 3, product_name: "Pickles", location_name: "Fridge", opened_on_date: null, track_partial_stock: false },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (body.input === "/go/l/6") {
+            return new Response(
+              JSON.stringify({
+                kind: "location",
+                location: { id: 6, name: "Pantry", hierarchy_name: "Pantry" },
+                items: [
+                  { id: 401, product_id: 4, product_name: "Rice", location_name: "Pantry", opened_on_date: null, track_partial_stock: false },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (body.input === "/go/l/7") {
+            return new Response(
+              JSON.stringify({
+                kind: "location",
+                location: { id: 7, name: "Shelf", hierarchy_name: "Shelf" },
+                items: [
+                  { id: 501, product_id: 5, product_name: "Crackers", location_name: "Shelf", opened_on_date: "2026-12-10", track_partial_stock: false },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+        }
+        if (url.endsWith("/open") && init?.method === "POST") {
+          openCalls.push(url);
+          return new Response(
+            JSON.stringify({
+              item: { id: 201, product_id: 1, product_name: "Whole Milk", opened_on_date: "2026-12-30" },
+              previous: { id: 201, product_id: 1, product_name: "Whole Milk", opened_on_date: null, due_on_date: "2027-01-01" },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("/api/items/") && init?.method === "PATCH") {
+          patchCalls.push({ url, body: JSON.parse(String(init.body || "{}")) });
+          return new Response(
+            JSON.stringify({ item: { id: 201, product_name: "Whole Milk" } }),
+            { status: 200 }
+          );
+        }
+        return new Response("{}", { status: 200 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer open={true} initialMode="consume" onClose={() => {}} categories={[]} locations={[]} />
+        </QueryClientProvider>
+      );
+      fireEvent.click(screen.getByRole("radio", { name: "Open" }));
+      const input = screen.getByLabelText("Barcode or search input");
+
+      // Product scan: opened #202 first (slider only), unopened #201 & #203 below (Open button + slider)
+      fireEvent.change(input, { target: { value: "/go/p/1" } });
+      fireEvent.submit(input.closest("form")!);
+      const list = await screen.findByTestId("scanner-open-level-list");
+      const rows = Array.from(list.querySelectorAll("[data-testid^='scanner-level-item-']"));
+      expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual([
+        "scanner-level-item-202",
+        "scanner-level-item-201",
+        "scanner-level-item-203",
+      ]);
+      expect(within(rows[0] as HTMLElement).queryByRole("button", { name: /^Open /i })).not.toBeInTheDocument();
+      expect(within(rows[1] as HTMLElement).getByRole("button", { name: /^Open Whole Milk$/i })).toBeInTheDocument();
+      expect(list.querySelectorAll("input[type='checkbox']")).toHaveLength(0);
+      expect(screen.queryByTestId("scanner-modal-footer")).not.toBeInTheDocument();
+
+      // Clicking inline Open on unopened item #201 calls /open and clears list
+      fireEvent.click(within(rows[1] as HTMLElement).getByRole("button", { name: /^Open Whole Milk$/i }));
+      await waitFor(() => expect(openCalls).toEqual(["/api/items/201/open"]));
+      expect(screen.queryByTestId("scanner-open-level-list")).not.toBeInTheDocument();
+      expect(screen.getByText("Opened Whole Milk")).toBeInTheDocument();
+
+      // Setting 75% on unopened item #201 auto-opens it via PATCH
+      fireEvent.change(input, { target: { value: "/go/p/2" } });
+      fireEvent.submit(input.closest("form")!);
+      const card201 = await screen.findByTestId("scanner-level-item-201");
+      fireEvent.click(within(card201).getByRole("button", { name: /Set item #201 to 75% remaining/i }));
+      await waitFor(() => expect(patchCalls).toEqual([{ url: "/api/items/201", body: { remaining_percent: 75 } }]));
+      expect(screen.getByText(/Opened Whole Milk today at 75% remaining\./)).toBeInTheDocument();
+
+      // Mixed Location QR: tracked opened #302 first, unopened #303 second (Open btn only), non-tracked opened #301 excluded
+      fireEvent.change(input, { target: { value: "/go/l/5" } });
+      fireEvent.submit(input.closest("form")!);
+      await waitFor(() => expect(screen.getByText("Items in Fridge")).toBeInTheDocument());
+      const locList = screen.getByTestId("scanner-open-level-list");
+      const locRows = Array.from(locList.querySelectorAll("[data-testid^='scanner-level-item-']"));
+      expect(locRows.map((r) => r.getAttribute("data-testid"))).toEqual([
+        "scanner-level-item-302",
+        "scanner-level-item-303",
+      ]);
+      expect(within(locRows[1] as HTMLElement).getByRole("button", { name: /^Open Pickles$/i })).toBeInTheDocument();
+      expect(within(locRows[1] as HTMLElement).queryByRole("slider")).not.toBeInTheDocument();
+
+      // Location with only unopened non-tracked items uses classic checklist + Apply open footer
+      fireEvent.change(input, { target: { value: "/go/l/6" } });
+      fireEvent.submit(input.closest("form")!);
+      await waitFor(() => expect(screen.getByRole("button", { name: /Apply open \(1\)/i })).toBeInTheDocument());
+
+      // Location with only already-opened non-tracked items shows allOpenedLocation error
+      fireEvent.change(input, { target: { value: "/go/l/7" } });
+      fireEvent.submit(input.closest("form")!);
+      await waitFor(() =>
+        expect(screen.getByText("All in-stock items in Shelf were already opened.")).toBeInTheDocument()
+      );
+    });
+
+    it("routes unknown barcode inline association into the merged Open flow", async () => {
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/scan/resolve") {
+          return new Response(JSON.stringify({ kind: "unknown", barcode: "012345678905" }), { status: 200 });
+        }
+        if (url.startsWith("/api/products?status=all&q=")) {
+          return new Response(
+            JSON.stringify({
+              products: [{ id: 9, name: "Olive Oil", track_partial_stock: true }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/products/9") {
+          return new Response(
+            JSON.stringify({
+              product: { id: 9, name: "Olive Oil", track_partial_stock: true },
+              variants: [{ id: 90 }],
+              items: [
+                {
+                  id: 901,
+                  product_id: 9,
+                  product_name: "Olive Oil",
+                  location_name: "Pantry",
+                  opened_on_date: "2026-12-15",
+                  remaining_percent: 30,
+                  track_partial_stock: true,
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/variants/90/barcodes" && init?.method === "POST") {
+          return new Response(JSON.stringify({ barcode: { id: 1 } }), { status: 201 });
+        }
+        return new Response("{}", { status: 200 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer open={true} initialMode="consume" onClose={() => {}} categories={[]} locations={[]} />
+        </QueryClientProvider>
+      );
+      fireEvent.click(screen.getByRole("radio", { name: "Open" }));
+
+      const input = screen.getByLabelText("Barcode or search input");
+      fireEvent.change(input, { target: { value: "012345678905" } });
+      fireEvent.submit(input.closest("form")!);
+
+      await waitFor(() =>
+        expect(screen.getByText(/Unrecognized barcode 012345678905/)).toBeInTheDocument()
+      );
+      fireEvent.change(screen.getByPlaceholderText("Search product name..."), {
+        target: { value: "Olive" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Find" }));
+      fireEvent.click(await screen.findByRole("button", { name: /Olive Oil/ }));
+
+      await waitFor(() => expect(screen.getByTestId("scanner-level-item-901")).toBeInTheDocument());
+      expect(screen.getByText("Linked barcode to Olive Oil")).toBeInTheDocument();
+    });
+
+    it("offers inline enablement for already-opened non-tracked items in Open, keeping camera on until enabled and pausing/resuming afterward", async () => {
+      const stopTrack = vi.fn();
+      const stream = {
+        getVideoTracks: () => [
+          {
+            getSettings: () => ({ deviceId: "cam-1" }),
+            getCapabilities: () => ({}),
+            stop: stopTrack,
+          },
+        ],
+        getTracks: () => [{ stop: stopTrack }],
+      } as unknown as MediaStream;
+
+      const origSecure = Object.getOwnPropertyDescriptor(window, "isSecureContext");
+      const origMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+      Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+      Object.defineProperty(navigator, "mediaDevices", {
+        value: {
+          getUserMedia: vi.fn().mockResolvedValue(stream),
+          enumerateDevices: vi.fn().mockResolvedValue([]),
+        },
+        configurable: true,
+      });
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      const productBulkBodies: Array<Record<string, unknown>> = [];
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/scan/resolve") {
+          const body = JSON.parse(String(init?.body || "{}"));
+          if (body.input === "/go/i/55") {
+            return new Response(
+              JSON.stringify({
+                kind: "item",
+                product: { id: 5, name: "Soy Sauce", track_partial_stock: false },
+                item: {
+                  id: 55,
+                  product_id: 5,
+                  product_name: "Soy Sauce",
+                  location_name: "Fridge",
+                  opened_on_date: "2026-12-22",
+                  consumed_on_date: null,
+                  track_partial_stock: false,
+                },
+              }),
+              { status: 200 }
+            );
+          }
+          if (body.input === "/go/i/56") {
+            return new Response(
+              JSON.stringify({
+                kind: "item",
+                product: { id: 5, name: "Soy Sauce", track_partial_stock: true },
+                item: {
+                  id: 56,
+                  product_id: 5,
+                  product_name: "Soy Sauce",
+                  location_name: "Fridge",
+                  opened_on_date: "2026-12-20",
+                  remaining_percent: 60,
+                  consumed_on_date: null,
+                  track_partial_stock: true,
+                },
+              }),
+              { status: 200 }
+            );
+          }
+        }
+        if (url === "/api/products/bulk" && init?.method === "POST") {
+          productBulkBodies.push(JSON.parse(String(init.body || "{}")));
+          return new Response(JSON.stringify({ processed: 1 }), { status: 200 });
+        }
+        if (url === "/api/products/5") {
+          return new Response(
+            JSON.stringify({
+              product: { id: 5, name: "Soy Sauce", track_partial_stock: true },
+              items: [
+                {
+                  id: 55,
+                  product_id: 5,
+                  product_name: "Soy Sauce",
+                  location_name: "Fridge",
+                  opened_on_date: "2026-12-22",
+                  consumed_on_date: null,
+                  track_partial_stock: true,
+                  depletion_forecast: {
+                    estimated_remaining_percent: 65,
+                    estimated_depletion_date: "2027-01-10",
+                    days_until_depletion: 11,
+                  },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/items/55" && init?.method === "PATCH") {
+          return new Response(
+            JSON.stringify({ item: { id: 55, product_name: "Soy Sauce" } }),
+            { status: 200 }
+          );
+        }
+        return new Response("{}", { status: 200 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      try {
+        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+          <QueryClientProvider client={qc}>
+            <ScannerDrawer open={true} initialMode="consume" onClose={() => {}} categories={[]} locations={[]} />
+          </QueryClientProvider>
+        );
+        fireEvent.click(screen.getByRole("radio", { name: "Open" }));
+        fireEvent.click(screen.getByRole("button", { name: "Start camera" }));
+        await waitFor(() => expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument());
+
+        const input = screen.getByLabelText("Barcode or search input");
+        fireEvent.change(input, { target: { value: "/go/i/55" } });
+        fireEvent.submit(input.closest("form")!);
+
+        // Already-opened non-tracked notice keeps camera running
+        const prompt = await screen.findByTestId("open-enable-partial-stock-prompt");
+        expect(prompt).toHaveTextContent("Soy Sauce was already opened (2026-12-22).");
+        expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument();
+
+        // Clicking Enable partial stock tracking calls POST /api/products/bulk, refreshes forecast, shows slider, and pauses camera
+        fireEvent.click(screen.getByRole("button", { name: "Enable partial stock tracking" }));
+        await waitFor(() =>
+          expect(productBulkBodies).toEqual([
+            {
+              action: "update",
+              product_ids: [5],
+              fields: { track_partial_stock: true },
+            },
+          ])
+        );
+        expect(screen.queryByTestId("open-enable-partial-stock-prompt")).not.toBeInTheDocument();
+        const enabledCard = await screen.findByTestId("scanner-level-item-55");
+        expect(enabledCard).toHaveTextContent("~65% left");
+        await waitFor(() => expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument());
+
+        // Saving level resumes camera automatically
+        fireEvent.click(screen.getByRole("button", { name: /Set item #55 to 50% remaining/i }));
+        await waitFor(() => expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument());
+
+        // Tracked already-opened scan pauses camera; switching sub-action restores it
+        fireEvent.change(input, { target: { value: "/go/i/56" } });
+        fireEvent.submit(input.closest("form")!);
+        await screen.findByTestId("scanner-level-item-56");
+        await waitFor(() => expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument());
+        fireEvent.click(screen.getByRole("radio", { name: "Used" }));
+        await waitFor(() => expect(screen.getByRole("button", { name: "Stop camera" })).toBeInTheDocument());
+      } finally {
+        if (origSecure) Object.defineProperty(window, "isSecureContext", origSecure);
+        if (origMediaDevices) Object.defineProperty(navigator, "mediaDevices", origMediaDevices);
+      }
     });
   });
 });

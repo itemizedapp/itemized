@@ -2059,7 +2059,9 @@
     "toast": {
       "markedSpoiled": "{{item}} als bedorven gemarkeerd",
       "consumed": "{{item}} verbruikt",
-      "opened": "{{item}} geopend"
+      "opened": "{{item}} geopend",
+      "levelOpenedAndSet": "{{item}} vandaag geopend met {{percent}}% over.",
+      "levelUpdated": "{{item}} bijgewerkt naar {{percent}}% over."
     },
     "footer": {
       "adding": "Toevoegen...",
@@ -2112,6 +2114,15 @@
       "fromLocation": "vanuit {{location}}",
       "confirmed": "Bevestigd ({{count}})",
       "createNew": "Nieuw aanmaken ({{count}})"
+    },
+    "consumeActionAria": "Verbruiksactie",
+    "enablePartialStock": "Deelvoorraad bijhouden inschakelen",
+    "enablingPartialStock": "Inschakelen...",
+    "openItemAria": "{{item}} openen",
+    "openHeading": {
+      "product": "Openen of niveau aanpassen: {{name}}",
+      "variant": "Openen of niveau aanpassen: {{product}} ({{variant}})",
+      "location": "Artikelen in {{name}}"
     }
   },
   "notifications": {

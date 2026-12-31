@@ -48,6 +48,12 @@ func (s *Server) handleScanResolve(w http.ResponseWriter, r *http.Request) {
 		switch kindCode {
 		case "i":
 			if it, err := s.resolveItemByToken(ctx, token); err == nil {
+				items := []Item{*it}
+				if fErr := s.hydrateScanItemForecasts(ctx, items); fErr != nil {
+					writeInternalError(w, "scan partial stock error", fErr)
+					return
+				}
+				it.DepletionForecast = items[0].DepletionForecast
 				p, _ := s.getProductByID(ctx, it.ProductID)
 				writeJSON(w, http.StatusOK, map[string]any{
 					"kind":    "item",
@@ -61,6 +67,10 @@ func (s *Server) handleScanResolve(w http.ResponseWriter, r *http.Request) {
 		case "p":
 			if p, err := s.resolveProductByToken(ctx, token); err == nil {
 				items, _ := s.listItemsByProduct(ctx, p.ID, false)
+				if fErr := s.hydrateScanItemForecasts(ctx, items); fErr != nil {
+					writeInternalError(w, "scan partial stock error", fErr)
+					return
+				}
 				writeJSON(w, http.StatusOK, map[string]any{
 					"kind":    "product",
 					"product": p,
@@ -73,6 +83,10 @@ func (s *Server) handleScanResolve(w http.ResponseWriter, r *http.Request) {
 		case "l":
 			if loc, err := s.resolveLocationByToken(ctx, token); err == nil {
 				items, _ := s.listItemsByLocation(ctx, loc.ID)
+				if fErr := s.hydrateScanItemForecasts(ctx, items); fErr != nil {
+					writeInternalError(w, "scan partial stock error", fErr)
+					return
+				}
 				writeJSON(w, http.StatusOK, map[string]any{
 					"kind":     "location",
 					"location": loc,
@@ -88,17 +102,31 @@ func (s *Server) handleScanResolve(w http.ResponseWriter, r *http.Request) {
 	// 2. Bare UUID fallback across items -> products -> locations
 	if uuidRegex.MatchString(raw) {
 		if it, err := s.resolveItemByToken(ctx, raw); err == nil {
+			items := []Item{*it}
+			if fErr := s.hydrateScanItemForecasts(ctx, items); fErr != nil {
+				writeInternalError(w, "scan partial stock error", fErr)
+				return
+			}
+			it.DepletionForecast = items[0].DepletionForecast
 			p, _ := s.getProductByID(ctx, it.ProductID)
 			writeJSON(w, http.StatusOK, map[string]any{"kind": "item", "item": it, "product": p})
 			return
 		}
 		if p, err := s.resolveProductByToken(ctx, raw); err == nil {
 			items, _ := s.listItemsByProduct(ctx, p.ID, false)
+			if fErr := s.hydrateScanItemForecasts(ctx, items); fErr != nil {
+				writeInternalError(w, "scan partial stock error", fErr)
+				return
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"kind": "product", "product": p, "items": items})
 			return
 		}
 		if loc, err := s.resolveLocationByToken(ctx, raw); err == nil {
 			items, _ := s.listItemsByLocation(ctx, loc.ID)
+			if fErr := s.hydrateScanItemForecasts(ctx, items); fErr != nil {
+				writeInternalError(w, "scan partial stock error", fErr)
+				return
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"kind": "location", "location": loc, "items": items})
 			return
 		}
@@ -127,6 +155,10 @@ func (s *Server) handleScanResolve(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			p, _ := s.getProductByID(ctx, productID)
 			items, _ := s.listItemsByProduct(ctx, productID, false)
+			if fErr := s.hydrateScanItemForecasts(ctx, items); fErr != nil {
+				writeInternalError(w, "scan partial stock error", fErr)
+				return
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"kind":         "barcode",
 				"barcode":      b,
@@ -156,6 +188,36 @@ func (s *Server) handleScanResolve(w http.ResponseWriter, r *http.Request) {
 		"kind":    "unknown",
 		"barcode": raw,
 	})
+}
+
+func (s *Server) hydrateScanItemForecasts(ctx context.Context, items []Item) error {
+	seen := make(map[int64]struct{})
+	var productIDs []int64
+	for _, it := range items {
+		if !it.TrackPartialStock || it.ConsumedOnDate != nil {
+			continue
+		}
+		if _, ok := seen[it.ProductID]; !ok {
+			seen[it.ProductID] = struct{}{}
+			productIDs = append(productIDs, it.ProductID)
+		}
+	}
+	if len(productIDs) == 0 {
+		return nil
+	}
+	pfMap, err := db.LoadPartialStockForecasts(ctx, s.DB, productIDs, todayUTC())
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if !items[i].TrackPartialStock || items[i].ConsumedOnDate != nil {
+			continue
+		}
+		if pf := pfMap[items[i].ProductID]; pf != nil {
+			items[i].DepletionForecast = pf.ItemForecasts[items[i].ID]
+		}
+	}
+	return nil
 }
 
 func isASCIIAllDigits(s string) bool {

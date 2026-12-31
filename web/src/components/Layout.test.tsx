@@ -483,7 +483,7 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close scanner" }));
     fireEvent.click(scanButtons[0]);
 
-    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("bg-amber-600");
+    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("border-amber-600");
     expect(screen.queryByText(/Unrecognized barcode 049000028904/)).not.toBeInTheDocument();
 
     // Unmount and remount Layout (simulating browser reload) -> Scan still opens in Consume mode
@@ -503,7 +503,7 @@ describe("Layout sidebar hierarchy & filter toggle", () => {
     );
 
     fireEvent.click(screen.getAllByRole("button", { name: "Scan" })[0]);
-    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("bg-amber-600");
+    expect(screen.getByRole("button", { name: "Consume" }).className).toContain("border-amber-600");
   });
 
   it("renders demo banner with reset countdown and hides logout button when demoMode is active", async () => {

@@ -38,7 +38,7 @@ Itemized is designed to make tracking everything in your pantry, fridge, freezer
 
 - **[Inventory and expiration tracking](docs/use/inventory-and-expiration.md)**: Track stock quantities, Due Soon and Overdue alerts, rolling-average due dates, one-tap quick-consume, and bulk item actions.
 - **[Locations and categories](docs/use/locations-and-categories.md)**: Organize storage areas and product categories in nested trees, mark freezers, and print location QR labels.
-- **[Barcode scanning and workflows](docs/use/barcode-scanning.md)**: Use your phone camera, native QR quick actions, or a USB/Bluetooth scanner to Purchase, Consume, Open, Transfer, and Audit stock.
+- **[Barcode scanning and workflows](docs/use/barcode-scanning.md)**: Use your phone camera, native QR quick actions, or a USB/Bluetooth scanner to Purchase, Consume, Transfer, and Audit stock.
 - **[Variants and barcodes](docs/use/variants-and-barcodes.md)**: Group brands and package sizes under one product, attach multiple barcodes, and merge duplicate products.
 - **[Shopping list and minimum stock](docs/use/shopping-list.md)**: Surface low-stock items automatically, add items with Add to Cart, and keep household inventory synced.
 - **[Search and keyboard shortcuts](docs/use/search-and-shortcuts.md)**: Find products instantly with typo-tolerant FTS5 search and navigate desktop views with Gmail-style shortcuts.

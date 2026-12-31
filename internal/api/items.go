@@ -51,6 +51,7 @@ type Item struct {
 	DepletionForecast  *domain.DepletionForecast `json:"depletion_forecast"`
 	Notes              *string                   `json:"notes"`
 	DisableDueDate     bool           `json:"-"`
+	TrackPartialStock  bool           `json:"track_partial_stock"`
 	CustomFields       map[string]any `json:"custom_fields"`
 	SensitiveFieldsSet []string       `json:"sensitive_fields_set,omitempty"`
 	CreatedAt          string         `json:"created_at"`
@@ -58,7 +59,7 @@ type Item struct {
 }
 
 const itemSelectFromSQL = `
-	SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, i.name, i.variant_id, COALESCE(v.name, ''),
+	SELECT i.id, i.legacy_uuid, i.product_id, p.name, p.disable_due_date, p.track_partial_stock, i.name, i.variant_id, COALESCE(v.name, ''),
 	       i.location_id, i.store_id, COALESCE(sl.name, ''), i.price_cents,
 	       i.purchased_on_date, i.opened_on_date, i.due_on_date, i.consumed_on_date, i.consumed_reason, i.remaining_percent, i.remaining_updated_at, i.notes,
 	       i.volume_value, i.volume_unit, i.weight_value, i.weight_unit,
@@ -181,11 +182,11 @@ func (s *Server) queryItemsWith(ctx context.Context, q sqlQuerier, query string,
 		var it Item
 		var lu, itemName, purch, opened, due, consumed, reason, remUpd, notes sql.NullString
 		var vid, lid, sid, priceCents, remPct sql.NullInt64
-		var disableDue int
+		var disableDue, trackPartial int
 		var volV, wtV, lenV, cntV sql.NullFloat64
 		var volU, wtU, lenU, cntU sql.NullString
 		if err := rows.Scan(
-			&it.ID, &lu, &it.ProductID, &it.ProductName, &disableDue, &itemName, &vid, &it.VariantName,
+			&it.ID, &lu, &it.ProductID, &it.ProductName, &disableDue, &trackPartial, &itemName, &vid, &it.VariantName,
 			&lid, &sid, &it.StoreName, &priceCents,
 			&purch, &opened, &due, &consumed, &reason, &remPct, &remUpd, &notes,
 			&volV, &volU, &wtV, &wtU, &lenV, &lenU, &cntV, &cntU,
@@ -194,6 +195,7 @@ func (s *Server) queryItemsWith(ctx context.Context, q sqlQuerier, query string,
 			return nil, err
 		}
 		it.DisableDueDate = disableDue != 0
+		it.TrackPartialStock = trackPartial != 0
 		it.LegacyUUID = nullStrPtr(lu)
 		it.Name = trimOptionalString(nullStrPtr(itemName))
 		it.VariantID = nullInt64Ptr(vid)

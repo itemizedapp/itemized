@@ -2059,7 +2059,9 @@
     "toast": {
       "markedSpoiled": "Merket {{item}} som ødelagt",
       "consumed": "Forbrukte {{item}}",
-      "opened": "Åpnet {{item}}"
+      "opened": "Åpnet {{item}}",
+      "levelOpenedAndSet": "Åpnet {{item}} i dag med {{percent}} % igjen.",
+      "levelUpdated": "Oppdaterte {{item}} til {{percent}} % igjen."
     },
     "footer": {
       "adding": "Legger til ...",
@@ -2112,6 +2114,15 @@
       "fromLocation": "fra {{location}}",
       "confirmed": "Bekreftet ({{count}})",
       "createNew": "Opprett nye ({{count}})"
+    },
+    "consumeActionAria": "Forbrukshandling",
+    "enablePartialStock": "Aktiver sporing av delbeholdning",
+    "enablingPartialStock": "Aktiverer...",
+    "openItemAria": "Åpne {{item}}",
+    "openHeading": {
+      "product": "Åpne eller juster nivå: {{name}}",
+      "variant": "Åpne eller juster nivå: {{product}} ({{variant}})",
+      "location": "Artikler i {{name}}"
     }
   },
   "notifications": {

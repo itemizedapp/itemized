@@ -2091,7 +2091,9 @@
     "toast": {
       "markedSpoiled": "Echado a perder: {{item}}",
       "consumed": "Consumido: {{item}}",
-      "opened": "Abierto: {{item}}"
+      "opened": "Abierto: {{item}}",
+      "levelOpenedAndSet": "Abierto {{item}} hoy con {{percent}}% restante.",
+      "levelUpdated": "Actualizado {{item}} al {{percent}}% restante."
     },
     "footer": {
       "adding": "Añadiendo...",
@@ -2144,6 +2146,15 @@
       "fromLocation": "de {{location}}",
       "confirmed": "Confirmados ({{count}})",
       "createNew": "Crear nuevos ({{count}})"
+    },
+    "consumeActionAria": "Acción de consumo",
+    "enablePartialStock": "Activar seguimiento de stock parcial",
+    "enablingPartialStock": "Activando...",
+    "openItemAria": "Abrir {{item}}",
+    "openHeading": {
+      "product": "Abrir o ajustar nivel: {{name}}",
+      "variant": "Abrir o ajustar nivel: {{product}} ({{variant}})",
+      "location": "Artículos en {{name}}"
     }
   },
   "notifications": {

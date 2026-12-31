@@ -2091,7 +2091,9 @@
     "toast": {
       "markedSpoiled": "Segnato come avariato: {{item}}",
       "consumed": "Consumato: {{item}}",
-      "opened": "Aperto: {{item}}"
+      "opened": "Aperto: {{item}}",
+      "levelOpenedAndSet": "Aperto {{item}} oggi al {{percent}}% rimanente.",
+      "levelUpdated": "Aggiornato {{item}} al {{percent}}% rimanente."
     },
     "footer": {
       "adding": "Aggiunta...",
@@ -2144,6 +2146,15 @@
       "fromLocation": "da {{location}}",
       "confirmed": "Confermati ({{count}})",
       "createNew": "Crea nuovi ({{count}})"
+    },
+    "consumeActionAria": "Azione di consumo",
+    "enablePartialStock": "Abilita monitoraggio scorte parziali",
+    "enablingPartialStock": "Abilitazione...",
+    "openItemAria": "Apri {{item}}",
+    "openHeading": {
+      "product": "Apri o regola livello: {{name}}",
+      "variant": "Apri o regola livello: {{product}} ({{variant}})",
+      "location": "Articoli in {{name}}"
     }
   },
   "notifications": {

@@ -2059,7 +2059,9 @@
     "toast": {
       "markedSpoiled": "Merkitty pilaantuneeksi: {{item}}",
       "consumed": "Käytettiin {{item}}",
-      "opened": "Avattiin {{item}}"
+      "opened": "Avattiin {{item}}",
+      "levelOpenedAndSet": "{{item}} avattu tänään, {{percent}} % jäljellä.",
+      "levelUpdated": "{{item}} päivitetty: {{percent}} % jäljellä."
     },
     "footer": {
       "adding": "Lisätään...",
@@ -2112,6 +2114,15 @@
       "fromLocation": "sijainnista {{location}}",
       "confirmed": "Vahvistettu ({{count}})",
       "createNew": "Luo uusi ({{count}})"
+    },
+    "consumeActionAria": "Käyttötoiminto",
+    "enablePartialStock": "Ota osittaisvaraston seuranta käyttöön",
+    "enablingPartialStock": "Otetaan käyttöön...",
+    "openItemAria": "Avaa {{item}}",
+    "openHeading": {
+      "product": "Avaa tai säädä tasoa: {{name}}",
+      "variant": "Avaa tai säädä tasoa: {{product}} ({{variant}})",
+      "location": "Erät sijainnissa {{name}}"
     }
   },
   "notifications": {

@@ -2123,7 +2123,9 @@
     "toast": {
       "markedSpoiled": "Označeno jako zkažené: {{item}}",
       "consumed": "Spotřebováno: {{item}}",
-      "opened": "Otevřeno: {{item}}"
+      "opened": "Otevřeno: {{item}}",
+      "levelOpenedAndSet": "Položka {{item}} otevřena dnes se zbývajícími {{percent}} %.",
+      "levelUpdated": "Položka {{item}} aktualizována na {{percent}} % zbývající."
     },
     "footer": {
       "adding": "Přidávání...",
@@ -2176,6 +2178,15 @@
       "fromLocation": "z {{location}}",
       "confirmed": "Potvrzeno ({{count}})",
       "createNew": "Vytvořit nové ({{count}})"
+    },
+    "consumeActionAria": "Akce spotřeby",
+    "enablePartialStock": "Povolit sledování částečných zásob",
+    "enablingPartialStock": "Povoluje se...",
+    "openItemAria": "Otevřít {{item}}",
+    "openHeading": {
+      "product": "Otevřít nebo upravit úroveň: {{name}}",
+      "variant": "Otevřít nebo upravit úroveň: {{product}} ({{variant}})",
+      "location": "Položky v {{name}}"
     }
   },
   "notifications": {

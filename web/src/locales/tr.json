@@ -2059,7 +2059,9 @@
     "toast": {
       "markedSpoiled": "{{item}} bozuldu işaretlendi",
       "consumed": "{{item}} tüketildi",
-      "opened": "{{item}} açıldı"
+      "opened": "{{item}} açıldı",
+      "levelOpenedAndSet": "{{item}} bugün %{{percent}} kalan ile açıldı.",
+      "levelUpdated": "{{item}} %{{percent}} kalan olarak güncellendi."
     },
     "footer": {
       "adding": "Ekleniyor...",
@@ -2112,6 +2114,15 @@
       "fromLocation": "{{location}} konumundan",
       "confirmed": "Onaylandı ({{count}})",
       "createNew": "Yeni Oluştur ({{count}})"
+    },
+    "consumeActionAria": "Tüketim işlemi",
+    "enablePartialStock": "Kısmi stok takibini etkinleştir",
+    "enablingPartialStock": "Etkinleştiriliyor...",
+    "openItemAria": "{{item}} öğesini aç",
+    "openHeading": {
+      "product": "Aç veya seviye ayarla: {{name}}",
+      "variant": "Aç veya seviye ayarla: {{product}} ({{variant}})",
+      "location": "{{name}} içindeki öğeler"
     }
   },
   "notifications": {

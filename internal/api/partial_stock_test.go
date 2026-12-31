@@ -338,3 +338,226 @@ func TestPartialStockItemAutoOpenAndReplenishmentParity(t *testing.T) {
 		t.Fatalf("expected both cleared, got pct=%v upd=%v", itemResp.Item.RemainingPercent, itemResp.Item.RemainingUpdatedAt)
 	}
 }
+
+func TestScanResolveHydratesPartialStockMetadataAndForecast(t *testing.T) {
+	h, token := setupTestAuthedHandler(t)
+	cat := createTestCategoryForCatDefaults(t, h, token, "Dairy", nil, nil)
+	fridge := createTestLocationForCatDefaults(t, h, token, "Fridge", nil, false)
+	today := todayUTC()
+	todayStr := today.Format(domain.DateLayout)
+	tenDaysAgo := today.AddDate(0, 0, -10).Format(domain.DateLayout)
+
+	// Tracked product with variant + barcode, 1 opened item (with forecast) and 1 unopened item.
+	rec := doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name":                "Whole Milk",
+		"category_id":         cat.ID,
+		"default_location_id": fridge.ID,
+		"track_partial_stock": true,
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create tracked product: %d %s", rec.Code, rec.Body.String())
+	}
+	var trackedProd struct {
+		Product Product `json:"product"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &trackedProd)
+
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/products/%d/variants", trackedProd.Product.ID), map[string]any{
+		"name": "1 gal",
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create variant: %d %s", rec.Code, rec.Body.String())
+	}
+	var vResp struct {
+		Variant struct {
+			ID int64 `json:"id"`
+		} `json:"variant"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &vResp)
+
+	rec = doReq(t, h, http.MethodPost, fmt.Sprintf("/api/variants/%d/barcodes", vResp.Variant.ID), map[string]any{
+		"barcode":          "012345678905",
+		"default_quantity": 1,
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create barcode: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+		"product_id":  trackedProd.Product.ID,
+		"variant_id":  vResp.Variant.ID,
+		"location_id": fridge.ID,
+		"quantity":    2,
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create tracked items: %d %s", rec.Code, rec.Body.String())
+	}
+	var trackedItems struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &trackedItems)
+	openedID := trackedItems.Items[0].ID
+	unopenedID := trackedItems.Items[1].ID
+
+	// Backdate opened item so cold-start forecast yields 3 days left at 20%.
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/items/%d", openedID), map[string]any{
+		"opened_on_date":       tenDaysAgo,
+		"remaining_percent":    20,
+		"remaining_updated_at": todayStr,
+	}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch opened item: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Non-tracked product in the same location.
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name":                "Apples",
+		"category_id":         cat.ID,
+		"default_location_id": fridge.ID,
+		"track_partial_stock": false,
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create non-tracked product: %d %s", rec.Code, rec.Body.String())
+	}
+	var plainProd struct {
+		Product Product `json:"product"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &plainProd)
+
+	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+		"product_id":  plainProd.Product.ID,
+		"location_id": fridge.ID,
+		"quantity":    1,
+	}, token)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create plain item: %d %s", rec.Code, rec.Body.String())
+	}
+	var plainItems struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &plainItems)
+	plainID := plainItems.Items[0].ID
+
+	// Baseline forecast from GET /api/products/:id.
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", trackedProd.Product.ID), nil, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get tracked product: %d %s", rec.Code, rec.Body.String())
+	}
+	var detail struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	var wantForecast *domain.DepletionForecast
+	for _, it := range detail.Items {
+		if it.ID == openedID {
+			wantForecast = it.DepletionForecast
+		}
+	}
+	if wantForecast == nil || wantForecast.DaysUntilDepletion == nil || *wantForecast.DaysUntilDepletion != 3 {
+		t.Fatalf("expected baseline forecast 3d, got %+v", wantForecast)
+	}
+
+	assertItemForecastMatches := func(label string, it Item) {
+		t.Helper()
+		switch it.ID {
+		case openedID:
+			if !it.TrackPartialStock {
+				t.Fatalf("%s: opened item expected track_partial_stock=true", label)
+			}
+			if it.DepletionForecast == nil ||
+				it.DepletionForecast.EstimatedRemainingPercent != wantForecast.EstimatedRemainingPercent ||
+				it.DepletionForecast.DaysUntilDepletion == nil ||
+				*it.DepletionForecast.DaysUntilDepletion != *wantForecast.DaysUntilDepletion {
+				t.Fatalf("%s: opened item forecast %+v != want %+v", label, it.DepletionForecast, wantForecast)
+			}
+		case unopenedID:
+			if !it.TrackPartialStock {
+				t.Fatalf("%s: unopened tracked item expected track_partial_stock=true", label)
+			}
+			if it.DepletionForecast != nil {
+				t.Fatalf("%s: unopened tracked item expected nil forecast, got %+v", label, it.DepletionForecast)
+			}
+		case plainID:
+			if it.TrackPartialStock {
+				t.Fatalf("%s: non-tracked item expected track_partial_stock=false", label)
+			}
+			if it.DepletionForecast != nil {
+				t.Fatalf("%s: non-tracked item expected nil forecast, got %+v", label, it.DepletionForecast)
+			}
+		}
+	}
+
+	// 1. Item QR: tracked opened
+	rec = doReq(t, h, http.MethodPost, "/api/scan/resolve", map[string]any{"input": fmt.Sprintf("/go/i/%d", openedID)}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resolve tracked item: %d %s", rec.Code, rec.Body.String())
+	}
+	var itemScan struct {
+		Kind string `json:"kind"`
+		Item Item   `json:"item"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &itemScan)
+	if itemScan.Kind != "item" {
+		t.Fatalf("expected kind=item, got %s", itemScan.Kind)
+	}
+	assertItemForecastMatches("item/tracked", itemScan.Item)
+
+	// 2. Item QR: non-tracked
+	rec = doReq(t, h, http.MethodPost, "/api/scan/resolve", map[string]any{"input": fmt.Sprintf("/go/i/%d", plainID)}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resolve plain item: %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &itemScan)
+	assertItemForecastMatches("item/plain", itemScan.Item)
+
+	// 3. Product QR: tracked
+	rec = doReq(t, h, http.MethodPost, "/api/scan/resolve", map[string]any{"input": fmt.Sprintf("/go/p/%d", trackedProd.Product.ID)}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resolve product: %d %s", rec.Code, rec.Body.String())
+	}
+	var listScan struct {
+		Kind  string `json:"kind"`
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &listScan)
+	if listScan.Kind != "product" || len(listScan.Items) != 2 {
+		t.Fatalf("expected kind=product with 2 items, got %s (%d)", listScan.Kind, len(listScan.Items))
+	}
+	for _, it := range listScan.Items {
+		assertItemForecastMatches("product", it)
+	}
+
+	// 4. Retail barcode: tracked
+	rec = doReq(t, h, http.MethodPost, "/api/scan/resolve", map[string]any{"input": "012345678905"}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resolve barcode: %d %s", rec.Code, rec.Body.String())
+	}
+	listScan = struct {
+		Kind  string `json:"kind"`
+		Items []Item `json:"items"`
+	}{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &listScan)
+	if listScan.Kind != "barcode" || len(listScan.Items) != 2 {
+		t.Fatalf("expected kind=barcode with 2 items, got %s (%d)", listScan.Kind, len(listScan.Items))
+	}
+	for _, it := range listScan.Items {
+		assertItemForecastMatches("barcode", it)
+	}
+
+	// 5. Location QR: mixed tracked and non-tracked items
+	rec = doReq(t, h, http.MethodPost, "/api/scan/resolve", map[string]any{"input": fmt.Sprintf("/go/l/%d", fridge.ID)}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resolve location: %d %s", rec.Code, rec.Body.String())
+	}
+	listScan = struct {
+		Kind  string `json:"kind"`
+		Items []Item `json:"items"`
+	}{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &listScan)
+	if listScan.Kind != "location" || len(listScan.Items) != 3 {
+		t.Fatalf("expected kind=location with 3 items, got %s (%d)", listScan.Kind, len(listScan.Items))
+	}
+	for _, it := range listScan.Items {
+		assertItemForecastMatches("location", it)
+	}
+}

@@ -2027,7 +2027,9 @@
     "toast": {
       "markedSpoiled": "상함 표시: {{item}}",
       "consumed": "소비됨: {{item}}",
-      "opened": "개봉됨: {{item}}"
+      "opened": "개봉됨: {{item}}",
+      "levelOpenedAndSet": "{{item}}을(를) 오늘 개봉 처리하고 잔량 {{percent}}%로 설정했습니다.",
+      "levelUpdated": "{{item}}의 잔량을 {{percent}}%로 업데이트했습니다."
     },
     "footer": {
       "adding": "추가 중...",
@@ -2080,6 +2082,15 @@
       "fromLocation": "{{location}}에서",
       "confirmed": "확인됨 ({{count}})",
       "createNew": "새로 생성 ({{count}})"
+    },
+    "consumeActionAria": "소비 작업",
+    "enablePartialStock": "부분 재고 추적 사용",
+    "enablingPartialStock": "활성화 중...",
+    "openItemAria": "{{item}} 개봉",
+    "openHeading": {
+      "product": "개봉 또는 잔량 조정: {{name}}",
+      "variant": "개봉 또는 잔량 조정: {{product}} ({{variant}})",
+      "location": "{{name}}의 항목"
     }
   },
   "notifications": {

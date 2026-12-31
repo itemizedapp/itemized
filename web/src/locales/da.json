@@ -2059,7 +2059,9 @@
     "toast": {
       "markedSpoiled": "Markerede {{item}} som fordærvet",
       "consumed": "Forbrugte {{item}}",
-      "opened": "Åbnede {{item}}"
+      "opened": "Åbnede {{item}}",
+      "levelOpenedAndSet": "Åbnede {{item}} i dag med {{percent}}% tilbage.",
+      "levelUpdated": "Opdaterede {{item}} til {{percent}}% tilbage."
     },
     "footer": {
       "adding": "Tilføjer...",
@@ -2112,6 +2114,15 @@
       "fromLocation": "fra {{location}}",
       "confirmed": "Bekræftet ({{count}})",
       "createNew": "Opret nye ({{count}})"
+    },
+    "consumeActionAria": "Forbrugshandling",
+    "enablePartialStock": "Aktivér sporing af dellager",
+    "enablingPartialStock": "Aktiverer...",
+    "openItemAria": "Åbn {{item}}",
+    "openHeading": {
+      "product": "Åbn eller justér niveau: {{name}}",
+      "variant": "Åbn eller justér niveau: {{product}} ({{variant}})",
+      "location": "Artikler i {{name}}"
     }
   },
   "notifications": {

@@ -312,6 +312,7 @@ export interface Item {
   remaining_percent?: number | null;
   remaining_updated_at?: string | null;
   depletion_forecast?: DepletionForecast | null;
+  track_partial_stock?: boolean;
   notes: string | null;
   custom_fields?: CustomFieldsMap;
   sensitive_fields_set?: string[];

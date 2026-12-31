@@ -44,6 +44,7 @@ import {
   resolveItemMeasurementDraft,
 } from "./MeasurementFields";
 import { PurchaseDestination, PurchaseItemForm } from "./shopping/PurchaseItemForm";
+import { PartialStockControl } from "./products/PartialStockControl";
 import {
   computeItemPriceMinorUnits,
   parsePriceInputToMinorUnits,
@@ -52,7 +53,8 @@ import {
 import { computeDefaultDueISO, localTodayISO } from "../utils/dueDate";
 import { classifyUpcProduct, formatUpcHint, lookupUpcBarcode } from "../utils/upcLookup";
 
-export type ScanMode = "purchase" | "consume" | "open" | "transfer" | "inventory";
+export type ScanMode = "purchase" | "consume" | "transfer" | "inventory";
+export type ConsumeAction = "used" | "spoiled" | "open";
 
 interface ScannerDrawerProps {
   open: boolean;
@@ -83,15 +85,46 @@ export const SCAN_MODE_STORAGE_KEY = "itemized.scanMode";
 const SCANNER_PURCHASE_FORM_ID = "scanner-purchase-form";
 
 const MODES = [
-  { id: "purchase", labelKey: "scanner.modes.purchase", activeClass: "bg-emerald-600 text-white shadow" },
-  { id: "consume", labelKey: "scanner.modes.consume", activeClass: "bg-amber-600 text-white shadow" },
-  { id: "open", labelKey: "scanner.modes.open", activeClass: "bg-amber-600 text-white shadow" },
-  { id: "transfer", labelKey: "scanner.modes.transfer", activeClass: "bg-indigo-600 text-white shadow" },
-  { id: "inventory", labelKey: "scanner.modes.inventory", activeClass: "bg-indigo-600 text-white shadow" },
+  {
+    id: "purchase",
+    labelKey: "scanner.modes.purchase",
+    activeClass: "border-emerald-600 text-slate-900 dark:border-emerald-400 dark:text-white",
+  },
+  {
+    id: "consume",
+    labelKey: "scanner.modes.consume",
+    activeClass: "border-amber-600 text-slate-900 dark:border-amber-400 dark:text-white",
+  },
+  {
+    id: "transfer",
+    labelKey: "scanner.modes.transfer",
+    activeClass: "border-indigo-600 text-slate-900 dark:border-indigo-400 dark:text-white",
+  },
+  {
+    id: "inventory",
+    labelKey: "scanner.modes.inventory",
+    activeClass: "border-indigo-600 text-slate-900 dark:border-indigo-400 dark:text-white",
+  },
 ] as const;
 
-function isValidScanMode(value: string | null): value is ScanMode {
-  return value !== null && MODES.some((m) => m.id === value);
+const CONSUME_ACTIONS = [
+  { id: "used", labelKey: "scanner.used", activeClass: "bg-white text-amber-700 shadow-xs dark:bg-slate-800 dark:text-amber-300" },
+  { id: "open", labelKey: "scanner.modes.open", activeClass: "bg-white text-amber-700 shadow-xs dark:bg-slate-800 dark:text-amber-300" },
+  { id: "spoiled", labelKey: "scanner.spoiled", activeClass: "bg-white text-rose-700 shadow-xs dark:bg-slate-800 dark:text-rose-300" },
+] as const;
+
+function normalizeScanMode(value: string | null | undefined): ScanMode | null {
+  if (!value) return null;
+  if (value === "open") return "consume";
+  return MODES.some((m) => m.id === value) ? (value as ScanMode) : null;
+}
+
+function sortLevelItems(items: Item[]): Item[] {
+  return [...items].sort((a, b) => {
+    const aOpen = a.opened_on_date ? 0 : 1;
+    const bOpen = b.opened_on_date ? 0 : 1;
+    return aOpen - bOpen;
+  });
 }
 
 function formatItemLabel(productName: string, itemName?: string | null): string {
@@ -103,7 +136,7 @@ function readSavedScanMode(): ScanMode | null {
   try {
     if (typeof window === "undefined" || !window.localStorage) return null;
     const saved = window.localStorage.getItem(SCAN_MODE_STORAGE_KEY);
-    return isValidScanMode(saved) ? saved : null;
+    return normalizeScanMode(saved);
   } catch {
     return null;
   }
@@ -129,21 +162,24 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   categories,
   locations,
 }) => {
-  const [mode, setMode] = useState<ScanMode>(() => requestedMode ?? readSavedScanMode() ?? initialMode ?? "purchase");
+  const [mode, setMode] = useState<ScanMode>(
+    () => normalizeScanMode(requestedMode) ?? readSavedScanMode() ?? normalizeScanMode(initialMode) ?? "purchase"
+  );
   const [purchaseDestination, setPurchaseDestination] = useState<PurchaseDestination>(defaultPurchaseDestination);
-  const [consumeReason, setConsumeReason] = useState<"used" | "spoiled">("used");
+  const [consumeAction, setConsumeAction] = useState<ConsumeAction>("used");
 
   useEffect(() => {
-    if (open && requestedMode) {
-      setMode(requestedMode);
+    const normalized = normalizeScanMode(requestedMode);
+    if (open && normalized) {
+      setMode(normalized);
     }
   }, [open, requestedMode]);
 
   useEffect(() => {
     if (open) {
       setPurchaseDestination(defaultPurchaseDestination);
-      // Never carry a transient "Spoiled" choice into a fresh scanning session.
-      setConsumeReason("used");
+      // Never carry a transient sub-action (Spoiled/Open/Level) into a fresh scanning session.
+      setConsumeAction("used");
     }
   }, [open, defaultPurchaseDestination]);
 
@@ -160,8 +196,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
       onModeChange={handleModeChange}
       purchaseDestination={purchaseDestination}
       onPurchaseDestinationChange={setPurchaseDestination}
-      consumeReason={consumeReason}
-      onConsumeReasonChange={setConsumeReason}
+      consumeAction={consumeAction}
+      onConsumeActionChange={setConsumeAction}
       defaultStoreId={defaultStoreId}
       defaultLocationId={defaultLocationId}
       onClose={onClose}
@@ -176,8 +212,8 @@ interface ScannerDrawerContentProps {
   onModeChange: (mode: ScanMode) => void;
   purchaseDestination: PurchaseDestination;
   onPurchaseDestinationChange: (dest: PurchaseDestination) => void;
-  consumeReason: "used" | "spoiled";
-  onConsumeReasonChange: (reason: "used" | "spoiled") => void;
+  consumeAction: ConsumeAction;
+  onConsumeActionChange: (action: ConsumeAction) => void;
   defaultStoreId: number | null;
   defaultLocationId: number | null;
   onClose: () => void;
@@ -190,8 +226,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   onModeChange,
   purchaseDestination,
   onPurchaseDestinationChange,
-  consumeReason,
-  onConsumeReasonChange,
+  consumeAction,
+  onConsumeActionChange,
   defaultStoreId,
   defaultLocationId,
   onClose,
@@ -518,7 +554,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       .reduce((sum, ci) => sum + ci.quantity, 0);
   }, [shoppingQueryData?.shopping?.cart_items, purchaseProduct, creatingNew]);
 
-  // Consume / Open / Transfer item selection state
+  // Consume / Transfer item selection state
   const [actionSearchHits, setActionSearchHits] = useState<Product[]>([]);
   const [candidateItems, setCandidateItems] = useState<Item[]>([]);
   const [candidateHeading, setCandidateHeading] = useState<string | null>(null);
@@ -526,6 +562,18 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const [unknownBarcodeForAssoc, setUnknownBarcodeForAssoc] = useState<string | null>(null);
   const [assocQuery, setAssocQuery] = useState("");
   const [assocMatches, setAssocMatches] = useState<Product[]>([]);
+
+  // Consume -> Open (merged open + partial stock level) state
+  const [openLevelItems, setOpenLevelItems] = useState<Item[]>([]);
+  const [openLevelHeading, setOpenLevelHeading] = useState<string | null>(null);
+  const [updatingOpenLevelIds, setUpdatingOpenLevelIds] = useState<number[]>([]);
+  const [alreadyOpenedEnablePrompt, setAlreadyOpenedEnablePrompt] = useState<{
+    message: string;
+    productId: number;
+    items: Item[];
+    heading: string | null;
+  } | null>(null);
+  const [enablingPartialStock, setEnablingPartialStock] = useState(false);
 
   // Transfer state
   const [transferItems, setTransferItems] = useState<Item[]>([]);
@@ -675,6 +723,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     setCandidateItems([]);
     setCandidateHeading(null);
     setSelectedItemIds([]);
+    setOpenLevelItems([]);
+    setOpenLevelHeading(null);
+    setUpdatingOpenLevelIds([]);
+    setAlreadyOpenedEnablePrompt(null);
+    setEnablingPartialStock(false);
     setTransferItems([]);
     setTransferDest(null);
     setUnknownBarcodeForAssoc(null);
@@ -728,8 +781,12 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
 
       if (mode === "purchase") {
         await handlePurchaseScan(raw, resolved);
-      } else if (mode === "consume" || mode === "open") {
-        await handleConsumeOpenScan(raw, resolved, mode);
+      } else if (mode === "consume") {
+        if (consumeAction === "open") {
+          await handleOpenScan(raw, resolved);
+        } else {
+          await handleConsumeScan(raw, resolved, consumeAction);
+        }
       } else if (mode === "transfer") {
         await handleTransferScan(raw, resolved);
       } else if (mode === "inventory") {
@@ -1383,54 +1440,115 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
     }
   };
 
-  const loadProductCandidates = async (product: Product, targetMode: "consume" | "open" | "transfer") => {
+  const cancelLevelCameraPause = () => {
+    clearPendingPurchasePause(true);
+    lastCameraScanAtRef.current = null;
+  };
+
+  const applyOpenProductItems = (
+    product: Pick<Product, "id" | "name" | "track_partial_stock">,
+    items: Item[],
+    heading: string
+  ) => {
+    const tracked = Boolean(product.track_partial_stock ?? items[0]?.track_partial_stock);
+    if (tracked) {
+      setCandidateItems([]);
+      setCandidateHeading(null);
+      setSelectedItemIds([]);
+      setOpenLevelHeading(heading);
+      setOpenLevelItems(sortLevelItems(items));
+      pauseCameraForPurchase();
+      return;
+    }
+    cancelLevelCameraPause();
+    const unopened = items.filter((it) => !it.opened_on_date);
+    if (unopened.length === 0) {
+      setCandidateItems([]);
+      setCandidateHeading(null);
+      setSelectedItemIds([]);
+      setToast(null);
+      const message =
+        items.length === 1 && items[0].opened_on_date
+          ? t("scanner.errors.alreadyOpened", { item: product.name, date: items[0].opened_on_date })
+          : t("scanner.errors.allOpenedProduct", { name: product.name });
+      setAlreadyOpenedEnablePrompt({
+        message,
+        productId: product.id,
+        items,
+        heading,
+      });
+      return;
+    }
+    setCandidateHeading(t("scanner.candidates.selectItemsOf", { name: product.name }));
+    setCandidateItems(unopened);
+    setSelectedItemIds([unopened[0].id]);
+  };
+
+  const loadProductCandidates = async (
+    product: Product,
+    targetMode: "used" | "spoiled" | "open" | "transfer"
+  ) => {
     setErrorMsg(null);
     setStatusMsg(null);
     setActionSearchHits([]);
+    setAlreadyOpenedEnablePrompt(null);
+    setOpenLevelItems([]);
+    setOpenLevelHeading(null);
     try {
-      const detail = await apiFetch<{ items: Item[] }>(`/api/products/${product.id}`);
+      const detail = await apiFetch<{ product?: Product; items: Item[] }>(`/api/products/${product.id}`);
       const items = detail.items || [];
       if (items.length === 0) {
+        if (targetMode === "open") cancelLevelCameraPause();
         setCandidateItems([]);
         setCandidateHeading(null);
         setSelectedItemIds([]);
         setStatusMsg(t("scanner.notices.noInStockItems", { name: product.name }));
         return;
       }
-      const eligibleItems = targetMode === "open" ? items.filter((it) => !it.opened_on_date) : items;
-      if (targetMode === "open" && eligibleItems.length === 0) {
-        setCandidateItems([]);
-        setCandidateHeading(null);
-        setSelectedItemIds([]);
-        setToast(null);
-        setErrorMsg(
-          items.length === 1 && items[0].opened_on_date
-            ? t("scanner.errors.alreadyOpened", { item: product.name, date: items[0].opened_on_date })
-            : t("scanner.errors.allOpenedProduct", { name: product.name })
+      if (targetMode === "open") {
+        const effectiveProduct = {
+          id: product.id,
+          name: detail.product?.name || product.name,
+          track_partial_stock: Boolean(
+            detail.product?.track_partial_stock ?? product.track_partial_stock ?? items[0]?.track_partial_stock
+          ),
+        };
+        applyOpenProductItems(
+          effectiveProduct,
+          items,
+          t("scanner.openHeading.product", { name: effectiveProduct.name })
         );
         return;
       }
       setCandidateHeading(t("scanner.candidates.selectItemsOf", { name: product.name }));
-      setCandidateItems(eligibleItems);
+      setCandidateItems(items);
       if (targetMode === "transfer") {
-        const firstUnstaged = eligibleItems.find((it) => !transferItems.some((t) => t.id === it.id));
+        const firstUnstaged = items.find((it) => !transferItems.some((t) => t.id === it.id));
         setSelectedItemIds(firstUnstaged ? [firstUnstaged.id] : []);
       } else {
-        setSelectedItemIds([eligibleItems[0].id]);
+        setSelectedItemIds([items[0].id]);
       }
     } catch (err) {
+      if (targetMode === "open") cancelLevelCameraPause();
       setErrorMsg(err instanceof Error ? err.message : t("scanner.errors.loadProductItems"));
     }
   };
 
-  const searchInStockProducts = async (raw: string, targetMode: "consume" | "open" | "transfer") => {
+  const searchInStockProducts = async (
+    raw: string,
+    targetMode: "used" | "spoiled" | "open" | "transfer"
+  ) => {
     const query = raw.trim();
     setCandidateItems([]);
     setCandidateHeading(null);
     setSelectedItemIds([]);
     setActionSearchHits([]);
+    setOpenLevelItems([]);
+    setOpenLevelHeading(null);
+    setAlreadyOpenedEnablePrompt(null);
     const search = await apiFetch<{ products: Product[] }>(`/api/products?status=in_stock&q=${encodeURIComponent(query)}`);
     if (search.products.length === 0) {
+      if (targetMode === "open") cancelLevelCameraPause();
       setStatusMsg(t("scanner.notices.noInStockMatching", { query }));
       return;
     }
@@ -1438,10 +1556,297 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       await loadProductCandidates(search.products[0], targetMode);
       return;
     }
+    if (targetMode === "open") cancelLevelCameraPause();
     setActionSearchHits(search.products.slice(0, 8));
   };
 
-  const handleConsumeOpenScan = async (raw: string, res: ScanResolution, action: "consume" | "open") => {
+  const handleOpenScan = async (raw: string, res: ScanResolution) => {
+    setActionSearchHits([]);
+    setCandidateItems([]);
+    setCandidateHeading(null);
+    setSelectedItemIds([]);
+    setAlreadyOpenedEnablePrompt(null);
+    setOpenLevelItems([]);
+    setOpenLevelHeading(null);
+
+    if (res.kind === "item") {
+      const itemLabel = formatItemLabel(
+        res.item.product_name || res.product?.name || t("scanner.fallbacks.itemId", { id: res.item.id }),
+        res.item.name
+      );
+      if (res.item.consumed_on_date) {
+        cancelLevelCameraPause();
+        setToast(null);
+        setErrorMsg(t("scanner.errors.alreadyConsumed", { item: itemLabel, date: res.item.consumed_on_date }));
+        return;
+      }
+      const tracked = Boolean(res.product?.track_partial_stock ?? res.item.track_partial_stock);
+      if (res.item.opened_on_date) {
+        if (tracked) {
+          setOpenLevelHeading(null);
+          setOpenLevelItems([{ ...res.item, track_partial_stock: true }]);
+          pauseCameraForPurchase();
+          return;
+        }
+        cancelLevelCameraPause();
+        setToast(null);
+        setAlreadyOpenedEnablePrompt({
+          message: t("scanner.errors.alreadyOpened", { item: itemLabel, date: res.item.opened_on_date }),
+          productId: res.item.product_id,
+          items: [res.item],
+          heading: null,
+        });
+        return;
+      }
+
+      // Unopened item QR: zero-tap continuous open with clean Undo toast.
+      cancelLevelCameraPause();
+      const resp = await apiFetch<{ item: Item; previous: Item; already_opened?: boolean; pdf_urls?: string[] }>(
+        `/api/items/${res.item.id}/open`,
+        { method: "POST" }
+      );
+      if (resp.already_opened) {
+        const respLabel = formatItemLabel(
+          resp.item.product_name || res.product?.name || t("scanner.fallbacks.itemId", { id: resp.item.id }),
+          resp.item.name
+        );
+        const respTracked = Boolean(
+          res.product?.track_partial_stock ?? resp.item.track_partial_stock ?? res.item.track_partial_stock
+        );
+        if (respTracked) {
+          setOpenLevelHeading(null);
+          setOpenLevelItems([{ ...resp.item, track_partial_stock: true }]);
+          pauseCameraForPurchase();
+          return;
+        }
+        setToast(null);
+        setAlreadyOpenedEnablePrompt({
+          message: t("scanner.errors.alreadyOpened", { item: respLabel, date: resp.item.opened_on_date }),
+          productId: resp.item.product_id,
+          items: [resp.item],
+          heading: null,
+        });
+        return;
+      }
+      for (const pdfUrl of resp.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
+      const actionLabel = formatItemLabel(resp.item.product_name, resp.item.name);
+      setToast({
+        message: t("scanner.toast.opened", { item: actionLabel }),
+        itemId: resp.item.id,
+        patch: { opened_on_date: resp.previous.opened_on_date, due_on_date: resp.previous.due_on_date },
+      });
+      invalidateInventory();
+      return;
+    }
+
+    if (res.kind === "product" || res.kind === "barcode") {
+      if (res.items.length === 0) {
+        cancelLevelCameraPause();
+        setStatusMsg(t("scanner.notices.noUnconsumedItems"));
+        return;
+      }
+      const productName =
+        res.product?.name || res.items[0]?.product_name || t("scanner.fallbacks.thisProduct");
+      const heading =
+        res.kind === "barcode" && res.variant_name
+          ? t("scanner.openHeading.variant", { product: productName, variant: res.variant_name })
+          : t("scanner.openHeading.product", { name: productName });
+      applyOpenProductItems(
+        {
+          id: res.product.id,
+          name: productName,
+          track_partial_stock: Boolean(
+            res.product?.track_partial_stock ?? res.items[0]?.track_partial_stock
+          ),
+        },
+        res.items,
+        heading
+      );
+      return;
+    }
+
+    if (res.kind === "location") {
+      const locName =
+        res.location?.hierarchy_name || res.location?.name || t("scanner.fallbacks.thisLocation");
+      if (res.items.length === 0) {
+        cancelLevelCameraPause();
+        setStatusMsg(t("scanner.notices.noUnconsumedItems"));
+        return;
+      }
+      const eligible = sortLevelItems(
+        res.items.filter((it) => !it.opened_on_date || Boolean(it.track_partial_stock))
+      );
+      if (eligible.length === 0) {
+        cancelLevelCameraPause();
+        setToast(null);
+        setErrorMsg(t("scanner.errors.allOpenedLocation", { name: locName }));
+        return;
+      }
+      if (eligible.some((it) => Boolean(it.track_partial_stock))) {
+        setOpenLevelHeading(t("scanner.openHeading.location", { name: locName }));
+        setOpenLevelItems(eligible);
+        pauseCameraForPurchase();
+        return;
+      }
+      cancelLevelCameraPause();
+      setCandidateHeading(null);
+      setCandidateItems(eligible);
+      setSelectedItemIds([eligible[0].id]);
+      return;
+    }
+
+    if (/^\d{6,14}$/.test(raw.trim())) {
+      cancelLevelCameraPause();
+      setUnknownBarcodeForAssoc(raw.trim());
+      setStatusMsg(t("scanner.notices.unrecognizedBarcodeAssoc", { code: raw.trim() }));
+      return;
+    }
+
+    await searchInStockProducts(raw, "open");
+  };
+
+  const handleEnablePartialStockForLevel = async () => {
+    if (!alreadyOpenedEnablePrompt || enablingPartialStock) return;
+    setErrorMsg(null);
+    setEnablingPartialStock(true);
+    try {
+      await apiFetch("/api/products/bulk", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "update",
+          product_ids: [alreadyOpenedEnablePrompt.productId],
+          fields: { track_partial_stock: true },
+        }),
+      });
+      let enabledItems = alreadyOpenedEnablePrompt.items.map((it) => ({
+        ...it,
+        track_partial_stock: true,
+      }));
+      try {
+        const detail = await apiFetch<{ items?: Item[] }>(
+          `/api/products/${alreadyOpenedEnablePrompt.productId}`
+        );
+        if (Array.isArray(detail.items) && detail.items.length > 0) {
+          if (
+            alreadyOpenedEnablePrompt.heading === null &&
+            alreadyOpenedEnablePrompt.items.length === 1
+          ) {
+            const targetId = alreadyOpenedEnablePrompt.items[0].id;
+            const refreshed = detail.items.find((it) => it.id === targetId);
+            if (refreshed) {
+              enabledItems = [{ ...refreshed, track_partial_stock: true }];
+            }
+          } else {
+            enabledItems = detail.items.map((it) => ({
+              ...it,
+              track_partial_stock: true,
+            }));
+          }
+        }
+      } catch {
+        // Fall back cleanly to the buffered items with track_partial_stock enabled.
+      }
+      const heading = alreadyOpenedEnablePrompt.heading;
+      setAlreadyOpenedEnablePrompt(null);
+      setOpenLevelHeading(heading);
+      setOpenLevelItems(sortLevelItems(enabledItems));
+      invalidateInventory();
+      pauseCameraForPurchase();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t("scanner.errors.actionFailed"));
+    } finally {
+      setEnablingPartialStock(false);
+    }
+  };
+
+  const handleOpenItemInline = async (item: Item) => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setUpdatingOpenLevelIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+    try {
+      const resp = await apiFetch<{ item: Item; previous: Item; already_opened?: boolean; pdf_urls?: string[] }>(
+        `/api/items/${item.id}/open`,
+        { method: "POST" }
+      );
+      for (const pdfUrl of resp.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
+      setOpenLevelItems([]);
+      setOpenLevelHeading(null);
+      setAlreadyOpenedEnablePrompt(null);
+      const actionLabel = formatItemLabel(resp.item?.product_name || item.product_name, resp.item?.name ?? item.name);
+      if (resp.already_opened) {
+        setToast(null);
+        setErrorMsg(t("scanner.errors.alreadyOpened", { item: actionLabel, date: resp.item.opened_on_date }));
+      } else {
+        setToast({
+          message: t("scanner.toast.opened", { item: actionLabel }),
+          itemId: resp.item.id,
+          patch: { opened_on_date: resp.previous.opened_on_date, due_on_date: resp.previous.due_on_date },
+        });
+      }
+      invalidateInventory();
+      const resumed = restoreCameraAfterPurchase();
+      if (!resumed) focusScannerInputIfCameraOff();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t("scanner.errors.actionFailed"));
+    } finally {
+      setUpdatingOpenLevelIds((prev) => prev.filter((x) => x !== item.id));
+    }
+  };
+
+  const handleUpdateLevel = async (item: Item, percent: number) => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setUpdatingOpenLevelIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+    const wasUnopened = !item.opened_on_date;
+    try {
+      const res = await apiFetch<{ item: Item; pdf_urls?: string[]; print_warnings?: string[] }>(
+        `/api/items/${item.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ remaining_percent: percent }),
+        }
+      );
+      for (const pdfUrl of res.pdf_urls || []) {
+        await openPDFForPrint(pdfUrl);
+      }
+      const itemLabel = formatItemLabel(res.item?.product_name || item.product_name, res.item?.name ?? item.name);
+      setOpenLevelItems([]);
+      setOpenLevelHeading(null);
+      setAlreadyOpenedEnablePrompt(null);
+      setToast({
+        message: wasUnopened
+          ? t("scanner.toast.levelOpenedAndSet", { item: itemLabel, percent })
+          : t("scanner.toast.levelUpdated", { item: itemLabel, percent }),
+        itemId: item.id,
+        patch: {
+          opened_on_date: item.opened_on_date ?? null,
+          due_on_date: item.due_on_date ?? null,
+          remaining_percent: item.remaining_percent ?? null,
+          remaining_updated_at: item.remaining_updated_at ?? null,
+        },
+      });
+      if (res.print_warnings?.length) {
+        setErrorMsg(t("scanner.notices.printWarningSuffix", { warnings: res.print_warnings.join("; ") }).trim());
+      }
+      invalidateInventory();
+      const resumed = restoreCameraAfterPurchase();
+      if (!resumed) focusScannerInputIfCameraOff();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t("partialStock.updateError"));
+    } finally {
+      setUpdatingOpenLevelIds((prev) => prev.filter((x) => x !== item.id));
+    }
+  };
+
+  const handleConsumeScan = async (
+    raw: string,
+    res: ScanResolution,
+    action: "used" | "spoiled"
+  ) => {
     setActionSearchHits([]);
     if (res.kind === "item") {
       if (res.item.consumed_on_date) {
@@ -1453,23 +1858,11 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setErrorMsg(t("scanner.errors.alreadyConsumed", { item: itemLabel, date: res.item.consumed_on_date }));
         return;
       }
-      if (action === "open" && res.item.opened_on_date) {
-        const itemLabel = formatItemLabel(
-          res.item.product_name || res.product?.name || t("scanner.fallbacks.itemId", { id: res.item.id }),
-          res.item.name
-        );
-        setToast(null);
-        setErrorMsg(t("scanner.errors.alreadyOpened", { item: itemLabel, date: res.item.opened_on_date }));
-        return;
-      }
-      const resp = await apiFetch<{ item: Item; previous: Item; already_opened?: boolean; already_consumed?: boolean; pdf_urls?: string[] }>(`/api/items/${res.item.id}/${action}`, {
+      const resp = await apiFetch<{ item: Item; previous: Item; already_consumed?: boolean; pdf_urls?: string[] }>(`/api/items/${res.item.id}/consume`, {
         method: "POST",
-        body:
-          action === "consume"
-            ? JSON.stringify({ reason: consumeReason })
-            : undefined,
+        body: JSON.stringify({ reason: action }),
       });
-      if (action === "consume" && resp.already_consumed) {
+      if (resp.already_consumed) {
         const itemLabel = formatItemLabel(
           resp.item.product_name || res.product?.name || t("scanner.fallbacks.itemId", { id: resp.item.id }),
           resp.item.name
@@ -1478,30 +1871,17 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setErrorMsg(t("scanner.errors.alreadyConsumed", { item: itemLabel, date: resp.item.consumed_on_date }));
         return;
       }
-      if (action === "open" && resp.already_opened) {
-        const itemLabel = formatItemLabel(
-          resp.item.product_name || res.product?.name || t("scanner.fallbacks.itemId", { id: resp.item.id }),
-          resp.item.name
-        );
-        setToast(null);
-        setErrorMsg(t("scanner.errors.alreadyOpened", { item: itemLabel, date: resp.item.opened_on_date }));
-        return;
-      }
       for (const pdfUrl of resp.pdf_urls || []) {
         await openPDFForPrint(pdfUrl);
       }
       const actionLabel = formatItemLabel(resp.item.product_name, resp.item.name);
       setToast({
         message:
-          action === "consume"
-            ? consumeReason === "spoiled"
-              ? t("scanner.toast.markedSpoiled", { item: actionLabel })
-              : t("scanner.toast.consumed", { item: actionLabel })
-            : t("scanner.toast.opened", { item: actionLabel }),
+          action === "spoiled"
+            ? t("scanner.toast.markedSpoiled", { item: actionLabel })
+            : t("scanner.toast.consumed", { item: actionLabel }),
         itemId: resp.item.id,
-        patch: action === "consume"
-          ? { consumed_on_date: resp.previous.consumed_on_date }
-          : { opened_on_date: resp.previous.opened_on_date, due_on_date: resp.previous.due_on_date },
+        patch: { consumed_on_date: resp.previous.consumed_on_date },
       });
       invalidateInventory();
       return;
@@ -1514,26 +1894,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         setStatusMsg(t("scanner.notices.noUnconsumedItems"));
         return;
       }
-      const eligibleItems = action === "open" ? res.items.filter((it) => !it.opened_on_date) : res.items;
-      if (action === "open" && eligibleItems.length === 0) {
-        setCandidateItems([]);
-        setSelectedItemIds([]);
-        setToast(null);
-        if (res.kind === "location") {
-          const locName = res.location?.hierarchy_name || res.location?.name || t("scanner.fallbacks.thisLocation");
-          setErrorMsg(t("scanner.errors.allOpenedLocation", { name: locName }));
-        } else {
-          const prodName = res.product?.name || res.items[0]?.product_name || t("scanner.fallbacks.thisProduct");
-          setErrorMsg(
-            res.items.length === 1 && res.items[0].opened_on_date
-              ? t("scanner.errors.alreadyOpened", { item: prodName, date: res.items[0].opened_on_date })
-              : t("scanner.errors.allOpenedProduct", { name: prodName })
-          );
-        }
-        return;
-      }
-      setCandidateItems(eligibleItems);
-      setSelectedItemIds(eligibleItems.length > 0 ? [eligibleItems[0].id] : []);
+      setCandidateItems(res.items);
+      setSelectedItemIds([res.items[0].id]);
       return;
     }
     if (/^\d{6,14}$/.test(raw.trim())) {
@@ -1547,14 +1909,14 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const applyCandidateItems = async () => {
     if (selectedItemIds.length === 0) return;
     try {
-      const action = mode === "transfer" ? "transfer" : mode;
+      const action = mode === "transfer" ? "transfer" : consumeAction === "open" ? "open" : "consume";
       const res = await apiFetch<PrintLabelResponse>("/api/items/bulk", {
         method: "POST",
         body: JSON.stringify({
           action,
           item_ids: selectedItemIds,
           location_id: mode === "transfer" ? transferDest?.id : undefined,
-          ...(mode === "consume" ? { reason: consumeReason } : {}),
+          ...(action === "consume" ? { reason: consumeAction } : {}),
         }),
       });
       for (const pdfUrl of res.pdf_urls || []) {
@@ -1575,7 +1937,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
   const associateUnknownBarcode = async (product: Product) => {
     if (!unknownBarcodeForAssoc) return;
     try {
-      const detail = await apiFetch<{ variants: Array<{ id: number }>; items: Item[] }>(`/api/products/${product.id}`);
+      const detail = await apiFetch<{ product?: Product; variants: Array<{ id: number }>; items: Item[] }>(`/api/products/${product.id}`);
       let vId = detail.variants[0]?.id;
       if (!vId) {
         const createdV = await apiFetch<{ variant: { id: number } }>(`/api/products/${product.id}/variants`, {
@@ -1589,20 +1951,32 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         body: JSON.stringify({ barcode: unknownBarcodeForAssoc, default_quantity: 1 }),
       });
       setUnknownBarcodeForAssoc(null);
-      const eligibleItems = mode === "open" ? detail.items.filter((it) => !it.opened_on_date) : detail.items;
-      if (mode === "open" && detail.items.length > 0 && eligibleItems.length === 0) {
-        setCandidateItems([]);
-        setSelectedItemIds([]);
+      if (mode === "consume" && consumeAction === "open") {
         setStatusMsg(t("scanner.notices.linkedBarcode", { name: product.name }));
-        setErrorMsg(
-          detail.items.length === 1 && detail.items[0].opened_on_date
-            ? t("scanner.errors.alreadyOpened", { item: product.name, date: detail.items[0].opened_on_date })
-            : t("scanner.errors.allOpenedProduct", { name: product.name })
+        if (detail.items.length === 0) {
+          cancelLevelCameraPause();
+          setOpenLevelItems([]);
+          setOpenLevelHeading(null);
+          setCandidateItems([]);
+          setSelectedItemIds([]);
+          return;
+        }
+        const effectiveProduct = {
+          id: product.id,
+          name: detail.product?.name || product.name,
+          track_partial_stock: Boolean(
+            detail.product?.track_partial_stock ?? product.track_partial_stock ?? detail.items[0]?.track_partial_stock
+          ),
+        };
+        applyOpenProductItems(
+          effectiveProduct,
+          detail.items,
+          t("scanner.openHeading.product", { name: effectiveProduct.name })
         );
         return;
       }
-      setCandidateItems(eligibleItems);
-      setSelectedItemIds(eligibleItems.length > 0 ? [eligibleItems[0].id] : []);
+      setCandidateItems(detail.items);
+      setSelectedItemIds(detail.items.length > 0 ? [detail.items[0].id] : []);
       setStatusMsg(t("scanner.notices.linkedBarcode", { name: product.name }));
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t("scanner.errors.associationFailed"));
@@ -1881,16 +2255,16 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         </button>
       );
     }
-    if ((mode === "consume" || mode === "open") && candidateItems.length > 0) {
+    if (mode === "consume" && candidateItems.length > 0) {
       return (
         <button
           type="button"
           onClick={applyCandidateItems}
           className="w-full rounded-lg bg-amber-600 py-2.5 text-sm font-semibold text-white hover:bg-amber-700 dark:hover:bg-amber-500"
         >
-          {mode === "consume"
-            ? t("scanner.footer.applyConsume", { count: selectedItemIds.length })
-            : t("scanner.footer.applyOpen", { count: selectedItemIds.length })}
+          {consumeAction === "open"
+            ? t("scanner.footer.applyOpen", { count: selectedItemIds.length })
+            : t("scanner.footer.applyConsume", { count: selectedItemIds.length })}
         </button>
       );
     }
@@ -1938,9 +2312,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
 
   return (
     <ModalSheet onClose={onClose} ariaLabel={t("scanner.drawerAria")}>
-        {/* Header & Mode Switcher */}
-        <div className="border-b border-slate-200 dark:border-slate-800 px-4 py-3">
-          <div className="mb-3 flex items-center justify-between">
+        {/* Header & Underline Mode Tabs (matching mobile workspace nav) */}
+        <div className="border-b border-slate-200 px-4 pt-3 dark:border-slate-800">
+          <div className="mb-2 flex items-center justify-between">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">{t("scanner.title")}</h2>
             <div className="flex items-center gap-1.5">
               <button
@@ -1956,30 +2330,37 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
               </button>
             </div>
           </div>
-          <div className="grid grid-cols-5 gap-1 rounded-xl bg-white dark:bg-slate-900 p-1">
+          <div className="grid grid-cols-4 gap-1">
             {MODES.map((m) => (
               <button
                 key={m.id}
                 type="button"
+                aria-current={mode === m.id ? "page" : undefined}
                 onClick={() => {
                   onModeChange(m.id);
                   resetSubState();
                   const resumed = restoreCameraAfterPurchase();
                   if (!resumed) focusScannerInputIfCameraOff();
                 }}
-                className={`rounded-lg py-1.5 text-xs font-medium transition ${
-                  mode === m.id ? m.activeClass : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                className={`-mb-px border-b-2 pb-2.5 pt-1 text-center text-sm font-semibold transition ${
+                  mode === m.id
+                    ? m.activeClass
+                    : "border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                 }`}
               >
                 {t(m.labelKey)}
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Body */}
+        <div data-testid="scanner-body" className="flex-1 space-y-4 overflow-y-auto p-4">
           {mode === "purchase" && (
             <div
               role="radiogroup"
               aria-label={t("scanner.purchaseDestinationAria")}
-              className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900"
+              className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900"
             >
               <button
                 type="button"
@@ -2012,41 +2393,32 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
           {mode === "consume" && (
             <div
               role="radiogroup"
-              aria-label={t("scanner.consumeDispositionAria")}
-              className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900"
+              aria-label={t("scanner.consumeActionAria")}
+              className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900"
             >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={consumeReason === "used"}
-                onClick={() => onConsumeReasonChange("used")}
-                className={`rounded-lg py-1.5 text-xs font-medium transition ${
-                  consumeReason === "used"
-                    ? "bg-white text-amber-700 shadow-xs dark:bg-slate-800 dark:text-amber-300"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                }`}
-              >
-                {t("scanner.used")}
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={consumeReason === "spoiled"}
-                onClick={() => onConsumeReasonChange("spoiled")}
-                className={`rounded-lg py-1.5 text-xs font-medium transition ${
-                  consumeReason === "spoiled"
-                    ? "bg-white text-rose-700 shadow-xs dark:bg-slate-800 dark:text-rose-300"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                }`}
-              >
-                {t("scanner.spoiled")}
-              </button>
+              {CONSUME_ACTIONS.map((a) => (
+                <button
+                  key={a.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={consumeAction === a.id}
+                  onClick={() => {
+                    onConsumeActionChange(a.id);
+                    resetSubState();
+                    const resumed = restoreCameraAfterPurchase();
+                    if (!resumed) focusScannerInputIfCameraOff();
+                  }}
+                  className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                    consumeAction === a.id
+                      ? a.activeClass
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  }`}
+                >
+                  {t(a.labelKey)}
+                </button>
+              ))}
             </div>
           )}
-        </div>
-
-        {/* Body */}
-        <div data-testid="scanner-body" className="flex-1 space-y-4 overflow-y-auto p-4">
           {/* Persistent single-stream scanner across all modes */}
           <BarcodeScanner
             ref={scannerRef}
@@ -2057,7 +2429,9 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             decodeLocked={decodeLocked}
             allowQrCodes={mode !== "purchase"}
             onScanCapture={({ source }) => {
-              if (mode === "purchase" && source === "camera" && cameraEnabledRef.current) {
+              const autoPauseMode =
+                mode === "purchase" || (mode === "consume" && consumeAction === "open");
+              if (autoPauseMode && source === "camera" && cameraEnabledRef.current) {
                 lastCameraScanAtRef.current = Date.now();
                 setDecodeLocked(true);
               } else {
@@ -2486,15 +2860,17 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             </div>
           )}
 
-          {/* MATCHING PRODUCTS (Consume / Open / Transfer) */}
-          {actionSearchHits.length > 0 && (mode === "consume" || mode === "open" || mode === "transfer") && (
+          {/* MATCHING PRODUCTS (Consume / Transfer) */}
+          {actionSearchHits.length > 0 && (mode === "consume" || mode === "transfer") && (
             <div className="space-y-1.5">
               <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">{t("scanner.matchingProducts")}</div>
               {actionSearchHits.map((p) => (
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => void loadProductCandidates(p, mode)}
+                  onClick={() =>
+                    void loadProductCandidates(p, mode === "transfer" ? "transfer" : consumeAction)
+                  }
                   className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-left text-sm hover:border-indigo-500"
                 >
                   <span className="font-medium text-slate-900 dark:text-slate-100">{p.name}</span>
@@ -2585,8 +2961,8 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             </div>
           )}
 
-          {/* UNKNOWN BARCODE INLINE ASSOCIATION (Consume/Open) */}
-          {unknownBarcodeForAssoc && (mode === "consume" || mode === "open") && (
+          {/* UNKNOWN BARCODE INLINE ASSOCIATION (Consume) */}
+          {unknownBarcodeForAssoc && mode === "consume" && (
             <div className="space-y-2 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3">
               <div className="text-xs font-medium text-amber-900 dark:text-amber-200">
                 <Trans
@@ -2628,8 +3004,95 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
             </div>
           )}
 
-          {/* ITEM SELECTION LIST (Consume / Open / Transfer) */}
-          {candidateItems.length > 0 && mode !== "purchase" && mode !== "inventory" && (
+          {/* ALREADY-OPENED NON-TRACKED PROMPT (Consume -> Open) */}
+          {alreadyOpenedEnablePrompt && mode === "consume" && consumeAction === "open" && (
+            <div
+              data-testid="open-enable-partial-stock-prompt"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200"
+            >
+              <span>{alreadyOpenedEnablePrompt.message}</span>
+              <button
+                type="button"
+                disabled={enablingPartialStock}
+                onClick={() => void handleEnablePartialStockForLevel()}
+                className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 dark:hover:bg-amber-500"
+              >
+                {enablingPartialStock
+                  ? t("scanner.enablingPartialStock")
+                  : t("scanner.enablePartialStock")}
+              </button>
+            </div>
+          )}
+
+          {/* OPEN & LEVEL ADJUSTMENT LIST (Consume -> Open) */}
+          {openLevelItems.length > 0 && mode === "consume" && consumeAction === "open" && (
+            <div
+              data-testid="scanner-open-level-list"
+              className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900/60"
+            >
+              {openLevelHeading && (
+                <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                  {openLevelHeading}
+                </div>
+              )}
+              {openLevelItems.map((it) => {
+                const isUpdating = updatingOpenLevelIds.includes(it.id);
+                return (
+                  <div
+                    key={it.id}
+                    data-testid={`scanner-level-item-${it.id}`}
+                    className="rounded-lg border border-slate-200 bg-white p-3 text-sm dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-900 dark:text-slate-100">
+                          {it.product_name}
+                          {it.name ? (
+                            <span className="ml-1.5 font-normal text-indigo-700 dark:text-indigo-300">— {it.name}</span>
+                          ) : null}
+                          {it.variant_name ? (
+                            <span className="ml-1.5 text-xs font-normal text-slate-600 dark:text-slate-400">({it.variant_name})</span>
+                          ) : null}
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-400">
+                          {it.location_name ? (
+                            <HierarchyPath name={it.location_name} />
+                          ) : (
+                            t("scanner.candidates.noLocation")
+                          )}{" "}
+                          {it.due_on_date ? t("scanner.transfer.due", { date: it.due_on_date }) : ""}
+                        </div>
+                      </div>
+                      {!it.opened_on_date && (
+                        <button
+                          type="button"
+                          disabled={isUpdating}
+                          aria-label={t("scanner.openItemAria", {
+                            item: formatItemLabel(it.product_name, it.name),
+                          })}
+                          onClick={() => void handleOpenItemInline(it)}
+                          className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 dark:hover:bg-amber-500"
+                        >
+                          {t("scanner.modes.open")}
+                        </button>
+                      )}
+                    </div>
+                    {it.track_partial_stock && (
+                      <PartialStockControl
+                        item={it}
+                        variant="card"
+                        disabled={isUpdating}
+                        onUpdatePercent={handleUpdateLevel}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* ITEM SELECTION LIST (Consume / Transfer) */}
+          {candidateItems.length > 0 && mode !== "purchase" && mode !== "inventory" && !(mode === "consume" && openLevelItems.length > 0) && (
             <div className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3">
               <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 {candidateHeading || t("scanner.candidates.defaultHeading")}

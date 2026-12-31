@@ -2027,7 +2027,9 @@
     "toast": {
       "markedSpoiled": "已标记为变质：{{item}}",
       "consumed": "已消耗 {{item}}",
-      "opened": "已开封 {{item}}"
+      "opened": "已开封 {{item}}",
+      "levelOpenedAndSet": "{{item}} 已在今天开封并设为剩余 {{percent}}%。",
+      "levelUpdated": "{{item}} 已更新为剩余 {{percent}}%。"
     },
     "footer": {
       "adding": "添加中...",
@@ -2080,6 +2082,15 @@
       "fromLocation": "来自 {{location}}",
       "confirmed": "已确认（{{count}}）",
       "createNew": "新建（{{count}}）"
+    },
+    "consumeActionAria": "消耗操作",
+    "enablePartialStock": "启用部分库存追踪",
+    "enablingPartialStock": "启用中...",
+    "openItemAria": "开封 {{item}}",
+    "openHeading": {
+      "product": "开封或调整余量：{{name}}",
+      "variant": "开封或调整余量：{{product}}（{{variant}}）",
+      "location": "{{name}} 中的物品"
     }
   },
   "notifications": {
