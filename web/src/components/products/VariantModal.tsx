@@ -33,6 +33,7 @@ interface BarcodeRowDraft {
 interface VariantModalProps {
   productId: number;
   variant: Variant | null;
+  defaultMeasurement?: MeasurementDraft;
   productFields?: CategoryCustomField[];
   productCustomFields?: CustomFieldsMap;
   productSensitiveFieldsSet?: string[];
@@ -46,6 +47,7 @@ interface VariantModalProps {
 export const VariantModal: React.FC<VariantModalProps> = ({
   productId,
   variant,
+  defaultMeasurement,
   productFields = [],
   productCustomFields,
   productSensitiveFieldsSet,
@@ -58,7 +60,13 @@ export const VariantModal: React.FC<VariantModalProps> = ({
   const { t } = useTranslation();
   const qc = useQueryClient();
   const isEdit = variant !== null;
-  const initialMeasurement = variant ? measurementFromEntity(variant) : EMPTY_MEASUREMENT;
+  const existingMeasurement = variant ? measurementFromEntity(variant) : EMPTY_MEASUREMENT;
+  const initialMeasurement: MeasurementDraft =
+    existingMeasurement.type && existingMeasurement.unit
+      ? existingMeasurement
+      : defaultMeasurement?.type && defaultMeasurement.unit
+        ? { type: defaultMeasurement.type, value: "", unit: defaultMeasurement.unit }
+        : EMPTY_MEASUREMENT;
 
   const [name, setName] = useState(variant?.name ?? "");
   const [measurement, setMeasurement] = useState<MeasurementDraft>(initialMeasurement);

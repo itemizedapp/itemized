@@ -37,6 +37,7 @@ import {
   measurementFromLLM,
   measurementToPayload,
   measurementToVariantWorkflowPayload,
+  productDefaultUnitDraft,
   resolveItemMeasurementDraft,
 } from "../MeasurementFields";
 import { ModalSheet } from "../ModalBackdrop";
@@ -192,6 +193,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
   const userEditedVarMeasRef = useRef(false);
   const userEditedItemMeasRef = useRef(false);
   const itemMeasInitializedKeyRef = useRef<string>("");
+  const varMeasInitializedKeyRef = useRef<string>("");
 
   useEffect(() => {
     return () => {
@@ -242,6 +244,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     userEditedVarMeasRef.current = false;
     userEditedItemMeasRef.current = false;
     itemMeasInitializedKeyRef.current = "";
+    varMeasInitializedKeyRef.current = "";
     setStatusMsg(null);
     setErrorMsg(null);
     setUpcHint(null);
@@ -249,6 +252,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     setScanTarget(null);
     setPriceMode("each");
     setItemMeasurement(EMPTY_MEASUREMENT);
+    setVariantMeasurement(EMPTY_MEASUREMENT);
 
     const today = localTodayISO();
     if (activeCartItem) {
@@ -287,12 +291,34 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
         count_value: activeCartItem.count_value ?? null,
         count_unit: activeCartItem.count_unit ?? null,
       });
+      const prodDefault = activeCartItem.use_item_measurements
+        ? productDefaultUnitDraft({
+            volume_value: activeCartItem.product_volume_value ?? null,
+            volume_unit: activeCartItem.product_volume_unit ?? null,
+            weight_value: activeCartItem.product_weight_value ?? null,
+            weight_unit: activeCartItem.product_weight_unit ?? null,
+            length_value: activeCartItem.product_length_value ?? null,
+            length_unit: activeCartItem.product_length_unit ?? null,
+            count_value: activeCartItem.product_count_value ?? null,
+            count_unit: activeCartItem.product_count_unit ?? null,
+          })
+        : EMPTY_MEASUREMENT;
       if (cartMeas.type && cartMeas.unit) {
         setItemMeasurement(cartMeas);
         itemMeasInitializedKeyRef.current = activeKey;
         if (hasPositiveMeasurement(cartMeas)) {
           userEditedItemMeasRef.current = true;
         }
+      } else if (activeCartItem.use_item_measurements) {
+        if (prodDefault.type && prodDefault.unit) {
+          setItemMeasurement(prodDefault);
+          itemMeasInitializedKeyRef.current = activeKey;
+        } else {
+          setItemMeasurement(EMPTY_MEASUREMENT);
+        }
+      } else {
+        setItemMeasurement(EMPTY_MEASUREMENT);
+        itemMeasInitializedKeyRef.current = activeKey;
       }
       setPriceMode(
         activeCartItem.item_price_cents != null
@@ -312,7 +338,17 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       setPrimaryBarcodeQty(1);
       setSecondBarcode("");
       setSecondBarcodeQty(1);
-      setVariantMeasurement(EMPTY_MEASUREMENT);
+      if (activeCartItem.variant_id == null && activeCartItem.use_item_measurements) {
+        setVariantMeasurement(prodDefault);
+        if (prodDefault.type && prodDefault.unit) {
+          varMeasInitializedKeyRef.current = activeKey;
+        }
+      } else {
+        setVariantMeasurement(EMPTY_MEASUREMENT);
+        if (!activeCartItem.use_item_measurements) {
+          varMeasInitializedKeyRef.current = activeKey;
+        }
+      }
       setVariantCustomFields({});
       setShowVariantSection(
         Boolean(activeCartItem.variant_id) ||
@@ -377,54 +413,63 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
     activeMeta.defaultDueDaysOnFreeze,
   ]);
 
-  // Pre-fill the per-item measurement from the product's default unit when
-  // variable measurements apply and no cart measurement is already staged.
+  // Pre-fill the per-item measurement (and inline variant default unit) once
+  // async productDetail loads when variable measurements apply and untouched.
   useEffect(() => {
-    if (userEditedItemMeasRef.current) return;
-    if (itemMeasInitializedKeyRef.current === activeKey) return;
     const prod = productDetail?.product;
     if (!prod && !activeCartItem) return;
     const useVariable = Boolean(
       prod?.use_item_measurements ?? activeCartItem?.use_item_measurements
     );
-    if (!useVariable) {
-      itemMeasInitializedKeyRef.current = activeKey;
-      return;
-    }
-    if (!itemMeasurement.type || !itemMeasurement.unit) {
-      if (prod) {
-        const defaultMeas = measurementFromEntity(prod);
+    const defaultMeas = productDefaultUnitDraft(
+      prod ??
+        (activeCartItem
+          ? {
+              volume_value: activeCartItem.product_volume_value ?? null,
+              volume_unit: activeCartItem.product_volume_unit ?? null,
+              weight_value: activeCartItem.product_weight_value ?? null,
+              weight_unit: activeCartItem.product_weight_unit ?? null,
+              length_value: activeCartItem.product_length_value ?? null,
+              length_unit: activeCartItem.product_length_unit ?? null,
+              count_value: activeCartItem.product_count_value ?? null,
+              count_unit: activeCartItem.product_count_unit ?? null,
+            }
+          : null)
+    );
+
+    if (itemMeasInitializedKeyRef.current !== activeKey && !userEditedItemMeasRef.current) {
+      if (!useVariable) {
+        itemMeasInitializedKeyRef.current = activeKey;
+      } else if (prod || activeCartItem) {
         if (defaultMeas.type && defaultMeas.unit) {
           setItemMeasurement(defaultMeas);
         }
-      } else if (activeCartItem) {
-        const defaultMeas = measurementFromEntity({
-          volume_value: activeCartItem.product_volume_value ?? null,
-          volume_unit: activeCartItem.product_volume_unit ?? null,
-          weight_value: activeCartItem.product_weight_value ?? null,
-          weight_unit: activeCartItem.product_weight_unit ?? null,
-          length_value: activeCartItem.product_length_value ?? null,
-          length_unit: activeCartItem.product_length_unit ?? null,
-          count_value: activeCartItem.product_count_value ?? null,
-          count_unit: activeCartItem.product_count_unit ?? null,
-        });
-        if (defaultMeas.type && defaultMeas.unit) {
-          setItemMeasurement(defaultMeas);
+        if (activeCartItem?.item_price_cents == null) {
+          setPriceMode("unit");
+        }
+        if (prod) {
+          itemMeasInitializedKeyRef.current = activeKey;
         }
       }
     }
-    if (activeCartItem?.item_price_cents == null && priceMode === "each") {
-      setPriceMode("unit");
+
+    if (
+      varMeasInitializedKeyRef.current !== activeKey &&
+      !userEditedVarMeasRef.current &&
+      variantId == null
+    ) {
+      if (!useVariable) {
+        varMeasInitializedKeyRef.current = activeKey;
+      } else if (prod || activeCartItem) {
+        if (defaultMeas.type && defaultMeas.unit) {
+          setVariantMeasurement(defaultMeas);
+        }
+        if (prod) {
+          varMeasInitializedKeyRef.current = activeKey;
+        }
+      }
     }
-    itemMeasInitializedKeyRef.current = activeKey;
-  }, [
-    activeKey,
-    productDetail?.product,
-    activeCartItem,
-    itemMeasurement.type,
-    itemMeasurement.unit,
-    priceMode,
-  ]);
+  }, [activeKey, productDetail?.product, activeCartItem, variantId]);
 
   // Populate variant (and variable item) measurement drafts if a variant is selected and loaded.
   useEffect(() => {
@@ -625,7 +670,7 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
       (Boolean(variantName.trim()) ||
         Boolean(primaryBarcode.trim()) ||
         Boolean(secondBarcode.trim()) ||
-        Boolean(variantMeasurement.type) ||
+        hasPositiveMeasurement(variantMeasurement) ||
         Object.values(variantCustomFields).some((v) => v !== ""));
     if (isCreatingVariant && productCustomFields.length > 0) {
       const reqErr = validateRequiredCustomFieldsDraft(
@@ -949,6 +994,17 @@ export const CartReviewModal: React.FC<CartReviewModalProps> = ({
               if (match) {
                 setVariantName(match.name === "Default" ? "" : match.name);
                 setVariantMeasurement(measurementDraftFromVariant(match));
+              } else {
+                if (!userEditedVarNameRef.current) {
+                  setVariantName("");
+                }
+                if (!userEditedVarMeasRef.current) {
+                  setVariantMeasurement(
+                    effectiveUseItemMeasurements
+                      ? productDefaultUnitDraft(productMeasSource)
+                      : EMPTY_MEASUREMENT
+                  );
+                }
               }
               if (effectiveUseItemMeasurements && !userEditedItemMeasRef.current) {
                 setItemMeasurement(resolveItemMeasurementDraft(productMeasSource, match));

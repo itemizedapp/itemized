@@ -2435,6 +2435,133 @@ func TestScanResolveIncludesVariantMeasurements(t *testing.T) {
 	}
 }
 
+func TestUpdateProductFixedToVariablePreservesExplicitUnitAndBackfills(t *testing.T) {
+	_, h, tok, catID, locID := setupCatalogTestServer(t)
+
+	// 1. Fixed 500 g -> variable with explicit new unit-only default "kg" preserves "kg" and backfills 500 g
+	rec := doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name":                  "Sugar",
+		"category_id":           catID,
+		"default_location_id":   locID,
+		"use_item_measurements": false,
+		"weight_value":          500,
+		"weight_unit":           "g",
+		"label_print_mode":      "none",
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create product sugar failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var p1 struct {
+		Product Product `json:"product"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &p1)
+
+	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+		"product_id":  p1.Product.ID,
+		"location_id": locID,
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create unmeasured item failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var it1 struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &it1)
+	if len(it1.Items) != 1 {
+		t.Fatalf("expected 1 created item, got %+v", it1.Items)
+	}
+
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/products/%d", p1.Product.ID), map[string]any{
+		"name":                  "Sugar",
+		"category_id":           catID,
+		"default_location_id":   locID,
+		"use_item_measurements": true,
+		"weight_value":          nil,
+		"weight_unit":           "kg",
+		"label_print_mode":      "none",
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch product sugar failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var p1After struct {
+		Product Product `json:"product"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &p1After)
+	if !p1After.Product.UseItemMeasurements || p1After.Product.WeightValue != nil || p1After.Product.WeightUnit == nil || *p1After.Product.WeightUnit != "kg" {
+		t.Fatalf("expected variable product with unit-only kg, got use=%v val=%v unit=%v", p1After.Product.UseItemMeasurements, p1After.Product.WeightValue, p1After.Product.WeightUnit)
+	}
+
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", p1.Product.ID), nil, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get product sugar failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var detail1 struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail1)
+	if len(detail1.Items) != 1 || detail1.Items[0].ID != it1.Items[0].ID {
+		t.Fatalf("unexpected items: %+v", detail1.Items)
+	}
+	if detail1.Items[0].WeightValue == nil || *detail1.Items[0].WeightValue != 500 || detail1.Items[0].WeightUnit == nil || *detail1.Items[0].WeightUnit != "g" {
+		t.Fatalf("expected item backfilled with 500 g, got val=%v unit=%v", detail1.Items[0].WeightValue, detail1.Items[0].WeightUnit)
+	}
+
+	// 2. Fixed 500 g -> variable omitting measurement fields preserves prior "g" (value nil) and backfills 500 g
+	rec = doReq(t, h, http.MethodPost, "/api/products", map[string]any{
+		"name":                  "Salt",
+		"category_id":           catID,
+		"default_location_id":   locID,
+		"use_item_measurements": false,
+		"weight_value":          500,
+		"weight_unit":           "g",
+		"label_print_mode":      "none",
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create product salt failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var p2 struct {
+		Product Product `json:"product"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &p2)
+
+	rec = doReq(t, h, http.MethodPost, "/api/items", map[string]any{
+		"product_id":  p2.Product.ID,
+		"location_id": locID,
+	}, tok)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create unmeasured item salt failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doReq(t, h, http.MethodPatch, fmt.Sprintf("/api/products/%d", p2.Product.ID), map[string]any{
+		"name":                  "Salt",
+		"category_id":           catID,
+		"default_location_id":   locID,
+		"use_item_measurements": true,
+		"label_print_mode":      "none",
+	}, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch product salt failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var p2After struct {
+		Product Product `json:"product"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &p2After)
+	if !p2After.Product.UseItemMeasurements || p2After.Product.WeightValue != nil || p2After.Product.WeightUnit == nil || *p2After.Product.WeightUnit != "g" {
+		t.Fatalf("expected variable product with preserved unit-only g, got use=%v val=%v unit=%v", p2After.Product.UseItemMeasurements, p2After.Product.WeightValue, p2After.Product.WeightUnit)
+	}
+	rec = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/products/%d", p2.Product.ID), nil, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get product salt failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var detail2 struct {
+		Items []Item `json:"items"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail2)
+	if len(detail2.Items) != 1 || detail2.Items[0].WeightValue == nil || *detail2.Items[0].WeightValue != 500 || detail2.Items[0].WeightUnit == nil || *detail2.Items[0].WeightUnit != "g" {
+		t.Fatalf("expected salt item backfilled with 500 g, got %+v", detail2.Items)
+	}
+}
+
 type apiRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f apiRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

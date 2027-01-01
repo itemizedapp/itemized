@@ -1180,11 +1180,19 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		if _, unit := firstPositiveMeasurementValueAndUnit(prior); unit != nil {
 			backfillPrior = prior
 			backfillEnabled = true
-			cleared := preserveUnitClearValue(prior)
-			req.VolumeValue, req.VolumeUnit = cleared.VolumeValue, cleared.VolumeUnit
-			req.WeightValue, req.WeightUnit = cleared.WeightValue, cleared.WeightUnit
-			req.LengthValue, req.LengthUnit = cleared.LengthValue, cleared.LengthUnit
-			req.CountValue, req.CountUnit = cleared.CountValue, cleared.CountUnit
+			reqMeas := domain.Measurement{
+				VolumeValue: req.VolumeValue, VolumeUnit: req.VolumeUnit,
+				WeightValue: req.WeightValue, WeightUnit: req.WeightUnit,
+				LengthValue: req.LengthValue, LengthUnit: req.LengthUnit,
+				CountValue: req.CountValue, CountUnit: req.CountUnit,
+			}
+			if !hasUnitOnlyMeasurement(reqMeas) {
+				cleared := preserveUnitClearValue(prior)
+				req.VolumeValue, req.VolumeUnit = cleared.VolumeValue, cleared.VolumeUnit
+				req.WeightValue, req.WeightUnit = cleared.WeightValue, cleared.WeightUnit
+				req.LengthValue, req.LengthUnit = cleared.LengthValue, cleared.LengthUnit
+				req.CountValue, req.CountUnit = cleared.CountValue, cleared.CountUnit
+			}
 		}
 	}
 	if !strings.EqualFold(strings.TrimSpace(req.Name), strings.TrimSpace(currentName)) {

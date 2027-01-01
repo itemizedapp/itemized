@@ -131,6 +131,17 @@ func firstPositiveMeasurementValueAndUnit(m domain.Measurement) (*float64, *stri
 	return domain.EffectiveMeasurementValueAndUnit(m, domain.Measurement{}, domain.Measurement{})
 }
 
+// hasUnitOnlyMeasurement reports whether m sets at least one unit with all values nil.
+func hasUnitOnlyMeasurement(m domain.Measurement) bool {
+	if m.VolumeValue != nil || m.WeightValue != nil || m.LengthValue != nil || m.CountValue != nil {
+		return false
+	}
+	return (m.VolumeUnit != nil && *m.VolumeUnit != "") ||
+		(m.WeightUnit != nil && *m.WeightUnit != "") ||
+		(m.LengthUnit != nil && *m.LengthUnit != "") ||
+		(m.CountUnit != nil && *m.CountUnit != "")
+}
+
 // preserveUnitClearValue returns a measurement carrying the prior positive
 // dimension's unit with its value cleared to nil.
 func preserveUnitClearValue(prior domain.Measurement) domain.Measurement {

@@ -29,7 +29,7 @@ import { CustomFieldImageValue } from "../components/CustomFieldImageDisplay";
 import { HierarchyPath } from "../components/HierarchyPath";
 import { HierarchyCreateInput } from "../components/HierarchySelect";
 import { ItemBulkBusyAction, ItemsBulkBar } from "../components/ItemsBulkBar";
-import { formatMeasurement, measurementFromEntity } from "../components/MeasurementFields";
+import { formatMeasurement, measurementFromEntity, productDefaultUnitDraft } from "../components/MeasurementFields";
 import { NumberInput } from "../components/NumberInput";
 import { AddItemModal } from "../components/products/AddItemModal";
 import { ItemEditModal } from "../components/products/ItemEditModal";
@@ -913,7 +913,15 @@ export const ProductDetailPage: React.FC = () => {
       {(() => {
         const showDueDate = !product.disable_due_date;
         const productMeas = formatMeasurement(product);
-        const tileCount = 2 + (showDueDate ? 1 : 0) + (printersEnabled ? 1 : 0) + (productMeas ? 1 : 0);
+        const productDefaultUnit =
+          !productMeas && product.use_item_measurements
+            ? productDefaultUnitDraft(product).unit
+            : "";
+        const tileCount =
+          2 +
+          (showDueDate ? 1 : 0) +
+          (printersEnabled ? 1 : 0) +
+          (productMeas || productDefaultUnit ? 1 : 0);
         const gridCols =
           tileCount === 5
             ? "sm:grid-cols-5"
@@ -961,9 +969,11 @@ export const ProductDetailPage: React.FC = () => {
                   </div>
                 </div>
               )}
-              {productMeas && (
+              {productMeas ? (
                 <div><div className="text-xs text-slate-600 dark:text-slate-400">{t("productDetail.measurement")}</div><div className="text-sm font-semibold text-slate-900 dark:text-white">{productMeas}</div></div>
-              )}
+              ) : productDefaultUnit ? (
+                <div><div className="text-xs text-slate-600 dark:text-slate-400">{t("measurement.defaultUnit")}</div><div className="text-sm font-semibold text-slate-900 dark:text-white">{productDefaultUnit}</div></div>
+              ) : null}
             </div>
             {populatedProductFields.length > 0 && (
               <div
@@ -1714,6 +1724,9 @@ export const ProductDetailPage: React.FC = () => {
         <VariantModal
           productId={product.id}
           variant={variantModalTarget.variant}
+          defaultMeasurement={
+            product.use_item_measurements ? productDefaultUnitDraft(product) : undefined
+          }
           productFields={productCustomFields}
           productCustomFields={revealedProductCF ?? product.custom_fields}
           productSensitiveFieldsSet={product.sensitive_fields_set}

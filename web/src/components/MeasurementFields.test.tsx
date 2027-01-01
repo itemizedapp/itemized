@@ -11,6 +11,7 @@ import {
   measurementFromLLM,
   measurementToPayload,
   measurementToVariantWorkflowPayload,
+  productDefaultUnitDraft,
 } from "./MeasurementFields";
 
 const noMeasurement = {
@@ -91,6 +92,37 @@ describe("MeasurementFields count helpers", () => {
       length_unit: null,
       count_value: null,
       count_unit: null,
+    });
+  });
+
+  it("extracts unit-only default drafts across all dimensions and clears numeric values", () => {
+    expect(productDefaultUnitDraft(null)).toEqual({ ...EMPTY_MEASUREMENT });
+    expect(productDefaultUnitDraft(undefined)).toEqual({ ...EMPTY_MEASUREMENT });
+    expect(productDefaultUnitDraft({ ...noMeasurement })).toEqual({ ...EMPTY_MEASUREMENT });
+    expect(productDefaultUnitDraft({ ...noMeasurement, volume_unit: "ml" })).toEqual({
+      type: "volume",
+      value: "",
+      unit: "ml",
+    });
+    expect(productDefaultUnitDraft({ ...noMeasurement, weight_value: 500, weight_unit: "g" })).toEqual({
+      type: "weight",
+      value: "",
+      unit: "g",
+    });
+    expect(productDefaultUnitDraft({ ...noMeasurement, weight_unit: "kg" })).toEqual({
+      type: "weight",
+      value: "",
+      unit: "kg",
+    });
+    expect(productDefaultUnitDraft({ ...noMeasurement, length_value: 10, length_unit: "m" })).toEqual({
+      type: "length",
+      value: "",
+      unit: "m",
+    });
+    expect(productDefaultUnitDraft({ ...noMeasurement, count_unit: "ct" })).toEqual({
+      type: "count",
+      value: "",
+      unit: "ct",
     });
   });
 });

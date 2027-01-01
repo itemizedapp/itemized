@@ -452,4 +452,148 @@ describe("VariantModal count measurement", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop camera" }));
     expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
   });
+
+  it("pre-fills and auto-expands Measurement (Optional) from defaultMeasurement on new and unmeasured edit variants", async () => {
+    const submitted: Array<{ url: string; method?: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/scan/resolve") {
+          return new Response(JSON.stringify({ kind: "unknown" }), { status: 200 });
+        }
+        if (url === "/api/upc/lookup") {
+          return new Response(
+            JSON.stringify({
+              found: true,
+              result: { title: "Olive Bottle", measurement: "750 ml", source: "OpenFoodFacts" },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/upc/classify") {
+          return new Response(
+            JSON.stringify({
+              enabled: true,
+              classification: {
+                product_name: "Olive Oil 750 ml",
+                product_value: 750,
+                product_unit_type: "volume",
+                product_unit: "ml",
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (init?.method === "POST" || init?.method === "PATCH") {
+          submitted.push({
+            url,
+            method: init.method,
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return new Response(JSON.stringify({ variant: { id: 40, barcodes: [] } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const defaultMeas = { type: "weight" as const, value: "", unit: "kg" };
+
+    // 1. New variant pre-fills weight / "" / kg and submits entered value
+    const { unmount } = renderVariantModal({ defaultMeasurement: defaultMeas });
+    expect(screen.getByLabelText("Variant measurement type")).toHaveValue("weight");
+    expect(screen.getByLabelText("Variant measurement value")).toHaveValue("");
+    expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("kg");
+    fireEvent.change(screen.getByLabelText("Variant name"), { target: { value: "Bag 2.5kg" } });
+    fireEvent.change(screen.getByLabelText("Variant measurement value"), { target: { value: "2.5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Variant" }));
+    await waitFor(() => expect(submitted).toHaveLength(1));
+    expect(submitted[0].body).toMatchObject({
+      name: "Bag 2.5kg",
+      weight_value: 2.5,
+      weight_unit: "kg",
+      volume_value: null,
+      volume_unit: null,
+    });
+    unmount();
+
+    // 2. Saving new variant with blank numeric value submits all measurement fields as null
+    const { unmount: u2 } = renderVariantModal({ defaultMeasurement: defaultMeas });
+    expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("kg");
+    fireEvent.change(screen.getByLabelText("Variant name"), { target: { value: "Unmeasured Bag" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Variant" }));
+    await waitFor(() => expect(submitted).toHaveLength(2));
+    expect(submitted[1].body).toMatchObject({
+      name: "Unmeasured Bag",
+      weight_value: null,
+      weight_unit: null,
+      volume_value: null,
+      volume_unit: null,
+      length_value: null,
+      length_unit: null,
+      count_value: null,
+      count_unit: null,
+    });
+    u2();
+
+    // 3. UPC+LLM lookup overrides untouched defaultMeasurement pre-fill
+    const { unmount: u3 } = renderVariantModal({ defaultMeasurement: defaultMeas });
+    expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("kg");
+    const scanInput = screen.getByLabelText("Barcode or search input");
+    fireEvent.change(scanInput, { target: { value: "049000028904" } });
+    fireEvent.submit(scanInput.closest("form")!);
+    await waitFor(() => expect(screen.getByLabelText("Variant measurement type")).toHaveValue("volume"));
+    expect(screen.getByLabelText("Variant measurement value")).toHaveValue("750");
+    expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("ml");
+    u3();
+
+    // 4. Editing an unmeasured variant pre-fills defaultMeasurement
+    const { unmount: u4 } = renderVariantModal({
+      defaultMeasurement: defaultMeas,
+      variant: {
+        id: 11,
+        product_id: 1,
+        name: "Loose",
+        volume_value: null,
+        volume_unit: null,
+        weight_value: null,
+        weight_unit: null,
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+        barcodes: [],
+      },
+    });
+    expect(screen.getByLabelText("Variant measurement type")).toHaveValue("weight");
+    expect(screen.getByLabelText("Variant measurement value")).toHaveValue("");
+    expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("kg");
+    u4();
+
+    // 5. Editing a measured variant preserves its existing measurement
+    const { unmount: u5 } = renderVariantModal({
+      defaultMeasurement: defaultMeas,
+      variant: {
+        id: 12,
+        product_id: 1,
+        name: "500 g Pack",
+        volume_value: null,
+        volume_unit: null,
+        weight_value: 500,
+        weight_unit: "g",
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+        barcodes: [],
+      },
+    });
+    expect(screen.getByLabelText("Variant measurement type")).toHaveValue("weight");
+    expect(screen.getByLabelText("Variant measurement value")).toHaveValue("500");
+    expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("g");
+    u5();
+
+    // 6. Without defaultMeasurement (fixed-measurement products), section stays collapsed and empty
+    renderVariantModal();
+    expect(screen.queryByLabelText("Variant measurement type")).not.toBeInTheDocument();
+  });
 });

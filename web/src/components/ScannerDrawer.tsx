@@ -41,6 +41,7 @@ import {
   measurementFromLLM,
   measurementToPayload,
   measurementToVariantWorkflowPayload,
+  productDefaultUnitDraft,
   resolveItemMeasurementDraft,
 } from "./MeasurementFields";
 import { PurchaseDestination, PurchaseItemForm } from "./shopping/PurchaseItemForm";
@@ -927,6 +928,24 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
       setPurchaseBarcodeQty(opts?.suggestedQty ?? 1);
       setSecondBarcode("");
       setSecondBarcodeQty(1);
+      userEditedVarMeasRef.current = false;
+      setVariantMeasurement(
+        opts?.variantMeasurement && hasPositiveMeasurement(opts.variantMeasurement)
+          ? opts.variantMeasurement
+          : p.use_item_measurements
+            ? productDefaultUnitDraft(p)
+            : EMPTY_MEASUREMENT
+      );
+    } else if (opts?.variantMeasurement && hasPositiveMeasurement(opts.variantMeasurement)) {
+      setVariantMeasurement(opts.variantMeasurement);
+    } else if (!userEditedVarMeasRef.current) {
+      setVariantMeasurement((prev) =>
+        hasPositiveMeasurement(prev)
+          ? prev
+          : p.use_item_measurements
+            ? productDefaultUnitDraft(p)
+            : EMPTY_MEASUREMENT
+      );
     }
     setShowVariantSection(Boolean(opts?.expandVariantSection));
   };
@@ -1272,7 +1291,7 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
         (Boolean(variantName.trim()) ||
           Boolean(purchaseBarcode.trim()) ||
           Boolean(secondBarcode.trim()) ||
-          Boolean(variantMeasurement.type) ||
+          hasPositiveMeasurement(variantMeasurement) ||
           Object.values(variantCustomFields).some((v) => v !== ""));
       if (!creatingNew && isCreatingVariant && purchaseProductCustomFields.length > 0) {
         const reqErr = validateRequiredCustomFieldsDraft(
@@ -2684,12 +2703,20 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                         value: prev.value,
                       }));
                     }
+                    if (newProdUseItemMeasurements && !userEditedVarMeasRef.current) {
+                      setVariantMeasurement(
+                        next.type && next.unit
+                          ? { type: next.type, value: "", unit: next.unit }
+                          : EMPTY_MEASUREMENT
+                      );
+                    }
                   }}
                   newProdUseItemMeasurements={newProdUseItemMeasurements}
                   onNewProdUseItemMeasurementsChange={(checked) => {
                     setNewProdUseItemMeasurements(checked);
                     if (checked) {
                       setPriceMode("unit");
+                      setNewProdMeasurement((prev) => ({ ...prev, value: "" }));
                       if (!userEditedItemMeasRef.current) {
                         if (hasPositiveMeasurement(variantMeasurement)) {
                           setItemMeasurement(variantMeasurement);
@@ -2701,9 +2728,27 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                           }));
                         }
                       }
+                      if (!userEditedVarMeasRef.current) {
+                        setVariantMeasurement((prev) =>
+                          hasPositiveMeasurement(prev)
+                            ? prev
+                            : newProdMeasurement.type && newProdMeasurement.unit
+                              ? {
+                                  type: newProdMeasurement.type,
+                                  value: "",
+                                  unit: newProdMeasurement.unit,
+                                }
+                              : EMPTY_MEASUREMENT
+                        );
+                      }
                     } else {
                       setPriceMode("each");
                       if (creatingNew) setItemMeasurement(EMPTY_MEASUREMENT);
+                      if (creatingNew && !userEditedVarMeasRef.current) {
+                        setVariantMeasurement((prev) =>
+                          hasPositiveMeasurement(prev) ? prev : EMPTY_MEASUREMENT
+                        );
+                      }
                     }
                   }}
                   useItemMeasurements={
@@ -2788,6 +2833,12 @@ const ScannerDrawerContent: React.FC<ScannerDrawerContentProps> = ({
                     setVariantId(id);
                     if (id != null) {
                       setVariantCustomFields({});
+                    } else if (!creatingNew && !userEditedVarMeasRef.current) {
+                      setVariantMeasurement(
+                        purchaseProduct?.use_item_measurements
+                          ? productDefaultUnitDraft(purchaseProduct)
+                          : EMPTY_MEASUREMENT
+                      );
                     }
                     if (
                       !creatingNew &&

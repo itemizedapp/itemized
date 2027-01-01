@@ -7,7 +7,7 @@ Enables creating, editing, and deleting product variants and their associated ba
 ## Requirements
 
 ### Requirement: Inline variant CRUD on the product detail page
-On `/products/:id`, users SHALL be able to create a new variant and edit an existing variant's name (and optional measurement value/unit) via a modal dialog using the standard collapsible measurement selector, and delete a variant from its card without leaving the product page. Opening `Add Variant` SHALL present a 1D-only barcode scanner (`allowQrCodes={false}`) that honors the device-local `Scanner Camera` preference (`Auto`: auto-starts on mobile and stays hidden on desktop; `On`: always auto-starts, including on desktop; `Off`: stays hidden on all devices with the scanner input auto-focused, while leaving the manual `Camera` button usable), auto-pauses after capture when active (mirroring the Purchase workflow), runs duplicate-barcode checks and UPC lookup + AI classification to pre-fill variant name and `MeasurementFields` without overwriting manual edits, supports adding and removing multiple paired barcode + pack quantity rows (with per-row scan-to-fill and `+ Add another barcode`), and saves the variant and its barcodes atomically via `POST /api/products/:id/variants`.
+On `/products/:id`, users SHALL be able to create a new variant and edit an existing variant's name (and optional measurement value/unit) via a modal dialog using the standard collapsible measurement selector, and delete a variant from its card without leaving the product page. Opening `Add Variant` SHALL present a 1D-only barcode scanner (`allowQrCodes={false}`) that honors the device-local `Scanner Camera` preference (`Auto`: auto-starts on mobile and stays hidden on desktop; `On`: always auto-starts, including on desktop; `Off`: stays hidden on all devices with the scanner input auto-focused, while leaving the manual `Camera` button usable), auto-pauses after capture when active (mirroring the Purchase workflow), runs duplicate-barcode checks and UPC lookup + AI classification to pre-fill variant name and `MeasurementFields` without overwriting manual edits, supports adding and removing multiple paired barcode + pack quantity rows (with per-row scan-to-fill and `+ Add another barcode`), and saves the variant and its barcodes atomically via `POST /api/products/:id/variants`. When the product has `use_item_measurements = true` and a default measurement unit configured, opening `Add Variant`—or editing an existing variant that currently has no measurement—SHALL pre-fill `Measurement (Optional)` with the product's default measurement type and unit (empty numeric value) and auto-expand the measurement section. This pre-fill SHALL NOT be treated as a manual edit (so UPC/LLM barcode lookup in `Add Variant` can still replace it), leaving the numeric value blank SHALL persist no measurement on the variant (`null` measurement fields), and products with `use_item_measurements = false` SHALL NOT pre-fill `Measurement (Optional)` on new or unmeasured variants.
 
 #### Scenario: Editing an existing variant
 - **WHEN** a user clicks Edit on a variant card on `/products/:id`, changes the variant name or measurement in the variant modal, and saves
@@ -17,6 +17,21 @@ On `/products/:id`, users SHALL be able to create a new variant and edit an exis
 - **WHEN** a user clicks `Add Variant` on `/products/:id`, completes the variant modal (using the standard `Measurement (Optional)` controls), and saves
 - **THEN** the system persists it via `POST /api/products/:id/variants`, closes the modal, and displays the new variant card
 - **AND** deleting a variant removes it via `DELETE /api/variants/:id`
+
+#### Scenario: Add Variant pre-fills product default unit on variable-measurement products
+- **WHEN** a user opens `Add Variant` on `/products/:id` for a product with `use_item_measurements = true` and default measurement unit `Weight / kg`
+- **THEN** `Measurement (Optional)` starts expanded with type `weight`, unit `kg`, and an empty numeric value
+- **AND** entering a numeric value (such as `2.5`) persists `weight_value: 2.5, weight_unit: "kg"`, while saving with the numeric value left blank persists all variant measurement fields as `null`
+- **AND** if a scanned retail barcode returns UPC+LLM measurement data before the user edits `Measurement (Optional)`, the detected measurement replaces the default pre-fill
+
+#### Scenario: Editing an unmeasured variant on a variable-measurement product pre-fills product default unit
+- **WHEN** a user edits an existing variant that has no measurement on a product with `use_item_measurements = true` and default measurement unit `Weight / kg`
+- **THEN** `Measurement (Optional)` starts expanded with type `weight`, unit `kg`, and an empty numeric value
+- **AND** when `variant` already has its own measurement, that existing measurement is preserved instead of being replaced by the product default unit
+
+#### Scenario: Fixed-measurement products do not pre-fill Measurement (Optional) in VariantModal
+- **WHEN** a user opens `Add Variant` or edits an unmeasured variant on a product with `use_item_measurements = false` (even when the product has a fixed measurement such as `500 ml`)
+- **THEN** `Measurement (Optional)` remains collapsed and empty
 
 #### Scenario: Add Variant modal enables mobile camera scanner and auto-populates from UPC lookup
 - **WHEN** a user opens `Add Variant` on `/products/:id` on a mobile device with the device-local `Scanner Camera` preference set to `Auto` and scans or enters an unrecognized retail UPC barcode

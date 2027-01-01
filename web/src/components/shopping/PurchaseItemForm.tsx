@@ -13,7 +13,7 @@ import {
   resolvePriceDraftOnBlur,
 } from "../../utils/currency";
 import { HierarchyCreateInput, HierarchySelect } from "../HierarchySelect";
-import { EMPTY_MEASUREMENT, MeasurementDraft, MeasurementFields } from "../MeasurementFields";
+import { EMPTY_MEASUREMENT, hasPositiveMeasurement, MeasurementDraft, MeasurementFields } from "../MeasurementFields";
 import { NumberInput, OptionalNumberInput } from "../NumberInput";
 import { StoreSelect } from "./StoreSelect";
 
@@ -337,7 +337,7 @@ export const PurchaseItemForm: React.FC<PurchaseItemFormProps> = ({
     (Boolean(variantName.trim()) ||
       Boolean(primaryBarcode.trim()) ||
       Boolean(secondBarcode.trim()) ||
-      Boolean(variantMeasurement.type) ||
+      hasPositiveMeasurement(variantMeasurement) ||
       Object.values(variantCustomFieldValues).some((v) => v !== ""));
   const hasRequiredProductField = scopedProductFields.some((f) => f.required);
   const hasRequiredVariantField =

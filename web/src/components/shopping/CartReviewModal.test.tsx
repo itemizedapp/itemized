@@ -987,5 +987,176 @@ describe("CartReviewModal", () => {
       expect(screen.queryByLabelText("Item measurement type")).not.toBeInTheDocument();
       expect(screen.queryByRole("radio", { name: "Unit" })).not.toBeInTheDocument();
     });
+
+    it("pre-fills inline Variant Measurement with default unit without falsely triggering variant creation or required custom fields", async () => {
+      let patchBody: Record<string, unknown> | null = null;
+      const bulkProduct = {
+        ...oliveProduct,
+        id: 77,
+        name: "Bulk Rice",
+        category_id: 1,
+        use_item_measurements: true,
+        volume_value: null,
+        volume_unit: null,
+        weight_value: null,
+        weight_unit: "kg",
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+        custom_fields: {},
+        sensitive_fields_set: [],
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init?: RequestInit) => {
+          if (url === "/api/products/77") {
+            return new Response(
+              JSON.stringify({
+                product: bulkProduct,
+                variants: [
+                  {
+                    id: 701,
+                    product_id: 77,
+                    name: "Bag 2kg",
+                    volume_value: null,
+                    volume_unit: null,
+                    weight_value: 2,
+                    weight_unit: "kg",
+                    length_value: null,
+                    length_unit: null,
+                    count_value: null,
+                    count_unit: null,
+                    barcodes: [],
+                  },
+                ],
+                category_custom_fields: [
+                  {
+                    id: 90,
+                    category_id: 1,
+                    key: "origin",
+                    name: "Origin",
+                    scope: "product",
+                    field_type: "text",
+                    required: true,
+                    sensitive: false,
+                    sort_order: 0,
+                    inherited: false,
+                  },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/shopping/cart/201" && init?.method === "PATCH") {
+            patchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+            return new Response(JSON.stringify({ shopping: EMPTY_SHOPPING }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      renderModal({
+        kind: "single",
+        cartItem: makeCartItem({
+          id: 201,
+          product_id: 77,
+          product_name: "Bulk Rice",
+          use_item_measurements: true,
+          product_weight_unit: "kg",
+          variant_id: null,
+        }),
+      });
+
+      // Open inline Variant & Barcode Details -> Variant Measurement
+      fireEvent.click(screen.getByRole("button", { name: /Variant & Barcode Details/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Variant Measurement/i }));
+      expect(screen.getByLabelText("Variant measurement type")).toHaveValue("weight");
+      expect(screen.getByLabelText("Variant measurement value")).toHaveValue("");
+      expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("kg");
+
+      // Selecting a measured variant then clearing reverts inline Variant Measurement to default unit
+      const variantSelect = await screen.findByLabelText("Existing variant");
+      fireEvent.change(variantSelect, { target: { value: "701" } });
+      fireEvent.change(variantSelect, { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: /Variant Measurement/i }));
+      expect(screen.getByLabelText("Variant measurement type")).toHaveValue("weight");
+      expect(screen.getByLabelText("Variant measurement value")).toHaveValue("");
+      expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("kg");
+
+      // Save without variant name, barcode, or positive variant measurement must NOT trigger required variant custom fields
+      fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
+      await waitFor(() => expect(patchBody).not.toBeNull());
+      expect(patchBody).not.toHaveProperty("variant_custom_fields");
+    });
+
+    it("pre-fills default unit and Unit price mode when advancing in a multi-item review queue after a measured item", async () => {
+      const measuredItem = makeCartItem({
+        id: 301,
+        product_id: 50,
+        product_name: "Milk",
+        use_item_measurements: true,
+        volume_value: 500,
+        volume_unit: "ml",
+        item_price_cents: 500,
+        product_volume_unit: "ml",
+      });
+      const unmeasuredVariableItem = makeCartItem({
+        id: 302,
+        product_id: 51,
+        product_name: "Bulk Oats",
+        use_item_measurements: true,
+        volume_value: null,
+        volume_unit: null,
+        weight_value: null,
+        weight_unit: null,
+        item_price_cents: null,
+        product_weight_unit: "kg",
+      });
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url === "/api/products/50") {
+            return new Response(
+              JSON.stringify({
+                product: { ...oliveProduct, id: 50, name: "Milk", use_item_measurements: true, volume_value: null, volume_unit: "ml" },
+                variants: [],
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/products/51") {
+            return new Response(
+              JSON.stringify({
+                product: { ...oliveProduct, id: 51, name: "Bulk Oats", use_item_measurements: true, volume_value: null, volume_unit: null, weight_value: null, weight_unit: "kg" },
+                variants: [],
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      renderModal({
+        kind: "queue",
+        cartItems: [measuredItem, unmeasuredVariableItem],
+      });
+
+      // Item 1 starts with staged 500 ml and Each mode (since it has a saved price)
+      expect(screen.getByLabelText("Item measurement type")).toHaveValue("volume");
+      expect(screen.getByLabelText("Item measurement value")).toHaveValue("500");
+      expect(screen.getByLabelText("Item measurement unit")).toHaveValue("ml");
+      expect(screen.getByRole("radio", { name: "Each" })).toHaveAttribute("aria-checked", "true");
+
+      // Advance to Item 2 via Skip
+      fireEvent.click(screen.getByRole("button", { name: /Skip/i }));
+
+      await waitFor(() => expect(screen.getByLabelText("Item measurement type")).toHaveValue("weight"));
+      expect(screen.getByLabelText("Item measurement value")).toHaveValue("");
+      expect(screen.getByLabelText("Item measurement unit")).toHaveValue("kg");
+      expect(screen.getByRole("radio", { name: "Unit" })).toHaveAttribute("aria-checked", "true");
+    });
   });
 });

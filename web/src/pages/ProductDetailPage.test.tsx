@@ -4357,4 +4357,180 @@ describe("ProductDetailPage action hierarchy, compact items, and Price History p
     fireEvent.click(within(consumedSection).getByRole("button"));
     expect(consumedSection.querySelector("span.opacity-60")?.textContent).toBe("Kitchen > Fridge > ");
   });
+
+  it("displays a Default Unit metadata tile for unit-only variable products and hides it when unset", async () => {
+    const unitOnlyProduct = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        id: 20,
+        name: "Bulk Oats",
+        use_item_measurements: true,
+        volume_value: null,
+        volume_unit: null,
+        weight_value: null,
+        weight_unit: "kg",
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+      },
+      variants: [],
+      items: [],
+    };
+    const noUnitProduct = {
+      ...unitOnlyProduct,
+      product: { ...unitOnlyProduct.product, id: 21, name: "Mystery Bulk", weight_unit: null },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/products/20") {
+          return new Response(JSON.stringify(unitOnlyProduct), { status: 200 });
+        }
+        if (url === "/api/products/21") {
+          return new Response(JSON.stringify(noUnitProduct), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [] }), { status: 200 });
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/20"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Bulk Oats");
+    const card = screen.getByTestId("product-metadata-card");
+    expect(within(card).getByText("Default Unit")).toBeInTheDocument();
+    expect(within(card).getByText("kg")).toBeInTheDocument();
+    unmount();
+
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc2}>
+        <MemoryRouter initialEntries={["/products/21"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    await screen.findByText("Mystery Bulk");
+    expect(within(screen.getByTestId("product-metadata-card")).queryByText("Default Unit")).not.toBeInTheDocument();
+  });
+
+  it("pre-fills inline Variant Measurement in AddItemModal with default unit without triggering variant creation", async () => {
+    const submittedBodies: Array<Record<string, unknown>> = [];
+    const prodResponse = {
+      ...MOCK_PRODUCT_RESPONSE,
+      product: {
+        ...MOCK_PRODUCT_RESPONSE.product,
+        id: 22,
+        name: "Bulk Apples",
+        default_location_id: 1,
+        use_item_measurements: true,
+        volume_value: null,
+        volume_unit: null,
+        weight_value: null,
+        weight_unit: "kg",
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+        custom_fields: {},
+        sensitive_fields_set: [],
+      },
+      category_custom_fields: [
+        {
+          id: 50,
+          category_id: 1,
+          key: "origin",
+          name: "Origin",
+          scope: "product",
+          field_type: "text",
+          required: true,
+          sensitive: false,
+          sort_order: 0,
+          inherited: false,
+        },
+      ],
+      variants: [],
+      items: [],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/products/22") {
+          return new Response(JSON.stringify(prodResponse), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(
+            JSON.stringify({
+              locations: [{ id: 1, name: "Pantry", hierarchy_name: "Pantry", parent_id: null, is_freezer: false }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/store-layouts") {
+          return new Response(JSON.stringify({ store_layouts: [] }), { status: 200 });
+        }
+        if (url === "/api/workflows/purchase" && init?.method === "POST") {
+          submittedBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return new Response(
+            JSON.stringify({ product: prodResponse.product, items: [{ id: 100 }], print_warnings: [], pdf_urls: [] }),
+            { status: 201 }
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/22"]}>
+          <Routes>
+            <Route path="/products/:id" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText("Bulk Apples");
+    fireEvent.click(screen.getByRole("button", { name: /Add Item/i }));
+    const modal = await screen.findByTestId("add-item-modal");
+
+    // Expand inline Variant & Barcode Details -> Variant Measurement
+    fireEvent.click(within(modal).getByRole("button", { name: /Variant & Barcode Details/i }));
+    fireEvent.click(within(modal).getByRole("button", { name: /Variant Measurement/i }));
+    expect(within(modal).getByLabelText("Variant measurement type")).toHaveValue("weight");
+    expect(within(modal).getByLabelText("Variant measurement value")).toHaveValue("");
+    expect(within(modal).getByLabelText("Variant measurement unit")).toHaveValue("kg");
+
+    // Submitting without variant name, barcode, or positive variant measurement must NOT trigger required variant custom fields
+    fireEvent.click(within(modal).getByRole("button", { name: /^Add Item$/i }));
+    await waitFor(() => expect(submittedBodies).toHaveLength(1));
+    expect(submittedBodies[0]).toMatchObject({
+      product_id: 22,
+      variant_weight_value: null,
+      variant_weight_unit: null,
+    });
+  });
 });

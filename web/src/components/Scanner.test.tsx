@@ -6266,5 +6266,188 @@ describe("BarcodeScanner and ScannerDrawer", () => {
       }
     });
   });
+
+  describe("default measurement unit for variable products (#110)", () => {
+    it("seeds inline Variant Measurement from variable product default unit, resets on fixed switch, and ignores unit-only drafts in isCreatingVariant", async () => {
+      let submittedPurchase: Record<string, unknown> | null = null;
+      const varProduct = {
+        id: 201,
+        name: "Bulk Flour",
+        category_id: 1,
+        category_name: "Pantry",
+        default_location_id: 1,
+        default_location_name: "Shelf",
+        use_item_measurements: true,
+        volume_value: null,
+        volume_unit: null,
+        weight_value: null,
+        weight_unit: "kg",
+        length_value: null,
+        length_unit: null,
+        count_value: null,
+        count_unit: null,
+        label_print_mode: "none",
+        disable_due_date: true,
+        custom_fields: {},
+        sensitive_fields_set: [],
+      };
+      const fixedProduct = {
+        ...varProduct,
+        id: 202,
+        name: "Canned Beans",
+        use_item_measurements: false,
+        weight_value: 400,
+        weight_unit: "g",
+      };
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input.toString();
+          if (url === "/api/workflows/purchase/shortcuts?limit=8") {
+            return new Response(JSON.stringify({ products: [varProduct, fixedProduct] }), { status: 200 });
+          }
+          if (url === "/api/products/201") {
+            return new Response(
+              JSON.stringify({
+                product: varProduct,
+                variants: [],
+                category_custom_fields: [
+                  {
+                    id: 71,
+                    category_id: 1,
+                    key: "supplier",
+                    name: "Supplier",
+                    scope: "product",
+                    field_type: "text",
+                    required: true,
+                    sensitive: false,
+                    sort_order: 0,
+                    inherited: false,
+                  },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === "/api/products/202") {
+            return new Response(JSON.stringify({ product: fixedProduct, variants: [], category_custom_fields: [] }), { status: 200 });
+          }
+          if (url === "/api/workflows/purchase" && init?.method === "POST") {
+            submittedPurchase = JSON.parse(String(init.body)) as Record<string, unknown>;
+            return new Response(JSON.stringify({ product: varProduct, items: [{ id: 1 }] }), { status: 201 });
+          }
+          return new Response(JSON.stringify({ products: [], categories: [], locations: [], store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer
+            open={true}
+            initialMode="purchase"
+            onClose={() => {}}
+            categories={[{ id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry" }]}
+            locations={[{ id: 1, name: "Shelf", parent_id: null, is_freezer: false, hierarchy_name: "Shelf" }]}
+          />
+        </QueryClientProvider>
+      );
+
+      // Select variable product via shortcut chip
+      fireEvent.click(await screen.findByRole("button", { name: "Bulk Flour" }));
+      fireEvent.click(screen.getByRole("button", { name: /Variant & Barcode Details/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Variant Measurement/i }));
+      expect(screen.getByLabelText("Variant measurement type")).toHaveValue("weight");
+      expect(screen.getByLabelText("Variant measurement value")).toHaveValue("");
+      expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("kg");
+
+      // Submit without entering variant name/barcode/positive measurement -> must NOT fail required variant custom field
+      fireEvent.click(screen.getByRole("button", { name: /Confirm & Add/i }));
+      await waitFor(() => expect(submittedPurchase).not.toBeNull());
+      expect(submittedPurchase).toMatchObject({
+        product_id: 201,
+        variant_weight_value: null,
+        variant_weight_unit: null,
+      });
+
+      // Switch to fixed product -> resets inline Variant Measurement to empty
+      fireEvent.click(await screen.findByRole("button", { name: "Canned Beans" }));
+      fireEvent.click(screen.getByRole("button", { name: /Variant & Barcode Details/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Variant Measurement/i }));
+      expect(screen.getByLabelText("Variant measurement type")).toHaveValue("");
+      expect(screen.getByLabelText("Variant measurement value")).toHaveValue("");
+      expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("");
+    });
+
+    it("clears hidden new-product measurement value when enabling Variable measurement per item inline and syncs Variant Measurement", async () => {
+      let submittedPurchase: Record<string, unknown> | null = null;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input.toString();
+          if (url === "/api/scan/resolve") {
+            return new Response(JSON.stringify({ kind: "unknown", input: "000012345678" }), { status: 200 });
+          }
+          if (url === "/api/upc/lookup") {
+            return new Response(JSON.stringify({ found: false }), { status: 200 });
+          }
+          if (url === "/api/workflows/purchase" && init?.method === "POST") {
+            submittedPurchase = JSON.parse(String(init.body)) as Record<string, unknown>;
+            return new Response(JSON.stringify({ product: { id: 300, name: "Bulk Nuts" }, items: [{ id: 1 }] }), { status: 201 });
+          }
+          return new Response(JSON.stringify({ products: [], categories: [], locations: [], store_layouts: [] }), { status: 200 });
+        })
+      );
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <ScannerDrawer
+            open={true}
+            initialMode="purchase"
+            onClose={() => {}}
+            categories={[{ id: 1, name: "Pantry", parent_id: null, hierarchy_name: "Pantry" }]}
+            locations={[{ id: 1, name: "Shelf", parent_id: null, is_freezer: false, hierarchy_name: "Shelf" }]}
+          />
+        </QueryClientProvider>
+      );
+
+      const input = screen.getByLabelText("Barcode or search input");
+      fireEvent.change(input, { target: { value: "000012345678" } });
+      fireEvent.submit(input.closest("form")!);
+
+      await screen.findByText("Create Product & Add Items");
+      fireEvent.change(screen.getByPlaceholderText("Product name"), { target: { value: "Bulk Nuts" } });
+      fireEvent.click(screen.getByRole("button", { name: "New product category" }));
+      fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Pantry" }));
+      fireEvent.click(screen.getByRole("button", { name: "Purchase location" }));
+      fireEvent.click(within(screen.getByTestId("hierarchy-portal-menu")).getByRole("button", { name: "Shelf" }));
+
+      // Enter fixed 500 g first
+      fireEvent.click(screen.getByRole("button", { name: /Product Measurement/i }));
+      fireEvent.change(screen.getByLabelText("Product measurement type"), { target: { value: "weight" } });
+      fireEvent.change(screen.getByLabelText("Product measurement value"), { target: { value: "500" } });
+      fireEvent.change(screen.getByLabelText("Product measurement unit"), { target: { value: "g" } });
+
+      // Toggle Variable measurement per item ON -> clears hidden value & syncs Variant Measurement
+      fireEvent.click(screen.getByLabelText("Variable measurement per item"));
+      fireEvent.click(screen.getByRole("button", { name: /Variant Measurement/i }));
+      expect(screen.getByLabelText("Variant measurement type")).toHaveValue("weight");
+      expect(screen.getByLabelText("Variant measurement value")).toHaveValue("");
+      expect(screen.getByLabelText("Variant measurement unit")).toHaveValue("g");
+
+      fireEvent.click(screen.getByRole("button", { name: /Confirm & Add/i }));
+      await waitFor(() => expect(submittedPurchase).not.toBeNull());
+      expect(submittedPurchase).toMatchObject({
+        new_product: {
+          name: "Bulk Nuts",
+          use_item_measurements: true,
+          weight_value: null,
+          weight_unit: "g",
+        },
+      });
+    });
+  });
 });
 

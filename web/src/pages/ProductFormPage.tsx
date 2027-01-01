@@ -646,7 +646,13 @@ export const ProductFormPage: React.FC = () => {
         <input
           type="checkbox"
           checked={useItemMeasurements}
-          onChange={(e) => setUseItemMeasurements(e.target.checked)}
+          onChange={(e) => {
+            const checked = e.target.checked;
+            setUseItemMeasurements(checked);
+            if (checked) {
+              setMeasurement((prev) => ({ ...prev, value: "" }));
+            }
+          }}
         />
         <span>
           {t("productForm.useItemMeasurements")}{" "}

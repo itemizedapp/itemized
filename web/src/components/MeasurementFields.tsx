@@ -63,6 +63,17 @@ export function hasPositiveMeasurement(draft: MeasurementDraft | null | undefine
   return parsed !== null && Number.isFinite(parsed) && parsed > 0;
 }
 
+export function productDefaultUnitDraft(
+  entity: HasMeasurement | null | undefined
+): MeasurementDraft {
+  if (!entity) return { ...EMPTY_MEASUREMENT };
+  const d = measurementFromEntity(entity);
+  if (d.type && d.unit) {
+    return { type: d.type, value: "", unit: d.unit };
+  }
+  return { ...EMPTY_MEASUREMENT };
+}
+
 export function resolveItemMeasurementDraft(
   product: HasMeasurement | null | undefined,
   variant?: HasMeasurement | null

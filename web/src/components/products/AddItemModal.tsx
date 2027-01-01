@@ -31,6 +31,7 @@ import {
   measurementFromEntity,
   measurementToPayload,
   measurementToVariantWorkflowPayload,
+  productDefaultUnitDraft,
   resolveItemMeasurementDraft,
 } from "../MeasurementFields";
 import { ModalSheet } from "../ModalBackdrop";
@@ -116,11 +117,14 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [primaryBarcodeQty, setPrimaryBarcodeQty] = useState(1);
   const [secondBarcode, setSecondBarcode] = useState("");
   const [secondBarcodeQty, setSecondBarcodeQty] = useState(1);
-  const [variantMeasurement, setVariantMeasurement] = useState<MeasurementDraft>(EMPTY_MEASUREMENT);
+  const [variantMeasurement, setVariantMeasurement] = useState<MeasurementDraft>(() =>
+    product.use_item_measurements ? productDefaultUnitDraft(product) : EMPTY_MEASUREMENT
+  );
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const userEditedItemMeasRef = useRef(false);
+  const userEditedVarMeasRef = useRef(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -224,7 +228,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       (Boolean(variantName.trim()) ||
         Boolean(primaryBarcode.trim()) ||
         Boolean(secondBarcode.trim()) ||
-        Boolean(variantMeasurement.type) ||
+        hasPositiveMeasurement(variantMeasurement) ||
         Object.values(variantCustomFieldDraft).some((v) => v !== ""));
     if (isCreatingVariant && productCustomFields.length > 0) {
       const varReqErr = validateRequiredCustomFieldsDraft(
@@ -425,6 +429,10 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
               if (id != null) {
                 setVariantName("");
                 setVariantCustomFieldDraft({});
+              } else if (!userEditedVarMeasRef.current) {
+                setVariantMeasurement(
+                  product.use_item_measurements ? productDefaultUnitDraft(product) : EMPTY_MEASUREMENT
+                );
               }
               if (product.use_item_measurements && !userEditedItemMeasRef.current) {
                 const match = id != null ? variants.find((v) => v.id === id) ?? null : null;
@@ -446,6 +454,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             onSecondBarcodeQtyChange={setSecondBarcodeQty}
             variantMeasurement={variantMeasurement}
             onVariantMeasurementChange={(next) => {
+              userEditedVarMeasRef.current = true;
               setVariantMeasurement(next);
               if (
                 product.use_item_measurements &&

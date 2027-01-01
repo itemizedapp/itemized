@@ -1247,4 +1247,88 @@ describe("ProductFormPage count measurement editing", () => {
       replenish_lead_days: 7,
     });
   });
+
+  it("creates a variable-measurement product with unit-only default and clears previously entered value on toggle ON", async () => {
+    const savedBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({ initialized: true, oidc_enabled: false, oidc_force: false, printers_enabled: false, user: null }),
+            { status: 200 }
+          );
+        }
+        if (url === "/api/categories") {
+          return new Response(JSON.stringify({ categories: [{ id: 1, name: "Bulk", parent_id: null, hierarchy_name: "Bulk" }] }), { status: 200 });
+        }
+        if (url === "/api/locations") {
+          return new Response(JSON.stringify({ locations: [{ id: 1, name: "Pantry", parent_id: null, is_freezer: false, hierarchy_name: "Pantry" }] }), { status: 200 });
+        }
+        if (url === "/api/products" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          savedBodies.push(body);
+          return new Response(JSON.stringify({ product: { id: 120, ...body } }), { status: 201 });
+        }
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      })
+    );
+
+    // 1. Create unit-only variable product (weight / kg)
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/products/new"]}>
+          <Routes>
+            <Route path="/products/new" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Created</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    fireEvent.change(await screen.findByLabelText("Product Name"), { target: { value: "Bulk Flour" } });
+    fireEvent.click(screen.getByLabelText(/Variable measurement per item/i));
+    fireEvent.click(screen.getByRole("button", { name: /Measurement \(Optional\)/i }));
+    fireEvent.change(screen.getByLabelText("Product measurement type"), { target: { value: "weight" } });
+    fireEvent.change(screen.getByLabelText("Product measurement unit"), { target: { value: "kg" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savedBodies).toHaveLength(1));
+    expect(savedBodies[0]).toMatchObject({
+      name: "Bulk Flour",
+      use_item_measurements: true,
+      weight_value: null,
+      weight_unit: "kg",
+    });
+    unmount();
+
+    // 2. Enter fixed 500 g, then toggle Variable measurement per item ON -> clears hidden value
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc2}>
+        <MemoryRouter initialEntries={["/products/new"]}>
+          <Routes>
+            <Route path="/products/new" element={<ProductFormPage />} />
+            <Route path="/products/:id" element={<div>Created</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    fireEvent.change(await screen.findByLabelText("Product Name"), { target: { value: "Bulk Oats" } });
+    fireEvent.click(screen.getByRole("button", { name: /Measurement \(Optional\)/i }));
+    fireEvent.change(screen.getByLabelText("Product measurement type"), { target: { value: "weight" } });
+    fireEvent.change(screen.getByLabelText("Product measurement value"), { target: { value: "500" } });
+    fireEvent.change(screen.getByLabelText("Product measurement unit"), { target: { value: "g" } });
+    fireEvent.click(screen.getByLabelText(/Variable measurement per item/i));
+    expect(screen.queryByLabelText("Product measurement value")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savedBodies).toHaveLength(2));
+    expect(savedBodies[1]).toMatchObject({
+      name: "Bulk Oats",
+      use_item_measurements: true,
+      weight_value: null,
+      weight_unit: "g",
+    });
+  });
 });
